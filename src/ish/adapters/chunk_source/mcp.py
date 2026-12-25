@@ -20,6 +20,7 @@ from ish.application.ports.chunk_source import (
     READ_TOOLS,
     ChunkSourceError,
     ChunkText,
+    Found,
     Sources,
 )
 from ish.domain.chunk import Chunk
@@ -41,6 +42,19 @@ UNKNOWN_TOOL = "Unknown tool:"
 # argument that it needs. A call checks the tool list of the server
 # first, so its refusal names the release of the server.
 NEWER_TOOLS = {"read_file": "file"}
+
+# The fields of a result in the ``entries`` of ``search_code``, each with
+# the type a client reads.
+ENTRY_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "path": str,
+    "type": str,
+    "location": dict,
+    "kind": str,
+    "symbol": str,
+    "url": str,
+    "score": (int, float),
+    "summary": str,
+}
 
 
 class McpChunkSource:
@@ -82,14 +96,30 @@ class McpChunkSource:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-    ) -> str:
-        """Return the lines ``search_code`` answers with, or an empty text."""
+    ) -> Found:
+        """Return the lines ``search_code`` answers with, and its ``_meta``.
+
+        A server of an older release sends no ``_meta``, or less of it.
+        """
         arguments = {"query": query, "limit": limit, "format": shape}
-        text = self._call(
-            "search_code", arguments | _narrowing(lang, under, type, label)
-        )
+        arguments |= _narrowing(lang, under, type, label)
+        self._check("search_code", arguments)
+        text, meta = self._client.answer("search_code", arguments)
         nothing = f"{NO_RESULTS} {query.strip()!r} under "
-        return "" if text.startswith(nothing) else text
+        if text.startswith(nothing):
+            return Found("")
+        results = meta.get("results")
+        if not isinstance(results, list) or not all(
+            isinstance(result, str) for result in results
+        ):
+            return Found(text)
+        note = meta.get("note")
+        return Found(
+            text,
+            tuple(results),
+            _entries(meta.get("entries"), len(results)),
+            note if isinstance(note, str) and note else None,
+        )
 
     def read(self, tool: str, arguments: Mapping[str, Any]) -> str:
         """Return the text that the read-only *tool* of the server answers with."""
@@ -153,7 +183,12 @@ class McpChunkSource:
         return Sources(chunks, terms, note)
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Call *tool*, after a check that the server reads each argument it gets.
+        """Return the text of *tool*, after ``_check()``."""
+        self._check(tool, arguments)
+        return self._client.call(tool, arguments)
+
+    def _check(self, tool: str, arguments: Mapping[str, Any]) -> None:
+        """Raise ``ChunkSourceError`` when the server does not read *arguments*.
 
         A server ignores an argument it does not know, and a server of an
         older release lacks a newer tool. Check a label, and each tool of
@@ -163,7 +198,6 @@ class McpChunkSource:
             self._client.require(tool, "label")
         if tool in NEWER_TOOLS:
             self._client.require(tool, NEWER_TOOLS[tool])
-        return self._client.call(tool, arguments)
 
     def link(self, chunk: Chunk) -> str:
         """Return the web address the server gave for *chunk*, or an empty text.
@@ -204,6 +238,31 @@ class McpChunkSource:
         self._links[chunk] = link if link.lower().startswith(WEB_LINKS) else ""
         self._types[chunk] = str(entry["type"])
         return chunk
+
+
+def _entries(sent: Any, count: int) -> tuple[Mapping[str, Any], ...] | None:
+    """Return the entries of a search that a server *sent*, or None.
+
+    A client reads an entry beside the result line at the same place, so
+    take them only when there are *count* of them and each one has the
+    fields of a result. Keep those fields alone. A client opens the file
+    that a field such as ``copy`` names, and a server names no file of
+    this machine. Keep a link as ``_chunk()`` does.
+    """
+    if not isinstance(sent, list) or len(sent) != count:
+        return None
+    entries = []
+    for entry in sent:
+        if not isinstance(entry, dict) or not all(
+            isinstance(entry.get(field), kind) for field, kind in ENTRY_FIELDS.items()
+        ):
+            return None
+        kept = {field: entry[field] for field in ENTRY_FIELDS}
+        kept["name"] = entry["name"] if isinstance(entry.get("name"), str) else None
+        if not entry["url"].lower().startswith(WEB_LINKS):
+            kept["url"] = ""
+        entries.append(kept)
+    return tuple(entries)
 
 
 def _narrowing(

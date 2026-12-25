@@ -2243,6 +2243,21 @@ class TestOneServerForBothPlaces:
         with pytest.raises(ValueError, match="'source' must be one of"):
             tools.side({"source": "everywhere"})
 
+    def test_one_result_of_the_server_opens_through_the_server(self, made) -> None:
+        tools, server = made
+        call = {"file": "docs/gain.md", "line": 5}
+        self.handler(tools, "open_source")(call)
+        assert server.calls == [("open_source", call)]
+
+    def test_a_server_over_http_never_offers_a_copy(self, made) -> None:
+        """A copy is a file of the machine of the server, and so is its path."""
+        tools, _server = made
+        assert "open_source" in [t.name for t in tools.tools()]
+        assert "open_source" not in [t.name for t in http_tools(tools)]
+
+    def test_with_no_server_set_no_tool_opens_a_result(self, tools: IshTools) -> None:
+        assert "open_source" not in [t.name for t in tools.tools()]
+
     def test_the_client_of_the_server_is_built_once_on_first_use(
         self, project: Path, monkeypatch
     ) -> None:

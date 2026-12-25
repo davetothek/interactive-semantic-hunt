@@ -11,6 +11,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The list of the Neovim client previews and opens a result of a server.
+  A text file opens whole at the lines of the result, and a document opens
+  as the text of its result, as in the terminal picker and the window. The
+  buffer is read only, and a slow preview blocks neither Neovim nor a search.
+- `ish remote mcp`, and `ish mcp` on stdio with `remote` set, have the tool
+  `open_source`. It writes a private copy of the source of one result of the
+  server and returns its path and its lines. A server over HTTP does not
+  offer it.
 - The Neovim client has one command, `:Ish`, with subcommands: `search`,
   `here`, `lang`, `type`, `ask`, `index`, `side`, and `clear`. `:Ish` alone
   opens the list. The command line completes the subcommands, the sides,
@@ -61,8 +69,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The list of the Neovim client shows the kind, the path, the name, the
-  lines, and the score bar. The path and the word `server` stay in view in a
-  narrow list. The client now previews and opens each result itself, from a
+  lines, and the score bar. A narrow list keeps the name whole. It drops the
+  score and the lines, and it cuts the path from the left. The client now previews and opens each result itself, from a
   table of places, and fzf-lua only draws the list. A name with a backtick,
   a `$`, a tab, or a `term://` start no program, and a row opens the file that
   it shows. The client needs Neovim 0.10.

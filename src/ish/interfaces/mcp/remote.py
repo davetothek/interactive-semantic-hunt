@@ -5,21 +5,22 @@
 own tree and returns chunks, and the language model of this machine
 writes the answer. ``chat`` is turns of ``ish remote chat``, with the
 history in this process. ``list_chunks``, ``list``, ``index_status``, and
-``complete_filter`` pass the call to the server. An agent or an editor
-gets the tools of a server with the model login of the user. Only ``ish
-remote mcp`` imports this module.
+``complete_filter`` pass the call to the server. ``open_source`` writes a
+private copy of the file of one result, which an editor opens. An agent
+or an editor gets the tools of a server with the model login of the user.
+A server on stdio with ``remote`` set imports this module on the first
+call that reads the server.
 """
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
-from ish import bootstrap
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
-from ish.interfaces.copies import opening
 from ish.interfaces.mcp.chats import Chats
-from ish.interfaces.mcp.protocol import Tool
+from ish.interfaces.mcp.protocol import Reply, Tool
 from ish.interfaces.mcp.server import (
     NO_PATH,
     NO_RESULTS,
@@ -36,6 +37,7 @@ from ish.interfaces.mcp.server import (
     listing_tool,
     narrowing_of,
     noted,
+    open_tool,
     required,
     search_tool,
     status_tool,
@@ -67,21 +69,29 @@ class RemoteTools:
     def search(self, arguments: Mapping[str, Any]) -> str:
         """Return the results of the server for a query, as lines.
 
-        The server sends its text alone, so a reply with results gives no
-        entries in ``_meta``, and a client reads its lines. A reply with
-        no result gives an empty ``results``, so no client reads its prose
-        as a result.
+        The text is the one the server sent. ``_meta`` holds what the
+        server sent beside it: ``results``, ``entries``, and ``note``, as
+        a local search gives them. An older server sends its text alone,
+        and a client then reads its lines. A reply with no result gives an
+        empty ``results``, so no client reads its prose as a result.
         """
         query = _text(arguments, "query")
-        lines = self._remote.search(
+        found = self._remote.results(
             query,
             int(arguments.get("limit") or self._settings.limit),
             shape=str(arguments.get("format") or ""),
             **narrowing_of(arguments),
         )
-        return lines or found_reply(
-            [], None, nothing=f"{NO_RESULTS} {query!r} on {self.host}."
-        )
+        if not found.text:
+            nothing = f"{NO_RESULTS} {query!r} on {self.host}."
+            return found_reply([], None, nothing=nothing)
+        beside = {
+            "results": found.results,
+            "entries": found.entries,
+            "note": found.note,
+        }
+        sent = {name: part for name, part in beside.items() if part is not None}
+        return Reply(found.text, sent) if sent else found.text
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks of the server, as JSON.
@@ -170,10 +180,49 @@ class RemoteTools:
         the copy at its first line, and a reply writes a copy of each
         source before a person opens one.
         """
-        documents = bootstrap.build_documents(self._remote.settings)
-        text = self._remote.text_of(chunk)
-        found = opening(chunk, remote=True, documents=documents, text=text)
+        found = self._remote.part(chunk)
         return "" if found.file is None else str(found.file)
+
+    def open_source(self, arguments: Mapping[str, Any]) -> str:
+        """Write a private copy of the file of one result. Return where it opens.
+
+        ``copies.opening()`` decides what the copy holds, as it does for
+        the picker and the window. ``document`` says that the copy holds
+        the text of a document, which is plain text under any name. Raise
+        ``ValueError`` with the reason when nothing opens.
+        """
+        _text(arguments, "file")
+        # A file name can start or end with a space, so keep each one.
+        path = str(arguments["file"])
+        line = arguments.get("line")
+        if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+            raise ValueError("The 'line' argument must be a whole number from 1.")
+        last = arguments.get("last", line)
+        if isinstance(last, bool) or not isinstance(last, int) or last < line:
+            raise ValueError(
+                "The 'last' argument must be a whole number, not less than 'line'."
+            )
+        found = self._remote.open_at(
+            Path(path),
+            line,
+            str(arguments.get("symbol") or ""),
+            last=last,
+            query=str(arguments.get("query") or ""),
+        )
+        if found.file is None or found.lines is None:
+            raise ValueError(found.missing)
+        first, last = found.lines
+        return json.dumps(
+            {
+                "file": str(found.file),
+                "line": found.line,
+                "first": first,
+                "last": last,
+                "note": found.note,
+                "document": found.document,
+            },
+            ensure_ascii=False,
+        )
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""
@@ -219,6 +268,7 @@ class RemoteTools:
             status_tool(self.index_status),
             complete_tool(self.complete_filter),
             about_tool(self.about_tool, both=False),
+            open_tool(self.open_source),
         ]
 
 

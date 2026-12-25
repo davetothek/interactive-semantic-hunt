@@ -93,10 +93,17 @@ class RemoteClient:
         self._arguments: dict[str, set[str]] | None = None
 
     def call(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Return the text that *tool* answers with.
+        """Return the text that *tool* answers with, as ``answer()`` reads it."""
+        return self.answer(tool, arguments)[0]
 
-        Raise ``ChunkSourceError`` when the server cannot be reached,
-        refuses the token, or reports that the tool failed.
+    def answer(
+        self, tool: str, arguments: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
+        """Return the text that *tool* answers with, and the ``_meta`` beside it.
+
+        The ``_meta`` is empty when the server sends none. Raise
+        ``ChunkSourceError`` when the server cannot be reached, refuses
+        the token, or reports that the tool failed.
         """
         self._start()
         result = self._request("tools/call", {"name": tool, "arguments": arguments})
@@ -107,7 +114,8 @@ class RemoteClient:
         )
         if result.get("isError"):
             raise ChunkSourceError(text or f"The {tool} tool failed on {self._url}.")
-        return text
+        meta = result.get("_meta")
+        return text, meta if isinstance(meta, dict) else {}
 
     def require(self, tool: str, argument: str) -> None:
         """Raise ``ChunkSourceError`` when *tool* of the server lacks *argument*.

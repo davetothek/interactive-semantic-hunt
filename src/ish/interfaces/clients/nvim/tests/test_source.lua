@@ -163,6 +163,33 @@ local function searched(result)
   restore()
   return got
 end
+-- A process that was stopped still reports its last output and its end.
+do
+  local made, _, restore = fake_server()
+  local runs, ended = {}, 0
+  vim.fn.jobstart = function(_, o) table.insert(runs, o); return 7 + #runs end
+  vim.fn.jobstop = function() end
+  made.stopped = function() ended = ended + 1 end
+  made.stop()
+  local got = {}
+  made.call('open_source', {}, function(text, why) table.insert(got, { 'first', text, why }) end)
+  local first_id = made.next_id
+  made.stop()
+  made.call('open_source', {}, function(text, why) table.insert(got, { 'second', text, why }) end)
+  local function answer(run, id, text)
+    runs[run].on_stdout(nil, { vim.json.encode({ jsonrpc = '2.0', id = id, result = { content = { { type = 'text', text = text } } } }), '' })
+  end
+  runs[1].on_stdout(nil, { '{"half' })
+  answer(1, first_id, 'late')
+  runs[1].on_exit()
+  check('the end of a stopped process ends its own call alone', { got, made.running() }, { { { 'first', nil, 'the server stopped' } }, true })
+  answer(2, made.next_id, 'here')
+  check('the next process answers', got[2], { 'second', 'here' })
+  local before_end = ended
+  runs[2].on_exit()
+  check('the end of the process that runs is told', { ended - before_end, made.running() }, { 1, false })
+  restore()
+end
 local NOTE = 'ish has no index of /tree. It searched the sources beside it.'
 check('a partial answer: results, and the note of _meta', searched({
   content = { { type = 'text', text = 'w.py:1:1:[0.50] function walrus\n' .. NOTE } },
@@ -443,7 +470,7 @@ end
 local function lines_entry(path, first, last)
   return { path = path, location = { kind = 'lines', start = first, ['end'] = last } }
 end
-ish._internal.new_list('/tree', '/top')
+ish._internal.new_list('/tree')
 local laid = row('src/app.py:12:1:[0.71] function  parse_config', lines_entry('src/app.py', 12, 27))
 local shown = field(laid, 1)
 local at = {
@@ -456,15 +483,51 @@ check('a row knows its place', {
   place_of(laid).path, place_of(laid).line, place_of(laid).first, place_of(laid).last, place_of(laid).text, place_of(laid).abs,
 }, { 'src/app.py', 12, 12, 27, 'function  parse_config', '/tree/src/app.py' })
 check('an absolute path stays', place_of(row('/etc/a.py:1:1:[0.5] function  f')).abs, '/etc/a.py')
-check('a row of the server is relative to the top of the tree', place_of(row('src/app.py:12:1:[0.7] [server] function  f')).abs, '/top/src/app.py')
+do
+  local far = place_of(row('src/app.py:12:1:[0.7] [server] function  f'))
+  check('a row of the server names no file of this machine', { tostring(far.abs), far.path, far.name }, { 'nil', 'src/app.py', 'f' })
+end
 check('a row with no lines of its own shows its first line', field(row('a.py:7:1:[0.50] class  C'), 1):find('7', 1, true) ~= nil, true)
--- The path and the word server stay in view in a narrow list.
-local narrow = field(row('a/very/long/folder/of/the/tree/file_name.py:2:1:[0.90] [server] function  a_long_name_of_a_function_here'), 1)
-check('the path and the word server are in the first 50 cells', {
-  vim.fn.strdisplaywidth(narrow:sub(1, narrow:find('a_long', 1, true) - 1)) <= 50,
-  narrow:find('file_name.py', 1, true) ~= nil, narrow:find('server', 1, true) ~= nil,
-}, { true, true, true })
-check('a long path is cut from the left', narrow:find('…', 1, true) ~= nil, true)
+do
+  -- The name tells the rows of one file apart, so it is whole in a narrow
+  -- list, and the path loses its start.
+  local saved_fzf = package.loaded['fzf-lua']
+  local folder = 'a/very/long/folder/of/the/tree/'
+  local lines, far = {}, {}
+  for number = 1, 3 do
+    lines[number] = ('%sfile_name.py:%d:1:[0.90] [server] function  watchdog_register_0%d'):format(folder, number, number)
+    far[number] = true
+  end
+  -- Return the visible fields of the rows in a list window of *width* cells.
+  local function rows_at(width, given, sides)
+    vim.cmd('botright vsplit')
+    vim.cmd('vertical resize ' .. width)
+    local window = vim.api.nvim_get_current_win()
+    package.loaded['fzf-lua'] = { utils = { fzf_winobj = function() return { fzf_winid = window } end } }
+    local rows = vim.tbl_map(function(text) return field(text, 1) end, ish._internal.rows_of(given, {}, sides, nil, {}))
+    local real = vim.api.nvim_win_get_width(window)
+    vim.cmd.close()
+    return rows, real
+  end
+  for _, width in ipairs({ 40, 50, 70 }) do
+    local rows, real = rows_at(width, lines, far)
+    local whole = {}
+    for number, text in ipairs(rows) do
+      whole[number] = real == width and vim.fn.strdisplaywidth(text) <= width - 4
+        and text:find('watchdog_register_0' .. number, 1, true) ~= nil and text:find('server', 1, true) ~= nil
+        and text:find(width < 50 and '.py' or 'name.py', 1, true) ~= nil
+    end
+    check(('a list of %d cells shows each name whole'):format(width), whole, { true, true, true })
+  end
+  check('a narrow list drops the score and the lines', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
+  check('a wide list shows the score', rows_at(70, lines, far)[1]:find('━', 1, true) ~= nil, true)
+  check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/file_name.py ', 1, true) ~= nil, true)
+  local long = { 'src/app.py:2:1:[0.90] function  ' .. string.rep('n', 200), 'b.py:2:1:[0.90] function  f' }
+  local rows = rows_at(50, long, {})
+  check('a long name leaves the end of the path', { rows[1]:find('app.py', 1, true) ~= nil, vim.fn.strdisplaywidth(rows[1]) <= 46 }, { true, true })
+  check('the names of a list start in one column', vim.fn.strdisplaywidth(rows[1]:match('^(.-)nnn')), vim.fn.strdisplaywidth(rows[2]:match('^(.-)f *$')))
+  package.loaded['fzf-lua'] = saved_fzf
+end
 local started_at = vim.uv.hrtime()
 local huge = row('p/' .. string.rep('p', 100000) .. '.py:4:1:[0.7] function  f')
 check('a path of 100000 characters lays out at once', { huge ~= nil, (vim.uv.hrtime() - started_at) / 1e9 < 1 }, { true, true })
@@ -520,15 +583,15 @@ check('a note has no place, whatever it says', {
   place_of(ish._internal.clean('0.99 ../x.txt:2:1: text') .. SEP .. 'note'), place_of('../x.txt:2:1: text\tnote'),
 }, {})
 check('the color of a row does not hide its place', place_of('\27[0;34m' .. laid:gsub('^(.-)\t', '%1\27[0m\t')) ~= nil, true)
-local first_list = ish._internal.new_list('/one', '/one')
+local first_list = ish._internal.new_list('/one')
 local first_row = row('first.py:1:1:[0.5] function  f')
-local second_list = ish._internal.new_list('/two', '/two')
+local second_list = ish._internal.new_list('/two')
 local second_row = row('second.py:1:1:[0.5] function  f')
 check('each list reads its own places', { place_of(first_row).abs, place_of(second_row).abs }, { '/one/first.py', '/two/second.py' })
 check('a row of another list is no place of this one', field(first_row, 2) ~= field(second_row, 2), true)
-for _ = 1, 9 do ish._internal.new_list('/x', '/x') end
+for _ = 1, 9 do ish._internal.new_list('/x') end
 check('only the latest lists keep their places', { place_of(first_row), place_of(second_row) }, {})
-ish._internal.new_list('/tree', '/top')
+ish._internal.new_list('/tree')
 local entry_path, entry_line, entry_column = ish._internal.parse_result('C:\\a b.py:3:2:x').path, ish._internal.parse_result('C:\\a b.py:3:2:x').line, ish._internal.parse_result('C:\\a b.py:3:2:x').column
 check('the place of a drive-letter result', { entry_path, entry_line, entry_column }, { 'C:\\a b.py', 3, 2 })
 check('a note has no place', ish._internal.parse_result('No results'), nil)
@@ -717,9 +780,16 @@ local section_cwd = vim.uv.cwd()
 local function flush(done)
   vim.wait(200, done, 5)
 end
+-- *search* is the search of this machine, or a table with `here` and
+-- `there`, the search of each side.
 local function pick(opts, choice, search)
-  local keep = server.search
-  server.search = search
+  local keep, keep_there = server.search, server.remote.search
+  if type(search) == 'table' then
+    choice = choice or { use_local = true, use_remote = true }
+    server.search, server.remote.search = search.here, search.there
+  else
+    server.search = search
+  end
   local given, written_rows = nil, {}
   package.loaded['fzf-lua'].fzf_live = function(fn, o)
     given = o
@@ -730,8 +800,49 @@ local function pick(opts, choice, search)
   end
   vim.notify = function() end
   ish._pick(server, choice or { use_local = true, use_remote = false }, opts)
-  server.search = keep
+  server.search, server.remote.search = keep, keep_there
   return given, written_rows
+end
+-- ish on this machine, which reads the server and writes the private copy.
+-- `far_side.replies` holds the reply of each path, or the reason of a
+-- failure as a text. With `held` set, each answer waits for `answer()`.
+-- `stops` counts how often the process of the opener was stopped.
+local far_side = { calls = {}, replies = {}, waiting = {}, held = false, stops = 0 }
+check('the sources of a server come through a process of their own', {
+  server.opener.process ~= server.remote, server.opener.process.argv, server.remote.stopped == server.opener.stop,
+}, { true, { 'ish', 'remote', 'mcp' }, true })
+server.remote.call = function(name) error('the process of the searches got a call of ' .. name) end
+server.opener.process.stop = function() far_side.stops = far_side.stops + 1 end
+server.opener.process.call = function(name, arguments, callback)
+  table.insert(far_side.calls, { name, arguments })
+  local function answer()
+    local reply = far_side.replies[arguments.file] or ('The server holds no result at ' .. arguments.file .. ' now.')
+    if type(reply) == 'string' then
+      callback(nil, reply)
+    else
+      callback(vim.json.encode(reply))
+    end
+  end
+  if far_side.held then
+    table.insert(far_side.waiting, answer)
+  else
+    answer()
+  end
+end
+function far_side.answer()
+  table.remove(far_side.waiting, 1)()
+end
+function far_side.reset()
+  far_side.calls, far_side.replies, far_side.waiting, far_side.held, far_side.stops = {}, {}, {}, false, 0
+end
+-- Write a private copy, and set the reply that names it. With
+-- *document* true, the copy holds the text of a document.
+function far_side.file(path, copy, lines, line, first, last, note, document)
+  vim.fn.mkdir(scratch .. '/open', 'p')
+  local file = scratch .. '/open/' .. copy
+  vim.fn.writefile(lines, file)
+  far_side.replies[path] = { file = file, line = line, first = first, last = last, note = note or '', document = document or false }
+  return file
 end
 local tree = scratch .. '/tree'
 vim.fn.mkdir(tree .. '/src', 'p')
@@ -758,18 +869,23 @@ write_file('x.py', numbered(12))
 write_file('src/x.py', numbered(12))
 write_file('big.txt', { string.rep('x', 1100 * 1024) })
 vim.fn.mkdir(tree .. '/src/adir', 'p')
-local function result(path, first, last, server_side)
-  local line = ('%s:%d:1:[0.5] %sfunction  parse_config'):format(path, first, server_side and '[server] ' or '')
-  return line, lines_entry(path, first, last)
+local function result(path, first, last)
+  return ('%s:%d:1:[0.5] function  parse_config'):format(path, first), lines_entry(path, first, last)
 end
+-- Each item is a path, its first line, its last line, and true for a
+-- result of the server. The results of this machine come first.
 local function listed(...)
-  local lines, entries = {}, {}
+  local here, there = { {}, {} }, { {}, {} }
   for _, item in ipairs({ ... }) do
     local line, entry = result(unpack(item))
-    table.insert(lines, line)
-    table.insert(entries, entry)
+    local side = item[4] and there or here
+    table.insert(side[1], line)
+    table.insert(side[2], entry)
   end
-  return function(_, _, cb) cb(lines, nil, entries) end
+  return {
+    here = function(_, _, cb) cb(here[1], nil, here[2]) end,
+    there = function(_, _, cb) cb(there[1], nil, there[2]) end,
+  }
 end
 local function list_of(search, cwd)
   local given, found = pick({ cwd = cwd or tree }, nil, search)
@@ -791,7 +907,6 @@ check('a binary file has no preview', preview(rows[3]).content[1][1][1], 'No pre
 check('a file that is gone has no preview', preview(rows[4]).content[1][1][1], 'No preview: the file is gone.')
 check('a directory has no preview', preview(rows[5]).content[1][1][1], 'No preview: the name is no regular file.')
 check('a file over the bound has no preview', preview(rows[6]).content[1][1][1]:find('more than 1 MB', 1, true) ~= nil, true)
-check('a file that only the server has says so', preview(rows[8]).content[1][1][1]:find('on the server', 1, true) ~= nil, true)
 check('a note has no preview', preview('a note\tnote').content[1][1][1], 'A note has no preview.')
 check('a forged row has no preview', preview('x\t99-9').content[1][1][1], 'A note has no preview.')
 
@@ -899,10 +1014,6 @@ local named_before = #vim.api.nvim_list_bufs()
 given.actions.enter.fn({ rows[4] }, {})
 check('a file that is gone opens no buffer', { #vim.api.nvim_list_bufs(), #told_open, told_open[1] and told_open[1]:find('gone', 1, true) ~= nil },
   { named_before, 1, true })
-told_open = {}
-given.actions.enter.fn({ rows[8] }, {})
-check('a result that only the server has opens no empty buffer', { #vim.api.nvim_list_bufs(), told_open[1] and told_open[1]:find('on the server', 1, true) ~= nil },
-  { named_before, true })
 given.actions.enter.fn({ rows[5] }, {})
 check('a directory opens no buffer', #vim.api.nvim_list_bufs(), named_before)
 vim.notify = saved_notify
@@ -913,9 +1024,13 @@ local shared_given, shared_rows = list_of(listed({ 'x.py', 4, 9 }, { 'x.py', 4, 
 shared_given.actions.enter.fn({ shared_rows[1] }, {})
 check('a row of this machine opens the file of the folder of the search', { vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()) },
   { tree .. '/src/x.py', { 4, 5, 6, 7, 8, 9 } })
+far_side.x = far_side.file('x.py', 'x-1.py', numbered(12), 4, 4, 5)
 shared_given.actions.enter.fn({ shared_rows[2] }, {})
-check('a row of the server opens the file of the top of the tree, with its own lines', { vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()) },
-  { tree .. '/x.py', { 4, 5 } })
+check('a row of the server opens the copy of its own file, with its own lines', { vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()) },
+  { far_side.x, { 4, 5 } })
+check('ish is asked for the one result, by its place and its name', far_side.calls,
+  { { 'open_source', { file = 'x.py', line = 4, last = 5, symbol = 'parse_config', query = 'q' } } })
+far_side.reset()
 check('the mark of the first result is gone', covered(vim.fn.bufadd(tree .. '/src/x.py')), {})
 
 -- A copy names the place of the row, and says where it went.
@@ -1133,9 +1248,10 @@ do
   vim.fn.writefile({ 'outside' }, outside)
   write_file('a.py', numbered(5))
   local server_given, server_rows = list_of(listed(
-    { outside, 1, 1, true }, { '../outside.txt', 1, 1, true }, { 'src/../../outside.txt', 1, 1, true },
-    { 'src/../a.py', 1, 2, true }, { 'c:/a.py', 1, 1, true }, { outside, 1, 1, false }
+    { outside, 1, 1 }, { outside, 1, 1, true }, { '../outside.txt', 1, 1, true }, { 'src/../../outside.txt', 1, 1, true },
+    { 'src/../a.py', 1, 2, true }, { 'c:/a.py', 1, 1, true }
   ))
+  local own_row = table.remove(server_rows, 1)
   local told_server = {}
   local keep_server_notify = vim.notify
   vim.notify = function(message) table.insert(told_server, message) end
@@ -1151,11 +1267,422 @@ do
   check('a path of a server that leaves the tree opens nothing', { #vim.api.nvim_list_bufs(), #told_server >= 9, #vim.fn.getqflist() }, { buffers_server, true, 0 })
   check('a notice names the reason', told_server[1]:find('leaves the tree', 1, true) ~= nil, true)
   vim.notify = keep_server_notify
+  check('a path of a server that leaves the tree is never asked for', far_side.calls, {})
+  local far_a = far_side.file('src/../a.py', 'a-1.py', numbered(5), 1, 1, 2)
   server_given.actions.enter.fn({ server_rows[4] }, {})
-  check('a path of a server that stays in the tree opens', vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'), tree .. '/a.py')
-  check('a folder named c: is a folder of the tree', place_of(server_rows[5]).abs, tree .. '/c:/a.py')
-  server_given.actions.enter.fn({ server_rows[6] }, {})
+  check('a path of a server that stays in the tree opens', vim.api.nvim_buf_get_name(0), far_a)
+  far_side.file('c:/a.py', 'a-2.py', numbered(5), 1, 1, 1)
+  server_given.actions.enter.fn({ server_rows[5] }, {})
+  check('a folder named c: is a folder of the tree', far_side.calls[2][2].file, 'c:/a.py')
+  far_side.reset()
+  server_given.actions.enter.fn({ own_row }, {})
   check('a row of this machine may name a file elsewhere', vim.api.nvim_buf_get_name(0), outside)
+end
+
+-- A result of a server opens from the private copy that ish wrote.
+do
+  local told = {}
+  local keep_notify = vim.notify
+  local function flat(text) return (text:gsub('^ish: ', '')) end
+  local function listen()
+    told = {}
+    vim.notify = function(message) table.insert(told, flat(message)) end
+  end
+  local function far_list(...)
+    local items = {}
+    for _, path in ipairs({ ... }) do table.insert(items, { path, 5, 8, true }) end
+    return list_of(listed(unpack(items)))
+  end
+  local function first_line(entry)
+    local line = entry.content[1]
+    return type(line) == 'table' and line[1][1] or line
+  end
+  local function settle(done) return vim.wait(1000, done, 5) end
+  listen()
+
+  -- The buffer: read only, no file to write, and the lines marked.
+  local far_given, far_rows = far_list('src/a.py', 'src/b.py', 'doc/fips.pdf')
+  local file = far_side.file('src/a.py', 'a-aa.py', numbered(20), 5, 5, 8)
+  vim.cmd('only')
+  vim.cmd.enew()
+  local before = windows()
+  far_given.actions['ctrl-s'].fn({ far_rows[1] }, {})
+  local buffer = vim.api.nvim_get_current_buf()
+  check('a source of a server opens in a split at its line', { windows() - before, vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0)[1] }, { 1, file, 5 })
+  check('its lines carry the mark of a result', covered(buffer), { 5, 6, 7, 8 })
+  check('its buffer is read only', { vim.bo.readonly, vim.bo.modifiable, vim.bo.modified, vim.bo.buftype, vim.bo.swapfile, vim.bo.buflisted },
+    { true, false, false, 'nowrite', false, true })
+  check('its filetype comes from the name on the server', vim.bo.filetype, 'python')
+  check('a change and a write of a copy fail', { (pcall(vim.cmd.normal, { args = { 'x' }, bang = true })), (pcall(vim.cmd.write)) }, { false, false })
+  check('nothing is said about a source that opens whole', told, {})
+  far_given.actions.enter.fn({ far_rows[1] }, {})
+  check('a source that is here is not asked for again', { #far_side.calls, vim.api.nvim_get_current_buf() == buffer }, { 1, true })
+  vim.fn.delete(file)
+  vim.fn.writefile(numbered(30), file)
+  vim.v.warningmsg = ''
+  far_given.actions.enter.fn({ far_rows[1] }, {})
+  check('a copy that changed gives no warning about a read-only file', vim.v.warningmsg, '')
+  check('a copy that changed shows its new lines', { vim.api.nvim_buf_line_count(0), vim.bo.modifiable, vim.bo.modified }, { 30, false, false })
+  vim.fn.delete(file)
+  far_side.replies['src/a.py'] = 'gone'
+  far_given.actions.enter.fn({ far_rows[1] }, {})
+  check('a copy that is gone is asked for again', #far_side.calls, 2)
+  local tabs = #vim.api.nvim_list_tabpages()
+  file = far_side.file('src/a.py', 'a-aa.py', numbered(20), 5, 5, 8)
+  far_given.actions['ctrl-t'].fn({ far_rows[1] }, {})
+  check('a source of a server opens in a tab', { #vim.api.nvim_list_tabpages() - tabs, vim.api.nvim_buf_get_name(0) }, { 1, file })
+  vim.cmd.tabclose()
+  vim.cmd('only')
+
+  -- A document opens as the text of its result, and never in a program.
+  local opened_out = {}
+  local keep_ui_open = vim.ui.open
+  vim.ui.open = function(target) table.insert(opened_out, target) end
+  listen()
+  far_side.file('doc/fips.pdf', 'fips-5-8.txt', { 'The text of the page.' }, 1, 1, 1, 'Only the text of page 3 opens.', true)
+  far_given.actions.enter.fn({ far_rows[3] }, {})
+  check('a document of a server opens as text, and the note says so', {
+    opened_out, vim.api.nvim_buf_get_lines(0, 0, -1, false), covered(vim.api.nvim_get_current_buf()), vim.bo.filetype, told,
+  }, { {}, { 'The text of the page.' }, { 1 }, 'text', { 'Only the text of page 3 opens' } })
+  local paper = preview(far_rows[3])
+  check('the preview of a document is that text, with the note in the title', { paper.content, paper.title, paper.filetype },
+    { { 'The text of the page.' }, ' doc/fips.pdf (Only the text of page 3 opens) ', 'text' })
+  -- A copy keeps the suffix of a source with one of a document, and still opens here.
+  far_side.file('src/b.py', 'b.pdf', { 'text' }, 1, 1, 1)
+  far_given.actions.enter.fn({ far_rows[2] }, {})
+  check('a copy never goes to the system opener', { opened_out, vim.api.nvim_buf_get_lines(0, 0, -1, false) }, { {}, { 'text' } })
+  vim.ui.open = keep_ui_open
+  far_side.reset()
+
+  -- A text file keeps the filetype of its own name.
+  do
+    local text_given, text_rows = far_list('CMakeLists.txt', 'notes.txt')
+    far_side.file('CMakeLists.txt', 'CMakeLists-1a.txt', { 'project(x)' }, 1, 1, 1)
+    text_given.actions.enter.fn({ text_rows[1] }, {})
+    check('a text file has the filetype of its name on the server', { vim.bo.filetype, preview(text_rows[1]).filetype }, { 'cmake', 'cmake' })
+    far_side.reset()
+  end
+
+  -- A copy that Neovim loads again is a copy still.
+  do
+    local again_given, again_rows = far_list('src/again.py', 'src/other.py')
+    local again = far_side.file('src/again.py', 'again-1.py', { '# vim: set tw=33 ft=sh :', 'x = 1', 'y = 2' }, 2, 2, 3)
+    far_side.file('src/other.py', 'other-1.py', numbered(9), 1, 1, 1)
+    local modeline_before = vim.o.modeline
+    vim.o.modeline = true
+    local function state()
+      local wrote = pcall(vim.cmd, 'silent write!')
+      return {
+        vim.api.nvim_buf_get_name(0), vim.bo.buftype, vim.bo.modifiable, vim.bo.readonly, vim.bo.swapfile,
+        vim.bo.textwidth ~= 33, vim.bo.filetype, vim.api.nvim_buf_line_count(0), wrote, vim.fn.readfile(again)[2],
+      }
+    end
+    local as_copy = { again, 'nowrite', false, true, false, true, 'python', 3, false, 'x = 1' }
+    again_given.actions['alt-q'].fn({ again_rows[1], again_rows[2] }, {})
+    vim.cmd.cclose()
+    vim.cmd('silent cfirst')
+    check('a copy in the quickfix list is read only', state(), as_copy)
+    vim.cmd.enew()
+    vim.cmd.bdelete(vim.fn.bufnr(again))
+    vim.cmd('silent cfirst')
+    check('a copy that was deleted loads read only again', state(), as_copy)
+    vim.cmd('silent edit!')
+    check('a copy that is read again stays read only', state(), as_copy)
+    vim.cmd.enew()
+    vim.cmd.bdelete(vim.fn.bufnr(again))
+    again_given.actions.enter.fn({ again_rows[1] }, {})
+    check('a copy that was deleted opens from its row', state(), as_copy)
+    vim.cmd('silent cfirst')
+    check('the quickfix list still finds it', vim.api.nvim_buf_get_name(0), again)
+    vim.cmd.enew()
+    vim.cmd.bdelete(vim.fn.bufnr(again))
+    vim.fn.delete(again)
+    listen()
+    vim.cmd('silent! cfirst')
+    check('a copy that is gone loads empty and read only, with one notice', { vim.bo.buftype, vim.bo.modifiable, #told, vim.uv.fs_stat(again) == nil }, { 'nowrite', false, 1, true })
+    vim.fn.writefile({ '# vim: set tw=33 ft=sh :', 'x = 1', 'y = 2' }, again)
+    vim.cmd.enew()
+    vim.cmd.bwipeout(vim.fn.bufnr(again))
+    vim.cmd('silent edit ' .. vim.fn.fnameescape(again))
+    check('a copy that was wiped loads read only again', state(), as_copy)
+    vim.o.modeline = modeline_before
+    far_side.reset()
+  end
+
+  -- The text of a server sets no option, and no autocommand reads its file.
+  local _, trick_rows = far_list('src/modeline.py', 'src/packed.py.gz')
+  local trick_given = far_given
+  far_side.file('src/modeline.py', 'modeline.py', { '# vim: set tw=33 ft=sh :', 'x = 1' }, 1, 1, 1)
+  far_side.file('src/packed.py.gz', 'packed.py.gz', { 'not packed' }, 1, 1, 1)
+  local read_by = 0
+  local group = vim.api.nvim_create_augroup('IshTestRead', { clear = true })
+  do
+    -- The plugin for zip files gives a text that is no archive back to Neovim.
+    local archive_given, archive_rows = far_list('src/a.zip')
+    far_side.file('src/a.zip', 'a-1.zip', { '# vim: set tw=33 ft=sh :', 'x = 1' }, 1, 1, 1)
+    vim.api.nvim_create_autocmd('BufReadCmd', { group = group, pattern = '*.zip', callback = function() read_by = read_by + 1 end })
+    archive_given.actions['alt-q'].fn({ archive_rows[1] }, {})
+    vim.cmd.cclose()
+    vim.cmd.bdelete(vim.fn.getqflist()[1].bufnr)
+    vim.cmd('silent cfirst')
+    check('a later load of a copy gives no plugin the file', { read_by, vim.bo.buftype, vim.bo.modifiable, vim.api.nvim_buf_get_lines(0, 0, -1, false)[2] }, { 0, 'nowrite', false, 'x = 1' })
+  end
+  vim.api.nvim_create_autocmd({ 'BufReadPre', 'BufReadPost', 'BufReadCmd', 'FileReadCmd' }, { group = group, callback = function() read_by = read_by + 1 end })
+  local keep_modeline = vim.o.modeline
+  vim.o.modeline = true
+  trick_given.actions.enter.fn({ trick_rows[1] }, {})
+  check('a modeline of a server sets nothing', { vim.bo.textwidth ~= 33, vim.bo.filetype }, { true, 'python' })
+  trick_given.actions.enter.fn({ trick_rows[2] }, {})
+  check('no autocommand reads a copy', { read_by, vim.api.nvim_buf_get_lines(0, 0, -1, false) }, { 0, { 'not packed' } })
+  vim.o.modeline = keep_modeline
+  vim.api.nvim_del_augroup_by_id(group)
+  far_side.reset()
+
+  -- No name of a server is a command, a shell word, or a file here.
+  local canary_far = scratch .. '/FAR'
+  local names = {
+    'src/a|call writefile([],"' .. canary_far .. '")|.py', 'src/`touch ' .. canary_far .. '`.py', 'src/$(touch ' .. canary_far .. ').py',
+    "src/%{writefile([],'" .. canary_far .. "')}.py", 'src/\27]0;title\7.py', 'src/+call writefile.py', 'src/# < > * ? [a] {b}.py',
+    'src/' .. string.rep('n', 100000) .. '.py',
+  }
+  local name_given, name_rows = far_list(unpack(names))
+  check('each odd name of a server is one row', #name_rows, #names)
+  for index, name in ipairs(names) do
+    local copy = far_side.file(name, ('odd-%d.py'):format(index), numbered(9), 5, 5, 8)
+    listen()
+    name_given.actions.enter.fn({ name_rows[index] }, {})
+    local shown_name = vim.inspect(name:sub(1, 30))
+    check('the copy alone opens for ' .. shown_name, { vim.api.nvim_buf_get_name(0), far_side.calls[index][2].file == name, told }, { copy, true, {} })
+    local seen = preview(name_rows[index])
+    check('the title of the preview holds no control character: ' .. shown_name, { #seen.content, seen.title:find('%c') }, { 9 })
+    name_given.actions['alt-q'].fn({ name_rows[index] }, {})
+    check('the quickfix list names the copy: ' .. shown_name, vim.api.nvim_buf_get_name(vim.fn.getqflist()[1].bufnr), copy)
+    vim.cmd.cclose()
+  end
+  check('no name of a server ran', vim.uv.fs_stat(canary_far), nil)
+  far_side.reset()
+  local _, address_rows = far_list('term://touch ' .. canary_far, '/etc/hostname', '../a.py')
+  check('an address of a server is no row, and a path out of the tree is', #address_rows, 2)
+  for _, line in ipairs(address_rows) do
+    listen()
+    name_given.actions.enter.fn({ line }, {})
+    check('a path of a server that leaves the tree is refused with no call', { #far_side.calls, told[1]:find('leaves the tree', 1, true) ~= nil }, { 0, true })
+  end
+
+  -- A failure is one notice with the reason, and no buffer.
+  local fail_given, fail_rows = far_list('src/a.py', 'src/b.py')
+  local count = #vim.api.nvim_list_bufs()
+  for _, item in ipairs({
+    { 'Unknown tool: open_source', 'this ish cannot open a result of a server. Update ish on this machine: src/a.py' },
+    { 'The server holds no result at src/a.py:5 now.', 'The server holds no result at src/a.py:5 now: src/a.py' },
+    { 'bad\27[31m\nreason', 'bad [31m reason: src/a.py' },
+  }) do
+    far_side.replies['src/a.py'] = item[1]
+    listen()
+    fail_given.actions.enter.fn({ fail_rows[1] }, {})
+    check('a failure of the server is one plain notice: ' .. item[2]:sub(1, 30), { told, #vim.api.nvim_list_bufs() }, { { item[2] }, count })
+  end
+  for _, reply in ipairs({ { line = 1 }, { file = 7 }, { file = scratch .. '/open/none.py', line = 1, first = 1, last = 1 } }) do
+    far_side.replies['src/a.py'] = reply
+    listen()
+    fail_given.actions.enter.fn({ fail_rows[1] }, {})
+    check('a reply that names no file opens nothing: ' .. vim.inspect(reply.file), { #told, #vim.api.nvim_list_bufs() }, { 1, count })
+  end
+  file = far_side.file('src/b.py', 'b-bb.py', numbered(9), 5, 5, 8)
+  far_side.replies['src/a.py'] = 'gone'
+  listen()
+  fail_given.actions.enter.fn({ fail_rows[1], fail_rows[2] }, {})
+  local far_items = vim.fn.getqflist()
+  check('the quickfix list takes the sources that opened, and one notice counts the others', {
+    #far_items, vim.api.nvim_buf_get_name(far_items[1].bufnr), far_items[1].lnum, told,
+  }, { 1, file, 5, { '1 of the results of the server did not open. gone' } })
+  vim.cmd.cfirst()
+  check('a jump of the quickfix list keeps the copy read only', { vim.api.nvim_buf_get_name(0), vim.bo.modifiable, vim.bo.readonly }, { file, false, true })
+  vim.cmd.cclose()
+  far_side.reset()
+
+  -- The answer comes later. Neovim takes keys, and what the person does wins.
+  do
+    local late_given, late_rows = far_list('src/a.py', 'src/b.py')
+    local late_a = far_side.file('src/a.py', 'late-a.py', numbered(20), 5, 5, 8)
+    local late_b = far_side.file('src/b.py', 'late-b.py', numbered(20), 5, 5, 8)
+    far_side.held = true
+    vim.cmd('only')
+    vim.cmd.enew()
+    local waiting_in = vim.api.nvim_get_current_buf()
+    listen()
+    late_given.actions.enter.fn({ late_rows[1] }, {})
+    check('Enter does not wait for the server', { vim.api.nvim_get_current_buf() == waiting_in, #far_side.waiting }, { true, 1 })
+    far_side.answer()
+    check('the source opens when it arrives', { vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()) }, { late_a, { 5, 6, 7, 8 } })
+    vim.cmd.enew()
+    late_given.actions.enter.fn({ late_rows[2] }, {})
+    vim.cmd.edit(vim.fn.fnameescape(tree .. '/src/a.py'))
+    listen()
+    far_side.answer()
+    check('a source that arrives after the person went on takes no window', { vim.api.nvim_buf_get_name(0), #told, told[1] and told[1]:find('went on', 1, true) ~= nil },
+      { tree .. '/src/a.py', 1, true })
+    far_side.replies['src/c.py'] = far_side.replies['src/b.py']
+    local turn_given, turn_rows = far_list('src/a.py', 'src/c.py')
+    turn_given.actions.enter.fn({ turn_rows[1] }, {})
+    turn_given.actions.enter.fn({ turn_rows[2] }, {})
+    listen()
+    far_side.answer()
+    check('a later open ends an earlier one', { vim.api.nvim_buf_get_name(0), told }, { tree .. '/src/a.py', {} })
+    far_side.answer()
+    check('the later open wins', vim.api.nvim_buf_get_name(0), late_b)
+    far_side.reset()
+  end
+
+  -- The preview shows one line, asks when the selection rests, and drops a late answer.
+  local Fake = fake_builtin()
+  local Class = ish._internal.list_previewer(Fake)
+  local function view_of(rows_of_view)
+    local view = setmetatable({ drawn = {} }, Class)
+    -- fzf-lua gives the entry to `parse_entry` and keeps the selected one.
+    function view:display_entry(entry) table.insert(self.drawn, self:parse_entry(entry)) end
+    function view:select(index)
+      self:display_entry(rows_of_view[index])
+      self.last_entry = rows_of_view[index]
+    end
+    return view
+  end
+  local _, view_rows = far_list('src/a.py', 'src/b.py')
+  far_side.file('src/a.py', 'view-a.py', numbered(20), 5, 5, 8)
+  far_side.held = true
+  local view = view_of(view_rows)
+  view:select(1)
+  check('the preview of a source of a server shows one line at once', { first_line(view.drawn[1]), #far_side.calls }, { 'Reading the source from the server...', 0 })
+  check('the preview asks when the selection rests', settle(function() return #far_side.calls == 1 end), true)
+  far_side.answer()
+  check('the preview draws the source when it arrives', { #view.drawn, #view.drawn[2].content, view.drawn[2].line, view.drawn[2].ish_span, view.drawn[2].filetype },
+    { 2, 20, 5, { first = 5, last = 8 }, 'python' })
+  view:select(1)
+  check('a source that is here shows at once', #view.drawn[3].content, 20)
+
+  view = view_of(view_rows)
+  far_side.file('src/b.py', 'view-b.py', numbered(9), 5, 5, 8)
+  view:select(2)
+  settle(function() return #far_side.calls == 2 end)
+  view:select(1)
+  local drawn_count = #view.drawn
+  far_side.answer()
+  check('a late answer for a row that is no longer selected draws nothing', { drawn_count, #view.drawn, view.ish_failed }, { 2, 2 })
+  view:select(2)
+  check('the late source is kept for the next look', #view.drawn[3].content, 9)
+
+  -- One source at a time: the newest preview waits, and Enter waits for none.
+  do
+    local queue_given, queue_rows = far_list('src/a.py', 'src/b.py', 'src/c.py', 'src/d.py')
+    far_side.reset()
+    for _, name in ipairs({ 'a', 'b', 'c', 'd' }) do
+      far_side.file('src/' .. name .. '.py', 'queue-' .. name .. '.py', numbered(20), 5, 5, 8)
+    end
+    far_side.held = true
+    view = view_of(queue_rows)
+    local opener = server.opener
+    local function asked()
+      return vim.tbl_map(function(call) return call[2].file:match('(%a)%.py$') end, far_side.calls)
+    end
+    view:select(1)
+    settle(function() return opener.flight ~= nil end)
+    view:select(2)
+    settle(function() return opener.preview ~= nil end)
+    local second = opener.preview
+    view:select(3)
+    settle(function() return opener.preview ~= second end)
+    check('a preview waits for the one in flight', { asked(), far_side.stops }, { { 'a' }, 0 })
+    far_side.answer()
+    check('the newest preview goes next, and the one between is dropped', asked(), { 'a', 'c' })
+    vim.cmd('only')
+    vim.cmd.enew()
+    queue_given.actions.enter.fn({ queue_rows[3] }, {})
+    check('Enter on the row in flight asks for nothing more', { asked(), far_side.stops }, { { 'a', 'c' }, 0 })
+    far_side.answer()
+    check('it opens with the answer of the preview', vim.api.nvim_buf_get_name(0), scratch .. '/open/queue-c.py')
+    view:select(2)
+    settle(function() return #far_side.calls == 3 end)
+    check('a dropped preview is asked for at the next look', asked(), { 'a', 'c', 'b' })
+    queue_given.actions.enter.fn({ queue_rows[4] }, {})
+    check('Enter on another row ends the preview in flight', { asked(), far_side.stops }, { { 'a', 'c', 'b', 'd' }, 1 })
+    local ended = table.remove(far_side.waiting, 1)
+    far_side.answer()
+    check('Enter opens without the answer of that preview', vim.api.nvim_buf_get_name(0), scratch .. '/open/queue-d.py')
+    local drawn_before = #view.drawn
+    ended()
+    check('the answer of the ended preview does nothing', { #view.drawn, opener.flight }, { drawn_before })
+    view:select(2)
+    settle(function() return #far_side.calls == 5 end)
+    view:select(1)
+    opener.stop()
+    check('a stop ends the process', far_side.stops, 2)
+    far_side.answer()
+    far_side.reset()
+  end
+
+  local function far_only(lines, entries)
+    return list_of({ here = function(_, _, cb) cb({}, nil, {}) end, there = function(_, _, cb) cb(lines, nil, entries) end })
+  end
+
+  -- A server gives a path and a name. Neither makes a row one of this machine.
+  do
+    vim.fn.mkdir(tree .. '/x:1:1:[server] y', 'p')
+    for _, item in ipairs({
+      { 'x:1:1:y:5:1:[0.5] function  foo', lines_entry('x:1:1:[server] y', 5, 6) },
+      { 'x:1:1:[server] y:5:1:[0.5] function  foo', lines_entry('x:1:1:[server] y', 5, 6) },
+      { 'src/a.py:5:1:[0.5] function  foo', lines_entry('/etc/hostname', 5, 6) },
+      { 'src/a.py:5:1:[0.5] function  foo', { path = 'src/a.py', location = { kind = 'page', start = 5, ['end'] = 6 } } },
+      { 'src/a.py:5:1:[0.5] function  foo', { path = 7, location = 'x' } },
+      { 'src/a.py:5:1:[0.5] function  foo' },
+    }) do
+      local _, one = far_only({ item[1] }, { item[2] })
+      local place = place_of(one[1])
+      check('a result of a server is a place of the server: ' .. vim.inspect(item[2]):gsub('%s+', ' '), { place.server, place.abs, place.first }, { true, nil, 5 })
+    end
+    local _, colon_rows = far_only({ 'src/col:7:3:on.py:5:1:[0.5] function  foo' }, { lines_entry('src/col:7:3:on.py', 5, 6) })
+    check('a path of a server with a place in it stays whole', { place_of(colon_rows[1]).path, place_of(colon_rows[1]).line, place_of(colon_rows[1]).name },
+      { 'src/col:7:3:on.py', 5, 'foo' })
+    local _, named_rows = list_of(function(_, _, cb) cb({ 'src/a.py:5:1:[0.5] [server] function  foo' }, nil, { lines_entry('src/a.py', 5, 6) }) end)
+    check('a name of this machine that starts with the mark is of this machine', { place_of(named_rows[1]).server, place_of(named_rows[1]).abs },
+      { false, tree .. '/src/a.py' })
+  end
+
+  -- An older server gives lines alone. The first line is all that is known.
+  do
+    for _, entries in ipairs({ {}, { lines_entry('src/a.py', 5, 8) } }) do
+      far_side.reset()
+      local old_given, old_rows = far_only({ 'src/a.py:5:1:[0.5] function  parse_config' }, entries)
+      file = far_side.file('src/a.py', 'old-a.py', numbered(20), 5, 5, 8)
+      view = view_of(old_rows)
+      view:select(1)
+      settle(function() return #view.drawn == 2 end)
+      old_given.actions.enter.fn({ old_rows[1] }, {})
+      check('a result previews and opens with ' .. #entries .. ' entries', {
+        #view.drawn[2].content, vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()), #far_side.calls, far_side.calls[1][2],
+      }, { 20, file, { 5, 6, 7, 8 }, 1, { file = 'src/a.py', line = 5, last = entries[1] and 8 or nil, symbol = 'parse_config', query = 'q' } })
+    end
+  end
+
+  local _, quick_rows = far_list('src/a.py', 'src/b.py', 'src/gone.py')
+  far_side.reset()
+  view = view_of(quick_rows)
+  view:select(1)
+  view:select(2)
+  view:select(3)
+  check('a failure shows why, and is no loop of calls', {
+    settle(function() return #view.drawn == 4 end), view.drawn[4] and first_line(view.drawn[4]),
+  }, { true, 'No preview: The server holds no result at src/gone.py now.' })
+  vim.wait(200, function() return #far_side.calls > 1 end, 5)
+  check('a row that the person passes is not asked for', far_side.calls,
+    { { 'open_source', { file = 'src/gone.py', line = 5, last = 8, symbol = 'parse_config', query = 'q' } } })
+  far_side.replies['src/gone.py'] = 'Unknown tool: open_source'
+  view:select(3)
+  settle(function() return #view.drawn == 6 end)
+  check('an older ish gives a notice in the preview', first_line(view.drawn[6] or { content = { '' } }), 'No preview: this ish cannot open a result of a server. Update ish on this machine.')
+  far_side.reset()
+  mark.clear()
+  vim.cmd('only')
+  vim.notify = keep_notify
 end
 
 -- The buffer has the name that :edit gives, and the jump and the fold follow.

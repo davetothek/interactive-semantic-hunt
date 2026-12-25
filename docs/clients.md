@@ -70,32 +70,31 @@ The client needs Neovim 0.10 or later.
 
 The list is an fzf-lua picker, and fzf-lua only draws it. The client reads
 each result, previews it, and opens it. A row shows the kind, the path, the
-name, the lines, and a score bar. The path and the word `server` come before
-the name, because fzf cuts a row on the right and a list is narrow. A long
-path loses its start, so the name of the file stays. The header names the
-side and the keys.
+name, the lines, and a score bar. The name tells two rows of one file apart,
+so it gets its space first. A narrow list drops the score, then the lines. A
+long path loses its start, so the name of the file stays. The header names
+the side and the keys.
 
 fzf-lua gets no path and no folder of a tree or a server, because it would
 read the path again: it expands a backtick or `$` in a name, and it takes a
 name such as `term://ls` for an address that Neovim opens. The client keeps
 the place of each row in a table of its own, and a row holds only the number
-of its place. The preview shows the file from the table, read with a bound of
-1 MB. A binary file, a file that is gone, a directory, and a file that only
-the server has give one line of text and no read. A result whose path is an
-address is not in the list. Each list keeps its own table, so a resumed list
-cannot open a place of another list. A result of this machine is relative to
-the folder of the search, and a result of a server is relative to the top of
-the tree. A result of a server that is an absolute path, or that leaves the
-tree, opens nothing and says so. The line and the column of a place stay
-between 1 and 2,147,483,647. A file opens with the name that `:edit` gives,
-the jump list keeps the place that you leave, and a closed fold opens at the
-result. A file of CRLF line ends previews with no carriage return, and the
-preview marks the lines of the result with `IshMatch`. Without `ish-mcp`, the
-client runs `ish` in the folder of the search. It drops an absolute path and a
-name that a line break split, and it tries each `:line:column:` cut of a name
-against the disk, from the right. A result that is a PDF, Word, PowerPoint, or Excel file opens in the
-system opener, not in a buffer. A `lang:`, `type:`, or `under:` word typed
-into the query narrows the list.
+of its place. The preview shows the file from the table, read with a bound
+of 1 MB. A binary file, a file that is gone, and a directory give one line
+of text and no read. A result whose path is an address is not in the list.
+Each list keeps its own table, so a resumed list cannot open a place of
+another list. A result of this machine is relative to the folder of the
+search. [A result of a server](#a-result-of-a-server-in-neovim) opens from a
+private copy. The line and the column of a place stay between 1 and
+2,147,483,647. A file opens with the name that `:edit` gives, the jump list
+keeps the place that you leave, and a closed fold opens at the result. A
+file of CRLF line ends previews with no carriage return, and the preview
+marks the lines of the result with `IshMatch`. Without `ish-mcp`, the client
+runs `ish` in the folder of the search. It drops an absolute path and a name
+that a line break split, and it tries each `:line:column:` cut of a name
+against the disk, from the right. A result that is a PDF, Word, PowerPoint,
+or Excel file opens in the system opener, not in a buffer. A `lang:`,
+`type:`, or `under:` word typed into the query narrows the list.
 
 | key | what it does |
 |---|---|
@@ -137,9 +136,45 @@ Saving a buffer tells the server to refresh, once a search has started it,
 so an edit is searchable moments after the save. The server would otherwise
 notice on its next poll, up to `refresh_seconds` later.
 
+#### A result of a server in Neovim
+
+A row with the word `server` opens the source that the server holds, and
+never a file of the same path in your tree. The client asks `ish remote mcp`
+on this machine for the one result that you preview or open. That process
+reads the file from the server and writes a private copy in a directory that
+only you can read. The answer names the copy and the lines of the result in
+it. The rule is the one of the terminal picker and the window:
+
+- A text file opens whole, at the first line of the result.
+- A document, such as a PDF or a Word file, opens as the text of its result.
+- A file over 4 MB, or a file that the server does not give, opens as the
+  text of its result. The title of the preview and a notice say why.
+
+The buffer of a copy is read only and has no file to write, because a change
+would not reach the server. No modeline of the copy sets an option. Both hold
+for each later load of the copy too, such as a jump of the quickfix list after
+`:bdelete`. The lines of the result carry the same mark as each other result.
+The quickfix list names the copies.
+
+The preview shows one line of text while the server answers, and Neovim takes
+your keys. It asks when a row stays selected for 120 ms, so a run down the
+list asks for nothing on the way. An answer for a row that you left draws
+nothing. When you go to another window or buffer before the source arrives,
+it opens nothing and says so.
+
+A process of its own reads the sources, so a slow source does not delay a
+search. It reads one source at a time, and only the newest preview waits for
+it. `Enter` on another row ends a preview that is under way.
+
+A path of a server that is absolute, or that leaves the tree, opens nothing.
+An ish on this machine that cannot open a result of a server says so in one
+line: update it.
+
 `ish_server.lua` keeps one `ish-mcp` process per session. It
 starts on the first search and is reused after that, which cuts a keystroke
-from about 500 ms to about 150 ms.
+from about 500 ms to about 150 ms. With a server set, it keeps two processes
+of `ish remote mcp` too: one for the searches, and one for the sources, which
+starts at the first preview.
 
 `ish_link.lua` opens a source of an answer at the lines it
 names. Bind it to `gf`:
@@ -230,10 +265,11 @@ Both editor clients choose where a search and a question go. Set it with
 | `local` | the index of this tree only |
 | `remote` | the server only, through `ish remote mcp` |
 
-With both, the picker lists this tree first and the server after, and
-marks each line of the server: `[server]` in Neovim, `server` beside the
-kind in VS Code. Two indexes score on two
-scales, so the lists stay apart. A line of the server opens the file of
+With both, the picker lists this tree first and the server after, and marks
+each line of the server: `[server]` in Neovim, `server` beside the kind in
+VS Code. Two indexes score on two scales, so the lists stay apart. In
+Neovim, a line of the server opens [the source that the server
+holds](#a-result-of-a-server-in-neovim). In VS Code, it opens the file of
 the same path in this tree, which holds it when the server serves the same
 repository. A question goes to this tree first, and when its documents do
 not cover it, the client offers to ask the server.
@@ -868,9 +904,13 @@ other commands of `ish remote`:
 }
 ```
 
-It also serves `list_chunks`, `index_status`, and `complete_filter` from
-the server. `refresh_index` changes the server, so it stays with its
-operator, and `ish remote mcp` does not list it.
+It also serves `list_chunks`, `index_status`, and `complete_filter` from the
+server. `open_source` takes the `file`, the `line`, and the `symbol` of one
+result, writes a private copy of its source on this machine, and returns the
+path of the copy with the lines of the result in it. An editor calls it to
+preview or open that result. `ish mcp` on stdio with `remote` set offers it
+too, and a server over HTTP never does. `refresh_index` changes the server,
+so it stays with its operator, and `ish remote mcp` does not list it.
 
 The tools take the arguments of the local tools, except `path`: the
 server searches its own tree, so a call with a `path` gets an error. Use

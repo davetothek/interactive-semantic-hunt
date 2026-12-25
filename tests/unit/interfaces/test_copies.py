@@ -1,5 +1,6 @@
 """Test where a source opens, and the private copy of the text a server sent."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,18 @@ def test_two_files_of_one_name_get_two_copies() -> None:
     assert (one.read_text(), two.read_text()) == ("text of a", "text of b")
     # The same source writes the same copy again.
     assert copy_of(first, "text of a, later") == one
+
+
+def test_one_path_on_two_servers_gets_two_copies() -> None:
+    """The hash held the path alone, so one server showed the text of the other."""
+    here, there = "https://a.example.invalid/mcp", "https://b.example.invalid/mcp"
+    for whole in (False, True):
+        one = copy_of(CODE, "text of a", origin=here, whole=whole)
+        two = copy_of(CODE, "text of b", origin=there, whole=whole)
+        assert (one.read_text(), two.read_text()) == ("text of a", "text of b")
+        # No part of the address shows in the name.
+        assert re.fullmatch(r"boot(-12-27)?-[0-9a-f]{8}\.c", one.name)
+        assert copy_of(CODE, "text of a", origin=here, whole=whole) == one
 
 
 def test_only_this_user_reads_a_copy() -> None:
@@ -175,3 +188,85 @@ class TestAWholeFileOfAServer:
         assert found == Opening(
             missing=f"{NO_TEXT} The index holds no file src/boot.c."
         )
+
+    def test_the_lines_of_the_chunk_come_with_the_copy(self) -> None:
+        """An editor marks them, and a copy of a chunk starts at its first line."""
+        two = "int arm(void)\n{\n"
+        whole = opening(
+            CODE, documents=DOCUMENTS, remote=True, whole=lambda: Whole(self.FILE)
+        )
+        part = opening(
+            CODE,
+            documents=DOCUMENTS,
+            remote=True,
+            text=two,
+            whole=lambda: Whole(None, "gone"),
+        )
+        slide = opening(DECK, documents=DOCUMENTS, remote=True, text="slide three")
+        here = opening(CODE, documents=DOCUMENTS, remote=False)
+        assert whole.lines == (12, 27)
+        assert part.lines == (1, 2)
+        assert slide.lines == (1, 1)
+        assert here.lines is None
+        # The name of a text can end in .txt too, so a client asks this field.
+        assert slide.document
+        assert not (whole.document or part.document or here.document)
+
+
+class TestAServerDoesNotChooseWhereACopyGoes:
+    """A copy took its name from the path of the server, with each character.
+
+    A server names each file of its tree, so the name can hold what an
+    editor, a shell, or a file system reads as more than a name.
+    """
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "../../.bashrc",
+            "/etc/passwd",
+            "a/..",
+            "..",
+            ".",
+            "",
+            "src/a|quit.c",
+            "src/`touch x`.c",
+            "src/$(touch x).c",
+            "src/a\nb.c",
+            "src/a\x1b]0;x\x07.c",
+            "src/a\x00b.c",
+            "src/%{system('x')}.c",
+            "src/# < > * ? [a] {b} ' \" \\.c",
+            "term://sh",
+            "src/a.c|quit",
+            "src/a.`x`",
+            "src/a\udcff.c",
+            "src/a\u202ec.txt",
+        ],
+    )
+    @pytest.mark.parametrize("whole", [True, False], ids=["whole", "chunk"])
+    def test_the_copy_stays_in_its_directory_under_a_plain_name(
+        self, path: str, whole: bool
+    ) -> None:
+        chunk = Chunk(Path(path), "", "function", "cpp", "arm", 1, 2)
+        copy = copy_of(chunk, "int arm(void);", whole=whole)
+        folder = copy_of(CODE, "x").parent
+        assert copy.parent == folder
+        assert copy.resolve().parent == folder.resolve()
+        assert re.fullmatch(r"[\w.+ -]+", copy.name)
+        assert copy.read_text() == "int arm(void);"
+
+    def test_a_very_long_name_is_cut_and_keeps_two_files_apart(self) -> None:
+        """A name past 255 bytes gave an error of the file system."""
+        long = "\u00e5" * 5_000
+        paths = [Path(f"{long}{end}.{long}") for end in ("a", "b")]
+        one, two = (
+            copy_of(Chunk(path, "", "function", "cpp", "arm", 1, 2), "x")
+            for path in paths
+        )
+        assert one != two
+        assert len(one.name.encode()) < 255
+
+    def test_a_text_with_half_a_character_is_written(self) -> None:
+        """A JSON reply can hold one half of an emoji, which UTF-8 cannot."""
+        assert copy_of(CODE, "a\ud83db").read_text() == "a?b"

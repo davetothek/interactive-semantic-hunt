@@ -64,6 +64,23 @@ class Sources:
     note: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Found:
+    """Hold what a search of a source answers: its text, and the same as data.
+
+    *text* is the lines as the source writes them, empty when nothing
+    matches. *results* holds the text of each result, and *entries* the
+    place, the name, and the score of each one, in the same order.
+    *note* is the text of a partial answer. A source that sends only its
+    text gives None for each of the three.
+    """
+
+    text: str
+    results: tuple[str, ...] | None = None
+    entries: tuple[Mapping[str, Any], ...] | None = None
+    note: str | None = None
+
+
 @runtime_checkable
 class ChunkSource(Protocol):
     """Contract for searching an index that another machine holds."""
@@ -88,10 +105,10 @@ class ChunkSource(Protocol):
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-    ) -> str:
-        """Return the ranked results of *query* as lines in *shape*.
+    ) -> Found:
+        """Return the ranked results of *query* as lines in *shape*, and as data.
 
-        The source writes each line, because it knows the tree. Return an
+        The source writes each line, because it knows the tree. Give an
         empty text when nothing matches.
         """
         ...
