@@ -17,6 +17,7 @@ from ish.settings import (
     NOT_FROM_A_TREE,
     SEARCH,
     ConfigError,
+    EditorOfTheLine,
     ModelOfATree,
     Settings,
     _opt,
@@ -1605,3 +1606,18 @@ class TestIncludeRoot:
         from ish.settings import include_root
 
         assert include_root(tmp_path, ()) is None
+
+
+class TestEditorOfTheLine:
+    """A terminal prefers $EDITOR to the editor setting, but not to a flag."""
+
+    def test_only_the_flag_marks_the_editor(self, tmp_path) -> None:
+        from_a_variable = load_settings(
+            start=tmp_path, environ={"ISH_EDITOR": "code {file}"}
+        )
+        from_the_line = load_settings(
+            {"editor": "subl {file}"}, start=tmp_path, environ={}
+        )
+        assert not isinstance(from_a_variable.editor, EditorOfTheLine)
+        assert isinstance(from_the_line.editor, EditorOfTheLine)
+        assert from_the_line.editor == "subl {file}"

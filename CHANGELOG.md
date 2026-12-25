@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The picker, the chat, and `o N` open a source with `$VISUAL` or `$EDITOR`
+  on a terminal. The `editor` setting, which the window uses, serves there
+  only when neither is set. `--editor` on the line of `ish ask` or
+  `ish chat` still wins.
+
 ## 0.25.0 - 2026-12-25
 
 

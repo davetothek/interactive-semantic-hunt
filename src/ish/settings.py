@@ -87,6 +87,18 @@ class ModelOfATree(str):
     __slots__ = ()
 
 
+class EditorOfTheLine(str):
+    """The ``editor`` command when the command line gives it.
+
+    A person who types ``--editor`` asked for that command now. On a
+    terminal it wins over ``$VISUAL`` and ``$EDITOR``. The type of the
+    value carries it, so it is no option, and a value from a file or a
+    caller does not have it.
+    """
+
+    __slots__ = ()
+
+
 # The sections of the help, in the order a reader looks for them. Each
 # option names its section where it is declared, so a new option takes
 # one line and no edit to the command line interface.
@@ -864,8 +876,10 @@ class Settings:
             "Command that opens a source at its line, in the GUI, the chat, "
             "and after an answer of ish ask. {file} and {line} are filled "
             "in, as in: code -g {file}:{line}, subl {file}:{line}, or a "
-            "script of your own such as ~/bin/edit {file} {line}. Empty uses "
-            "$VISUAL or $EDITOR on a terminal. In the GUI, empty opens a text "
+            "script of your own such as ~/bin/edit {file} {line}. On a "
+            "terminal, $VISUAL or $EDITOR comes first, and this command "
+            "serves only when neither is set. The option on the command "
+            "line wins over both. In the GUI, empty opens a text "
             "file in Notepad on Windows, in the default text editor on macOS, "
             "and in the default application on Linux. A PDF or an Office file "
             "always opens in its own program.",
@@ -2141,6 +2155,8 @@ def load_settings(
     given = _from_env(environ)
     if supplied:
         given |= _accept("the command line", supplied)
+    if "editor" in supplied and "editor" in given:
+        given["editor"] = EditorOfTheLine(given["editor"])
     settings = replace(settings, **given)
 
     of_a_tree = ("model" not in given and settings.model not in trusted) or (
