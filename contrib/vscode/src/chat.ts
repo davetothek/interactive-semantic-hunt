@@ -1564,6 +1564,10 @@ export function page(nonce: string): string {
   });
   window.addEventListener("message", (event) => {
     const data = event.data;
+    if (data.type === "focus") {
+      question.focus();
+      return;
+    }
     if (data.type === "fill") {
       question.value = data.text;
       editing = data.editing === true;

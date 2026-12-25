@@ -179,3 +179,8 @@ test("each step of the walkthrough names a declared command and a page that ship
     assert.ok(!ignored.includes(step.media.markdown.split("/")[0]), step.media.markdown);
   }
 });
+
+test("a command that shows the chat puts the cursor in its box", () => {
+  assert.match(source, /registerCommand\("ish\.chat", \(\) => openChat\(true\)\)/);
+  assert.match(source, /await showChat\(show\);\s+if \(show\) \{\s+chatView\.focus\(\);/);
+});

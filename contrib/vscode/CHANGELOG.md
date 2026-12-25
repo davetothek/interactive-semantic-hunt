@@ -17,6 +17,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   works as before.
 - `F1` in the text box of the Chat view lists its keys, and a line
   below the box names the main ones.
+- `ish: Open the chat` and `ish: Show or hide the chat` put the cursor in
+  the question field.
 
 ### Changed
 

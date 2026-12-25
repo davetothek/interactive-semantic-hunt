@@ -1062,12 +1062,19 @@ export function activate(context: vscode.ExtensionContext): void {
       terminal.sendText("ish remote login");
     },
   });
+  // A command that shows the chat puts the cursor in its box.
+  const openChat = async (show: boolean): Promise<void> => {
+    await showChat(show);
+    if (show) {
+      chatView.focus();
+    }
+  };
   context.subscriptions.push(
     chatView,
     vscode.window.registerWebviewViewProvider(ChatView.id, chatView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    vscode.commands.registerCommand("ish.chat", () => showChat(true)),
+    vscode.commands.registerCommand("ish.chat", () => openChat(true)),
     vscode.commands.registerCommand("ish.askAboutSelection", async () => {
       const editor = vscode.window.activeTextEditor;
       if (editor === undefined || editor.selection.isEmpty) {
@@ -1098,7 +1105,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("ish.toggleChat", () => {
       const shown = vscode.workspace.getConfiguration("ish").get<boolean>("chat.show", true);
-      return showChat(!shown);
+      return openChat(!shown);
     }),
     vscode.commands.registerCommand("ish.newChat", () => chatView.newChat()),
     vscode.commands.registerCommand("ish.chatHistory", () => chatView.history()),

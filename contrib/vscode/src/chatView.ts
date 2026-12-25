@@ -192,6 +192,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   private notice: string | undefined;
   /** The text the box takes once the page is ready. */
   private pendingFill: { text: string; editing: boolean; focus: boolean } | undefined;
+  /** Whether the box takes the focus once the page is ready. */
+  private focusWanted = false;
   /**
    * The side the next new chat reads, as `preview` last found it for
    * *root* under the setting *mode*. The view shows it above the box.
@@ -257,6 +259,7 @@ export class ChatView implements vscode.WebviewViewProvider {
         this.ready = true;
         this.show(true);
         this.sendFill();
+        this.sendFocus();
         return;
     }
   }
@@ -295,6 +298,20 @@ export class ChatView implements vscode.WebviewViewProvider {
   fill(text: string, editing = false, focus = true): void {
     this.pendingFill = { text, editing, focus };
     this.sendFill();
+  }
+
+  /** Put the cursor in the box of the view, now or when its page is ready. */
+  focus(): void {
+    this.focusWanted = true;
+    this.sendFocus();
+  }
+
+  private sendFocus(): void {
+    if (this.view === undefined || !this.ready || !this.focusWanted) {
+      return;
+    }
+    void this.view.webview.postMessage({ type: "focus" });
+    this.focusWanted = false;
   }
 
   private sendFill(): void {

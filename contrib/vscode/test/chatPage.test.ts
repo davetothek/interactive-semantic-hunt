@@ -86,7 +86,7 @@ function started() {
     }
     return elements.get(id) as Element;
   };
-  return { element: byId, question, slash, sent, type, press, reply, slashMouse };
+  return { element: byId, question, slash, sent, type, press, reply, slashMouse, window };
 }
 
 test("Tab on a filter word asks the server to finish it, and keeps the focus in the box", () => {
@@ -237,4 +237,16 @@ test("the page takes the accent of the side from its theme", () => {
   const html = page("n");
   assert.match(html, /body\.remote \{ --ish-accent: var\(--ish-server\); \}/);
   assert.match(html, /--ish-local: #b4460a; --ish-server: #0b6e7f;/);
+});
+
+test("the box takes no focus that no command asks for, so a selection stays", () => {
+  const page = started();
+  page.window.get("focus")?.({});
+  assert.equal(page.question.focused, false);
+});
+
+test("a command that shows the chat puts the cursor in the box", () => {
+  const page = started();
+  page.reply({ type: "focus" });
+  assert.equal(page.question.focused, true);
 });
