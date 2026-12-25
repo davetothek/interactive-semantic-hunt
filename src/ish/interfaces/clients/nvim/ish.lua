@@ -140,8 +140,41 @@ local function is_uri(path)
   return path:match('^%a[%w+.%-]*://') ~= nil
 end
 
+-- Whether *path* is absolute. Outside Windows only a leading slash is,
+-- so a folder named `c:` is a folder of the tree.
 local function is_absolute(path)
-  return path:sub(1, 1) == '/' or path:match('^%a:[/\\]') ~= nil
+  if path:sub(1, 1) == '/' then
+    return true
+  end
+  return vim.fn.has('win32') == 1 and path:match('^%a:[/\\]') ~= nil
+end
+
+-- Whether the relative *path* leaves the folder that it starts in.
+local function leaves(path)
+  local depth = 0
+  for part in path:gmatch('[^/]+') do
+    if part == '..' then
+      depth = depth - 1
+      if depth < 0 then
+        return true
+      end
+    elseif part ~= '.' then
+      depth = depth + 1
+    end
+  end
+  return false
+end
+
+-- The greatest line or column of a place. A number of a tree or a
+-- server is data, so a place keeps it between one and this.
+local MOST_LINE = 2147483647
+
+local function bounded(number)
+  number = tonumber(number)
+  if not number or number ~= number then
+    return 1
+  end
+  return math.max(1, math.min(math.floor(number), MOST_LINE))
 end
 
 -- Read a result in the grep shape, `path:line:column:[score] kind  symbol`,
@@ -151,12 +184,31 @@ end
 -- stays whole. Return nil for a line that is no result, that holds a line
 -- break or a NUL, which no row of fzf can carry, or whose path is an
 -- address.
-local function parse_result(line, entry)
+local function parse_result(line, entry, exists)
   if line:find('[\r\n]') or line:find('\0', 1, true) then
     return nil
   end
   local head, rest = line:match('^(.-:%d+:%d+:)(.*)$')
   local known = type(entry) == 'table' and type(entry.path) == 'string' and entry.path or nil
+  -- With no entry, a name can hold `:7:3:`. Try each cut from the right
+  -- against the disk, and keep the first path that is a file.
+  if exists and not known and head then
+    local cuts, from = {}, 1
+    while #cuts < 256 do
+      local start, stop = line:find(':%d+:%d+:', from)
+      if not start then
+        break
+      end
+      table.insert(cuts, { start, stop })
+      from = start + 1
+    end
+    for index = #cuts, math.max(#cuts - 15, 1), -1 do
+      if #cuts > 1 and exists(line:sub(1, cuts[index][1] - 1)) then
+        head, rest = line:sub(1, cuts[index][2]), line:sub(cuts[index][2] + 1)
+        break
+      end
+    end
+  end
   if known and line:sub(1, #known + 1) == known .. ':' then
     local number, column, after = line:sub(#known + 2):match('^(%d+):(%d+):(.*)$')
     if number then
@@ -190,28 +242,43 @@ end
 --- and last line. *paint* holds the function of each part: `kind`, `dim`,
 --- `score`, `server`, and `path`. A part with no function stays plain.
 --- Return nil for a line that is no result.
-local function row(line, entry, paint)
-  local result = parse_result(line, entry)
+local function row(line, entry, paint, options)
+  options = options or {}
+  local list = current or new_list()
+  local function is_file(path)
+    local stat = vim.uv.fs_stat(is_absolute(path) and path or ((list.cwd or vim.uv.cwd()) .. '/' .. path))
+    return stat ~= nil and stat.type == 'file'
+  end
+  local result = parse_result(line, entry, is_file)
   if not result then
+    return nil
+  end
+  -- The fallback reads the output of a program that cannot tell a name
+  -- from a line, so it takes no path outside the folder of the search.
+  if options.relative and is_absolute(result.path) then
     return nil
   end
   paint = paint or {}
   local function colored(part, text)
     return (paint[part] or identity)(text)
   end
-  local list = current or new_list()
   local span = type(entry) == 'table' and entry.path == result.path and mark.span(entry) or nil
   -- A result of a server is relative to the top of the tree, and any
   -- other result to the folder of the search.
   local base = (result.server and list.tree or list.cwd) or vim.uv.cwd()
+  local place_line = bounded(result.line)
+  local first = bounded(span and span.first or place_line)
   local place = {
     path = result.path,
-    line = result.line,
-    column = result.column,
-    first = span and span.first or result.line,
-    last = span and span.last or result.line,
+    line = place_line,
+    column = bounded(result.column),
+    first = first,
+    last = math.max(first, bounded(span and span.last or first)),
     server = result.server,
     abs = is_absolute(result.path) and result.path or (base .. '/' .. result.path),
+    -- A result of a server stays in the tree of the server.
+    refused = result.server and (is_absolute(result.path) or leaves(result.path))
+      and 'the path of a server leaves the tree' or nil,
     -- The text after the place is what the quickfix list shows.
     text = clean(('%s  %s'):format(result.kind, result.name)),
   }
@@ -348,6 +415,9 @@ end
 -- Return why this machine cannot read the file of *place*, or nil. The
 -- file must be a regular file of the disk, and never an address.
 local function unreadable(place)
+  if place.refused then
+    return place.refused
+  end
   if is_uri(place.path) then
     return 'the name is an address'
   end
@@ -360,9 +430,8 @@ local function unreadable(place)
   end
 end
 
--- The most bytes and lines that the preview shows.
+-- The most bytes that the preview reads.
 local PREVIEW_BYTES = 1024 * 1024
-local PREVIEW_LINES = 20000
 
 -- Return the entry that the preview of fzf-lua shows for *place*, read in
 -- the client: from the disk with a bound, and never through `expand`, a
@@ -396,26 +465,20 @@ local function preview_of(place)
     return say('No preview: a binary file.')
   end
   data = data:gsub('%z', '')
-  local lines = vim.split(data, '\n', { plain = true })
+  -- A file with CRLF line ends shows no carriage return.
+  local lines = vim.split(data, '\r?\n')
   if lines[#lines] == '' then
     table.remove(lines)
   end
-  while #lines > PREVIEW_LINES do
-    table.remove(lines)
-  end
   local ok, filetype = pcall(vim.filetype.match, { filename = place.path, contents = lines })
-  -- The lines of the result carry the highlight of the mark.
-  local extmarks = {}
-  for number = place.first, math.min(place.last, #lines, place.first + 2000) do
-    table.insert(extmarks, { row = number - 1, col = 0, end_col = #lines[number], hl_group = 'IshMatch' })
-  end
   return {
     content = lines,
     filetype = ok and filetype or nil,
     line = place.first,
     col = 1,
     title = ' ' .. clean(place.path) .. ' ',
-    extmarks = extmarks,
+    -- The lines of the result. The previewer of the client marks them.
+    ish_span = { first = place.first, last = place.last },
     do_not_cache = true,
   }
 end
@@ -737,6 +800,27 @@ function M.search(opts)
   end)
 end
 
+-- The namespace of the match in the preview.
+local PREVIEW_NS = vim.api.nvim_create_namespace('ish.preview')
+
+-- Mark the lines of *span*, `{ first, last }`, in the preview *buffer*
+-- with the line highlight `IshMatch`, and take any earlier mark away.
+local function draw_match(buffer, span)
+  if not buffer or not vim.api.nvim_buf_is_valid(buffer) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(buffer, PREVIEW_NS, 0, -1)
+  if not span then
+    return
+  end
+  local count = vim.api.nvim_buf_line_count(buffer)
+  for line = span.first, math.min(span.last, count) do
+    vim.api.nvim_buf_set_extmark(buffer, PREVIEW_NS, line - 1, 0, { line_hl_group = 'IshMatch' })
+  end
+end
+_internal.draw_match = draw_match
+_internal.preview_namespace = PREVIEW_NS
+
 -- Return the previewer class of the list, from the module *builtin* of
 -- fzf-lua. It reads nothing through fzf-lua: the entry comes from
 -- `preview_of`, from the table of places. fzf-lua only draws it.
@@ -744,6 +828,12 @@ local function list_previewer(builtin)
   local Class = builtin.buffer_or_file:extend()
   function Class:parse_entry(entry)
     return preview_of(place_of(entry))
+  end
+  -- fzf-lua draws the lines, and the client then marks the lines of the
+  -- result in its own namespace, which fzf-lua never clears.
+  function Class:preview_buf_post(entry, min_winopts)
+    Class.super.preview_buf_post(self, entry, min_winopts)
+    draw_match(self.preview_bufnr, entry.ish_span)
   end
   return Class
 end
@@ -763,11 +853,20 @@ end
 local function run_ish(text, opts, paint, write_line, write)
   local started, err = pcall(vim.system, argv(text, opts), { text = true, cwd = opts.cwd }, vim.schedule_wrap(function(result)
     local shown = 0
+    -- A name with a line break splits into two lines. The line that
+    -- follows a line with no place is the end of such a name.
+    local broken = false
     for line in (result.stdout or ''):gmatch('[^\n]+') do
-      local laid = row(line, nil, paint)
-      if laid then
-        write_line(laid)
-        shown = shown + 1
+      if not line:find(':%d+:%d+:') then
+        broken = true
+      elseif broken then
+        broken = false
+      else
+        local laid = row(line, nil, paint, { relative = true })
+        if laid then
+          write_line(laid)
+          shown = shown + 1
+        end
       end
     end
     if shown == 0 and result.code ~= 0 then
@@ -797,10 +896,7 @@ function M._pick(server, choice, opts)
   new_list(opts.cwd, root())
   local fzf = require('fzf-lua')
   local paint = painters()
-  -- The shell of fzf reads these in the bind of Tab.
   local header = header_of(choice, paint)
-  vim.env.NVIM_ISH_COMPLETE_DIR = opts.cwd
-  vim.env.NVIM_ISH_HEADER = header
   fzf.fzf_live(function(query)
     local text = query_text(query)
     if text == '' then
@@ -847,6 +943,13 @@ function M._pick(server, choice, opts)
     },
     actions = list_actions(opts),
     winopts = {
+      -- The shell of fzf reads these in the bind of Tab. Each time the
+      -- window opens sets them, and a list that fzf-lua resumes opens its
+      -- window again.
+      on_create = function()
+        vim.env.NVIM_ISH_COMPLETE_DIR = opts.cwd
+        vim.env.NVIM_ISH_HEADER = header
+      end,
       on_close = function()
         vim.env.NVIM_ISH_COMPLETE_DIR = nil
         vim.env.NVIM_ISH_HEADER = nil

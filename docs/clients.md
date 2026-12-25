@@ -85,7 +85,15 @@ the server has give one line of text and no read. A result whose path is an
 address is not in the list. Each list keeps its own table, so a resumed list
 cannot open a place of another list. A result of this machine is relative to
 the folder of the search, and a result of a server is relative to the top of
-the tree. A result that is a PDF, Word, PowerPoint, or Excel file opens in the
+the tree. A result of a server that is an absolute path, or that leaves the
+tree, opens nothing and says so. The line and the column of a place stay
+between 1 and 2,147,483,647. A file opens with the name that `:edit` gives,
+the jump list keeps the place that you leave, and a closed fold opens at the
+result. A file of CRLF line ends previews with no carriage return, and the
+preview marks the lines of the result with `IshMatch`. Without `ish-mcp`, the
+client runs `ish` in the folder of the search. It drops an absolute path and a
+name that a line break split, and it tries each `:line:column:` cut of a name
+against the disk, from the right. A result that is a PDF, Word, PowerPoint, or Excel file opens in the
 system opener, not in a buffer. A `lang:`, `type:`, or `under:` word typed
 into the query narrows the list.
 
