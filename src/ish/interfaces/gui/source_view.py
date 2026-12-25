@@ -160,14 +160,17 @@ class SourceView:
         text: Callable[[], str],
         edit: Callable[[], None],
         query: str = "",
+        source: Callable[[str], bool] | None = None,
     ) -> None:
         """Open the view of *chunk*, and read its file.
 
         *whole* reads the whole file, and *text* gives the text of the
         result, which shows when the file cannot. *edit* opens the source
-        in the editor, or in its own program for a document. The lines of the
-        result that hold a word of *query* get the tint. A view that
-        shows already stays as it is, so a second click changes nothing.
+        in the editor, or in its own program for a document. *source* says
+        whether the text of the result is a source or a message in place
+        of one. The lines of the result that hold a word of *query* get the
+        tint. A view that shows already stays as it is, so a second click
+        changes nothing.
         """
         if self.dialog is not None and self.dialog.value and not self.dialog.is_deleted:
             return
@@ -209,7 +212,15 @@ class SourceView:
         dialog.open()
         background_tasks.create(
             self._read(
-                chunk, whole, text, (button, copy, lines), spinner, note, code, query
+                chunk,
+                whole,
+                text,
+                (button, copy, lines),
+                spinner,
+                note,
+                code,
+                query,
+                source,
             ),
             name=VIEW_TASK,
         )
@@ -224,6 +235,7 @@ class SourceView:
         note: Any,
         code: Any,
         query: str,
+        source: Callable[[str], bool] | None,
     ) -> None:
         """Read the file and color it on the thread of the lists, then draw it.
 
@@ -238,7 +250,7 @@ class SourceView:
         def read() -> Drawn:
             found = whole()
             said = "" if found.text is not None else text()
-            return draw(chunk, found, said, marked_html, query)
+            return draw(chunk, found, said, marked_html, query, source)
 
         try:
             drawn = await self.home.read(read)
@@ -250,6 +262,7 @@ class SourceView:
                 "",
                 marked_html,
                 query,
+                source,
             )
         # The person closed the view while the file read.
         if code.is_deleted:
@@ -282,6 +295,7 @@ def draw(
     said: str,
     marked_html: Callable[..., str],
     query: str = "",
+    source: Callable[[str], bool] | None = None,
 ) -> Drawn:
     """Return what the view shows of *chunk*, from the file *found* or the text *said*.
 
@@ -303,6 +317,10 @@ def draw(
         shown = split_lines(part.text)
         copied = "".join(shown[n - 1] for n in marked)
         return Drawn(html, part_note(part), plain(copied))
+    if source is not None and not source(said):
+        # The text is a message in place of the source: no mark, and nothing to copy.
+        html = marked_html(said, chunk.language, chunk.start_line, [], [])
+        return Drawn(html, found.reason, "", found.document)
     if found.document:
         note = DOCUMENT_NOTE
     else:

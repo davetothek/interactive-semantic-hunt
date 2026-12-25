@@ -109,3 +109,25 @@ class TestEachScreenFollowsTheModule:
         from ish.interfaces.gui import trees
 
         assert trees.UNREAD.label == sentence(index_words(Index.OPENING))
+
+
+class TestTheNameOfAnIpv6Server:
+    def test_an_ipv6_host_keeps_its_brackets(self) -> None:
+        assert server_name("http://[::1]:8080/mcp") == "[::1]:8080"
+        assert server_name("http://[::1]/mcp") == "[::1]"
+
+    def test_two_addresses_never_give_one_name(self) -> None:
+        assert server_name("http://[2001:db8::1]:9000/mcp") == "[2001:db8::1]:9000"
+        assert server_name("http://[2001:db8::1:9000]/mcp") == "[2001:db8::1:9000]"
+
+    def test_a_side_of_a_place_with_an_ipv6_host_names_the_brackets(self) -> None:
+        assert host_of("http://[::1]:8080/mcp") == "[::1]:8080"
+
+    def test_an_address_with_no_host_gives_no_user_part(self) -> None:
+        assert server_name("https://me:secret@/mcp") == "https:///mcp"
+
+    def test_an_address_that_cannot_be_read_gives_itself_without_a_user_part(
+        self,
+    ) -> None:
+        assert server_name("http://[::1") == "http://[::1"
+        assert server_name("http://me:secret@[::1/mcp") == "http://[::1/mcp"

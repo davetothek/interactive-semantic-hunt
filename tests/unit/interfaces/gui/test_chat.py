@@ -1257,6 +1257,23 @@ class TestKeys:
 
         simulate(session, test, tmp_path)
 
+    def test_a_query_that_starts_with_a_slash_is_asked_as_a_question(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.search_view.query.set_value("/etc/config parse")
+            user.find(marker="query").trigger("keydown.alt.enter")
+            for _ in range(100):
+                if window.chat_view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert session.asked == ["/etc/config parse"]
+
+        simulate(session, test, tmp_path)
+
     def test_alt_enter_with_filters_alone_asks_nothing(self, tmp_path: Path) -> None:
         session = FakeSession()
 
@@ -1324,6 +1341,8 @@ class TestSide:
             with user:
                 window.set_remote(True)
             await user.should_see("docs.example.invalid", marker="chat-side")
+            # Only the words of this machine take a capital letter.
+            assert view.side_pill.text == "docs.example.invalid"
             assert "ish-side-server" in view.side_pill.classes
             await sent(window, "remote?")
             assert view.turns[-1].sources[0].name == "remote"

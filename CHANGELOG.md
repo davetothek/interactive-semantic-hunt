@@ -32,9 +32,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   query with its filters as the first question. `ctrl+l` works in every
   terminal. A terminal with no kitty keyboard protocol, tmux among them,
   sends `alt+enter` as Escape and Enter, which the picker reads as Enter.
-  With no language model set, the picker says what to set and stays. In
-  Search of the window, `alt+Enter` goes to Chat and sends the query. A
-  query of filters alone asks nothing.
+  The chat shows the question at once, with a note that it waits for the
+  index and what the index does. Text that you type meanwhile stays in the
+  field. The chat asks the query as a question, so a query that starts with
+  a slash is no command. With `--no-cache`, the chat reads the session of
+  the picker and embeds nothing again. With no language model set, or no
+  index, the picker says so and stays. In Search of the window,
+  `alt+Enter` goes to Chat and sends the query. A query of filters alone
+  asks nothing.
 
 ### Changed
 

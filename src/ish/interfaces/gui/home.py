@@ -233,6 +233,7 @@ class Home(Protocol):
         text: Callable[[], str],
         edit: Callable[[], None],
         query: str = "",
+        source: Callable[[str], bool] | None = None,
     ) -> None:
         """Show the source view of *chunk*, with the readers and the editor given."""
         ...

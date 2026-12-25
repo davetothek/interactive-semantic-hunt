@@ -7,6 +7,7 @@ who learns one screen reads the next one at once. A front end that
 starts a sentence with one of these words calls ``sentence()``.
 """
 
+import re
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Protocol
@@ -63,20 +64,31 @@ def state_of(reach: Reached) -> Index:
     return Index.PARTIAL if reach.partial else Index.UP_TO_DATE
 
 
+# The user part of an address, with its password: ``user:secret@``.
+_USER_PART = re.compile(r"(?<=//)[^/@?#]*@")
+
+
 def server_name(url: str) -> str:
     """Return the name of the server at *url*: its host, and its port when it has one.
 
-    Never include the user part or a password of the address. An address
-    with no host, such as ``file:///tree``, gives itself.
+    Write an IPv6 host in brackets, as a URL does. Never include the user
+    part or a password of the address. An address with no host, such as
+    ``file:///tree``, or one that cannot be read, gives itself without
+    its user part.
     """
-    parts = urlparse(url if "://" in url else f"//{url}")
-    host = parts.hostname
-    if not host:
-        return url
     try:
-        port = parts.port
+        parts = urlparse(url if "://" in url else f"//{url}")
+        host = parts.hostname
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
     except ValueError:
-        port = None
+        return _USER_PART.sub("", url)
+    if not host:
+        return _USER_PART.sub("", url)
+    if ":" in host:
+        host = f"[{host}]"
     return f"{host}:{port}" if port else host
 
 

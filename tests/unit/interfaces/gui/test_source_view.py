@@ -912,3 +912,61 @@ class TestTheViewDrawsTheQuery:
             assert [query for _chunk, query in seen] == ["alpha"]
 
         simulate(FakeSession(), test, tmp_path)
+
+
+class TestAMessageInPlaceOfASource:
+    """A text that says why the source does not read gets no mark."""
+
+    def test_draw_leaves_a_message_with_no_mark_and_nothing_to_copy(self) -> None:
+        found = Chunk(Path("f.py"), "", "function", "python", "f", 5, 9)
+        shown = source_view.draw(
+            found,
+            Whole(None, "Cannot read f.py."),
+            "f.py no longer exists.\nRe-index to drop it.",
+            app.code_html,
+            "exists",
+            lambda text: False,
+        )
+        assert "ish-mark" not in shown.html
+        assert 'class="hll"' not in shown.html
+        assert shown.note == "Cannot read f.py."
+        assert shown.lines == ""
+
+    def test_the_view_of_a_file_that_is_gone_draws_no_mark(
+        self, tmp_path: Path
+    ) -> None:
+        gone = replace(chunk("alpha"), text="")
+        session = FakeSession([gone])
+        session.whole = lambda _chunk: Whole(None, "src/gone.py is gone.")  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            user.find(marker="read-file").click()
+            await view_read()
+            code = shown(user, "view-code")
+            assert "exists" in code
+            assert "ish-mark" not in code
+            assert 'class="hll"' not in code
+            assert shown(user, "view-note") == "src/gone.py is gone."
+
+        simulate(session, test, tmp_path)
+
+    def test_a_document_that_is_gone_draws_no_mark_in_the_preview_or_the_view(
+        self, tmp_path: Path
+    ) -> None:
+        from ish.domain.location import SlideRange
+
+        deck = replace(chunk("alpha"), text="", place=SlideRange(1, 1))
+        session = FakeSession([deck])
+        session.text_of = lambda _chunk: None  # type: ignore[method-assign]
+        session.whole = lambda _chunk: Whole(None, "deck.pptx is gone.", document=True)  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            assert "ish-mark" not in window.search_view.preview.content
+            user.find(marker="read-file").click()
+            await view_read()
+            assert "ish-mark" not in shown(user, "view-code")
+            assert shown(user, "view-note") == "deck.pptx is gone."
+
+        simulate(session, test, tmp_path)

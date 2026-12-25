@@ -1131,14 +1131,11 @@ class ChatView:
         remote = home.remote if home.remote_on else None
         side = "ish-side-server" if remote is not None else "ish-side-local"
         self.side_pill.classes(replace=f"ish-pill shrink-0 {side}")
+        # Only the words of this machine take a capital letter.
         self.side_pill.set_text(
-            sentence(
-                side_words(
-                    server_name(home.session.settings.remote)
-                    if remote is not None
-                    else None
-                )
-            )
+            server_name(home.session.settings.remote)
+            if remote is not None
+            else sentence(side_words(None))
         )
         chosen = self.conversation.chat.model if self.conversation else ""
         settings = home.source.settings
@@ -1481,6 +1478,17 @@ class ChatView:
     # ------------------------------------------------------------------
     # Asking
     # ------------------------------------------------------------------
+
+    async def ask_text(self, question: str) -> None:
+        """Answer *question* as a question, a block at a time.
+
+        The text never reads as a command, so a query that starts with a
+        slash is asked as it is. A question that the field holds stays.
+        """
+        conversation = self._conversation()
+        await self._run(
+            question, lambda show, step: conversation.reply(question, show, step)
+        )
 
     async def ask(self) -> None:
         """Answer the question in the field, a block at a time, or run its command."""

@@ -21,11 +21,10 @@ from textual.widgets.option_list import Option
 from ish import programs
 from ish.application.filters import parse_query
 from ish.application.ports.language_model import LanguageModelError
-from ish.application.preview import Around, load_around
+from ish.application.preview import shown_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.domain.text import split_lines
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed, no_model
 from ish.interfaces.editor import Started, start
@@ -716,14 +715,8 @@ class IshApp(Framed[Match | AskThis | None]):
         # A chunk with a place, such as a slide, has no lines of its file
         # to show. The session parses the file again for its text.
         parsed = self.session.text_of(chunk) if chunk.place is not None else None
-        around = (
-            Around(
-                parsed,
-                chunk.start_line,
-                range(chunk.start_line, chunk.start_line + len(split_lines(parsed))),
-            )
-            if parsed
-            else load_around(chunk, self.session.settings.encodings, self.session.files)
+        around = shown_around(
+            chunk, parsed, self.session.settings.encodings, self.session.files
         )
         _bar, lit = marks_of(
             around.text,
@@ -991,6 +984,11 @@ class IshApp(Framed[Match | AskThis | None]):
             return
         if not self._asks:
             self.notify("The chat needs a terminal. Run ish chat there.")
+            return
+        reach = self.session.reach()
+        if reach.empty:
+            # The chat has nothing to read, so it would end at once.
+            self.notify(plain(reach.missing or ""), severity="warning", markup=False)
             return
         try:
             self.session.prepare()

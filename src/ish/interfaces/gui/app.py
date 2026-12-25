@@ -633,7 +633,7 @@ class Window:
         code = self.source.preview(chunk, self.source_texts.get(chunk))
         sent = self.source_texts.get(chunk)
         shown = is_source(
-            chunk, sent, self.session.settings.encodings, self.session.files
+            chunk, code, sent, self.session.settings.encodings, self.session.files
         )
         return marked_code(code, chunk.language, chunk.start_line, query, source=shown)
 
@@ -676,6 +676,9 @@ class Window:
             text=lambda: source.preview(chunk, sent),
             edit=lambda: self.open_in_editor(chunk),
             query=query,
+            source=lambda text: is_source(
+                chunk, text, sent, self.session.settings.encodings, self.session.files
+            ),
         )
 
     def show_source(
@@ -686,9 +689,16 @@ class Window:
         text: Callable[[], str],
         edit: Callable[[], None],
         query: str = "",
+        source: Callable[[str], bool] | None = None,
     ) -> None:
-        """Show the source view of *chunk*, with the readers and the editor given."""
-        self.source_view.show(chunk, whole=whole, text=text, edit=edit, query=query)
+        """Show the source view of *chunk*, with the readers and the editor given.
+
+        *source* says whether the text of the result is a source or a
+        message in place of one.
+        """
+        self.source_view.show(
+            chunk, whole=whole, text=text, edit=edit, query=query, source=source
+        )
 
     def ask_sign_in(self) -> None:
         """Ask the person to sign in to the server."""
@@ -1553,14 +1563,12 @@ class Window:
         self.chat_view.show_panel(name, shown)
 
     async def ask_in_chat(self, question: str) -> None:
-        """Show Chat, and ask *question* there, as if the person typed it.
+        """Show Chat, and ask *question* there, as a question.
 
-        A reply that runs already keeps the question in the field.
+        The text never reads as a command.
         """
         self.tabs.set_value("chat")
-        view = self.chat_view
-        view.question.set_value(question)
-        await view.ask()
+        await self.chat_view.ask_text(question)
 
 
 def close_windows(children: Callable[[], list[Any]] | None = None) -> None:

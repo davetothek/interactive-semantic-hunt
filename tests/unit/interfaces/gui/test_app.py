@@ -4945,6 +4945,54 @@ class TestTreeRows:
             open_session=self.opener(trees, made),
         )
 
+    def test_a_tree_that_a_build_just_finished_is_up_to_date(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(trees=[str(trees["kept"])]),
+        )
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            await until(lambda: bool(made), "the tree was never read")
+            view = window.trees_view
+            before = view._shown(trees["kept"])
+            assert before.label == "Indexed"
+            with user:
+                await view.build_index(trees["kept"])
+            assert trees["kept"] in view._refreshed
+            after = view._shown(trees["kept"])
+            assert after.label == "Up to date"
+            assert "the window refreshes it" not in after.detail
+
+        simulate(
+            FakeSession(),
+            test,
+            tmp_path,
+            open_session=self.opener(trees, made),
+        )
+
+    def test_a_refresh_of_the_open_tree_ends_up_to_date_and_a_failure_ends_it(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            path = window.session.path
+            await view.refresh()
+            assert path in view._refreshed
+            assert view._shown(path).label == "Up to date"
+            session._fail_index = "disk full"
+            await view.refresh()
+            assert path not in view._refreshed
+
+        simulate(session, test, tmp_path)
+
     def test_a_build_that_fails_says_why(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
