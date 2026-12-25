@@ -554,7 +554,7 @@ them, for a new reply and for a reply of a kept chat.
 | key | what it does |
 |---|---|
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
-| Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode under `tui_keymap = "vim"`, and ctrl+q otherwise |
+| Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode of the keymap `vim`, and ctrl+q otherwise |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
@@ -576,7 +576,7 @@ them, for a new reply and for a reply of a kept chat.
 | ctrl+q | end the chat |
 
 Esc on the list of sources or the filters gives the focus back to the
-question. Under `tui_keymap = "vim"` the chat has a normal mode too. See
+question. With the keymap `vim` the chat has a normal mode too. See
 [Use the keys of Vim](#use-the-keys-of-vim).
 
 On macOS the alt keys need "Option as Meta" in the terminal: "Use
@@ -1094,7 +1094,8 @@ builds a language model and sends no text anywhere.
 | `--tui-theme NAME` | Theme for the picker and the chat: `ish-paper`, `ish-ink`, or a theme of Textual (default: `ansi-light` or `ansi-dark`, after the terminal) |
 | `--tui-kind-style text\|nerd\|none` | How the picker shows the kind of a result (default `text`) |
 | `--tui-kinds KIND=TAG ...` | The tag of a kind in the picker, such as `function=λ` |
-| `--tui-keymap standard\|vim` | Keys of the picker and the chat. `vim` adds a normal mode on Esc (default `standard`) |
+| `--keymap standard\|vim` | Keys of the picker and the chat. `vim` adds a normal mode on Esc (default `standard`) |
+| `--tui-keymap standard\|vim` | Keys of the picker and the chat alone, over `--keymap` (default: as `--keymap`) |
 | `--tui-preview`, `--no-tui-preview` | Show the preview of the picker at the start (default: on) |
 | `--tui-group auto\|grouped\|flat` | List the results of the picker grouped by file or flat at the start. `auto` groups them at 120 columns and more (default `auto`) |
 | `--brief` | With `ish ask`, answer in a sentence or two, with no sources |
@@ -1302,13 +1303,31 @@ monochrome, the preview included, whatever theme is chosen.
 
 ## Use the keys of Vim
 
-`tui_keymap` sets the keys of the picker and the chat. `standard`, the
-default, keeps the query or the question field ready for typing at all
-times. `vim` adds a normal mode:
+One setting turns the keys of Vim on in the picker, the chat of the
+terminal, and the Chat view of `ish gui`:
 
 ```toml
-tui_keymap = "vim"
+keymap = "vim"
 ```
+
+`standard`, the default, keeps the query or the question field ready for
+typing at all times. `vim` adds a normal mode.
+
+`tui_keymap` and `gui_keymap` override `keymap` for one interface.
+`tui_keymap` covers the picker and the chat of the terminal, and
+`gui_keymap` the window. Empty, the default, takes `keymap`. For Vim
+everywhere but in the window:
+
+```toml
+keymap = "vim"
+gui_keymap = "standard"
+```
+
+`ish gui` takes no keymap flag. It reads `keymap` and `gui_keymap` from
+the config files and from `ISH_KEYMAP` and `ISH_GUI_KEYMAP`.
+
+The window differs in some keys. See
+[The keys of Vim in the window](#the-keys-of-vim-in-the-window).
 
 Under `vim`, the field is the insert mode. Esc goes to the normal mode,
 where a letter is a command and types nothing. The prompt changes from
@@ -1320,15 +1339,43 @@ mode quits, as in fzf. Esc on a list or the filters goes to the normal
 mode in the field. Esc after the first key of a chord,
 such as `g`, cancels the chord. Up, down, Enter, Tab, a function key,
 and the keys of the window with ctrl or alt do what they do in
-`standard`. Every other key does nothing, so the normal mode never
-edits the field.
+`standard`. A key that is no command does nothing, so the normal mode
+never types a character.
+
+The normal mode edits the query or the question. As in Vim, Esc moves
+the cursor one character back, and the cursor stands on a character.
+
+| key | what it does |
+|---|---|
+| `h`, `l` | a character back or on |
+| `w`, `b`, `e` | the next word, the word before, the end of the word |
+| `0`, `^`, `$` | the start of the line, its first word, its end |
+| `x` | delete the character |
+| `D`, `C` | delete to the end of the line. `C` then types |
+| `dd`, `cc` | delete the line. `cc` then types |
+| `dw`, `db`, `de`, `d$`, `d0` | delete a word, or to an end of the line |
+| `cw`, `cb`, `ce`, `c$`, `c0` | delete the same, then type |
+| `i`, `a`, `I`, `A` | type at the cursor, after it, at the first word, at the end |
+| `u` | undo one change. All that one insert mode types is one change |
+
+There are no counts, registers, visual mode, or search. A sent question
+starts the undo again, and so does a text that the program writes: a
+command you take from the list, `/edit`, a quote of an answer, or a new
+chat. A click, a lost focus, or a cursor that moves ends a chord such as
+`d`.
+
+`w`, `b`, `e`, and `d` and `c` with them follow Neovim, over blank lines
+too: an empty line is a word to `w` and `b`. A character and its combining
+marks are one character. The words of Chinese, Japanese, and emoji text
+are not those of Neovim.
 
 A click or Tab that gives the focus to a list, to the replies, or to
 the filters starts the normal mode, as Vim leaves the insert mode when
-you leave the text. The keys of the normal mode act there too. `i`,
-`a`, and `/` give the focus back to the field, in the insert mode. On a
-list, a key that is no command goes on to the list. Space, for example,
-ticks a filter.
+you leave the text. The keys of the normal mode that act on the window
+act there too. A key that edits the text acts in the field alone. `i`,
+`a`, `I`, `A`, and `/` give the focus back to the field, in the insert
+mode. On a list, a key that is no command goes on to the list. Space,
+for example, ticks a filter.
 
 | key | the picker | the chat |
 |---|---|---|
@@ -1339,7 +1386,7 @@ ticks a filter.
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous reply |
 | `o` | open the highlighted result | open the marked source |
 | `yy` | copy `path:line` of the highlighted result, as `ctrl+y` does | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
-| `i`, `a`, `/` | back to the query | back to the question |
+| `i`, `a`, `I`, `A`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
 | Esc | quit | show a notice that names `q` |
 | `?` | list the keys | list the keys |
@@ -1350,7 +1397,7 @@ read OSC 52 copies nothing.
 ## Change the settings of the picker and the chat
 
 F2 shows the settings of the picker and the chat: the theme, the
-keymap, the kind column, whether the preview shows at the start, and
+keymap of every interface, the keymap of the terminal, the kind column, whether the preview shows at the start, and
 whether the results group at the start.
 
 | key | what it does |
@@ -1363,7 +1410,8 @@ whether the results group at the start.
 
 Each change takes effect at once and goes to your config file, as
 `ctrl+t` writes the theme. A write keeps the comments of the file. The
-two options of the start take effect at the next start.
+two options of the start take effect at the next start. The keymap of
+the terminal offers "as Keymap says", which removes the override.
 
 A source above your config file wins over it: a variable such as
 `ISH_TUI_KEYMAP`, the file that `--config` or `ISH_CONFIG` names, or else
@@ -1671,6 +1719,42 @@ chat, by one rule, as `yy` of the chat of the terminal does. It gives
 the answer and the list of its sources, as `ish ask --copy` does. The
 number of a citation is the number of its source. The panel shows the
 sources, so the text of the answer on screen holds no list.
+
+#### The keys of Vim in the window
+
+With `keymap = "vim"`, or `gui_keymap = "vim"`, the question of Chat has
+the two modes of [Use the keys of Vim](#use-the-keys-of-vim). Settings
+shows both options, and a change takes effect at once. "as keymap says"
+removes an override.
+
+The question starts in the insert mode. Esc goes to the normal mode.
+While the list of the commands is open, Esc closes the list first. The
+prompt changes from `❯` to `❮`, `-- NORMAL --` shows above the question,
+and the cursor is a block. Enter asks in both modes, and Shift+Enter
+writes a new line in the insert mode alone. The normal mode changes no
+text by a paste, a drop, a dead key, or an input method. ctrl+x, or cmd+x
+on macOS, cuts a selection that you made. ctrl+z, or cmd+z, undoes as `u`
+does. A shortcut with ctrl, alt, or cmd keeps its meaning, apart from
+these, `ctrl+d`, and `ctrl+u`. An empty line between two lines shows no
+cursor in the normal mode.
+
+The keys that edit the text are those of the picker and the chat of the
+terminal. The arrows, Home, and End move as `h`, `j`, `k`, `l`, `0`, and
+`$` do. The other keys act on the window:
+
+| key | what it does |
+|---|---|
+| `j`, `k` | move a line of the question, and scroll the chat from its first or last line |
+| `gg`, `G` | the start or the end of the chat |
+| `ctrl+d`, `ctrl+u` | scroll half a page |
+| `J`, `K` | select the next or the previous source of the answer |
+| `]f`, `[f` | the sources of the next or the previous answer |
+| `o` | open the selected source |
+| `yy` | copy the last answer |
+| `i`, `a`, `I`, `A` | type again |
+| `?` | list the keys |
+
+`q` closes nothing in the window.
 
 The panel at the right lists the sources of one answer: the cited ones
 first, with their numbers, then the ones the model read and did not

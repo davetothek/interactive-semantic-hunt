@@ -237,6 +237,10 @@ class Home(Protocol):
         """Show or hide the side panel of Chat that option *name* keeps."""
         ...
 
+    def show_keymap(self, name: str, value: str) -> None:
+        """Use *value* of the keymap option *name* in the question of Chat."""
+        ...
+
     async def ask_in_chat(self, question: str) -> None:
         """Show Chat, and ask *question* there, as if it was typed."""
         ...
@@ -361,6 +365,16 @@ def keys_dialog(keys: Sequence[tuple[Sequence[str], str]], note: str) -> None:
         ui.label(note).classes("ish-muted text-xs")
     dialog.on("hide", dialog.delete)
     dialog.open()
+
+
+def labelled(element: Any, label: str) -> Any:
+    """Give *element* the ``aria-label`` *label*, and return it.
+
+    ``props()`` parses its text, so a quote or a line break in the name of a
+    file or a chat breaks it. Set each such label through this function.
+    """
+    element.props["aria-label"] = label
+    return element
 
 
 def reveal(element: Any) -> None:

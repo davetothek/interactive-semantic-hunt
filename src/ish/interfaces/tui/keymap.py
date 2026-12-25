@@ -12,35 +12,24 @@ the key that quits. Esc is the key a person of Vim presses most, so it
 must not end a chat.
 """
 
+from dataclasses import replace
+
+from ish.interfaces import editing
+from ish.interfaces.editing import NORMAL, Editing, Step
+from ish.settings import KEYMAPS
+
+__all__ = [
+    "INSERT_GLYPH",
+    "KEYMAPS",
+    "NORMAL",
+    "NORMAL_GLYPH",
+    "STANDARD",
+    "VIM",
+    "Modes",
+]
+
 STANDARD = "standard"
 VIM = "vim"
-KEYMAPS = (STANDARD, VIM)
-
-# The action of each key and each chord of the normal mode. A letter is
-# its character, and another key is its name in Textual.
-NORMAL = {
-    "j": "move(1)",
-    "k": "move(-1)",
-    "gg": "top",
-    "G": "bottom",
-    "ctrl+d": "page(1)",
-    "ctrl+u": "page(-1)",
-    "J": "aside(1)",
-    "K": "aside(-1)",
-    "]f": "file(1)",
-    "[f": "file(-1)",
-    "o": "open",
-    "yy": "copy",
-    "i": "insert",
-    "a": "insert",
-    "/": "insert",
-    "q": "quit",
-    "escape": "cancel",
-    "?": "keys",
-}
-
-# The chords of two keys.
-CHORDS = ("gg", "yy", "]f", "[f")
 
 # The prompt of the field in each mode. The normal mode points back.
 INSERT_GLYPH = "❯"
@@ -52,41 +41,74 @@ class Modes:
 
     def __init__(self, keymap: str) -> None:
         self.keymap = keymap
-        self.normal = False
-        # The first key of a chord, such as the g of gg, until the next key.
-        self.pending = ""
+        self.state = Editing()
+        # The text and the cursor where the pending key was typed.
+        self._held = ("", 0)
 
     @property
     def vim(self) -> bool:
         """Return True under the keymap ``vim``."""
         return self.keymap == VIM
 
+    @property
+    def normal(self) -> bool:
+        """Return True in the normal mode."""
+        return self.state.normal
+
+    @normal.setter
+    def normal(self, value: bool) -> None:
+        self.state = replace(self.state, normal=value)
+
+    @property
+    def pending(self) -> str:
+        """Return the first key of a chord that waits for the next key."""
+        return self.state.pending
+
+    @pending.setter
+    def pending(self, value: str) -> None:
+        self.state = replace(self.state, pending=value)
+
     def use(self, keymap: str) -> None:
         """Change to *keymap*, in the insert mode."""
         self.keymap = keymap
-        self.normal = False
-        self.pending = ""
+        self.state = Editing()
 
-    def press(self, key: str, character: str | None) -> str | None:
-        """Return the action of a key of the normal mode, or None.
-
-        Keep the first key of a chord, and return None until the next
-        key ends it. Esc then cancels the chord, as in Vim. Another key
-        that ends no chord drops the first key, and acts alone: g then j
-        moves.
-        """
+    def press(
+        self,
+        key: str,
+        character: str | None,
+        text: str = "",
+        cursor: int = 0,
+        *,
+        typing: bool = True,
+    ) -> Step:
+        """Return what a key of the normal mode gives, as ``editing.press()``."""
         token = character if character and character.isprintable() else key
-        chord = self.pending + token
-        waited = bool(self.pending)
-        self.pending = ""
-        if waited and key == "escape":
-            return None
-        if chord in NORMAL:
-            return NORMAL[chord]
-        if any(name.startswith(chord) for name in CHORDS):
-            self.pending = chord
-            return None
-        return self.press(key, character) if waited else None
+        # A chord goes on only where its first key was.
+        if self.pending and self._held != (text, cursor):
+            self.pending = ""
+        step = editing.press(self.state, text, cursor, token, typing=typing)
+        self.state = step.state
+        self._held = (step.text, step.cursor)
+        return step
+
+    def leave(self, text: str, cursor: int) -> int:
+        """Go to the normal mode on Esc, and return where the cursor stands."""
+        step = editing.leave_insert(self.state, text, cursor)
+        self.state = step.state
+        return step.cursor
+
+    def pause(self, text: str) -> None:
+        """Go to the normal mode as the field loses the focus."""
+        self.state = editing.pause_insert(self.state, text)
+
+    def filled(self, text: str, cursor: int) -> None:
+        """Start ``u`` again from *text*, which the program wrote."""
+        self.state = editing.filled(self.state, text, cursor)
+
+    def sent(self) -> None:
+        """Forget what ``u`` can take back, as the field sends its text."""
+        self.state = editing.sent(self.state)
 
     @property
     def glyph(self) -> str:

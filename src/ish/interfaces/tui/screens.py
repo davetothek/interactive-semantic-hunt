@@ -84,6 +84,8 @@ class Choice:
         """Return the value as the screen shows it."""
         if isinstance(self.value, bool):
             return "on" if self.value else "off"
+        if self.value == "":
+            return "as Keymap says"
         return str(self.value)
 
     def stepped(self, step: int) -> object:

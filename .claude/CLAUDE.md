@@ -240,7 +240,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/vocabulary.py` | The words that the picker, the chat of the terminal, and the window share: the state of an index, the side a search reads, and the shared keys in one order with one label each |
 | Interface | `src/ish/interfaces/results.py` | The results as the picker, the chat, and the window lay them out: grouped by file, the tag or label of a kind, where a chunk starts, the lines that hold a word of the query, and `marks_of()`, the lines of a result in a preview and the hits among them |
 | Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, F1 and F2, and the open of a source in this terminal |
-| Interface | `src/ish/interfaces/tui/keymap.py` | The keymaps `standard` and `vim`, and the keys of the normal mode |
+| Interface | `src/ish/interfaces/editing.py`, `assets/editing.js` | The keys of the normal mode of Vim as pure rules on a text and a cursor, in Python and in JavaScript. One table of cases tests both |
+| Interface | `src/ish/interfaces/assets/editing_field.js` | The keys of the normal mode in a textarea of a browser: the modes, the block cursor, and the actions of the view, over `editing.js` |
+| Interface | `src/ish/interfaces/tui/keymap.py` | The keymaps `standard` and `vim`, and the mode of the field of a window |
 | Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, the settings on F2, which write one option to the config file of the user, and the kept chats on `ctrl+l` of the chat, to open, pin, or delete one |
 | Interface | `src/ish/interfaces/tui/rows.py` | One line of the result list, laid out at the width it gets: kind, name, place, score. One source of a reply in the chat |
 | Interface | `src/ish/interfaces/tui/source.py` | The source in the preview of the picker and the chat, with the lines of a result marked |

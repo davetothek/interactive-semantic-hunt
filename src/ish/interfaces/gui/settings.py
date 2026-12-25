@@ -13,7 +13,7 @@ from nicegui import ui
 
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui.home import GONE, Home
-from ish.settings import SECTIONS, WINDOW, ConfigError
+from ish.settings import KEYMAPS, KEYS, SECTIONS, WINDOW, ConfigError
 
 # Options the window applies at once. Every other option applies when
 # the window opens the tree again.
@@ -23,15 +23,23 @@ LIVE = (
     "gui_code_style",
     "gui_chat_list",
     "gui_chat_sources",
+    "keymap",
+    "gui_keymap",
     "editor",
 )
 
 # The title of a section of the view, where its name in the help of the
 # command line does not read well alone.
-TITLES = {WINDOW: "Window"}
+TITLES = {KEYS: "Keys", WINDOW: "Window"}
 
 # The choices of an option whose values the settings cannot list.
-CHOICES = {"gui_code_style": ["", *theme.CODE_STYLES]}
+# A mapping names each value in the list, such as the empty keymap.
+_OVERRIDE = {"": "as keymap says", **{name: name for name in KEYMAPS}}
+CHOICES = {
+    "gui_code_style": ["", *theme.CODE_STYLES],
+    "tui_keymap": _OVERRIDE,
+    "gui_keymap": _OVERRIDE,
+}
 
 # A scheme shows a swatch of its colors before its name, in the list and
 # in the field. The theme names the classes of each swatch and colors it.
@@ -149,7 +157,7 @@ class SettingsView:
                 elif choices:
                     self._widgets[f.name] = (
                         ui.select(
-                            list(choices),
+                            choices if isinstance(choices, dict) else list(choices),
                             value=current if current in choices else None,
                             on_change=lambda e, f=f: self.save(f, e.value),
                         )
@@ -236,6 +244,8 @@ class SettingsView:
             home.show_code_style(held)
         elif f.name in ("gui_chat_list", "gui_chat_sources"):
             home.show_chat_panel(f.name, bool(held))
+        elif f.name in ("keymap", "gui_keymap"):
+            home.show_keymap(f.name, held)
         elif f.name in LIVE:
             setattr(home, f.name, held)
         if f.name in LIVE:
@@ -262,6 +272,8 @@ class SettingsView:
             home.show_scheme(str(f.default))
         elif f.name == "gui_code_style":
             home.show_code_style(str(f.default))
+        elif f.name in ("keymap", "gui_keymap"):
+            home.show_keymap(f.name, str(f.default))
         elif f.name in LIVE:
             setattr(home, f.name, f.default)
         ui.notify(f"{f.name} uses its default.")

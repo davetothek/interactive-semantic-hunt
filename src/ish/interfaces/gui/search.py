@@ -34,6 +34,7 @@ from ish.interfaces.gui.home import (
     Home,
     dialog_open,
     keys_dialog,
+    labelled,
 )
 from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
@@ -482,12 +483,11 @@ class SearchView:
                     ui.row().classes("no-wrap items-center gap-0 ish-chip").mark("chip")
                 ):
                     ui.label(word)
-                    ui.button(
+                    remove = ui.button(
                         icon="close",
                         on_click=lambda w=word, c=chosen: self.remove_chip(w, c),
-                    ).props(
-                        f'flat dense round size=xs aria-label="Remove {word}"'
-                    ).mark("chip-remove")
+                    ).props("flat dense round size=xs")
+                    labelled(remove, f"Remove {word}").mark("chip-remove")
 
     async def remove_chip(self, word: str, chosen: str = "") -> None:
         """Drop the filter *word*, and search again without it."""
@@ -678,9 +678,10 @@ class SearchView:
 
     def _tree_row(self, tree: Path, *, kept: bool) -> None:
         open_now = tree == self.home.session.path
+        button = ui.button(on_click=lambda t=tree: self.home.open_tree(t))
+        button.props("flat no-caps align=left")
         with (
-            ui.button(on_click=lambda t=tree: self.home.open_tree(t))
-            .props(f'flat no-caps align=left aria-label="Open {tree.name}"')
+            labelled(button, f"Open {tree.name}")
             .classes("ish-recent")
             .mark("empty-tree") as row
         ):

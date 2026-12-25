@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from textual import events
 from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
@@ -861,7 +862,8 @@ class TestTheNormalModeEditsNothing:
                 await pilot.pause()
                 return field.value, field.cursor_position, app._exit
 
-        assert run(body()) == ("ab", 2, False)
+        # Esc leaves the cursor on the last letter, and no key moves it on.
+        assert run(body()) == ("ab", 1, False)
 
     def test_a_paste_types_only_in_the_insert_mode(self) -> None:
         from textual import events
@@ -2095,3 +2097,210 @@ class TestAGoneDocumentInThePicker:
                 return shown.marked, shown.lit_lines()
 
         assert run(body()) == (range(0), [])
+
+
+class TestTheNormalModeEditsTheText:
+    """``editing`` edits the query and the question in the normal mode."""
+
+    def test_the_keys_of_vim_edit_the_query_of_the_picker(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                seen = []
+
+                async def after(*keys: str) -> None:
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append((field.value, field.cursor_position, app.modes.normal))
+
+                await after("a", "b", "space", "c", "d", "escape")
+                await after("h", "h")
+                await after("x")
+                await after("u")
+                await after("0", "c", "w")
+                await after("z", "escape")
+                await after("u")
+                await after("d", "d")
+                return seen
+
+        assert run(body()) == [
+            ("ab cd", 4, True),
+            ("ab cd", 2, True),
+            ("abcd", 2, True),
+            ("ab cd", 2, True),
+            (" cd", 0, False),
+            ("z cd", 0, True),
+            ("ab cd", 0, True),
+            ("", 0, True),
+        ]
+
+    def test_a_letter_on_the_list_edits_nothing_and_i_goes_back(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                await pilot.press("a", "b", "tab")
+                app.query_one(ResultList).focus()
+                await pilot.pause()
+                await pilot.press("x", "d", "d", "u")
+                await pilot.pause()
+                kept = field.value, app.modes.pending
+                await pilot.press("I")
+                await pilot.pause()
+                return kept, field.has_focus, field.cursor_position, app.modes.normal
+
+        assert run(body()) == (("ab", ""), True, 0, False)
+
+    def test_a_sent_question_leaves_nothing_to_take_back(self) -> None:
+        app = ChatApp(Session(), environ={})
+        app.modes.use("vim")
+
+        async def body():
+            async with app.run_test() as pilot:
+                await pilot.press("w", "h", "y", "enter")
+                await pilot.pause()
+                await pilot.press("escape", "u")
+                await pilot.pause()
+                return app.query_one("#question", Input).value
+
+        assert run(body()) == ""
+
+
+async def answered(app: ChatApp, pilot) -> None:
+    """Wait until the chat has no reply that runs."""
+    for _ in range(200):
+        await pilot.pause(0.01)
+        if not app.answering:
+            return
+    raise AssertionError("No reply ended.")
+
+
+class TestTheUndoFitsTheText:
+    """``u`` never brings back a text from before the program wrote the field."""
+
+    def test_u_after_an_edit_command_does_not_bring_back_a_draft(self) -> None:
+        app = ChatApp(vim_session(), environ={})
+        app.modes.use("vim")
+
+        async def body():
+            async with app.run_test() as pilot:
+                field = app.query_one("#question", Input)
+                await pilot.press(*"first", "enter")
+                await answered(app, pilot)
+                await pilot.press(*"old", "escape", "x", "A")
+                await pilot.pause()
+                field.value = "/edit"
+                await pilot.press("enter")
+                await pilot.pause()
+                taken = field.value
+                # Esc cancels the edit, which empties the field.
+                await pilot.press("escape", "u")
+                await pilot.pause()
+                return taken, field.value
+
+        assert run(body()) == ("first", "")
+
+    def test_u_after_a_cancelled_edit_leaves_the_field_empty(self) -> None:
+        app = ChatApp(vim_session(), environ={})
+        app.modes.use("vim")
+
+        async def body():
+            async with app.run_test() as pilot:
+                await pilot.press("a", "b", "enter")
+                await pilot.pause()
+                await answered(app, pilot)
+                app.begin_edit()
+                await pilot.press("x", "escape", "x")
+                app.action_cancel_edit()
+                await pilot.press("u")
+                await pilot.pause()
+                return app.query_one("#question", Input).value
+
+        assert run(body()) == ""
+
+    def test_u_after_a_taken_command_keeps_the_command(self) -> None:
+        app = ChatApp(vim_session(), environ={})
+        app.modes.use("vim")
+
+        async def body():
+            async with app.run_test() as pilot:
+                field = app.query_one("#question", Input)
+                await pilot.press("slash", "r", "e", "t", "tab")
+                await pilot.pause()
+                taken = field.value
+                # The first Esc may only close the list.
+                await pilot.press("escape", "escape", "u")
+                await pilot.pause()
+                return taken, field.value
+
+        taken, after = run(body())
+        assert taken.startswith("/retry")
+        assert after == taken
+
+    def test_u_after_a_new_chat_keeps_the_draft(self) -> None:
+        app = ChatApp(vim_session(), environ={})
+        app.modes.use("vim")
+
+        async def body():
+            async with app.run_test() as pilot:
+                await pilot.press("a", "b", "escape", "x")
+                await pilot.pause()
+                app.action_new_chat()
+                await pilot.press("u")
+                await pilot.pause()
+                return app.query_one("#question", Input).value
+
+        assert run(body()) == "a"
+
+
+class TestAChordEndsWhenTheCursorMoves:
+    """A click, a lost focus, and a moved cursor drop the first key."""
+
+    @staticmethod
+    def _after(between) -> tuple[str, str]:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                await pilot.press(*"ab", "space", *"cd", "escape", "0", "d")
+                await between(app, pilot)
+                await pilot.pause()
+                pending = app.modes.pending
+                field.focus()
+                await pilot.press("w")
+                await pilot.pause()
+                return pending, field.value
+
+        return run(body())
+
+    def test_a_click_on_the_field(self) -> None:
+        async def click(app, pilot) -> None:
+            await pilot.click(Input, offset=(9, 0))
+
+        assert self._after(click) == ("", "ab cd")
+
+    def test_a_click_on_the_list(self) -> None:
+        async def click(app, pilot) -> None:
+            app.query_one(ResultList).focus()
+
+        assert self._after(click) == ("", "ab cd")
+
+    def test_a_terminal_that_loses_the_focus(self) -> None:
+        async def blur(app, pilot) -> None:
+            app.post_message(events.AppBlur())
+
+        assert self._after(blur) == ("", "ab cd")
+
+    def test_a_cursor_that_something_else_moved(self) -> None:
+        async def move(app, pilot) -> None:
+            app.query_one(Input).cursor_position = 3
+
+        pending, value = self._after(move)
+        assert (pending, value) == ("d", "ab cd")

@@ -16,7 +16,7 @@ from ish.interfaces.tui.keymap import (
 
 def pressed(modes: Modes, *keys: str) -> list[str | None]:
     """Press each key, a letter as its character, and return each action."""
-    return [modes.press(key, key if len(key) == 1 else None) for key in keys]
+    return [modes.press(key, key if len(key) == 1 else None).action for key in keys]
 
 
 class TestTheNormalMode:
