@@ -11,6 +11,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The Neovim client has one command, `:Ish`, with subcommands: `search`,
+  `here`, `lang`, `type`, `ask`, `index`, `side`, and `clear`. `:Ish` alone
+  opens the list. The command line completes the subcommands, the sides,
+  and the languages and types. A selection gives the query or the question
+  to `:'<,'>Ish search` and `:'<,'>Ish ask`. Each action has a `<Plug>`
+  mapping, and the client sets no key. `ish install nvim` writes a plugin
+  file, so the command exists at the start of Neovim.
+- `ish-complete --values KEY` prints every value of a filter key, such as
+  `lang:`, one a line. The Neovim client completes the languages and types
+  from it.
+- A result that opens in Neovim carries a sign and a line highlight on its
+  lines, from the first to the last, until the next result opens or
+  `:Ish clear` runs. The groups `IshMatch`, `IshMatchSign`, `IshLocal`, and
+  `IshServer` link to groups of your color scheme.
+- The list of the Neovim client has `ctrl-y`, which copies `path:line` of
+  the row, and `alt-enter`, which takes the query to `:Ish ask`. The header
+  names the side and these keys.
 - The window opens a source of Search or Chat in a view of its own. A second
   click on the marked result of Search, the Read file button, and `v` show
   the whole file with line numbers, at the first line of the result. The
@@ -43,6 +60,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The list of the Neovim client shows the kind, the path, the name, the
+  lines, and the score bar. The path and the word `server` stay in view in a
+  narrow list. The client now previews and opens each result itself, from a
+  table of places, and fzf-lua only draws the list. A name with a backtick,
+  a `$`, a tab, or a `term://` start no program, and a row opens the file that
+  it shows. The client needs Neovim 0.10.
 - A search after a change to a few files no longer reads every vector of
   the index again. It updates the vectors it holds from the rows that
   changed. After one changed file in an index of 50,000 chunks, the next
@@ -88,6 +111,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A link that a server or a model chose could make Neovim start a program
+  or read the network. The Neovim client now opens a link only as a regular
+  file of this machine, and only a document goes to the system opener. A
+  client of an ish server keeps a link that is a web address and drops any
+  other.
 - A git server with no Git LFS no longer gets a failing request for each
   fetch. After one batch request that the server answers with 404, 422, or
   501, the source asks no more. It logs one warning for each run that names

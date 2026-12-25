@@ -522,14 +522,44 @@ class TestNvim:
         target = Nvim({}, home, "linux")
         folder = self.folder(home / ".local" / "share" / "nvim")
         lines = target.install()
-        assert lines[:4] == [f"Wrote {folder / name}" for name in installs.NVIM_MODULES]
+        modules = [f"Wrote {folder / name}" for name in installs.NVIM_MODULES]
+        assert lines[: len(modules)] == modules
+        assert any("<Plug>(ish-search)" in line for line in lines)
         assert any("require('utils.ish').search()" in line for line in lines)
         assert any("require('utils.ish_ask').ask()" in line for line in lines)
         for name in installs.NVIM_MODULES:
             assert (folder / name).read_bytes() == (
                 CLIENTS / "nvim" / name
             ).read_bytes()
-        assert target.state() == State(True, str(folder))
+        assert target.state() == State(True, str(folder.parent.parent))
+
+    def test_a_plugin_file_defines_the_command_at_the_start_of_neovim(
+        self, home: Path
+    ) -> None:
+        target = Nvim({}, home, "linux")
+        target.install()
+        package = home / ".local" / "share" / "nvim" / "site" / "pack" / "ish" / "start"
+        plugin = package / "ish" / "plugin" / "ish.lua"
+        assert (
+            plugin.read_bytes()
+            == (CLIENTS / "nvim" / "plugin" / "ish.lua").read_bytes()
+        )
+        target.uninstall()
+        assert not plugin.exists()
+        assert not (package / "ish").exists()
+
+    def test_the_state_names_the_package_folder(self, home: Path) -> None:
+        """The files go to two folders, so the state names the one above both."""
+        target = Nvim({}, home, "linux")
+        target.install()
+        state = target.state()
+        assert state.detail.endswith("pack/ish/start/ish")
+        for _source, place in target.pairs()[:-1]:
+            place.unlink()
+        only_plugin = target.state()
+        assert only_plugin.installed
+        assert not only_plugin.current
+        assert only_plugin.detail == state.detail
 
     def test_the_directories_follow_the_environment(self, home: Path) -> None:
         environ = {"XDG_DATA_HOME": str(home / "d"), "NVIM_APPNAME": "lazy"}
@@ -575,7 +605,7 @@ class TestNvim:
         other = pack / "mine" / "start"
         other.mkdir(parents=True)
         lines = target.uninstall()
-        assert len(lines) == 4
+        assert len(lines) == len(installs.NVIM_MODULES) + 1
         assert not (pack / "ish").exists()
         assert other.is_dir()
         assert target.state() == State(False)

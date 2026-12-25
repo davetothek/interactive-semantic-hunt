@@ -6,7 +6,7 @@ import pytest
 
 from ish.application.filters import parse_under
 from ish.interfaces.cli.complete import main
-from ish.interfaces.completion import KEYS, candidates, complete
+from ish.interfaces.completion import KEYS, candidates, complete, values
 from ish.settings import Settings
 
 
@@ -236,6 +236,53 @@ class TestTheCommand:
     def test_a_word_with_one_answer_offers_nothing(self, project: Path, capsys) -> None:
         """Nothing to choose between means nothing to show."""
         assert main(["--candidates", "type:doc", str(project)]) == 0
+        assert capsys.readouterr().out == ""
+
+
+class TestValues:
+    """An editor needs every value of a key, not the line that a picker shows."""
+
+    def test_a_single_match_and_an_exact_match_are_listed(
+        self, project: Path, capsys
+    ) -> None:
+        assert main(["--values", "type:", str(project)]) == 0
+        assert capsys.readouterr().out.split() == ["code", "config", "doc", "test"]
+
+    def test_the_list_is_not_cut(self, project: Path, capsys) -> None:
+        from ish.interfaces.cli import complete as module
+
+        assert main(["--values", "lang:", str(project)]) == 0
+        listed = capsys.readouterr().out.split()
+        assert len(listed) > module.MOST_SHOWN
+        assert {"cpp", "python", "py"} <= set(listed)
+
+    def test_a_folder_value_is_listed(self, project: Path, capsys) -> None:
+        assert main(["--values", "under:", str(project)]) == 0
+        assert "/src/" in capsys.readouterr().out.split()
+
+    def test_a_word_that_is_no_key_has_no_value(self, project: Path, capsys) -> None:
+        assert main(["--values", "word", str(project)]) == 1
+        assert capsys.readouterr().out == ""
+        assert values("lang", Settings(), project) == []
+
+    def test_no_key_has_no_value(self, capsys) -> None:
+        assert main(["--values"]) == 1
+        assert capsys.readouterr().out == ""
+
+    def test_the_folder_defaults_to_the_working_directory(
+        self, project: Path, capsys, monkeypatch
+    ) -> None:
+        monkeypatch.chdir(project)
+        assert main(["--values", "under:"]) == 0
+        assert "/docs/" in capsys.readouterr().out.split()
+
+    def test_a_failure_prints_nothing(self, project: Path, capsys, monkeypatch):
+        from ish.interfaces.cli import complete as module
+
+        monkeypatch.setattr(
+            module, "load_settings", lambda **k: (_ for _ in ()).throw(OSError("no"))
+        )
+        assert main(["--values", "type:", str(project)]) == 1
         assert capsys.readouterr().out == ""
 
 

@@ -3,6 +3,8 @@
 Print the completed query and nothing else, so a picker can put the
 output straight back into its input. With ``--candidates``, print what
 the word could still become instead, for a picker to show beside it.
+With ``--values KEY``, print every value of a filter key such as
+``lang:``, one a line, with no cut and no rule about a single match.
 With ``--words``, take a whole line after ``ish`` and print, one a line,
 what its last word could become: a command, a target, a filter key, or
 a flag that the help of the command names.
@@ -16,7 +18,7 @@ from pathlib import Path
 
 from ish.interfaces.cli import PROGRAMS
 from ish.interfaces.cli.args import COMMANDS, LISTED
-from ish.interfaces.completion import KEYS, candidates, complete
+from ish.interfaces.completion import KEYS, candidates, complete, values
 from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
 from ish.settings import REMOTE_COMMANDS, Settings, load_settings, user_config_path
@@ -32,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
         line = arguments[1] if len(arguments) > 1 else ""
         sys.stdout.writelines(f"{word}\n" for word in words(line))
         return 0
+    if arguments[:1] == ["--values"]:
+        return _print_values(arguments[1:])
     listing = "--candidates" in arguments
     rest = [item for item in arguments if item != "--candidates"]
     text = rest[0] if rest else ""
@@ -46,6 +50,28 @@ def main(argv: list[str] | None = None) -> int:
         # A completion that fails must leave the query as it was.
         sys.stdout.write("" if listing else text)
         return 1
+    return 0
+
+
+def _print_values(arguments: list[str]) -> int:
+    """Print each value of the filter key in *arguments*, one a line.
+
+    The key comes first and the folder of the tree second. Print nothing
+    and return 1 for a word that is no filter key, or when the settings
+    do not load.
+    """
+    key = arguments[0] if arguments else ""
+    root = (
+        Path(arguments[1]).expanduser().resolve() if len(arguments) > 1 else Path.cwd()
+    )
+    setup_logging(color=False)
+    try:
+        found = values(key, load_settings(start=root), root)
+    except Exception:
+        return 1
+    if not found:
+        return 1
+    sys.stdout.writelines(f"{plain_line(value)}\n" for value in found)
     return 0
 
 

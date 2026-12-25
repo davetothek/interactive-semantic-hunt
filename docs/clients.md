@@ -11,23 +11,118 @@ the setup, and the settings. See [open the window](usage.md#open-the-window).
 `ish install nvim` copies the Neovim client into a package that Neovim
 loads at its start, with no plugin manager. `ish uninstall nvim` removes
 it. The modules load as `utils.ish`, `utils.ish_server`, `utils.ish_link`,
-and `utils.ish_ask`. A copy of your own in the config of Neovim, such as
+`utils.ish_ask`, `utils.ish_mark`, and `utils.ish_commands`. A copy of your own in the config of Neovim, such as
 `lua/utils/ish.lua`, loads first, so remove an older copy. An update of
 ish leaves the package as it was: `ish doctor` says when it is older than
 ish, and `ish install nvim` writes it again.
 
-`ish.lua` is an fzf-lua picker. Bind it:
+`ish install nvim` also writes `plugin/ish.lua`, which Neovim runs at its
+start. It defines the command `:Ish` and the `<Plug>` mappings, so you call
+no setup function. With a plugin manager that does not use that package,
+call `require('utils.ish').setup()` once.
+
+`:Ish` takes a subcommand, as `:Telescope` does. With no word it opens the
+list with an empty query.
+
+| subcommand | what it does |
+|---|---|
+| `:Ish search [query]` | search the project by meaning |
+| `:Ish here [query]` | search under the folder of the buffer |
+| `:Ish lang {language} [query]` | search one language |
+| `:Ish type {type} [query]` | search one type: `code`, `doc`, `test`, or `config` |
+| `:Ish ask [question]` | ask a question and read the answer in a split |
+| `:Ish index` | build or refresh the index of this tree |
+| `:Ish side [local\|server\|auto]` | say the side, or set it |
+| `:Ish clear` | take the mark of the last result away |
+
+A first word that is no subcommand is an error that names the subcommands.
+`:Ish search words` is the way to search for words. The command line
+completes the subcommands, the three sides after `side`, and the languages
+and types after `lang` and `type`.
+
+`:'<,'>Ish search`, `:'<,'>Ish here`, and `:'<,'>Ish ask` take the selected
+text as the query or the question when no words follow. A selection of part
+of a line gives that part, and a block selection gives the block. A selection
+of whole lines gives the lines as one text. This holds when the range is the
+marks of the last selection, however the command ran: typed, from a `<Cmd>`
+mapping, or from `vim.cmd`. A range that you type, such as `:2,3Ish ask`, gives
+those whole lines. `index` and `clear` take no word.
+An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
+catches it. The command line completes the languages and types from
+`ish-complete --values`.
+
+The client sets no key. Map the `<Plug>` names that you want:
 
 ```lua
-map('n', '<leader>fi', function() require('utils.ish').search() end,
-    { desc = 'Semantic search (ish)' })
+vim.keymap.set({ 'n', 'x' }, '<leader>fi', '<Plug>(ish-search)', { desc = 'Search (ish)' })
+vim.keymap.set('n', '<leader>fh', '<Plug>(ish-here)', { desc = 'Search here (ish)' })
+vim.keymap.set({ 'n', 'x' }, '<leader>fa', '<Plug>(ish-ask)', { desc = 'Ask (ish)' })
+vim.keymap.set('n', '<leader>fx', '<Plug>(ish-index)', { desc = 'Index (ish)' })
+vim.keymap.set('n', '<leader>fs', '<Plug>(ish-side)', { desc = 'Next side (ish)' })
+vim.keymap.set('n', '<leader>fc', '<Plug>(ish-clear)', { desc = 'Clear the mark (ish)' })
 ```
 
-It reads `--format grep`, so the built-in previewer opens each result at its
-line, and prints the rank in the leftmost column. A result that is a PDF,
-Word, PowerPoint, or Excel file opens in the system opener, not in a buffer.
-`search_lang({'cpp'})`, `search_type({'doc'})`, and `search_here()` narrow it,
-as does a `lang:`, `type:`, or `under:` word typed into the query.
+`<Plug>(ish-side)` goes to the next side: `local`, `server`, `auto`. The
+functions still work, for example `require('utils.ish').search()`,
+`search_lang({'cpp'})`, `search_type({'doc'})`, and `search_here()`.
+
+The client needs Neovim 0.10 or later.
+
+The list is an fzf-lua picker, and fzf-lua only draws it. The client reads
+each result, previews it, and opens it. A row shows the kind, the path, the
+name, the lines, and a score bar. The path and the word `server` come before
+the name, because fzf cuts a row on the right and a list is narrow. A long
+path loses its start, so the name of the file stays. The header names the
+side and the keys.
+
+fzf-lua gets no path and no folder of a tree or a server, because it would
+read the path again: it expands a backtick or `$` in a name, and it takes a
+name such as `term://ls` for an address that Neovim opens. The client keeps
+the place of each row in a table of its own, and a row holds only the number
+of its place. The preview shows the file from the table, read with a bound of
+1 MB. A binary file, a file that is gone, a directory, and a file that only
+the server has give one line of text and no read. A result whose path is an
+address is not in the list. Each list keeps its own table, so a resumed list
+cannot open a place of another list. A result of this machine is relative to
+the folder of the search, and a result of a server is relative to the top of
+the tree. A result of a server that is an absolute path, or that leaves the
+tree, opens nothing and says so. The line and the column of a place stay
+between 1 and 2,147,483,647. A file opens with the name that `:edit` gives,
+the jump list keeps the place that you leave, and a closed fold opens at the
+result. A file of CRLF line ends previews with no carriage return, and the
+preview marks the lines of the result with `IshMatch`. Without `ish-mcp`, the
+client runs `ish` in the folder of the search. It drops an absolute path and a
+name that a line break split, and it tries each `:line:column:` cut of a name
+against the disk, from the right. A result that is a PDF, Word, PowerPoint, or Excel file opens in the
+system opener, not in a buffer. A `lang:`, `type:`, or `under:` word typed
+into the query narrows the list.
+
+| key | what it does |
+|---|---|
+| `Enter`, `ctrl-s`, `ctrl-v`, `ctrl-t` | open, split, vertical split, and tab. `Enter` with several rows selected fills the quickfix list |
+| `alt-q`, `alt-Q` | the quickfix list and the location list |
+| `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard |
+| `alt-enter` | take the query to `:Ish ask` |
+| `Tab` | finish a filter word |
+
+After a result opens, its lines carry a sign in the sign column and a line
+highlight, from the first line to the last, in one extmark for each line. A
+mark hides when you delete its line, so the marks that stay are the lines of
+the result that stay. The mark stays until the next result opens, the buffer
+is wiped, or `:Ish clear` runs. The client reads the lines from
+`_meta.entries` of `search_code`. A server of an older release sends none,
+and the mark then covers the first line alone. The preview shows the same
+lines with the same highlight.
+
+Each highlight group links to a group of your color scheme and is a default,
+so a color scheme or your own `nvim_set_hl` wins.
+
+| group | links to | where it shows |
+|---|---|---|
+| `IshMatch` | `Visual` | the lines of the mark |
+| `IshMatchSign` | `DiagnosticSignWarn` | the sign of the mark |
+| `IshLocal` | `DiagnosticOk` | the header, when the list reads this machine |
+| `IshServer` | `DiagnosticInfo` | the header and the `server` word of a row of the server |
 
 While the index refreshes, `require('utils.ish').statusline()` renders a bar
 for a statusline — `ish ███░░░░░ 38%` — and an empty string when idle. It reads `vim.g.ish_index_status`, which the picker keeps up to date, and
@@ -126,7 +221,8 @@ ask.link_keys = { 'gf', '<CR>' }
 ### This tree, a server, or both
 
 Both editor clients choose where a search and a question go. Set it with
-`vim.g.ish_source` in Neovim, or `ish.source` in VS Code:
+`:Ish side` or `vim.g.ish_source` in Neovim, or `ish.source` in VS Code.
+`:Ish side server` writes `remote` to the global:
 
 | value | where it goes |
 |---|---|
@@ -147,7 +243,7 @@ starts none. With no index and no server, or with `local` and no index,
 the client asks once before it builds one, because a large tree takes
 hours to embed. It keeps the answer for each tree until the editor starts
 again, and asks once whether a server answers. To build an index after a "Not now", run
-`require('utils.ish').index()` in Neovim, `ish: Refresh the index` in
+`:Ish index` in Neovim, `ish: Refresh the index` in
 VS Code, or `ish index` in a shell. A save refreshes only a tree that is searched here.
 
 ## Use from VS Code

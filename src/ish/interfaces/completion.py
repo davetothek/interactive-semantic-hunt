@@ -78,6 +78,24 @@ def candidates(
     return [] if len(matching) < 2 else matching
 
 
+def values(
+    key: str,
+    settings: Settings,
+    root: Path,
+    served: Served | None = None,
+) -> list[str]:
+    """Return every value that the filter *key* takes, in order, uncut.
+
+    *key* is a filter key with its colon, such as ``lang:``. A word that
+    is no filter key has no value. An editor reads this list to finish
+    the word after a command, where ``candidates()`` leaves out a single
+    match and an exact one.
+    """
+    if key not in KEYS:
+        return []
+    return list(_values_for(key, settings, root, served))
+
+
 def _values_for(
     key: str,
     settings: Settings,

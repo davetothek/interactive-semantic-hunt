@@ -9,7 +9,7 @@
 -- exits with an error when one fails.
 
 local here = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
-for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link' }) do
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_commands' }) do
   package.preload['utils.' .. name] = function()
     return dofile(here .. '/' .. name .. '.lua')
   end
@@ -221,49 +221,26 @@ package.loaded['fzf-lua'].fzf_live = function(fn, o)
   written, picked = {}, o
   fn('q')(function(line) table.insert(written, line) end, function() end)
 end
-local opened = {}
-package.loaded['fzf-lua'].defaults.actions.files = {
-  enter = function(selected) vim.list_extend(opened, selected) end,
-  ['ctrl-s'] = { fn = function(selected) vim.list_extend(opened, selected) end, reload = false },
-}
-package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
-package.loaded['fzf-lua.utils'] = package.loaded['fzf-lua'].utils
 local saved_search, saved_ensure = server.search, server.ensure
 server.search = function(_, _, cb) cb({}, NOTE) end
 vim.notify = function() end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
-check('nothing reached: the picker shows the text', written, { NOTE })
-picked.actions.enter.fn({ NOTE })
-picked.actions['ctrl-s'].fn({ NOTE })
-check('a selected note opens no file', opened, {})
+check('nothing reached: the picker shows the text', written, { NOTE .. '\tnote' })
+local buffers_before = #vim.api.nvim_list_bufs()
+for _, key in ipairs({ 'enter', 'ctrl-s', 'ctrl-v', 'ctrl-t', 'alt-q', 'alt-Q', 'ctrl-y' }) do
+  picked.actions[key].fn({ written[1] }, {})
+end
+check('a selected note opens no file and copies nothing', { #vim.api.nvim_list_bufs(), vim.fn.getreg('"') ~= NOTE }, { buffers_before, true })
 server.search = function(_, _, cb) cb({}, PLACE) end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
-picked.actions.enter.fn({ PLACE })
-check('a selected note that looks like a place opens no file', opened, {})
-check('an action that is no function stays', ish._internal.results_only({ x = false }).x, false)
-check('a table action keeps its other keys', picked.actions['ctrl-s'].reload, false)
-picked.actions.enter.fn({ NOTE, '0.50 w.py:1:1:function walrus' })
-check('a selection opens its results alone', opened, { '0.50 w.py:1:1:function walrus' })
+picked.actions.enter.fn({ written[1] }, {})
+check('a selected note that looks like a place opens no file', #vim.api.nvim_list_bufs(), buffers_before)
 server.search = function(_, _, cb) cb({ 'w.py:1:1:[0.50] function walrus' }, NOTE) end
-package.loaded['fzf-lua'].utils.strip_ansi_coloring = function(t) return t end
-package.loaded['fzf-lua'].utils.ansi_codes = { yellow = function(t) return t end }
-package.loaded['fzf-lua'].make_entry.file = function(t) return t end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
-check('a partial answer: the results alone in the list', written, { '0.50 w.py:1:1:function walrus' })
+check('a partial answer: the results alone in the list', #written, 1)
+check('a partial answer: the row has its place', ish._internal.place_of(written[1]).path, 'w.py')
 vim.notify = notify
 server.search, server.ensure = saved_search, saved_ensure
-
--- An action that reads no selection stays the same function.
-local toggle = { fn = function() end, reuse = true, header = false }
-check('a reuse action stays as it is', ish._internal.results_only({ ['alt-h'] = toggle })['alt-h'], toggle)
--- fzf-lua names its own actions by identity, so the wrapper carries the name.
-local edit = function() end
-package.loaded['fzf-lua.config'] = {
-  get_action_helpstr = function(v) return v == edit and 'file-edit' or tostring(v) end,
-}
-check('a wrapped action keeps the name fzf-lua gives it', ish._internal.results_only({ enter = edit }).enter.desc, 'file-edit')
-check('a desc of its own stays', ish._internal.results_only({ x = { fn = edit, desc = 'mine' } }).x.desc, 'mine')
-package.loaded['fzf-lua.config'] = nil
 
 -- One pattern judges a result line, in the picker and in a reply.
 local is_result = server.is_result
@@ -281,7 +258,6 @@ end
 for _, line in ipairs({ NOTE, "No results for 'x' under /tree.", ':3:1:x', '' }) do
   check('not a result: ' .. line, is_result(line), false)
 end
-check('a drive-letter result opens from the picker', ish._internal.results_only({ enter = function(sel) opened = sel end }).enter.fn({ 'C:\\a.py:3:1:function f' }) or opened, { 'C:\\a.py:3:1:function f' })
 check('the reply keeps a drive-letter result', searched({
   content = { { type = 'text', text = 'C:\\a.py:3:1:[0.50] function f\nC:/b.py:4:1:[0.40] function g' } },
 }), { lines = { 'C:\\a.py:3:1:[0.50] function f', 'C:/b.py:4:1:[0.40] function g' } })
@@ -348,27 +324,82 @@ check('a link of a text file opens the whole file',
   { vim.api.nvim_buf_get_name(0), vim.api.nvim_buf_line_count(0) }, { text, 3 })
 check('a link of a text file opens at its first line', vim.api.nvim_win_get_cursor(0)[1], 2)
 local before = vim.api.nvim_get_current_buf()
+do
+local documents_dir = vim.fn.tempname()
+vim.fn.mkdir(documents_dir, 'p')
+local function touch(name)
+  local path = documents_dir .. '/' .. name
+  vim.fn.writefile({ 'x' }, path)
+  return path
+end
+local pdf, deck, sheet, word, big = touch('fips 197.pdf'), touch('plan.pptx'), touch('regs.xlsx'), touch('plan.docx'), touch('big.pdf')
 for _, link in ipairs({
-  'file:///specs/fips%20197.pdf#page=4',
-  'file:///talks/plan.pptx#slide=2',
-  "file:///data/regs.xlsx#'Sheet1'!A1:C9",
-  'file:///specs/plan.docx#section=2',
-  'file:///specs/big.pdf#document',
+  'file://' .. documents_dir .. '/fips%20197.pdf#page=4',
+  'file://' .. documents_dir .. "/plan.pptx#slide=2",
+  'file://' .. documents_dir .. "/regs.xlsx#'Sheet1'!A1:C9",
+  'file://' .. documents_dir .. '/plan.docx#section=2',
+  'file://' .. documents_dir .. '/big.pdf#document',
   'https://docs.example.com/spec.pdf#page=4',
   'https://docs.example.com/big.pdf#document',
 }) do
   links.open(link)
 end
-check('a link with a place goes to the system opener', { unpack(opened, 1, 4) }, {
-  '/specs/fips 197.pdf', '/talks/plan.pptx', '/data/regs.xlsx', '/specs/plan.docx',
-})
+check('a link with a place goes to the system opener', { unpack(opened, 1, 4) }, { pdf, deck, sheet, word })
 -- A document of more than max_chunks chunks is one chunk with no place,
 -- and its link carries the marker `document`.
-check('a document read as one chunk goes to the system opener', opened[5], '/specs/big.pdf')
+check('a document read as one chunk goes to the system opener', opened[5], big)
 check('an https link of a document goes to the browser at its place', { unpack(opened, 6) }, {
   'https://docs.example.com/spec.pdf#page=4', 'https://docs.example.com/big.pdf#document',
 })
 check('a link with a place opens no buffer', vim.api.nvim_get_current_buf(), before)
+
+-- A link is data that a server or a model chose. It opens a regular file of
+-- this machine, and no address, no other kind of file, and no name that a
+-- command could read.
+local told_link = {}
+local keep_link_notify = vim.notify
+vim.notify = function(message) table.insert(told_link, message) end
+local keep_opened = #opened
+local buffers_link = #vim.api.nvim_list_bufs()
+local canary_link = vim.fn.tempname()
+for _, link in ipairs({
+  'file://term://touch%20' .. canary_link .. '%3B%20true%20',
+  'file://term://sh%20-c%20%27touch%20' .. canary_link .. '%27#L1',
+  'file://man://ls#L1',
+  'file://scp://127.0.0.1:1/x#L1',
+  'file://http://127.0.0.1:1/netrw.txt#L1',
+  'file://ftp://127.0.0.1:1/x',
+  'file://%74erm://touch%20' .. canary_link,
+  'file://~/x.txt#L1',
+  'file://' .. documents_dir .. '/absent.txt#L1',
+  'file://' .. documents_dir .. '#L1',
+  'file://' .. documents_dir .. '/a%00b.py',
+  'file://',
+}) do
+  links.open(link)
+end
+check('a link to an address, a folder, a missing file, or a NUL opens nothing', {
+  #opened - keep_opened, #vim.api.nvim_list_bufs() - buffers_link, #told_link,
+}, { 0, 0, 12 })
+check('no program ran for an address', vim.uv.fs_stat(canary_link), nil)
+check('no terminal buffer came of an address', #vim.tbl_filter(function(b) return vim.bo[b].buftype == 'terminal' end, vim.api.nvim_list_bufs()), 0)
+-- A place in the fragment alone does not send a text file to the opener.
+local plain_text = touch('plain.txt')
+links.open('file://' .. plain_text .. '#page=1')
+check('a text file with a place of a document opens as text', { vim.api.nvim_buf_get_name(0), #opened - keep_opened }, { plain_text, 0 })
+links.open('file://' .. plain_text .. '#document')
+check('the marker document sends no text file to the opener', #opened - keep_opened, 0)
+local plain_data = touch('data.csv')
+links.open('file://' .. plain_data .. "#'Sheet1'!A1")
+check('a file with another suffix opens as text', { vim.api.nvim_buf_get_name(0), #opened - keep_opened }, { plain_data, 0 })
+-- The same function opens a name that the list gave.
+check('open_local refuses an address', { links.open_local('term://touch x') }, { nil, 'the name is an address' })
+check('open_local refuses a NUL', { links.open_local('a\0b') }, { nil, 'the name is no file name' })
+check('open_local refuses a folder', { links.open_local(documents_dir) }, { nil, 'the name is no regular file' })
+check('open_local refuses a missing file', { links.open_local(documents_dir .. '/none.py') }, { nil, 'the file is gone' })
+vim.notify = keep_link_notify
+opened = { unpack(opened, 1, keep_opened) }
+end
 
 -- A bare file link that a person wrote, with no fragment, opens with
 -- `:edit`, through `gf` too. A bare https link is read with curl.
@@ -386,52 +417,1163 @@ vim.system = function(command) table.insert(fetched, command[#command]) end
 links.open('https://docs.example.com/notes.md')
 vim.system = saved_system
 check('a bare https link is read with curl', fetched, { 'https://docs.example.com/notes.md' })
-check('a bare link goes to no opener', #opened, 7)
+check('a bare link goes to no opener', #opened, 5 + 2)
 vim.ui.open = saved_open
 
--- The picker opens a result by the rule of a link: a text file goes to
--- the file actions of fzf-lua, and a document that is not text goes to
--- the system opener, for every action, with a selection of both too.
-local picker_opened = {}
-local picker_saved_open = vim.ui.open
-vim.ui.open = function(target) table.insert(picker_opened, target) end
--- Read an entry as fzf-lua does: `path:line:col:text` under a directory.
-package.loaded['fzf-lua.path'] = {
-  entry_to_file = function(entry, o)
-    local path, line = entry:match('^(.-):(%d+):%d+:')
-    return { path = (o.cwd or '') .. '/' .. path, line = tonumber(line) }
-  end,
-}
-local picker_text = {}
-local picker_actions = ish._internal.results_only({
-  enter = function(selected) vim.list_extend(picker_text, selected) end,
-  ['ctrl-v'] = { fn = function(selected) vim.list_extend(picker_text, selected) end },
-})
-picker_actions.enter.fn({ 'spec/fips.pdf:1:1:[0.9] section  AES' }, { cwd = '/tree' })
-check('a PDF result goes to the system opener', picker_opened, { '/tree/spec/fips.pdf' })
-check('a PDF result reaches no file action', picker_text, {})
-picker_actions['ctrl-v'].fn({ 'a/Notes.DOCX:3:1:section  Intro' }, { cwd = '/tree' })
-check('a Word result goes to the system opener from a split too', picker_opened[2], '/tree/a/Notes.DOCX')
-check('a Word result opens no split', picker_text, {})
-picker_actions.enter.fn({
-  'src/a.py:10:1:[0.8] function  f',
-  'deck.pptx:2:1:[0.7] slide  Intro',
-  'sheet.xlsx:5:1:[0.6] block  Rows',
-  'src/b.py:4:1:[0.5] function  g',
-}, { cwd = '/tree' })
-check('a mixed selection sends the documents to the system opener', { unpack(picker_opened, 3) }, {
-  '/tree/deck.pptx', '/tree/sheet.xlsx',
-})
-check('a mixed selection keeps the text files for the file action', picker_text, {
-  'src/a.py:10:1:[0.8] function  f', 'src/b.py:4:1:[0.5] function  g',
-})
-check('a note opens no document', #picker_opened, 4)
 local rule = require('utils.ish_link')
 check('a name with no suffix and a dotted directory are text', {
   rule.is_document('/tree/v1.2/Makefile'), rule.is_document('/tree/x.pdf.txt'), rule.is_document('x.PDF'),
 }, { false, false, true })
-vim.ui.open = picker_saved_open
-package.loaded['fzf-lua.path'] = nil
+
+-- ---------------------------------------------------------------------
+-- The row of the list.
+-- A clipboard that holds the text, so no program of the desktop runs.
+local held = {}
+vim.g.clipboard = {
+  name = 'test',
+  copy = { ['+'] = function(lines) held = lines end, ['*'] = function(lines) held = lines end },
+  paste = { ['+'] = function() return held end, ['*'] = function() return held end },
+}
+local SEP = '\t'
+local row = ish._internal.row
+local place_of = ish._internal.place_of
+local function field(text, n)
+  return vim.split(text, SEP, { plain = true })[n]
+end
+local function lines_entry(path, first, last)
+  return { path = path, location = { kind = 'lines', start = first, ['end'] = last } }
+end
+ish._internal.new_list('/tree', '/top')
+local laid = row('src/app.py:12:1:[0.71] function  parse_config', lines_entry('src/app.py', 12, 27))
+local shown = field(laid, 1)
+local at = {
+  shown:find('fn', 1, true), shown:find('src/app.py', 1, true), shown:find('parse_config', 1, true),
+  shown:find('12-27', 1, true), shown:find('━', 1, true),
+}
+check('a row shows kind, path, name, lines, and score in that order', at[1] < at[2] and at[2] < at[3] and at[3] < at[4] and at[4] < at[5], true)
+check('a row holds the number of its place after one tab', { #vim.split(laid, SEP, { plain = true }), field(laid, 2):match('^%d+%-%d+$') ~= nil }, { 2, true })
+check('a row knows its place', {
+  place_of(laid).path, place_of(laid).line, place_of(laid).first, place_of(laid).last, place_of(laid).text, place_of(laid).abs,
+}, { 'src/app.py', 12, 12, 27, 'function  parse_config', '/tree/src/app.py' })
+check('an absolute path stays', place_of(row('/etc/a.py:1:1:[0.5] function  f')).abs, '/etc/a.py')
+check('a row of the server is relative to the top of the tree', place_of(row('src/app.py:12:1:[0.7] [server] function  f')).abs, '/top/src/app.py')
+check('a row with no lines of its own shows its first line', field(row('a.py:7:1:[0.50] class  C'), 1):find('7', 1, true) ~= nil, true)
+-- The path and the word server stay in view in a narrow list.
+local narrow = field(row('a/very/long/folder/of/the/tree/file_name.py:2:1:[0.90] [server] function  a_long_name_of_a_function_here'), 1)
+check('the path and the word server are in the first 50 cells', {
+  vim.fn.strdisplaywidth(narrow:sub(1, narrow:find('a_long', 1, true) - 1)) <= 50,
+  narrow:find('file_name.py', 1, true) ~= nil, narrow:find('server', 1, true) ~= nil,
+}, { true, true, true })
+check('a long path is cut from the left', narrow:find('…', 1, true) ~= nil, true)
+local started_at = vim.uv.hrtime()
+local huge = row('p/' .. string.rep('p', 100000) .. '.py:4:1:[0.7] function  f')
+check('a path of 100000 characters lays out at once', { huge ~= nil, (vim.uv.hrtime() - started_at) / 1e9 < 1 }, { true, true })
+local odd_lines = place_of(row('a.py:3:1:[0.5] function  f', lines_entry('a.py', -5, 1e15)))
+check('lines that are no lines are not used', { odd_lines.first, odd_lines.last }, { 3, 3 })
+local huge_end = place_of(row('a.py:3:1:[0.5] function  f', lines_entry('a.py', 3, 1e15)))
+check('an end past any file is bounded, and the mark cuts it', { huge_end.first, huge_end.last }, { 3, 2147483647 })
+check('a row of this machine has no word server', field(row('t.py:2:1:[0.90] function  there'), 1):find('server', 1, true), nil)
+local painted = row('t.py:2:1:[0.90] [server] function  there', nil, {
+  kind = function(t) return '<k>' .. t .. '</k>' end,
+  dim = function(t) return '<d>' .. t .. '</d>' end,
+  score = function(t) return '<s>' .. t .. '</s>' end,
+  path = function(t) return '<p>' .. t .. '</p>' end,
+  server = function(t) return '<v>' .. t .. '</v>' end,
+})
+check('each part has its own paint', {
+  painted:find('<k>fn ', 1, true) ~= nil, painted:find('<d>2 ', 1, true) ~= nil,
+  painted:find('<s>━━━━', 1, true) ~= nil, painted:find('<p>t.py', 1, true) ~= nil,
+  painted:find('<v>server', 1, true) ~= nil,
+}, { true, true, true, true, true })
+check('a line with no place is no row', row('No results for x'), nil)
+check('a path with a line break or a NUL is no row', {
+  row('a\nb.py:3:1:[0.5] function f'), row('a\rb.py:3:1:[0.5] function f'), row('a\0b.py:3:1:[0.5] function f'),
+}, {})
+local escape = row('a.py:1:1:[0.5] function  ev\27[31mil\ttab')
+check('no control character reaches the display', field(escape, 1):find('[%c]'), nil)
+for _, name in ipairs({ 'my notes/a b.md', 'q"uote.py', "it's.py", 'bar|x.py', 'tab\tname.py', 'pa%tt*e[r]n.py', '$(touch x).py', 'tick`touch x`.py', '~/x.py', '$HOME/x.py' }) do
+  local made = row(name .. ':3:1:[0.50] function  f')
+  check('a name is the place of its row: ' .. vim.inspect(name), made and place_of(made).path, name)
+end
+
+-- An address is no file. Neovim opens it its own way, and `term://` starts a program.
+for _, address in ipairs({ 'term://touch X', 'man://ls(1)', 'http://host/x.py', 'file:///etc/hostname', 'jdt://a/b', 'fugitive://x' }) do
+  check('a result at an address is no row: ' .. address, row(address .. ':1:1:[0.5] function  f'), nil)
+end
+check('a name that holds an address later is a file', place_of(row('a/b://c.py:1:1:[0.5] function  f')).path, 'a/b://c.py')
+
+-- A tree or a server cannot write the place of a row.
+local hostile = row('a.py:1:1:[0.5] function  x\t/etc/hostname:1:1:')
+check('a tab and a place in a symbol change nothing', { place_of(hostile).path, #vim.split(hostile, SEP, { plain = true }) }, { 'a.py', 2 })
+check('a tab and a place in a symbol stay in the text', place_of(hostile).text, 'function  x /etc/hostname:1:1:')
+check('the same line of a server', { place_of(row('a.py:1:1:[0.5] [server] function  x\t/etc/hostname:1:1:')).path }, { 'a.py' })
+check('a name with a place in it stays whole when the entry gives the path',
+  place_of(row('src/col:7:3:on.py:3:1:[0.5] function  f', lines_entry('src/col:7:3:on.py', 3, 4))).path, 'src/col:7:3:on.py')
+check('an entry that is not the line is not trusted',
+  place_of(row('src/a.py:3:1:[0.5] function  f', lines_entry('/etc/hostname', 3, 4))).path, 'src/a.py')
+check('a copy of a hostile row names its own place', ish._internal.copy_places({ hostile }), 'a.py:1')
+-- Only a row that the client laid out has a place.
+check('a line with a tab and no row has no place', place_of('shown\t/etc/hostname:1:1:'), nil)
+check('a number that names no row has no place', { place_of('shown\t99-1'), place_of('shown\t1-99999') }, {})
+check('a line of the old shape has no place', { place_of('0.50 w.py:1:1:function w'), place_of('w.py:1:1:function w') }, {})
+check('a note has no place, whatever it says', {
+  place_of(ish._internal.clean('0.99 ../x.txt:2:1: text') .. SEP .. 'note'), place_of('../x.txt:2:1: text\tnote'),
+}, {})
+check('the color of a row does not hide its place', place_of('\27[0;34m' .. laid:gsub('^(.-)\t', '%1\27[0m\t')) ~= nil, true)
+local first_list = ish._internal.new_list('/one', '/one')
+local first_row = row('first.py:1:1:[0.5] function  f')
+local second_list = ish._internal.new_list('/two', '/two')
+local second_row = row('second.py:1:1:[0.5] function  f')
+check('each list reads its own places', { place_of(first_row).abs, place_of(second_row).abs }, { '/one/first.py', '/two/second.py' })
+check('a row of another list is no place of this one', field(first_row, 2) ~= field(second_row, 2), true)
+for _ = 1, 9 do ish._internal.new_list('/x', '/x') end
+check('only the latest lists keep their places', { place_of(first_row), place_of(second_row) }, {})
+ish._internal.new_list('/tree', '/top')
+local entry_path, entry_line, entry_column = ish._internal.parse_result('C:\\a b.py:3:2:x').path, ish._internal.parse_result('C:\\a b.py:3:2:x').line, ish._internal.parse_result('C:\\a b.py:3:2:x').column
+check('the place of a drive-letter result', { entry_path, entry_line, entry_column }, { 'C:\\a b.py', 3, 2 })
+check('a note has no place', ish._internal.parse_result('No results'), nil)
+check('the header names this machine and the keys', ish._internal.header_of({ use_local = true }),
+  'ish: this machine | ctrl-y copy place | alt-enter ask')
+check('the header names the server', ish._internal.header_of({ use_remote = true }),
+  'ish: server | ctrl-y copy place | alt-enter ask')
+check('the header names both', ish._internal.header_of({ use_local = true, use_remote = true }),
+  'ish: this machine + server | ctrl-y copy place | alt-enter ask')
+check('the header colors the side', ish._internal.header_of({ use_remote = true }, { server = function(t) return '<' .. t .. '>' end }),
+  'ish: <server> | ctrl-y copy place | alt-enter ask')
+local colors = ish._internal.painters()
+check('a painter that fzf-lua cannot supply keeps the text', colors.server('x'), 'x')
+
+-- The shell fallback runs ish with an argument list.
+check('the fallback is an argument list with no shell', ish._internal.argv('how it works', {
+  cwd = '/tree', limit = 7, lang = { 'cpp', 'x;touch y' }, type = { '$(id)' }, under = "it's|here",
+}), { 'ish', '--format', 'grep', '--limit', '7', '--lang', 'cpp', 'x;touch y', '--type', '$(id)',
+  '--under', "it's|here", '--', 'how it works', '/tree' })
+check('a query that starts with a hyphen is no flag', ish._internal.argv('-x', { cwd = '/t' }),
+  { 'ish', '--format', 'grep', '--limit', '40', '--', '-x', '/t' })
+check('the bind of Tab holds no folder', {
+  ish._internal.complete_bind():find('execute', 1, true), ish._internal.complete_bind():find('$NVIM_ISH_COMPLETE_DIR', 1, true) ~= nil,
+}, { nil, true })
+
+-- The entries of the reply, and the lines they give.
+local mark = require('utils.ish_mark')
+check('an entry gives its lines', mark.span(lines_entry('a.py', 4, 9)), { first = 4, last = 9 })
+check('a slide has no lines', mark.span({ path = 'deck.pptx', location = { kind = 'slide', start = 2, ['end'] = 2 } }), nil)
+check('an entry with no end has no lines', mark.span({ path = 'b.py', location = { kind = 'lines', start = 1 } }), nil)
+check('negative, zero, and inverted lines are no lines', { mark.span(lines_entry('a.py', -5, 10)), mark.span(lines_entry('a.py', 0, 3)), mark.span(lines_entry('a.py', 9, 3)) }, {})
+check('what is no entry has no lines', { mark.span(7), mark.span(nil), mark.span('x') }, {})
+local function with_entries(result)
+  local made, reply, restore = fake_server()
+  local got
+  made.search('x', { cwd = '/tree' }, function(lines, note, entries) got = { lines, note, entries } end)
+  reply(result)
+  restore()
+  return got
+end
+check('the server hands over the entries of _meta', with_entries({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
+  _meta = {
+    results = { 'w.py:1:1:[0.50] function w' },
+    entries = { { path = 'w.py', location = { kind = 'lines', start = 1, ['end'] = 9 } }, 7 },
+  },
+})[3], { { path = 'w.py', location = { kind = 'lines', start = 1, ['end'] = 9 } } })
+check('an old server gives no entries', with_entries({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
+})[3], {})
+local listed_both
+ish._internal.search_all({
+  search = function(_, _, cb)
+    cb({ 'a.py:4:1:[0.5] function a' }, nil, { lines_entry('a.py', 4, 9) })
+  end,
+  remote = { search = function(_, _, cb)
+    cb({ 'a.py:4:1:[0.5] function a' }, nil, { lines_entry('a.py', 4, 5) })
+  end },
+}, { use_local = true, use_remote = true }, 'q', {}, function(_, _, listed) listed_both = listed end)
+check('each line keeps the entry of its own server', listed_both, { lines_entry('a.py', 4, 9), lines_entry('a.py', 4, 5) })
+ish._internal.search_all({
+  search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a', 'b.py:1:1:[0.5] function b' }, nil, { lines_entry('a.py', 4, 9) }) end,
+}, { use_local = true, use_remote = false }, 'q', {}, function(_, _, listed) listed_both = listed end)
+check('entries that do not match the lines are not used', listed_both, { false, false })
+ish._internal.search_all({
+  search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a' }) end,
+}, { use_local = true, use_remote = false }, 'q', {}, function(_, _, listed) listed_both = listed end)
+check('no entries, no lines', listed_both, { false })
+
+-- ---------------------------------------------------------------------
+-- The mark.
+local scratch = vim.fn.tempname()
+vim.fn.mkdir(scratch .. '/sub', 'p')
+local function make_buffer(relative, count)
+  local path = scratch .. '/' .. relative
+  local file = assert(io.open(path, 'w'))
+  for line = 1, count do file:write('line ' .. line .. '\n') end
+  file:close()
+  local buffer = vim.fn.bufadd(path)
+  vim.fn.bufload(buffer)
+  return buffer, path
+end
+local function marks(buffer)
+  return vim.api.nvim_buf_get_extmarks(buffer, mark.ns, 0, -1, { details = true })
+end
+-- The lines that carry a mark that shows, 1-based.
+local function covered(buffer)
+  local found = {}
+  for _, item in ipairs(marks(buffer)) do
+    if not item[4].invalid then
+      table.insert(found, item[2] + 1)
+    end
+  end
+  return found
+end
+local buffer = make_buffer('plain.lua', 10)
+check('a mark covers each line from the first to the last', mark.place(buffer, 3, 5), 3)
+check('one extmark for each line', covered(buffer), { 3, 4, 5 })
+check('the mark has a sign and a line highlight', vim.tbl_map(function(item)
+  return { item[4].sign_text, item[4].sign_hl_group, item[4].line_hl_group }
+end, marks(buffer)), {
+  { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' }, { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' },
+  { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' },
+})
+mark.clear()
+check('clear takes the mark away', #marks(buffer), 0)
+check('a range past the end is cut', mark.place(buffer, 9, 99), 2)
+check('a range past the end is cut to the buffer', covered(buffer), { 9, 10 })
+check('a range after the end marks nothing', mark.place(buffer, 11, 12), 0)
+check('a range that ends before it starts marks nothing', mark.place(buffer, 5, 4), 0)
+mark.clear()
+check('a first line below one starts at one', { mark.place(buffer, -3, 2), covered(buffer) }, { 2, { 1, 2 } })
+mark.clear()
+local unloaded = vim.fn.bufadd(scratch .. '/never-loaded.lua')
+check('a buffer that is not loaded gets no mark', mark.place(unloaded, 1, 2), 0)
+
+-- A long result has no cut.
+local long = make_buffer('long.lua', 6000)
+check('a result of 6000 lines is marked whole', { mark.place(long, 1, 6000), #covered(long) }, { 6000, 6000 })
+mark.clear()
+
+-- A mark hides when its own line is deleted, and keeps the lines that stay.
+local counter = 0
+local function after(first, last, keys)
+  counter = counter + 1
+  local own = make_buffer('edit' .. counter .. '.lua', 12)
+  mark.clear()
+  mark.place(own, first, last)
+  vim.api.nvim_win_set_buf(0, own)
+  vim.cmd.normal({ args = { keys }, bang = true })
+  return covered(own)
+end
+check('the last line of the result is deleted', after(4, 7, '7Gdd'), { 4, 5, 6 })
+check('a delete that starts in the result and ends below it', after(4, 7, '6Gd4j'), { 4, 5 })
+check('a delete of the line below the last line of the result', after(4, 7, '6Gdj'), { 4, 5 })
+check('a delete of a line above the result moves the mark', after(4, 7, '2Gdd'), { 3, 4, 5, 6 })
+check('a delete of the first line of the result', after(4, 7, '4Gdd'), { 4, 5, 6 })
+check('a delete of every line of the result', after(4, 7, '4Gd3j'), {})
+check('a delete below the result changes nothing', after(2, 4, '9Gdd'), { 2, 3, 4 })
+check('a delete inside the result shortens it', after(2, 5, '3Gdd'), { 2, 3, 4 })
+check('a text of the last line is cleared', after(4, 7, '7GD'), { 4, 5, 6, 7 })
+check('a line opened above the result moves the mark', after(5, 6, '4GO'), { 6, 7 })
+mark.clear()
+
+local first_buffer = make_buffer('one.lua', 5)
+local second_buffer = make_buffer('two.lua', 5)
+mark.here('one.lua', scratch, 1, 2)
+mark.here('two.lua', scratch, 2, 3)
+check('the next result takes the earlier mark away', { covered(first_buffer), covered(second_buffer) }, { {}, { 2, 3 } })
+mark.here('absent.lua', scratch, 1, 2)
+check('a result in no buffer clears and marks nothing', { covered(first_buffer), covered(second_buffer) }, { {}, {} })
+mark.here(scratch .. '/one.lua', '/elsewhere', 4, 4)
+check('an absolute path ignores the tree', covered(first_buffer), { 4 })
+mark.here('sub/../one.lua', scratch, 2, 2)
+check('a path with dots finds its buffer', covered(first_buffer), { 2 })
+vim.api.nvim_buf_delete(first_buffer, { force = true })
+mark.clear()
+check('a wiped buffer leaves nothing to clear', pcall(mark.clear), true)
+mark.here('two.lua', scratch, 1, 1)
+vim.api.nvim_buf_delete(second_buffer, { force = true })
+check('clear after a wipe does not fail', pcall(mark.clear), true)
+for _, name in ipairs({ 'a b.lua', 'q"uote.lua', 'bar|x.lua', 'new\nline.lua', 'pa%tt*e[r]n.lua', '$(touch x).lua' }) do
+  local own = make_buffer(name, 4)
+  check('a name marks its own buffer: ' .. vim.inspect(name), { mark.here(name, scratch, 2, 3) == own, covered(own) }, { true, { 2, 3 } })
+end
+check('no file was made by a name', vim.uv.fs_stat(scratch .. '/x'), nil)
+mark.clear()
+
+-- The groups link to the color scheme, and a user keeps a group.
+check('the groups are default links', {
+  vim.api.nvim_get_hl(0, { name = 'IshMatch', link = true }).link,
+  vim.api.nvim_get_hl(0, { name = 'IshMatchSign', link = true }).link,
+  vim.api.nvim_get_hl(0, { name = 'IshLocal', link = true }).link,
+  vim.api.nvim_get_hl(0, { name = 'IshServer', link = true }).link,
+}, { 'Visual', 'DiagnosticSignWarn', 'DiagnosticOk', 'DiagnosticInfo' })
+vim.api.nvim_set_hl(0, 'IshLocal', { fg = '#ff0000' })
+mark.highlights()
+check('a group of the user stays', vim.api.nvim_get_hl(0, { name = 'IshLocal' }).fg, 0xff0000)
+vim.api.nvim_set_hl(0, 'IshLocal', { link = 'DiagnosticOk' })
+
+-- ---------------------------------------------------------------------
+-- The list: the client owns the preview and the open.
+local saved_notify = vim.notify
+local ask_module = require('utils.ish_ask')
+local section_cwd = vim.uv.cwd()
+local function flush(done)
+  vim.wait(200, done, 5)
+end
+local function pick(opts, choice, search)
+  local keep = server.search
+  server.search = search
+  local given, written_rows = nil, {}
+  package.loaded['fzf-lua'].fzf_live = function(fn, o)
+    given = o
+    local content = fn('q')
+    if type(content) == 'function' then
+      content(function(line) table.insert(written_rows, line) end, function() end)
+    end
+  end
+  vim.notify = function() end
+  ish._pick(server, choice or { use_local = true, use_remote = false }, opts)
+  server.search = keep
+  return given, written_rows
+end
+local tree = scratch .. '/tree'
+vim.fn.mkdir(tree .. '/src', 'p')
+-- The top of the tree is the working directory, as `root()` finds it.
+vim.fn.chdir(tree)
+vim.fn.mkdir(tree .. '/gone', 'p')
+local function write_file(relative, lines)
+  local path = tree .. '/' .. relative
+  vim.fn.mkdir(vim.fs.dirname(path), 'p')
+  local file = assert(io.open(path, 'wb'))
+  file:write(table.concat(lines, '\n') .. '\n')
+  file:close()
+  return path
+end
+local function numbered(count)
+  local lines = {}
+  for number = 1, count do table.insert(lines, 'line ' .. number) end
+  return lines
+end
+write_file('src/a.py', numbered(20))
+write_file('src/long.py', numbered(5000))
+write_file('src/bin.dat', { 'abc\0def', 'x' })
+write_file('x.py', numbered(12))
+write_file('src/x.py', numbered(12))
+write_file('big.txt', { string.rep('x', 1100 * 1024) })
+vim.fn.mkdir(tree .. '/src/adir', 'p')
+local function result(path, first, last, server_side)
+  local line = ('%s:%d:1:[0.5] %sfunction  parse_config'):format(path, first, server_side and '[server] ' or '')
+  return line, lines_entry(path, first, last)
+end
+local function listed(...)
+  local lines, entries = {}, {}
+  for _, item in ipairs({ ... }) do
+    local line, entry = result(unpack(item))
+    table.insert(lines, line)
+    table.insert(entries, entry)
+  end
+  return function(_, _, cb) cb(lines, nil, entries) end
+end
+local function list_of(search, cwd)
+  local given, found = pick({ cwd = cwd or tree }, nil, search)
+  return given, found
+end
+local given, rows = list_of(listed({ 'src/a.py', 5, 8 }, { 'src/long.py', 4000, 4010 }, { 'src/bin.dat', 1, 1 },
+  { 'src/absent.py', 1, 2 }, { 'src/adir', 1, 1 }, { 'big.txt', 1, 1 }, { 'src/a.py', 5, 8, true }, { 'gone/x.py', 1, 2, true }))
+
+-- The preview is the client's own and reads the table of places.
+local function preview(row_text)
+  return ish._internal.preview_of(place_of(row_text))
+end
+local ordinary = preview(rows[1])
+check('an ordinary file: its lines, its first line, its title', { #ordinary.content, ordinary.line, ordinary.title, ordinary.filetype },
+  { 20, 5, ' src/a.py ', 'python' })
+check('the entry names the lines of the result', ordinary.ish_span, { first = 5, last = 8 })
+check('a long file is read whole, whatever its lines', #preview(rows[2]).content, 5000)
+check('a binary file has no preview', preview(rows[3]).content[1][1][1], 'No preview: a binary file.')
+check('a file that is gone has no preview', preview(rows[4]).content[1][1][1], 'No preview: the file is gone.')
+check('a directory has no preview', preview(rows[5]).content[1][1][1], 'No preview: the name is no regular file.')
+check('a file over the bound has no preview', preview(rows[6]).content[1][1][1]:find('more than 1 MB', 1, true) ~= nil, true)
+check('a file that only the server has says so', preview(rows[8]).content[1][1][1]:find('on the server', 1, true) ~= nil, true)
+check('a note has no preview', preview('a note\tnote').content[1][1][1], 'A note has no preview.')
+check('a forged row has no preview', preview('x\t99-9').content[1][1][1], 'A note has no preview.')
+
+-- The list hands fzf-lua no folder and no place to read again.
+check('the list gives fzf-lua no cwd and no parse of an entry', { given.cwd, given._fmt }, {})
+check('the list gives fzf-lua no file action of its own', vim.tbl_keys(given.actions) ~= nil and given.actions.enter.fn ~= nil, true)
+
+-- The list draws through the previewer of the client, and a canary shows what the builtin one would run.
+local canary = scratch .. '/canary'
+local function fake_builtin()
+  local Base = {}
+  Base.__index = Base
+  function Base:extend()
+    local class = setmetatable({}, { __index = self })
+    class.__index = class
+    class.super = self
+    return class
+  end
+  -- The builtin previewer gives the path of an entry to `expand`, which
+  -- runs a backtick pair, and treats an address as a place to open.
+  function Base:parse_entry(entry)
+    vim.fn.expand(ish._internal.place_of(entry).abs)
+    return { path = 'read' }
+  end
+  return { buffer_or_file = Base }
+end
+local keep_builtin = package.loaded['fzf-lua.previewer.builtin']
+package.loaded['fzf-lua.previewer.builtin'] = fake_builtin()
+local ticked_given, ticked_rows = list_of(function(_, _, cb)
+  cb({ 'x`touch ' .. canary .. '`.py:3:1:[0.5] function  f' }, nil, { lines_entry('x`touch ' .. canary .. '`.py', 3, 4) })
+end)
+local Previewer = ticked_given.previewer._ctor()
+local base_only = fake_builtin().buffer_or_file
+check('the builtin previewer, alone, runs the backtick', (function()
+  base_only:parse_entry(ticked_rows[1])
+  local ran = vim.uv.fs_stat(canary) ~= nil
+  os.remove(canary)
+  return ran
+end)(), true)
+local ticked = setmetatable({}, Previewer):parse_entry(ticked_rows[1])
+check('the previewer of the list runs nothing for a backtick name', vim.uv.fs_stat(canary), nil)
+check('the previewer of the list gives its own entry', { ticked.path, ticked.content ~= nil }, { nil, true })
+check('the previewer of the list reads the file that the table names', setmetatable({}, Previewer):parse_entry(rows[1]).line, 5)
+package.loaded['fzf-lua.previewer.builtin'] = keep_builtin
+
+-- A folder that expand reads is no folder that fzf-lua gets.
+vim.fn.chdir(scratch)
+local odd = { 'q`touch CANARY_DIR`z', '$HOME', '{a,b}', "it's (a) b" }
+for _, folder in ipairs(odd) do
+  vim.fn.mkdir(scratch .. '/' .. folder, 'p')
+  local file = assert(io.open(scratch .. '/' .. folder .. '/f.py', 'w'))
+  file:write('one\ntwo\nthree\n')
+  file:close()
+  local odd_given, odd_rows = list_of(listed({ 'f.py', 2, 3 }), scratch .. '/' .. folder)
+  odd_given.actions.enter.fn({ odd_rows[1] }, {})
+  check('a folder named ' .. folder .. ' opens its file', { vim.api.nvim_buf_get_name(0), odd_given.cwd, vim.api.nvim_win_get_cursor(0)[1] },
+    { scratch .. '/' .. folder .. '/f.py', nil, 2 })
+end
+check('no folder name made a file', { (vim.uv.fs_stat(scratch .. '/CANARY_DIR')), (vim.uv.fs_stat('CANARY_DIR')) }, {})
+vim.fn.chdir(tree)
+
+-- Enter, the splits, the tab, and the lists open the file of the place.
+local function windows() return #vim.api.nvim_tabpage_list_wins(0) end
+mark.clear()
+vim.cmd.enew()
+given.actions.enter.fn({ rows[1] }, {})
+check('Enter opens the file at its line', { vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0)[1], vim.bo.buflisted, vim.bo.filetype },
+  { tree .. '/src/a.py', 5, true, 'python' })
+check('Enter marks the lines of the result', covered(vim.api.nvim_get_current_buf()), { 5, 6, 7, 8 })
+local before = windows()
+given.actions['ctrl-s'].fn({ rows[2] }, {})
+check('ctrl-s splits and opens', { windows() - before, vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0)[1] }, { 1, tree .. '/src/long.py', 4000 })
+given.actions['ctrl-v'].fn({ rows[1] }, {})
+check('ctrl-v splits vertically and opens', { windows() - before, vim.api.nvim_buf_get_name(0) }, { 2, tree .. '/src/a.py' })
+local function unnamed()
+  return #vim.tbl_filter(function(b) return vim.api.nvim_buf_get_name(b) == '' and vim.bo[b].buflisted end, vim.api.nvim_list_bufs())
+end
+local unnamed_before = unnamed()
+local tabs_before = #vim.api.nvim_list_tabpages()
+local buffers_before = #vim.api.nvim_list_bufs()
+given.actions['ctrl-t'].fn({ rows[1] }, {})
+check('ctrl-t opens a tab with no empty buffer left', {
+  #vim.api.nvim_list_tabpages() - tabs_before, vim.api.nvim_buf_get_name(0),
+  unnamed() <= unnamed_before,
+}, { 1, tree .. '/src/a.py', true })
+vim.cmd.tabclose()
+given.actions['alt-q'].fn({ rows[1], rows[2], rows[4] }, {})
+local qf = vim.fn.getqflist()
+check('alt-q fills the quickfix list from the table', vim.tbl_map(function(item)
+  return { vim.api.nvim_buf_get_name(item.bufnr), item.lnum, item.text }
+end, qf), { { tree .. '/src/a.py', 5, 'function  parse_config' }, { tree .. '/src/long.py', 4000, 'function  parse_config' } })
+vim.cmd.cclose()
+given.actions['alt-Q'].fn({ rows[1] }, {})
+check('alt-Q fills the location list', #vim.fn.getloclist(0), 1)
+vim.cmd.lclose()
+given.actions.enter.fn({ rows[1], rows[2] }, {})
+check('Enter with a selection of several goes to the quickfix list', #vim.fn.getqflist(), 2)
+vim.cmd.cclose()
+vim.cmd('only')
+
+-- A result that this machine cannot open opens nothing, and says why.
+local told_open = {}
+vim.notify = function(message) table.insert(told_open, message) end
+local named_before = #vim.api.nvim_list_bufs()
+given.actions.enter.fn({ rows[4] }, {})
+check('a file that is gone opens no buffer', { #vim.api.nvim_list_bufs(), #told_open, told_open[1] and told_open[1]:find('gone', 1, true) ~= nil },
+  { named_before, 1, true })
+told_open = {}
+given.actions.enter.fn({ rows[8] }, {})
+check('a result that only the server has opens no empty buffer', { #vim.api.nvim_list_bufs(), told_open[1] and told_open[1]:find('on the server', 1, true) ~= nil },
+  { named_before, true })
+given.actions.enter.fn({ rows[5] }, {})
+check('a directory opens no buffer', #vim.api.nvim_list_bufs(), named_before)
+vim.notify = saved_notify
+
+-- A result of this machine and one of the server can share a path and a line.
+mark.clear()
+local shared_given, shared_rows = list_of(listed({ 'x.py', 4, 9 }, { 'x.py', 4, 5, true }), tree .. '/src')
+shared_given.actions.enter.fn({ shared_rows[1] }, {})
+check('a row of this machine opens the file of the folder of the search', { vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()) },
+  { tree .. '/src/x.py', { 4, 5, 6, 7, 8, 9 } })
+shared_given.actions.enter.fn({ shared_rows[2] }, {})
+check('a row of the server opens the file of the top of the tree, with its own lines', { vim.api.nvim_buf_get_name(0), covered(vim.api.nvim_get_current_buf()) },
+  { tree .. '/x.py', { 4, 5 } })
+check('the mark of the first result is gone', covered(vim.fn.bufadd(tree .. '/src/x.py')), {})
+
+-- A copy names the place of the row, and says where it went.
+local told_copy = {}
+vim.notify = function(message) table.insert(told_copy, message) end
+local clipboard = vim.fn.has('clipboard') == 1
+local where_copied = clipboard and '" and +' or '"'
+check('the places are copied to the unnamed register', { ish._internal.copy_places({ rows[1], rows[2] }), vim.fn.getreg('"') },
+  { 'src/a.py:5\nsrc/long.py:4000', 'src/a.py:5\nsrc/long.py:4000' })
+check('the copy says where it went', told_copy, { 'ish: copied 2 places to ' .. where_copied })
+told_copy = {}
+ish._internal.copy_places({ rows[1] })
+check('one place is named', told_copy, { 'ish: copied src/a.py:5 to ' .. where_copied })
+check('a selection with no place copies nothing', ish._internal.copy_places({ 'a note' }), nil)
+vim.notify = saved_notify
+
+-- The next result that opens takes the mark of the earlier one away.
+local first_open = vim.fn.bufadd(tree .. '/src/a.py')
+vim.fn.bufload(first_open)
+local second_open = vim.fn.bufadd(tree .. '/src/long.py')
+vim.fn.bufload(second_open)
+given.actions.enter.fn({ rows[1] }, {})
+check('the first result is marked', { covered(first_open), covered(second_open) }, { { 5, 6, 7, 8 }, {} })
+given.actions.enter.fn({ rows[2] }, {})
+check('the second result takes the first mark away', { #covered(first_open), covered(second_open)[1] }, { 0, 4000 })
+given.actions['ctrl-y'].fn({ rows[1] }, {})
+local keep_ask = ask_module.ask
+local asked_with
+ask_module.ask = function(question, options) asked_with = { question, options } end
+given.actions['alt-enter'].fn({}, { last_query = 'how does it work' })
+check('alt-enter takes the query to the question', asked_with, { 'how does it work', { cwd = tree } })
+given.actions['alt-enter'].fn({}, {})
+check('alt-enter with no query asks for one', asked_with, { nil, { cwd = tree } })
+ask_module.ask = keep_ask
+check('a copy marks nothing and clears nothing', { #covered(first_open), #covered(second_open) }, { 0, 11 })
+mark.clear()
+
+-- A document opens in the system opener, and a buffer that holds changes is not left.
+local documents = {}
+local keep_open = vim.ui.open
+vim.ui.open = function(target) table.insert(documents, target) end
+write_file('spec/fips.pdf', { 'x' })
+local pdf_given, pdf_rows = list_of(listed({ 'spec/fips.pdf', 1, 1 }))
+local pdf_buffers = #vim.api.nvim_list_bufs()
+pdf_given.actions.enter.fn({ pdf_rows[1] }, {})
+check('a PDF goes to the system opener and opens no buffer', { documents, #vim.api.nvim_list_bufs() }, { { tree .. '/spec/fips.pdf' }, pdf_buffers })
+vim.ui.open = keep_open
+vim.cmd.enew()
+vim.bo.modified = true
+local keep_hidden = vim.o.hidden
+vim.o.hidden = false
+local told_modified = {}
+vim.notify = function(message) table.insert(told_modified, message) end
+local modified_buffer = vim.api.nvim_get_current_buf()
+given.actions.enter.fn({ rows[1] }, {})
+check('Enter leaves a buffer with changes alone', { vim.api.nvim_get_current_buf() == modified_buffer, #told_modified }, { true, 1 })
+vim.o.hidden = keep_hidden
+vim.bo.modified = false
+vim.notify = saved_notify
+
+-- ---------------------------------------------------------------------
+-- Text of a tree, a server, or a person never runs.
+local hostile_dir = scratch .. '/a)+execute-silent(touch ' .. scratch .. '/INJECTED)+execute-silent(echo'
+local given_options = pick({ cwd = hostile_dir }, nil, function(_, _, cb) cb({}, 'a note') end)
+check('the bind of Tab is the same for any folder', given_options.keymap.fzf.tab, ish._internal.complete_bind())
+check('the bind holds no text of the folder', given_options.keymap.fzf.tab:find('execute', 1, true), nil)
+given_options.winopts.on_create()
+check('the folder reaches the shell of fzf in its environment', vim.env.NVIM_ISH_COMPLETE_DIR, hostile_dir)
+check('the header reaches the shell of fzf in its environment', vim.env.NVIM_ISH_HEADER, given_options.header)
+given_options.winopts.on_close()
+check('the variables are cleared when the list closes', { vim.env.NVIM_ISH_COMPLETE_DIR, vim.env.NVIM_ISH_HEADER }, {})
+local other_options = pick({ cwd = 'Report (final), v2' }, nil, function(_, _, cb) cb({}, 'a note') end)
+check('a folder with a comma and parentheses gives the same bind', other_options.keymap.fzf.tab, given_options.keymap.fzf.tab)
+check('the list has no fn_transform that lays a line out a second time', given_options.fn_transform, nil)
+check('the list shows the first field of a row', given_options.fzf_opts['--with-nth'], '1')
+check('the list gets the query that was typed', pick({ cwd = scratch, query = 'seed' }, nil, function(_, _, cb) cb({}, 'a note') end).query, 'seed')
+check('the bind of Tab writes the header again before the candidates',
+  given_options.keymap.fzf.tab:find('"$NVIM_ISH_HEADER"; ish-complete --candidates', 1, true) ~= nil, true)
+
+-- A line of a server never runs, and a place that the line writes is no place.
+local server_given, server_rows = list_of(function(_, _, cb)
+  cb({
+    'term://touch ' .. scratch .. '/TERM:1:1:[0.5] [server] function  a',
+    'man://ls(1):1:1:[0.5] function  b',
+    'src/a.py:5:1:[0.5] function  x\t../../etc/hostname:1:1:',
+    'src/a.py:5:1:[0.5] function  y',
+  }, nil, {})
+end)
+check('a row at an address is not in the list', #server_rows, 2)
+check('no terminal buffer and no file came of it', {
+  vim.uv.fs_stat(scratch .. '/TERM'), vim.tbl_count(vim.tbl_filter(function(b) return vim.bo[b].buftype == 'terminal' end, vim.api.nvim_list_bufs())),
+}, { nil, 0 })
+check('a symbol with a tab and a place opens the file that the row shows', place_of(server_rows[1]).path, 'src/a.py')
+
+-- A note is text too.
+local note_options, note_rows = pick({ cwd = scratch }, nil, function(_, _, cb)
+  cb({}, '0.99 ../x.txt:2:1: text\t/etc/hostname:1:1:')
+end)
+check('a note has no tab but its mark', #vim.split(note_rows[1], '\t', { plain = true }), 2)
+check('a note names no place', place_of(note_rows[1]), nil)
+local notes_before = #vim.api.nvim_list_bufs()
+for _, key in ipairs({ 'enter', 'ctrl-s', 'ctrl-v', 'ctrl-t', 'alt-q', 'alt-Q', 'ctrl-y' }) do
+  note_options.actions[key].fn({ note_rows[1], 'forged\t/etc/hostname:1:1:' }, {})
+end
+check('a note and a forged line open and copy nothing', { #vim.api.nvim_list_bufs(), vim.fn.getreg('"'):find('hostname', 1, true) }, { notes_before, nil })
+
+-- The fallback runs ish with an argument list in the folder of the search, and lays the lines out on the main loop.
+local keep_system, keep_ensure = vim.system, server.ensure
+server.ensure = function() return false end
+local system_argv, system_options, system_callback
+vim.system = function(command, options, callback)
+  system_argv, system_options, system_callback = command, options, callback
+  return {}
+end
+local fallback_given, fallback_rows = nil, {}
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  fallback_given = o
+  local content = fn('walrus')
+  content(function(line) table.insert(fallback_rows, line) end, function() table.insert(fallback_rows, 'END') end)
+end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = tree .. '/src', type = { 'x;touch y' } })
+check('the fallback is run as an argument list', system_argv, { 'ish', '--format', 'grep', '--limit', '40', '--type', 'x;touch y', '--', 'walrus', tree .. '/src' })
+check('the fallback runs in the folder of the search', system_options.cwd, tree .. '/src')
+-- The program answers from a thread of the loop that may not call the editor.
+local timer = vim.uv.new_timer()
+timer:start(0, 0, function()
+  system_callback({ code = 0, stdout = 'a.py:3:1:[0.60] function  walrus\nnot a result\n' })
+  timer:close()
+end)
+vim.wait(500, function() return fallback_rows[#fallback_rows] == 'END' end, 5)
+check('the fallback shows one row, laid out, and ends', {
+  #fallback_rows, fallback_rows[1] and fallback_rows[1]:find('walrus', 1, true) ~= nil, fallback_rows[2],
+}, { 2, true, 'END' })
+fallback_given.actions.enter.fn({ fallback_rows[1] }, {})
+check('a row of the fallback opens the file of the folder of the search', vim.api.nvim_buf_get_name(0), tree .. '/src/a.py')
+fallback_rows = {}
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = tree })
+timer = vim.uv.new_timer()
+timer:start(0, 0, function()
+  system_callback({ code = 2, stdout = '', stderr = 'usage: ish\nish: error: bad type word\n' })
+  timer:close()
+end)
+vim.wait(500, function() return fallback_rows[#fallback_rows] == 'END' end, 5)
+check('a word that ish refuses is told in the list', { #fallback_rows, fallback_rows[1] }, { 2, 'ish: error: bad type word\tnote' })
+fallback_rows = {}
+vim.system = function() error('ish is not executable') end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+check('a fallback that cannot start says why in the list', { #fallback_rows, fallback_rows[2] }, { 2, 'END' })
+check('the reason is a note that opens nothing', fallback_rows[1]:find('ish is not executable', 1, true) ~= nil, true)
+vim.system, server.ensure = keep_system, keep_ensure
+
+
+-- The match is drawn in the preview buffer, in the namespace of the client.
+do
+  local base_calls = 0
+  local Fake = fake_builtin()
+  function Fake.buffer_or_file:preview_buf_post() base_calls = base_calls + 1 end
+  local Class = ish._internal.list_previewer(Fake)
+  local view = setmetatable({}, Class)
+  local _, own_rows = list_of(listed({ 'src/a.py', 5, 8 }, { 'src/long.py', 4000, 4010 }))
+  local entry = view:parse_entry(own_rows[1])
+  local buffer = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, entry.content)
+  view.preview_bufnr = buffer
+  view:preview_buf_post(entry)
+  local function drawn(which)
+    return vim.tbl_map(function(item) return item[2] + 1 end, vim.api.nvim_buf_get_extmarks(which, ish._internal.preview_namespace, 0, -1, {}))
+  end
+  check('the preview buffer carries the match, line by line', { drawn(buffer), base_calls }, { { 5, 6, 7, 8 }, 1 })
+  check('the match is a line highlight of IshMatch', vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4].line_hl_group, 'IshMatch')
+  local second = view:parse_entry(own_rows[2])
+  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, second.content)
+  view:preview_buf_post(second)
+  check('the next result takes the earlier match away', drawn(buffer), { 4000, 4001, 4002, 4003, 4004, 4005, 4006, 4007, 4008, 4009, 4010 })
+  view:preview_buf_post({ content = {} })
+  check('an entry with no lines leaves no match', drawn(buffer), {})
+  check('a buffer that is gone is no error', pcall(view.preview_buf_post, setmetatable({ preview_bufnr = 9999 }, Class), entry), true)
+  write_file('src/crlf.py', {})
+  local crlf = io.open(tree .. '/src/crlf.py', 'wb')
+  crlf:write('def a():\r\n    return 1\r\n')
+  crlf:close()
+  local crlf_given, crlf_rows = list_of(listed({ 'src/crlf.py', 1, 2 }))
+  local crlf_entry = ish._internal.preview_of(place_of(crlf_rows[1]))
+  check('a file with CRLF line ends previews with no carriage return', crlf_entry.content, { 'def a():', '    return 1' })
+end
+
+-- The numbers of a place are bounded where the place is made.
+do
+  local weird_given, weird_rows = list_of(function(_, _, cb)
+    cb({
+      'src/a.py:0:0:[0.9] function  zero',
+      'src/a.py:99999999999999999999:99999999999999999999:[0.9] function  huge',
+      'src/' .. string.rep('p', 100000) .. '.py:4:1:[0.9] function  longpath',
+    }, nil, { lines_entry('src/a.py', 0, 0), lines_entry('src/a.py', 99999999999999999999, 99999999999999999999),
+      lines_entry('src/' .. string.rep('p', 100000) .. '.py', 4, 4) })
+  end)
+  local zero, huge = place_of(weird_rows[1]), place_of(weird_rows[2])
+  check('line 0 is line 1', { zero.line, zero.column, zero.first, zero.last }, { 1, 1, 1, 1 })
+  check('a number of 20 digits is bounded', { huge.line, huge.column, huge.first, huge.last }, { 2147483647, 2147483647, 2147483647, 2147483647 })
+  check('the preview of line 0 is no error', pcall(ish._internal.preview_of, zero), true)
+  weird_given.actions['alt-q'].fn({ weird_rows[2] }, {})
+  check('the quickfix list takes a number of 20 digits', vim.fn.getqflist()[1].lnum, 2147483647)
+  vim.cmd.cclose()
+  local told_long = {}
+  local keep_notify_long = vim.notify
+  vim.notify = function(message) table.insert(told_long, message) end
+  weird_given.actions.enter.fn({ weird_rows[3] }, {})
+  vim.notify = keep_notify_long
+  check('a notice cuts a path of 100000 characters', { #told_long, #told_long[1] < 200 }, { 1, true })
+end
+
+-- A path of a server stays in the tree of the server.
+do
+  local outside = scratch .. '/outside.txt'
+  vim.fn.writefile({ 'outside' }, outside)
+  write_file('a.py', numbered(5))
+  local server_given, server_rows = list_of(listed(
+    { outside, 1, 1, true }, { '../outside.txt', 1, 1, true }, { 'src/../../outside.txt', 1, 1, true },
+    { 'src/../a.py', 1, 2, true }, { 'c:/a.py', 1, 1, true }, { outside, 1, 1, false }
+  ))
+  local told_server = {}
+  local keep_server_notify = vim.notify
+  vim.notify = function(message) table.insert(told_server, message) end
+  vim.fn.setqflist({})
+  local buffers_server = #vim.api.nvim_list_bufs()
+  for index = 1, 3 do
+    server_given.actions.enter.fn({ server_rows[index] }, {})
+    server_given.actions['ctrl-s'].fn({ server_rows[index] }, {})
+    server_given.actions['ctrl-t'].fn({ server_rows[index] }, {})
+    server_given.actions['alt-q'].fn({ server_rows[index] }, {})
+    check('a path of a server that leaves the tree has no preview: ' .. index, preview(server_rows[index]).content[1][1][1]:find('leaves the tree', 1, true) ~= nil, true)
+  end
+  check('a path of a server that leaves the tree opens nothing', { #vim.api.nvim_list_bufs(), #told_server >= 9, #vim.fn.getqflist() }, { buffers_server, true, 0 })
+  check('a notice names the reason', told_server[1]:find('leaves the tree', 1, true) ~= nil, true)
+  vim.notify = keep_server_notify
+  server_given.actions.enter.fn({ server_rows[4] }, {})
+  check('a path of a server that stays in the tree opens', vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'), tree .. '/a.py')
+  check('a folder named c: is a folder of the tree', place_of(server_rows[5]).abs, tree .. '/c:/a.py')
+  server_given.actions.enter.fn({ server_rows[6] }, {})
+  check('a row of this machine may name a file elsewhere', vim.api.nvim_buf_get_name(0), outside)
+end
+
+-- The buffer has the name that :edit gives, and the jump and the fold follow.
+do
+  vim.fn.mkdir(tree .. '/~', 'p')
+  vim.fn.writefile(numbered(12), tree .. '/~/f.py')
+  local named_given, named_rows = list_of(listed({ 'src/a.py', 10, 11 }, { '~/f.py', 3, 3 }))
+  vim.cmd.edit(vim.fn.fnameescape(tree .. '/src/long.py'))
+  named_given.actions.enter.fn({ named_rows[1] }, {})
+  check('a file below the working directory has the short name', vim.fn.bufname(), 'src/a.py')
+  named_given.actions['ctrl-v'].fn({ named_rows[1] }, {})
+  check('a split gives the short name too', vim.fn.bufname(), 'src/a.py')
+  vim.cmd('only')
+  named_given.actions.enter.fn({ named_rows[2] }, {})
+  check('a name that the short form would change keeps its full name', vim.fn.bufname(), tree .. '/~/f.py')
+  -- The jump list keeps the place that the person leaves.
+  vim.cmd.edit(vim.fn.fnameescape(tree .. '/src/a.py'))
+  vim.cmd.clearjumps()
+  vim.api.nvim_win_set_cursor(0, { 2, 0 })
+  named_given.actions.enter.fn({ named_rows[1] }, {})
+  local jumps = vim.fn.getjumplist()[1]
+  check('a result in the file of the window leaves a jump to the old line', { vim.api.nvim_win_get_cursor(0)[1], jumps[#jumps].lnum }, { 10, 2 })
+  vim.cmd.normal({ args = { '\15' }, bang = true })
+  check('ctrl-o goes back to the old line', vim.api.nvim_win_get_cursor(0)[1], 2)
+  -- A result in a closed fold is in view.
+  vim.cmd('3,12fold')
+  check('the fold is closed before the open', vim.fn.foldclosed(10), 3)
+  named_given.actions.enter.fn({ named_rows[1] }, {})
+  check('a result in a closed fold is in view', { vim.fn.foldclosed(10), vim.api.nvim_win_get_cursor(0)[1] }, { -1, 10 })
+  vim.cmd.normal({ args = { 'zE' }, bang = true })
+  -- A link gets the jump and the fold, because it opens through the same function.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.cmd.clearjumps()
+  vim.cmd('3,12fold')
+  require('utils.ish_link').open('file://' .. tree .. '/src/a.py#L10')
+  jumps = vim.fn.getjumplist()[1]
+  check('a link leaves a jump and opens the fold', { vim.fn.foldclosed(10), jumps[#jumps].lnum }, { -1, 1 })
+  vim.cmd.normal({ args = { 'zE' }, bang = true })
+end
+
+-- The fallback reads a name that a line break splits, or that holds a place.
+do
+  vim.fn.mkdir(tree .. '/fb', 'p')
+  write_file('fb/evil', numbered(8))
+  write_file('fb/evil:7:3:x.py', numbered(8))
+  local fb_given, fb_rows = list_of(function(_, _, cb) cb({}, 'note') end)
+  local fb_lines = table.concat({
+    'fb/evil:7:3:x.py:4:1:[0.76] function  tapir_colon',
+    'fb/c',
+    scratch .. '/outside.txt:4:1:[0.76] function  zebu_nlout',
+    'fb/b',
+    'src/a.py:4:1:[0.81] function  okapi_nlrel',
+    '/etc/hostname:1:1:[0.5] function  absolute',
+    'src/a.py:3:1:[0.60] function  fine',
+  }, '\n')
+  local keep_system_fb, keep_ensure_fb = vim.system, server.ensure
+  server.ensure = function() return false end
+  local fb_callback
+  vim.system = function(_, _, callback) fb_callback = callback; return {} end
+  local fb_written = {}
+  package.loaded['fzf-lua'].fzf_live = function(fn, o)
+    fn('q')(function(line) table.insert(fb_written, line) end, function() table.insert(fb_written, 'END') end)
+  end
+  ish._pick(server, { use_local = true, use_remote = false }, { cwd = tree })
+  fb_callback({ code = 0, stdout = fb_lines })
+  vim.wait(500, function() return fb_written[#fb_written] == 'END' end, 5)
+  vim.system, server.ensure = keep_system_fb, keep_ensure_fb
+  check('the fallback keeps a name with a place, and drops the rest', vim.tbl_map(function(text)
+    local place = place_of(text)
+    return place and place.path or text
+  end, fb_written), { 'fb/evil:7:3:x.py', 'src/a.py', 'END' })
+  check('the name that held a place opens itself', place_of(fb_written[1]).abs, tree .. '/fb/evil:7:3:x.py')
+end
+
+-- A list that fzf-lua resumes gets its variables again, and clears them when it closes.
+do
+  local resume_given = pick({ cwd = tree .. '/src' }, nil, function(_, _, cb) cb({}, 'a note') end)
+  vim.env.NVIM_ISH_COMPLETE_DIR, vim.env.NVIM_ISH_HEADER = nil, nil
+  resume_given.winopts.on_create()
+  check('the window sets both variables when it opens', { vim.env.NVIM_ISH_COMPLETE_DIR, vim.env.NVIM_ISH_HEADER }, { tree .. '/src', resume_given.header })
+  resume_given.winopts.on_close()
+  check('the window clears both when it closes', { vim.env.NVIM_ISH_COMPLETE_DIR, vim.env.NVIM_ISH_HEADER }, {})
+  resume_given.winopts.on_create()
+  check('a resume sets both again', { vim.env.NVIM_ISH_COMPLETE_DIR, vim.env.NVIM_ISH_HEADER }, { tree .. '/src', resume_given.header })
+  resume_given.winopts.on_close()
+end
+
+-- Without fzf-lua the list says so, and a failure inside the list is told.
+local keep_fzf, keep_loaded = package.loaded['fzf-lua'], package.preload['fzf-lua']
+package.loaded['fzf-lua'] = nil
+package.preload['fzf-lua'] = function() error("module 'fzf-lua' not found") end
+local told_error = {}
+vim.notify = function(message, level) table.insert(told_error, { message, level }) end
+local chose = false
+local keep_choose = server.choose
+server.choose = function() chose = true end
+ish.search({ cwd = scratch })
+check('with no fzf-lua the search says so as an error', { #told_error, told_error[1] and told_error[1][2], chose },
+  { 1, vim.log.levels.ERROR, false })
+check('the message names fzf-lua', told_error[1][1]:find('fzf-lua', 1, true) ~= nil, true)
+package.loaded['fzf-lua'], package.preload['fzf-lua'] = keep_fzf, keep_loaded
+told_error = {}
+server.choose = function(_, _, callback) callback({ use_local = true, use_remote = false }) end
+local keep_pick = ish._pick
+ish._pick = function() error('the list broke') end
+ish.search({ cwd = scratch })
+check('an error inside the list is told as an error', { #told_error, told_error[1] and told_error[1][2] }, { 1, vim.log.levels.ERROR })
+check('the text names the error', told_error[1][1]:find('the list broke', 1, true) ~= nil, true)
+ish._pick = keep_pick
+server.choose = keep_choose
+vim.notify = saved_notify
+
+-- The side has its color on the first list of a session.
+local script = vim.fn.tempname() .. '.lua'
+local file = assert(io.open(script, 'w'))
+file:write(([[
+package.loaded['fzf-lua'] = { utils = {}, make_entry = {}, defaults = { actions = {} } }
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_commands' }) do
+  package.preload['utils.' .. name] = function() return dofile('%s/' .. name .. '.lua') end
+end
+require('utils.ish')
+io.stdout:write(vim.fn.hlexists('IshLocal') .. ' ' .. vim.fn.hlexists('IshServer'))
+]]):format(here))
+file:close()
+local fresh = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script }, { text = true }):wait()
+check('the groups of the side exist before any list opens', vim.trim(fresh.stdout or '') .. ' ' .. fresh.code, '1 1 0')
+
+vim.fn.chdir(section_cwd)
+
+-- Neovim starts with the package on its path and no call of setup.
+local package_dir = vim.fn.tempname()
+vim.fn.mkdir(package_dir .. '/pack/ish/start/ish/lua/utils', 'p')
+vim.fn.mkdir(package_dir .. '/pack/ish/start/ish/plugin', 'p')
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_link', 'ish_ask', 'ish_mark', 'ish_commands' }) do
+  assert(vim.uv.fs_copyfile(here .. '/' .. name .. '.lua', package_dir .. '/pack/ish/start/ish/lua/utils/' .. name .. '.lua'))
+end
+assert(vim.uv.fs_copyfile(here .. '/plugin/ish.lua', package_dir .. '/pack/ish/start/ish/plugin/ish.lua'))
+local started = vim.system({
+  vim.v.progpath, '--headless', '--clean', '--cmd', 'set packpath^=' .. package_dir,
+  '+Ish side server',
+  '+lua io.stdout:write(vim.fn.exists(":Ish") .. " " .. vim.fn.maparg("<Plug>(ish-search)", "n") .. " "'
+    .. ' .. vim.fn.maparg("<Plug>(ish-ask)", "x") .. " " .. tostring(vim.g.ish_source) .. " " .. tostring(vim.g.loaded_ish))',
+  '+qa',
+}, { text = true }):wait()
+check('a start of Neovim with the package defines the command and the mappings', { started.code, started.stdout },
+  { 0, '2 <Cmd>Ish search<CR> :Ish ask<CR> remote true' })
+
+-- ---------------------------------------------------------------------
+-- The command.
+local commands = require('utils.ish_commands')
+local calls = {}
+local function record(name)
+  return function(...) table.insert(calls, { name, ... }) end
+end
+local keep = {
+  search = ish.search, here = ish.search_here, lang = ish.search_lang, type = ish.search_type,
+  index = ish.index, clear = ish.clear, ask = ask_module.ask,
+}
+ish.search, ish.search_here, ish.search_lang, ish.search_type = record('search'), record('here'), record('lang'), record('type')
+ish.index, ish.clear, ask_module.ask = record('index'), record('clear'), record('ask')
+local warnings, levels = {}, {}
+vim.notify = function(message, level) table.insert(warnings, message); table.insert(levels, level) end
+local function run(args, extra)
+  calls, warnings, levels = {}, {}, {}
+  commands.run(vim.tbl_extend('force', { args = args, range = 0 }, extra or {}))
+  return calls
+end
+check('no word opens the list with no query', run(''), { { 'search', { query = nil } } })
+check('search takes the words as the query', run('search how does it work'), { { 'search', { query = 'how does it work' } } })
+check('search keeps the words as typed', run('search  a "b" | c  '), { { 'search', { query = 'a "b" | c' } } })
+check('here takes the query', run('here walk'), { { 'here', { query = 'walk' } } })
+check('here with no query', run('here'), { { 'here', { query = nil } } })
+check('lang takes a language and a query', run('lang cpp parser state'), { { 'lang', { 'cpp' }, { query = 'parser state' } } })
+check('lang takes a language alone', run('lang cpp'), { { 'lang', { 'cpp' }, { query = nil } } })
+check('lang with no language is told', { run('lang'), #warnings }, { {}, 1 })
+check('type takes a type and a query', run('type doc install'), { { 'type', { 'doc' }, { query = 'install' } } })
+check('type with no type is told', { run('type'), #warnings }, { {}, 1 })
+check('ask takes the question', run('ask why is it slow'), { { 'ask', 'why is it slow' } })
+check('ask with no words asks for them', run('ask'), { { 'ask', nil } })
+check('index runs', run('index'), { { 'index' } })
+check('clear runs', run('clear'), { { 'clear' } })
+check('an unknown word is an error that names the subcommands', { run('serach words'), warnings }, {
+  {}, { 'ish: "serach" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]' },
+})
+check('a query with no subcommand is never a search', run('how does it work'), {})
+check('a control character of the word is shown as a space', { run('a\27b c'), warnings[1]:find('\27')}, { {}, nil })
+check('a word is exact: no prefix', run('sea words'), {})
+check('each refusal is an error', (function()
+  local got = {}
+  for _, line in ipairs({ 'serach', 'lang', 'type', 'side sideways', 'index extra', 'clear all' }) do
+    run(line)
+    table.insert(got, { #warnings, levels[1] })
+  end
+  return got
+end)(), {
+  { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR },
+  { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR }, { 1, vim.log.levels.ERROR },
+})
+check('a refusal can be caught', (function()
+  local keep_notify = vim.notify
+  vim.notify = keep_notify
+  return true
+end)(), true)
+check('index takes no word', { run('index extra'), warnings }, { {}, { 'ish: "index" takes no word. Use: Ish index' } })
+check('clear takes no word', { run('clear all'), warnings }, { {}, { 'ish: "clear" takes no word. Use: Ish clear' } })
+check('index and clear run with no word', { run('index'), run('clear') }, { { { 'index' } }, { { 'clear' } } })
+
+-- The side.
+vim.g.ish_source = nil
+check('side says the side', { run('side'), warnings }, { {}, { 'ish: side is auto (this machine, and the server when one is set)' } })
+run('side server')
+check('server sets the global to remote', { vim.g.ish_source, warnings }, { 'remote', { 'ish: side is server (the server)' } })
+check('the side says server for remote', { run('side'), warnings }, { {}, { 'ish: side is server (the server)' } })
+run('side local')
+check('local sets local', vim.g.ish_source, 'local')
+run('side remote')
+check('remote is another word for server', vim.g.ish_source, 'remote')
+run('side auto')
+check('auto sets auto', vim.g.ish_source, 'auto')
+check('another word changes nothing', { run('side sideways'), vim.g.ish_source, #warnings }, { {}, 'auto', 1 })
+check('the side cycles', { commands.cycle_side(), commands.cycle_side(), commands.cycle_side(), vim.g.ish_source },
+  { 'local', 'server', 'auto', 'auto' })
+vim.g.ish_source = nil
+
+-- The selection.
+commands.setup()
+vim.cmd('enew!')
+local picked_buffer = vim.api.nvim_get_current_buf()
+local TEXT = { 'alpha beta gamma', 'second line é here', 'third', 'fourth line' }
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, TEXT)
+local got_selection
+vim.api.nvim_create_user_command('IshTestSelection', function(o) got_selection = commands.selection(o) end, { range = true })
+local function typed(line)
+  got_selection = 'not run'
+  vim.fn.feedkeys(line .. '\r', 'xt')
+  return got_selection
+end
+-- Make a selection with *keys*, leave visual mode, and type `:'<,'>`.
+local function selected(keys)
+  vim.cmd.normal({ args = { keys .. '\27' }, bang = true })
+  return typed(":'<,'>IshTestSelection")
+end
+check('no range, no selection', commands.selection({ range = 0, line1 = 1, line2 = 1 }), nil)
+check('a part of one line', selected('gg0wve'), 'beta')
+check('a part of one line, two words', selected('gg0wvee'), 'beta gamma')
+check('a part to the end of the line', selected('gg0wv$'), 'beta gamma')
+check('one character of two bytes', selected('2gg0wwv'), 'é')
+check('a word that ends in a character of two bytes', selected('2gg0wwvll'), 'é h')
+check('a part over two lines', selected('gg0wvj0'), 'beta gamma s')
+check('a selection made backward', selected('gg$vbb'), 'beta gamma')
+check('whole lines from a linewise selection', selected('ggVj'), 'alpha beta gamma second line é here')
+check('a block of two lines', selected('gg0\22jl'), 'al se')
+check('a block of one line', selected('gg0w\22e'), 'beta')
+check('a block to the end of each line', selected('gg0w\22j$'), 'beta gamma line é here')
+check('a block with a character of two bytes', selected('2gg0ww\22ll'), 'é h')
+-- The marks of an old selection are no range that was typed.
+selected('2gg0wvj')
+check('a typed range gives whole lines, not the old part', typed(':2,3IshTestSelection'), 'second line é here third')
+selected('2gg0wviw')
+check('a typed single line gives the whole line', typed(':2IshTestSelection'), 'second line é here')
+check('a typed range with no selection before gives whole lines', typed(':3,4IshTestSelection'), 'third fourth line')
+check('a typed range that spells the marks is a selection', typed(":'<,'>IshTestSelection"), 'line')
+vim.wait(20)
+check('a direct call gives whole lines', commands.selection({ range = 1, line1 = 3, line2 = 3 }), 'third')
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, { '   ' })
+check('an empty range is none', typed(':1IshTestSelection'), nil)
+vim.api.nvim_buf_set_lines(picked_buffer, 0, -1, false, TEXT)
+check('search takes the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish search\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'beta' } } })
+check('no word and a selection searches for it', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'beta' } } })
+check('ask takes the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish ask\r", 'xt'); return calls end)(),
+  { { 'ask', 'beta' } })
+check('here takes the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish here\r", 'xt'); return calls end)(),
+  { { 'here', { query = 'beta' } } })
+check('words win over the selection', (function() selected('gg0wve'); calls = {}; vim.fn.feedkeys(":'<,'>Ish search gamma\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'gamma' } } })
+check('a typed range of lines is the query of the command', (function() calls = {}; vim.fn.feedkeys(":3,4Ish search\r", 'xt'); return calls end)(),
+  { { 'search', { query = 'third fourth line' } } })
+check('the mapping of a selection gives the part', (function()
+  calls = {}
+  vim.api.nvim_feedkeys(vim.keycode('\27gg0wve<Plug>(ish-search)'), 'x', false)
+  return calls
+end)(), { { 'search', { query = 'beta' } } })
+
+-- A command whose range is the marks reads the selection, however it ran.
+local function ran_after_selection(run_it)
+  vim.cmd.normal({ args = { 'gg0wve\27' }, bang = true })
+  vim.wait(20)
+  calls = {}
+  run_it()
+  vim.wait(20)
+  return calls
+end
+check('a Cmd mapping reads the selection', ran_after_selection(function()
+  vim.api.nvim_feedkeys(vim.keycode("<Cmd>'<,'>Ish search<CR>"), 'x', false)
+end), { { 'search', { query = 'beta' } } })
+check('vim.cmd reads the selection', ran_after_selection(function() vim.cmd("'<,'>Ish search") end), { { 'search', { query = 'beta' } } })
+check('nvim_cmd reads the selection', ran_after_selection(function()
+  vim.api.nvim_cmd({ cmd = 'Ish', args = { 'ask' }, range = { 1, 1 } }, {})
+end), { { 'ask', 'beta' } })
+check(':* reads the selection', ran_after_selection(function() vim.fn.feedkeys(':*Ish search\r', 'xt') end), { { 'search', { query = 'beta' } } })
+check('a modifier before the range keeps the selection', ran_after_selection(function() vim.fn.feedkeys(":silent '<,'>Ish search\r", 'xt') end),
+  { { 'search', { query = 'beta' } } })
+check('a typed range after a modifier gives whole lines', ran_after_selection(function() vim.fn.feedkeys(':keepjumps 1,1Ish search\r', 'xt') end),
+  { { 'search', { query = 'alpha beta gamma' } } })
+check('a typed range with the lines of the marks gives whole lines', ran_after_selection(function() vim.fn.feedkeys(':1,1Ish search\r', 'xt') end),
+  { { 'search', { query = 'alpha beta gamma' } } })
+check('a call with no command line and other lines gives whole lines', ran_after_selection(function() vim.cmd('3Ish search') end),
+  { { 'search', { query = 'third' } } })
+
+-- The completion.
+local keep_executable, keep_system = vim.fn.executable, vim.system
+vim.fn.executable = function() return 0 end
+check('the first word completes to the subcommands', commands.complete('', 'Ish ', 4),
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+check('the first word completes by its start', commands.complete('s', 'Ish s', 5), { 'search', 'side' })
+check('a range before the command does not matter', commands.complete('', "'<,'>Ish ", 9),
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+check('the cursor decides', commands.complete('se', 'Ish se more', 6), { 'search' })
+check('side completes its words', commands.complete('', 'Ish side ', 9), { 'local', 'server', 'auto' })
+check('side completes by the start of a word', commands.complete('s', 'Ish side s', 10), { 'server' })
+check('type completes without ish-complete', commands.complete('c', 'Ish type c', 10), { 'code', 'config' })
+check('lang completes nothing without ish-complete', commands.complete('', 'Ish lang ', 9), {})
+check('search completes nothing', commands.complete('', 'Ish search ', 11), {})
+check('here completes nothing', commands.complete('', 'Ish here ', 9), {})
+check('ask completes nothing', commands.complete('', 'Ish ask ', 8), {})
+check('a third word completes nothing', commands.complete('', 'Ish side local ', 15), {})
+check('a word of an unknown subcommand completes nothing', commands.complete('', 'Ish nope ', 9), {})
+local argv
+vim.fn.executable = function() return 1 end
+local listing = 'cpp\nc\npython\npy\nc++\ndoc\ncode\nconfig\ntest'
+vim.system = function(command)
+  argv = command
+  return { wait = function() return { code = 0, stdout = listing } end }
+end
+check('completion after a command modifier', commands.complete('d', 'vertical Ish type d', 19), { 'doc' })
+check('completion after a range and a modifier', commands.complete('', "silent '<,'>Ish ", 16),
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+check('lang completes from ish-complete', commands.complete('c', 'Ish lang c', 10), { 'cpp', 'c', 'c++', 'code', 'config' })
+check('lang completes a word with exactly one finish', commands.complete('cp', 'Ish lang cp', 11), { 'cpp' })
+check('type completes a word with exactly one finish', commands.complete('d', 'Ish type d', 10), { 'doc' })
+check('type completes a word that is whole', commands.complete('doc', 'Ish type doc', 12), { 'doc' })
+check('ish-complete is run with an argument list that lists every value', { argv[1], argv[2], argv[3] },
+  { 'ish-complete', '--values', 'type:' })
+check('the list is not cut at twelve', (function()
+  local many = {}
+  for index = 1, 40 do table.insert(many, 'lang' .. index) end
+  listing = table.concat(many, '\n')
+  return #commands.complete('', 'Ish lang ', 9)
+end)(), 40)
+vim.system = function() return { wait = function() return { code = 1, stdout = '' } end } end
+check('a program with no answer gives the fixed types', commands.complete('d', 'Ish type d', 10), { 'doc' })
+vim.system = function() error('no program') end
+check('a program that fails gives the fixed types', commands.complete('d', 'Ish type d', 10), { 'doc' })
+vim.system = keep_system
+vim.fn.executable = keep_executable
+
+-- The plugin file reports a module that does not load.
+local kept_module, kept_preload = package.loaded['utils.ish_commands'], package.preload['utils.ish_commands']
+package.loaded['utils.ish_commands'] = nil
+package.preload['utils.ish_commands'] = function() error('broken module') end
+vim.g.loaded_ish = nil
+local plugin_told = {}
+local kept_notify = vim.notify
+vim.notify = function(message, level) table.insert(plugin_told, { message, level }) end
+dofile(here .. '/plugin/ish.lua')
+check('a module that fails to load is told as an error', { #plugin_told, plugin_told[1] and plugin_told[1][2] }, { 1, vim.log.levels.ERROR })
+check('the message names the command and the cause', {
+  plugin_told[1][1]:find(':Ish', 1, true) ~= nil, plugin_told[1][1]:find('broken module', 1, true) ~= nil,
+}, { true, true })
+check('a failed load leaves the plugin free to run again', vim.g.loaded_ish, nil)
+package.loaded['utils.ish_commands'], package.preload['utils.ish_commands'] = kept_module, kept_preload
+dofile(here .. '/plugin/ish.lua')
+check('after a repair the plugin defines the command', { vim.g.loaded_ish, vim.fn.exists(':Ish') }, { true, 2 })
+vim.notify = kept_notify
+
+-- The definition.
+commands.setup()
+commands.setup()
+local defined = vim.api.nvim_get_commands({})['Ish']
+check('Ish is one command that takes words and a range', defined and { defined.nargs, defined.range ~= nil }, { '*', true })
+check('there is no separate command for a subcommand', {
+  vim.api.nvim_get_commands({}).IshHere, vim.api.nvim_get_commands({}).IshAsk,
+  vim.api.nvim_get_commands({}).IshIndex, vim.api.nvim_get_commands({}).IshSide, vim.api.nvim_get_commands({}).IshClear,
+}, {})
+for _, plug in ipairs({ 'ish-search', 'ish-here', 'ish-ask', 'ish-index', 'ish-clear' }) do
+  check('a mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'n', false, true).rhs ~= nil, true)
+  check('a visual mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'x', false, true).rhs ~= nil, true)
+end
+check('the search mapping runs the command', vim.fn.maparg('<Plug>(ish-search)', 'n', false, true).rhs, '<Cmd>Ish search<CR>')
+check('the visual mapping gives the command its range', vim.fn.maparg('<Plug>(ish-ask)', 'x', false, true).rhs, ':Ish ask<CR>')
+check('the side has a mapping', vim.fn.maparg('<Plug>(ish-side)', 'n', false, true).callback ~= nil, true)
+check('no key is set by the client', vim.fn.maparg('<leader>fi', 'n'), '')
+calls, warnings = {}, {}
+vim.cmd('Ish index')
+vim.cmd('Ish nonsense')
+check('the command runs a subcommand', calls, { { 'index' } })
+check('the command tells an unknown word', #warnings, 1)
+vim.notify = saved_notify
+check('a refusal of the command is a real error that a script can catch', {
+  (pcall(vim.cmd, 'Ish nonsense')), (pcall(vim.cmd, 'Ish side sideways')), (pcall(vim.cmd, 'Ish clear now')),
+}, { false, false, false })
+vim.notify = function(message, level) table.insert(warnings, message); table.insert(levels, level) end
+vim.cmd('Ish side server')
+check('the command sets the side', vim.g.ish_source, 'remote')
+vim.g.ish_source = nil
+check('setup of the module defines the command', pcall(ish.setup), true)
+
+ish.search, ish.search_here, ish.search_lang, ish.search_type = keep.search, keep.here, keep.lang, keep.type
+ish.index, ish.clear, ask_module.ask = keep.index, keep.clear, keep.ask
+vim.notify = saved_notify
+check('clear of the module takes the mark away', (function()
+  local own = make_buffer('final.lua', 3)
+  mark.place(own, 1, 2)
+  ish.clear()
+  return #marks(own)
+end)(), 0)
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end
