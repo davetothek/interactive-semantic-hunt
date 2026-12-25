@@ -33,6 +33,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
     calls the cap first.
   - The picker, on its search thread, and the refresh of
     `interfaces/refresher.py`, on its thread or the worker of the GUI.
+  - The open of another tree in `interfaces/cli/opening.py`, on its thread.
   - The GUI.
 - A count that the user set wins. No child process gets a count that the
   user did not set.
@@ -208,6 +209,19 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   its status line and pill, and the line chat on stderr while no reply
   runs and no person types at a terminal. `ish remote chat` refreshes
   nothing.
+- `Places` of `interfaces/places.py` alone moves a program of the
+  terminal to another tree or to the server: `ctrl+r` of the picker and
+  the chat, and `/tree` and `/server` of the chat and the line chat.
+  `cli/opening.py` opens the place, with the settings of its own config
+  files under the options of the line.
+- Open a place on a thread, and keep the old one in full use until the
+  new one opens. The last choice wins. Close a place that nobody wants
+  on the thread that opened it.
+- One app shows one place. An app ends with a `Switch`, and `in_turn()`
+  runs the next app in the same process. No app gets another session.
+- To leave a tree, end its refresh, wait for the workers of its app, and
+  then close its session, in that order, on a thread. To go to the
+  server closes nothing.
 - The query field keeps focus at all times. Navigate the list through app
   bindings, never by moving focus.
 - `ENABLE_COMMAND_PALETTE` stays off. It would shadow `ctrl+p`.
@@ -483,7 +497,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `RemoteClient.require()` before the call that sends it. Check a newer
   tool the same way, through `NEWER_TOOLS` of the chunk source.
 - A line without the word `remote` reads no server. `--remote URL` with
-  `--ask` or `--brief` is the one exception, and it warns.
+  `--ask` or `--brief` is one exception, and it warns. The other is a
+  person who chooses the server in the picker or the chat. It comes from
+  `remote` of the user, never from a file in a tree.
 - `ish remote mcp` offers every tool that reads the server, with the
   schemas of the local tools: `search_code`, `ask`, `chat`, `list_chunks`,
   `list`, `index_status`, and `complete_filter`. It adds `open_source`,

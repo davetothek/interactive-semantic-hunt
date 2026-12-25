@@ -519,9 +519,9 @@ does. See [A tree with no index](#a-tree-with-no-index).
 On a terminal, the chat fills the screen. It fits a terminal of 80
 columns. From the top, it shows:
 
-- A status line: the first question of the chat, the step of the
-  refresh of the index while it runs, the place the chat reads (this
-  machine, or the host of the server), and the model.
+- A status line: the open tree, the first question of the chat, the step
+  of the refresh of the index while it runs, the place the chat reads
+  (this machine, or the host of the server), and the model.
 - The Chat box: each question after `you`, and each reply after `ish`.
   Each citation `[n]` of a reply shows in the accent color. Below a reply,
   one line says what it took.
@@ -553,6 +553,7 @@ them, for a new reply and for a reply of a kept chat.
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
 | ctrl+l | list the chats kept of this tree, the pinned ones first. In the list, Enter opens the marked chat, `p` pins a chat or unpins it, and `d` deletes it after `y` confirms. The arrows, or `j` and `k`, mark a chat, and Esc closes the list. With no chat kept, the chat says so, as `/chats` does |
+| ctrl+r | list the trees and the server, to open another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | alt+left, alt+right | narrow or widen the sources beside the chat, at 120 columns and more |
 | alt+up, alt+down | make the tall list of sources shorter or taller |
 | ctrl+n | start the chat again |
@@ -607,6 +608,8 @@ its lines, in a terminal that follows links. In the line mode:
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
+| `/tree` | the trees of this machine and the server, one a line |
+| `/tree PATH`, `/server` | open the tree at `PATH`, or read the server. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | `/quit` | end the chat, as Ctrl-D does |
 
 On a terminal, Tab finishes a command, and the arrow keys reach the
@@ -625,6 +628,54 @@ you may choose, or the types or labels the tree holds. No value is
 marked at first, so Enter runs `/model` alone, which names the
 choices. Under the keymap `vim`, Esc closes the list first, and the
 field stays in the insert mode. The normal mode shows no list.
+
+#### Go to another tree or the server
+
+`ctrl+r` in the chat of the terminal and in the picker opens a list of
+the places you can read. The open one is marked:
+
+```text
+app               This machine · ~/src · open
+old-tree          This machine · ~/tmp · Folder is gone
+ish.example.com   Team server · signed in as sam until 2026-05-01 09:00
+```
+
+The list holds the open tree, the 8 trees you opened last with this
+list, with `/tree`, or in `ish gui`, the trees of `serve_trees`, and the
+trees that an `ish serve` keeps now. The server comes last, when `remote` in your
+user config file or `ISH_REMOTE` names one.
+
+| key | in the list |
+|---|---|
+| up, down, `j`, `k`, `ctrl+j`, `ctrl+k` | mark a place |
+| Enter | open the marked place |
+| `ctrl+r` | go to the other side at once: from a tree to the server, or back to the tree |
+| Esc, `q` | close the list |
+
+In a chat, `/tree PATH` opens the tree at `PATH`, `/tree` alone shows
+the list, and `/server` reads the server. The line mode has the three
+commands too.
+
+ish opens the new place while the old one stays on the screen, and the
+status line says `opening NAME…` or `connecting to HOST…`. Esc stops the
+wait, and so does a question that you send in the chat. When a place does
+not open, a notice says why, and the old place stays as it is. A place
+opens with the settings of its own config files, and the options of the
+command line go over them. A tree with no index opens and says so. ish
+builds no index for it.
+
+The text you typed, the theme, and the sizes of the boxes go with you.
+Each place keeps its own chat, its Type and Label filters, its `/under`,
+and its `/model` until you quit. A pin does not come back. A chat that
+is not kept, with `keep_chats = false`, ends when you leave its place, so
+the chat asks first. During a reply, the chat stays where it is. Wait for
+the reply to finish.
+
+On the server, the host shows in another color, and so does the border
+of the field. The picker searches the server and asks nothing before you
+type a word. A server that needs a sign-in gets no request without one.
+The notice names `ish remote login`. Run it in another terminal, and then
+choose the server again.
 
 #### Steer a question
 
@@ -1043,7 +1094,7 @@ or parsed is counted in one line; `-v` names them.
 The picker fits a terminal of 80 columns. From the top, it shows:
 
 - A status line: the tree, the state of its index, and the place it
-  reads.
+  reads: this machine, or the host of the server.
 - The query box, with the filters of the query at its right, and the
   count and time of the search on its border.
 - The results, one line each: the kind, the name, the path and the first
@@ -1066,10 +1117,11 @@ groups the results by file. A resize lays the picker out again.
 | key | does |
 |---|---|
 | `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
-| `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line` |
+| `enter` | open the highlighted result in this terminal: the `editor` setting, or `$VISUAL` or `$EDITOR` at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
 | `tab` | finish a filter word |
 | `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
 | `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works only where the terminal has the kitty keyboard protocol, because other terminals send it as Escape and Enter, and tmux among them. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
+| `ctrl+r` | list the trees and the server, to search another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
@@ -1077,7 +1129,7 @@ groups the results by file. A resize lays the picker out again.
 | drag, `ctrl+c` | select a part of the preview with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
 | `F1`, `ctrl+/` | list the keys. `ctrl+/` works where the terminal keeps F1, such as GNOME Terminal and the terminal of VS Code |
 | `F2` | the settings. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
-| `esc`, `ctrl+q`, `ctrl+c` | quit. With text selected, `ctrl+c` copies it |
+| `esc`, `ctrl+q`, `ctrl+c` | quit. With text selected, `ctrl+c` copies it. While another tree or the server opens, `esc` stops that wait and quits nothing |
 
 `ctrl+k` moves up, so it no longer deletes to the end of the query
 field. Every other key of the field works as before.
