@@ -10,9 +10,14 @@ would not read the value.
 marked chat, ``p`` pins it or unpins it, and ``d`` deletes it after the
 person confirms with ``y``. The screen changes a chat through the
 functions that the chat gives it, and decides nothing of its own.
+
+``ctrl+r`` shows the trees of this machine and the server. Enter opens
+the marked one, and ``ctrl+r`` again goes to the other side. The window
+opens the place, and says no when it cannot leave its own.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -26,8 +31,11 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish.application.ports.chat_store import StoredChat
+from ish.interfaces.format import cut_left
+from ish.interfaces.places import Place, Row
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.theme import ReadableList
+from ish.interfaces.worker import in_thread
 
 SCREEN_CSS = """
 {name} {{
@@ -50,6 +58,9 @@ SCREEN_CSS = """
 
 # The cells of the title of an option, so the values start in one column.
 TITLE_CELLS = 18
+
+# The most cells that the name of a place takes in the list.
+NAME_CELLS = 30
 
 
 @dataclass
@@ -375,3 +386,114 @@ class ChatsScreen(OverScreen):
             ConfirmScreen("Delete a chat", f"{chosen.name}\n\n{self._warning}"),
             answered,
         )
+
+
+class PlacesScreen(OverScreen):
+    """The places a person can open: the trees of this machine, and the server.
+
+    *notes* reads the state of each row on a thread, because a folder can
+    be on a slow disk. *opened* opens a place, and *other* goes to the
+    other side. Each returns False when the window refuses, and the
+    screen then stays. *last* is a muted line below the list. Under the
+    keymap ``vim``, the key bar names ``j`` and ``k``.
+    """
+
+    DEFAULT_CSS = (
+        SCREEN_CSS.format(name="PlacesScreen")
+        + """
+    PlacesScreen > Vertical { width: 96; }
+    PlacesScreen OptionList, PlacesScreen OptionList:focus {
+        height: auto;
+        max-height: 20;
+        border: none;
+        padding: 0;
+        background: $background;
+        background-tint: $background 0%;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    PlacesScreen #no-server {
+        color: $text-muted;
+    }
+    """
+    )
+
+    BINDINGS: ClassVar = [
+        Binding("escape,q", "close", "Close"),
+        Binding("j,ctrl+j", "cursor(1)", "Next place"),
+        Binding("k,ctrl+k", "cursor(-1)", "Previous place"),
+        Binding("ctrl+r", "other", "The other side"),
+    ]
+
+    def __init__(
+        self,
+        rows: Sequence[Row],
+        *,
+        notes: Callable[[Sequence[Row]], Mapping[str, str]],
+        opened: Callable[[Place], bool],
+        other: Callable[[], bool],
+        last: str = "",
+        vim: bool = False,
+    ) -> None:
+        super().__init__()
+        self.rows = list(rows)
+        self._notes = notes
+        self._opened = opened
+        self._other = other
+        self.last = last
+        self.vim = vim
+
+    def compose(self) -> ComposeResult:
+        move = "j/k" if self.vim else "↑↓"
+        with Vertical() as box:
+            box.border_title = "Open a tree"
+            box.border_subtitle = f"{move} move · ↵ open · ^r other side · esc close"
+            yield ReadableList(*(Option(self.line(row)) for row in self.rows))
+            if self.last:
+                yield Static(Content(self.last), id="no-server")
+
+    def on_mount(self) -> None:
+        listed = self.query_one(OptionList)
+        shown = [at for at, row in enumerate(self.rows) if row.open]
+        listed.highlighted = shown[0] if shown else 0
+        listed.focus()
+        self.run_worker(self._show_notes())
+
+    def line(self, row: Row, note: str = "") -> Content:
+        """Return the line of *row*: its name, and then its side and its state."""
+        width = min(NAME_CELLS, max(len(one.place.name) for one in self.rows))
+        name = cut_left(row.place.name, width)
+        color = "$primary" if row.place.host is None else "$secondary"
+        return Content.assemble(
+            (f" {name:<{width}}   ", f"bold {color}"), (row.detail(note), "$text-muted")
+        )
+
+    async def _show_notes(self) -> None:
+        """Read the state of each place on a thread, and write it on its row."""
+        notes = await in_thread(
+            asyncio.get_running_loop(), self._notes, self.rows, name="ish-places"
+        )
+        listed = self.query_one(OptionList)
+        for at, row in enumerate(self.rows):
+            note = notes.get(row.place.key)
+            if note:
+                listed.replace_option_prompt_at_index(at, self.line(row, note))
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+    def action_cursor(self, step: int) -> None:
+        """Mark the place *step* rows on, as the arrows do."""
+        listed = self.query_one(OptionList)
+        at = (listed.highlighted or 0) + step
+        listed.highlighted = max(0, min(listed.option_count - 1, at))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        if self._opened(self.rows[event.option_index].place):
+            self.dismiss()
+
+    def action_other(self) -> None:
+        """Go to the other side, without a look at the list."""
+        if self._other():
+            self.dismiss()

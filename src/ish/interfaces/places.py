@@ -591,6 +591,10 @@ class Carried:
     preview: bool | None = None
 
 
+# What the first app of a program gets.
+NOTHING = Carried()
+
+
 @dataclass(frozen=True)
 class Switch:
     """The value of an app that ends to show another place.
@@ -600,7 +604,7 @@ class Switch:
     """
 
     opened: Opened
-    carried: Carried = Carried()
+    carried: Carried = NOTHING
     workers: tuple[Joinable, ...] = ()
 
 
@@ -679,7 +683,7 @@ class Places:
             place = row.place
             if place.host is not None:
                 said[place.key] = self._login_note()
-            elif not place.path.is_dir():
+            elif not os.path.isdir(place.path):
                 said[place.key] = GONE
         return said
 
@@ -784,7 +788,7 @@ def in_turn(places: Places, run: Callable[[Carried], Any]) -> Any:
     a tree that the person left on a thread, because its refresh can
     still wait for the embedder.
     """
-    carried = Carried()
+    carried = NOTHING
     while isinstance(result := run(carried), Switch):
         left = places.arrive(result)
         if left is not None:

@@ -743,8 +743,8 @@ class TestTheStandardKeysOfTheChat:
                 return first, status_text(app)
 
         first, second = run(body())
-        assert first.startswith("ish chat  what resets the board?")
-        assert second.startswith("ish chat  what resets the board?")
+        assert first.startswith("ish chat  tree  what resets the board?")
+        assert second.startswith("ish chat  tree  what resets the board?")
 
 
 class TestEscNeverQuitsTheChat:

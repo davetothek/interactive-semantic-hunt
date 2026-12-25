@@ -202,6 +202,10 @@ CHAT_COMMANDS = (
         "[md|json] [PATH]",
         "write the chat with the path and lines of its sources",
     ),
+    ChatCommand(
+        "/tree", "[PATH]", "open the tree at PATH, or list the trees and the server"
+    ),
+    ChatCommand("/server", "", "read the server that is set"),
     ChatCommand("/help", "", "these commands"),
     ChatCommand("/quit", "", "end the chat"),
 )

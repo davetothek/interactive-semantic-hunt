@@ -323,6 +323,19 @@ def current(session: Session, chat: Chat) -> StoredChat:
     return kept
 
 
+def for_return(session: Session, chat: Chat) -> StoredChat | None:
+    """Return *chat* for a front end that leaves its place and can come back.
+
+    Return None for a chat with no turn, and with ``keep_chats`` off.
+    """
+    if session.chat_store() is None:
+        return None
+    try:
+        return current(session, chat)
+    except LookupError:
+        return None
+
+
 def fork(
     session: Session,
     chat: Chat,
