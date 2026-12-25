@@ -30,6 +30,7 @@ from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.match import Match
 from ish.interfaces.format import display_path, symbol_of
 from ish.interfaces.gui.home import (
+    OPEN_IN_EDITOR,
     Home,
     dialog_open,
     keys_dialog,
@@ -425,7 +426,7 @@ class SearchView:
                         .mark("read-file")
                     ):
                         ui.label("v").classes("ish-kbd")
-                    with ui.button("Open in editor", on_click=self.open_selected).props(
+                    with ui.button(OPEN_IN_EDITOR, on_click=self.open_selected).props(
                         "unelevated no-caps"
                     ):
                         ui.label("o").classes("ish-kbd")

@@ -97,6 +97,7 @@ from ish.interfaces.format import (
     source_list,
 )
 from ish.interfaces.gui.home import (
+    OPEN_IN_EDITOR,
     Home,
     dialog_open,
     key_script,
@@ -2017,7 +2018,7 @@ class ChatView:
             ui.button("Read file", icon="article", on_click=read_it).props(
                 "outline no-caps dense"
             ).mark("read-source")
-            ui.button("Open", icon="open_in_new", on_click=open_it).props(
+            ui.button(OPEN_IN_EDITOR, icon="open_in_new", on_click=open_it).props(
                 "outline no-caps dense"
             ).mark("open-source")
 

@@ -18,6 +18,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In the chat of the terminal, a click on a source shows its text, and a
   double click opens it. A click on a citation `[n]` of a reply goes to that
   source.
+- In the window, Read file copies a text as soon as the mouse selects it,
+  and a notice says so.
 
 ### Changed
 
@@ -26,6 +28,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the terminal, and at least three.
 - The key bar of the chat names `ctrl+s` as "more sources" or "fewer
   sources", in the normal mode of vim too, and names the keys that resize.
+- The button Open of a source in the Chat view of the window says Open in
+  editor, as in Search.
 
 ### Fixed
 

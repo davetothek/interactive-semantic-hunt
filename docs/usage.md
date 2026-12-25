@@ -1543,10 +1543,11 @@ A second click on the marked result, the Read file button, and `v` open
 the source view over the window. It shows the whole file in the code
 colors, with line numbers, and starts at the first line of the result.
 The lines of the result keep their bold numbers, and the hits keep the
-accent color. You can select the text, and a copy holds no line number. A
-file of a tree on a server shows the text that the server gives, as Open
-reads it. A file of more than 2,000 lines shows 2,000 lines around the
-result, and the view says so. A document that is not text, such as a PDF,
+accent color. Select a part of the text with the mouse, and the view
+copies it and says so. The copy holds no line number. A file of a tree
+on a server shows the text that the server gives, as Open in editor reads
+it. A file of more than 2,000 lines shows 2,000 lines around the result,
+and the view says so. A document that is not text, such as a PDF,
 shows the text of the result, and the button Open the document opens it in
 its own program. A file that does not read shows the lines of the result
 and the reason. The view starts three lines above the first marked line,
@@ -1632,8 +1633,8 @@ The panel at the right lists the sources of one answer: the cited ones
 first, with their numbers, then the ones the model read and did not
 cite. A source that no earlier answer of the chat read is marked new.
 A click on a source shows its text, Read file shows the whole file in the
-source view, and Open opens it in the editor. A
-link in an answer shows as text, so no click leads the window away.
+source view, and Open in editor opens it. A link in an answer shows as
+text, so no click leads the window away.
 
 The buttons at the two ends of the head of the chat hide or show the
 kept chats and the sources, so the chat alone can take the width.
