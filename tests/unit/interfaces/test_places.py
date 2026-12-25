@@ -1,7 +1,9 @@
 """Test the places a front end reads, and the way from one to the next."""
 
+import gc
 import json
 import threading
+import weakref
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
@@ -320,6 +322,27 @@ class TestTheRefreshOfAnOpenTree:
         assert new.names[-2:] == ["ready", "model"]
         # One refresh served both.
         assert tree.done.count("refresh") == 1
+        refresh.end()
+
+    def test_an_app_that_ended_is_let_go_while_the_refresh_runs(self) -> None:
+        """A listener that stays keeps its whole window, about 1 MiB a switch."""
+        tree = Tree()
+        tree.release.clear()
+        refresh = Refresh(tree)
+        gone = []
+        for _ in range(3):
+            app = App()
+            app.listen(refresh)
+            _until(app.stepped)
+            gone.append(weakref.ref(app))
+            threads = [one for one in threading.enumerate() if "-events" in one.name]
+            refresh.stop()
+            for thread in threads:
+                thread.join(10)
+            del app, thread, threads
+        gc.collect()
+        assert [one() for one in gone] == [None, None, None]
+        tree.release.set()
         refresh.end()
 
     def test_a_late_app_gets_the_end_and_no_old_step(self) -> None:

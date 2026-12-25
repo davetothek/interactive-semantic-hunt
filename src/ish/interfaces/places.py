@@ -400,6 +400,7 @@ class _Listener:
         self.ready.set()
         while (event := self._refresh.next_of(self)) is not None:
             self._give(*event)
+        self._refresh.forget(self)
 
     def _give(self, call: Callable[..., None], *arguments: object) -> None:
         """Run *call*, and give its failure to ``on_error``.
@@ -486,7 +487,8 @@ class Refresh:
             before,
             f"{name}-events",
         )
-        self._listeners.append(listener)
+        with self._changed:
+            self._listeners.append(listener)
         listener.thread.start()
         if self._thread is None:
             self._thread = self._refresher.start(
@@ -494,7 +496,7 @@ class Refresh:
                 on_ready=partial(self._note, "reach"),
                 on_error=partial(self._note, "error"),
                 on_model_error=partial(self._note, "model_error"),
-                before=partial(self._wait_for, listener),
+                before=partial(self._wait_for, listener.ready),
                 name=name,
             )
 
@@ -513,7 +515,8 @@ class Refresh:
         """
         self._refresher.stop()
         self.stop()
-        threads = [listener.thread for listener in self._listeners]
+        with self._changed:
+            threads = [listener.thread for listener in self._listeners]
         if self._thread is not None:
             threads.append(self._thread)
         for thread in threads if wait else []:
@@ -533,9 +536,22 @@ class Refresh:
                 self._changed.wait()
         return None
 
-    def _wait_for(self, listener: _Listener) -> None:
-        """Wait until *listener* showed what is stored, or closed."""
-        listener.ready.wait()
+    def forget(self, listener: _Listener) -> None:
+        """Drop *listener*, whose thread ends now.
+
+        Its callbacks hold the whole app, and the refresh of an open tree
+        can last as long as the program.
+        """
+        with self._changed:
+            self._listeners.remove(listener)
+
+    def _wait_for(self, ready: threading.Event) -> None:
+        """Wait until the app of *ready* showed what is stored, or closed.
+
+        Take the event and not the listener, because the refresh keeps
+        its argument until it ends.
+        """
+        ready.wait()
 
     def _note(self, name: str, value: object) -> None:
         """Keep *value* as what the refresh came to, and wake each listener."""
