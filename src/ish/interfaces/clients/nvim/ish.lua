@@ -93,9 +93,14 @@ local TAGS = {
   table = 'tbl', sheet = 'tbl', slide = 'sld', document = 'doc', file = 'doc',
   program = 'prg', property = 'prp', declaration = 'dcl',
 }
--- The path and the word `server` come before the name, the lines, and the
--- score, because fzf cuts a row on the right and a list is narrow.
-local KIND_CELLS, PATH_CELLS, SERVER_CELLS, NAME_CELLS, NAME_LIMIT, LINES_CELLS, BAR_CELLS = 3, 24, 6, 28, 48, 9, 5
+local KIND_CELLS, SERVER_CELLS, LINES_CELLS, BAR_CELLS = 3, 6, 9, 5
+-- The name gets up to `NAME_CELLS` before any other part. It grows up to
+-- `NAME_LIMIT` when the path keeps `PATH_CELLS`. The lines and the score
+-- show when the path keeps `PATH_LEAST`, the end of the name of a file.
+local NAME_CELLS, NAME_LIMIT, PATH_CELLS, PATH_LEAST = 28, 48, 24, 8
+-- The cells that fzf takes from a row for its pointer, its marker, and its
+-- scrollbar, and the width of a list whose window is not known.
+local FZF_CELLS, LIST_CELLS = 4, 50
 
 local function identity(text)
   return text
@@ -119,7 +124,8 @@ local function shorten(text, cells)
   return vim.fn.strcharpart(text, 0, cells - 1) .. '…'
 end
 
--- Cut a path from the left, so the name of the file stays.
+-- Cut a path from the left, so the name of the file stays. Cut it at a
+-- folder where one falls inside the kept part, as the terminal picker does.
 local function tail(text, cells)
   if vim.fn.strdisplaywidth(text) <= cells then
     return text
@@ -130,7 +136,38 @@ local function tail(text, cells)
   while start < count and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, start)) > cells - 1 do
     start = start + 1
   end
-  return '…' .. vim.fn.strcharpart(text, start)
+  local kept = vim.fn.strcharpart(text, start)
+  local slash = kept:find('/', 2, true)
+  if kept:sub(1, 1) ~= '/' and slash and slash < #kept then
+    kept = kept:sub(slash)
+  end
+  return '…' .. kept
+end
+
+-- Return the cells of each part of a row in a list of *width* cells. fzf
+-- cuts a row on the right, and the name tells two rows of one file apart.
+-- So a narrow list drops the score first, then the lines, and then cuts
+-- the path. *results* are the results of the list, which share the columns.
+local function columns_of(results, width)
+  local widest = { name = 0, path = 0 }
+  local server = false
+  for _, result in ipairs(results) do
+    for part, cells in pairs(widest) do
+      widest[part] = math.max(cells, vim.fn.strdisplaywidth(clean(result[part])))
+    end
+    server = server or result.server == true
+  end
+  -- One cell parts two columns.
+  local rest = width - KIND_CELLS - 1 - (server and SERVER_CELLS + 1 or 0)
+  local least = math.min(widest.name, NAME_CELLS) + 1 + math.min(widest.path, PATH_LEAST)
+  local lines = rest - LINES_CELLS - 1 >= least
+  rest = rest - (lines and LINES_CELLS + 1 or 0)
+  local bar = lines and rest - BAR_CELLS - 1 >= least
+  rest = math.max(rest - (bar and BAR_CELLS + 1 or 0) - 1, 2)
+  local name = math.min(widest.name, NAME_LIMIT, rest - 1, math.max(NAME_CELLS, rest - PATH_CELLS))
+  return {
+    server = server, lines = lines, bar = bar, name = name, path = math.min(widest.path, rest - name),
+  }
 end
 
 -- Whether *path* names an address, such as `term://ls` or `man://ls(1)`,
@@ -246,8 +283,9 @@ end
 --- and last line. *paint* holds the function of each part: `kind`, `dim`,
 --- `score`, `server`, and `path`. A part with no function stays plain.
 --- *options* may hold `server`, whether the line is one of the server,
---- and `query`, the search that gave the line. The side comes from the
---- caller, because a server writes the text of its line.
+--- `query`, the search that gave the line, and `columns`, the columns
+--- that the rows of the list share. The side comes from the caller,
+--- because a server writes the text of its line.
 --- Return nil for a line that is no result.
 local function row(line, entry, paint, options)
   options = options or {}
@@ -299,16 +337,43 @@ local function row(line, entry, paint, options)
       and (colored('score', string.rep('━', filled)) .. colored('dim', string.rep('━', BAR_CELLS - filled)))
     or string.rep(' ', BAR_CELLS)
   local kind = TAGS[result.kind] or result.kind:sub(1, KIND_CELLS)
+  local columns = options.columns or columns_of({ result }, LIST_CELLS)
   local parts = {
     colored('kind', pad(clean(kind), KIND_CELLS)),
-    colored('path', pad(tail(clean(result.path), PATH_CELLS), PATH_CELLS)),
-    result.server and colored('server', pad('server', SERVER_CELLS)) or string.rep(' ', SERVER_CELLS),
-    pad(shorten(clean(result.name), NAME_LIMIT), NAME_CELLS),
-    colored('dim', pad(lines, LINES_CELLS)),
-    bar,
+    colored('path', pad(tail(clean(result.path), columns.path), columns.path)),
   }
+  if columns.server then
+    table.insert(parts, result.server and colored('server', pad('server', SERVER_CELLS)) or string.rep(' ', SERVER_CELLS))
+  end
+  table.insert(parts, pad(shorten(clean(result.name), columns.name), columns.name))
+  if columns.lines then
+    table.insert(parts, colored('dim', pad(lines, LINES_CELLS)))
+  end
+  if columns.bar then
+    table.insert(parts, bar)
+  end
   table.insert(list.places, place)
   return table.concat(parts, ' ') .. SEP .. ('%d-%d'):format(list.id, #list.places)
+end
+
+-- Lay out the rows of one list in columns that fit its window. *lines* are
+-- the lines of the results, *listed* the results as data, and *far* whether
+-- each line is one of the server. *options* are the options of `row`.
+-- Return the rows, without the lines that are no result.
+local function rows_of(lines, listed, far, paint, options)
+  local results = {}
+  for index, line in ipairs(lines) do
+    table.insert(results, parse_result(line, listed[index] or nil, nil, far[index]))
+  end
+  local ok, window = pcall(function() return require('fzf-lua').utils.fzf_winobj().fzf_winid end)
+  local known = ok and window and vim.api.nvim_win_is_valid(window)
+  local columns = columns_of(results, known and vim.api.nvim_win_get_width(window) - FZF_CELLS or LIST_CELLS)
+  local rows = {}
+  for index, line in ipairs(lines) do
+    table.insert(rows, row(line, listed[index] or nil, paint,
+      vim.tbl_extend('force', options, { server = far[index], columns = columns })))
+  end
+  return rows
 end
 
 -- The functions that color the parts of a row, from fzf-lua.
@@ -1074,7 +1139,7 @@ end
 -- fails with no result says why in the list.
 local function run_ish(text, opts, paint, write_line, write)
   local started, err = pcall(vim.system, argv(text, opts), { text = true, cwd = opts.cwd }, vim.schedule_wrap(function(result)
-    local shown = 0
+    local lines = {}
     -- A name with a line break splits into two lines. The line that
     -- follows a line with no place is the end of such a name.
     local broken = false
@@ -1084,14 +1149,12 @@ local function run_ish(text, opts, paint, write_line, write)
       elseif broken then
         broken = false
       else
-        local laid = row(line, nil, paint, { relative = true })
-        if laid then
-          write_line(laid)
-          shown = shown + 1
-        end
+        table.insert(lines, line)
       end
     end
-    if shown == 0 and result.code ~= 0 then
+    local rows = rows_of(lines, {}, {}, paint, { relative = true })
+    vim.tbl_map(write_line, rows)
+    if #rows == 0 and result.code ~= 0 then
       local said = vim.trim(result.stderr or '')
       write_note(write_line, said ~= '' and said:match('[^\n]*$') or ('ish stopped with code %d'):format(result.code))
     end
@@ -1136,17 +1199,11 @@ function M._pick(server, choice, opts)
     return function(write_line, write)
       search_all(server, choice, text, opts, function(lines, notes, listed, far)
         tell(notes)
-        local shown = 0
-        for index, line in ipairs(lines) do
-          local laid = row(line, listed[index] or nil, paint, { server = far[index], query = text })
-          if laid then
-            write_line(laid)
-            shown = shown + 1
-          end
-        end
+        local rows = rows_of(lines, listed, far, paint, { query = text })
+        vim.tbl_map(write_line, rows)
         -- With no result, the picker shows why: a tree that reaches no
         -- index, rather than a list that looks like no match.
-        if shown == 0 then
+        if #rows == 0 then
           for _, note in ipairs(notes) do
             write_note(write_line, note)
           end
@@ -1271,6 +1328,7 @@ vim.api.nvim_create_autocmd('BufWritePost', {
 _internal.query_text = query_text
 _internal.argv = argv
 _internal.row = row
+_internal.rows_of = rows_of
 _internal.parse_result = parse_result
 _internal.painters = painters
 _internal.new_list = new_list

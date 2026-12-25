@@ -488,13 +488,46 @@ do
   check('a row of the server names no file of this machine', { tostring(far.abs), far.path, far.name }, { 'nil', 'src/app.py', 'f' })
 end
 check('a row with no lines of its own shows its first line', field(row('a.py:7:1:[0.50] class  C'), 1):find('7', 1, true) ~= nil, true)
--- The path and the word server stay in view in a narrow list.
-local narrow = field(row('a/very/long/folder/of/the/tree/file_name.py:2:1:[0.90] [server] function  a_long_name_of_a_function_here'), 1)
-check('the path and the word server are in the first 50 cells', {
-  vim.fn.strdisplaywidth(narrow:sub(1, narrow:find('a_long', 1, true) - 1)) <= 50,
-  narrow:find('file_name.py', 1, true) ~= nil, narrow:find('server', 1, true) ~= nil,
-}, { true, true, true })
-check('a long path is cut from the left', narrow:find('…', 1, true) ~= nil, true)
+do
+  -- The name tells the rows of one file apart, so it is whole in a narrow
+  -- list, and the path loses its start.
+  local saved_fzf = package.loaded['fzf-lua']
+  local folder = 'a/very/long/folder/of/the/tree/'
+  local lines, far = {}, {}
+  for number = 1, 3 do
+    lines[number] = ('%sfile_name.py:%d:1:[0.90] [server] function  watchdog_register_0%d'):format(folder, number, number)
+    far[number] = true
+  end
+  -- Return the visible fields of the rows in a list window of *width* cells.
+  local function rows_at(width, given, sides)
+    vim.cmd('botright vsplit')
+    vim.cmd('vertical resize ' .. width)
+    local window = vim.api.nvim_get_current_win()
+    package.loaded['fzf-lua'] = { utils = { fzf_winobj = function() return { fzf_winid = window } end } }
+    local rows = vim.tbl_map(function(text) return field(text, 1) end, ish._internal.rows_of(given, {}, sides, nil, {}))
+    local real = vim.api.nvim_win_get_width(window)
+    vim.cmd.close()
+    return rows, real
+  end
+  for _, width in ipairs({ 40, 50, 70 }) do
+    local rows, real = rows_at(width, lines, far)
+    local whole = {}
+    for number, text in ipairs(rows) do
+      whole[number] = real == width and vim.fn.strdisplaywidth(text) <= width - 4
+        and text:find('watchdog_register_0' .. number, 1, true) ~= nil and text:find('server', 1, true) ~= nil
+        and text:find(width < 50 and '.py' or 'name.py', 1, true) ~= nil
+    end
+    check(('a list of %d cells shows each name whole'):format(width), whole, { true, true, true })
+  end
+  check('a narrow list drops the score and the lines', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
+  check('a wide list shows the score', rows_at(70, lines, far)[1]:find('━', 1, true) ~= nil, true)
+  check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/file_name.py ', 1, true) ~= nil, true)
+  local long = { 'src/app.py:2:1:[0.90] function  ' .. string.rep('n', 200), 'b.py:2:1:[0.90] function  f' }
+  local rows = rows_at(50, long, {})
+  check('a long name leaves the end of the path', { rows[1]:find('app.py', 1, true) ~= nil, vim.fn.strdisplaywidth(rows[1]) <= 46 }, { true, true })
+  check('the names of a list start in one column', vim.fn.strdisplaywidth(rows[1]:match('^(.-)nnn')), vim.fn.strdisplaywidth(rows[2]:match('^(.-)f *$')))
+  package.loaded['fzf-lua'] = saved_fzf
+end
 local started_at = vim.uv.hrtime()
 local huge = row('p/' .. string.rep('p', 100000) .. '.py:4:1:[0.7] function  f')
 check('a path of 100000 characters lays out at once', { huge ~= nil, (vim.uv.hrtime() - started_at) / 1e9 < 1 }, { true, true })

@@ -70,10 +70,10 @@ The client needs Neovim 0.10 or later.
 
 The list is an fzf-lua picker, and fzf-lua only draws it. The client reads
 each result, previews it, and opens it. A row shows the kind, the path, the
-name, the lines, and a score bar. The path and the word `server` come before
-the name, because fzf cuts a row on the right and a list is narrow. A long
-path loses its start, so the name of the file stays. The header names the
-side and the keys.
+name, the lines, and a score bar. The name tells two rows of one file apart,
+so it gets its space first. A narrow list drops the score, then the lines. A
+long path loses its start, so the name of the file stays. The header names
+the side and the keys.
 
 fzf-lua gets no path and no folder of a tree or a server, because it would
 read the path again: it expands a backtick or `$` in a name, and it takes a
