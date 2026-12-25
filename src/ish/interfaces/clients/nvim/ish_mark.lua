@@ -2,34 +2,47 @@
 -- Mark the lines of a result that opened in a buffer.
 --
 -- One extmark on each line of the result, from its first line to its
--- last, holds a sign in the sign column and a line highlight. The mark
--- stays until the next result opens, the buffer is wiped, or `clear()`
--- runs. An extmark in the namespace `ish` moves with the text and leaves
--- no state in the file. Each mark hides when its own line is deleted, so
--- the marks that stay are the lines of the result that stay. A mark of
--- one line, with no range and `invalidate`, hides the same way on
--- Neovim 0.10 and later.
+-- last, highlights its line number. The weight and the color of a number
+-- each say one thing. Bold says that the line is in the result. The accent
+-- color says that the line holds a word of the query. No line gets a
+-- background, and no sign. The mark stays until the next result opens, the
+-- buffer is wiped, or `clear()` runs. An extmark in the namespace `ish`
+-- moves with the text and leaves no state in the file. Each mark hides when
+-- its own line is deleted, so the marks that stay are the lines of the
+-- result that stay. A mark of one line, with no range and `invalidate`,
+-- hides the same way on Neovim 0.10 and later.
 
 local M = {}
 
 M.ns = vim.api.nvim_create_namespace('ish')
 
--- The text of the sign. One cell, so it fits any `signcolumn` width.
-M.sign = '▎'
-
--- The groups and the groups they link to.
-local GROUPS = {
-  IshMatch = 'Visual',
-  IshMatchSign = 'DiagnosticSignWarn',
+-- The groups that link to another group.
+local LINKS = {
   IshLocal = 'DiagnosticOk',
   IshServer = 'DiagnosticInfo',
 }
 
---- Define each highlight group as a default link. A color scheme that
---- sets a group, or a user who did, keeps it.
+-- The groups of a line number. Each is bold, in the text color of a group.
+local NUMBERS = {
+  IshMatchNumber = 'Normal',
+  IshHitNumber = 'DiagnosticSignWarn',
+}
+
+--- Define each highlight group as a default. A color scheme that sets a
+--- group, or a user who did, keeps it.
 function M.highlights()
-  for name, target in pairs(GROUPS) do
+  for name, target in pairs(LINKS) do
     vim.api.nvim_set_hl(0, name, { link = target, default = true })
+  end
+  for name, source in pairs(NUMBERS) do
+    local color = vim.api.nvim_get_hl(0, { name = source, link = false })
+    vim.api.nvim_set_hl(0, name, {
+      fg = color.fg,
+      ctermfg = color.ctermfg,
+      bold = true,
+      cterm = { bold = true },
+      default = true,
+    })
   end
 end
 
@@ -53,11 +66,52 @@ function M.clear()
   marked = {}
 end
 
---- Mark lines *first* to *last* of *buffer*, 1-based and inclusive. A
---- range outside the buffer is cut to it. Return the number of lines
---- marked, 0 when the range is empty or the buffer is not loaded.
---- Place no mark of an earlier result: call `clear()` first.
-function M.place(buffer, first, last)
+-- Whether a word can start at byte *at* of *text*: after a character that
+-- is no letter and no digit. An underscore starts a word too.
+local function starts(text, at)
+  if at == 1 then
+    return true
+  end
+  local from = at - 1
+  if text:byte(from) < 0x80 then
+    return not text:sub(from, from):match('%w')
+  end
+  while from > 1 and text:byte(from) >= 0x80 and text:byte(from) < 0xC0 do
+    from = from - 1
+  end
+  -- 0 is a space, 1 a punctuation mark, and 3 an emoji.
+  local class = vim.fn.charclass(text:sub(from, at - 1))
+  return class < 2 or class == 3
+end
+
+--- Return whether *line* holds one of *words* at the start of a word. Case
+--- does not count. *words* come from `_meta.words` of `search_code`, so
+--- the server decides which words of a query count.
+function M.hit(line, words)
+  local text = vim.fn.tolower(line)
+  for _, word in ipairs(words or {}) do
+    local at = text:find(word, 1, true)
+    while at do
+      if starts(text, at) then
+        return true
+      end
+      at = text:find(word, at + 1, true)
+    end
+  end
+  return false
+end
+
+--- Return the group of the number of *line*, a line of a result of a search
+--- for *words*.
+function M.group(line, words)
+  return M.hit(line, words) and 'IshHitNumber' or 'IshMatchNumber'
+end
+
+--- Mark lines *first* to *last* of *buffer*, 1-based and inclusive, the
+--- result of a search for *words*. A range outside the buffer is cut to it.
+--- Return the number of lines marked, 0 when the range is empty or the
+--- buffer is not loaded. An earlier mark stays, so call `clear()` first.
+function M.place(buffer, first, last, words)
   if not vim.api.nvim_buf_is_loaded(buffer) then
     return 0
   end
@@ -67,11 +121,9 @@ function M.place(buffer, first, last)
   if first > count or last < first then
     return 0
   end
-  for line = first, last do
-    vim.api.nvim_buf_set_extmark(buffer, M.ns, line - 1, 0, {
-      sign_text = M.sign,
-      sign_hl_group = 'IshMatchSign',
-      line_hl_group = 'IshMatch',
+  for index, line in ipairs(vim.api.nvim_buf_get_lines(buffer, first - 1, last, false)) do
+    vim.api.nvim_buf_set_extmark(buffer, M.ns, first + index - 2, 0, {
+      number_hl_group = M.group(line, words),
       invalidate = true,
       undo_restore = false,
     })

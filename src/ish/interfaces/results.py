@@ -243,17 +243,14 @@ def whole_marks(
 def marks_of(
     text: str, first: int, marked: Sequence[int], query: str = ""
 ) -> tuple[list[int], frozenset[int]]:
-    """Return the lines of a preview that carry the mark of a result.
+    """Return the lines of a preview that carry a mark, and the lines of a hit.
 
     *text* starts at line number *first*. *marked* holds the numbers of
-    the lines of the result. Each of them gets a bar in the gutter. The
-    ones that hold a word of *query* also get a tint. A query with no
-    word, or with no word on any line of the result, tints each line of
-    the result. A text that shows no result, such as a message, has no
-    marked line and gets no mark.
+    the lines of the result. The two marks have one meaning each. A bold
+    number is a line of the result. A number in the accent color is a line
+    of the result that holds a word of *query*. A query with no word, or
+    with no word on any line of the result, gives no hit. A text that
+    shows no result, such as a message, has no marked line and no mark.
     """
-    bar = list(marked)
-    if not bar:
-        return [], frozenset()
     hits = {first - 1 + number for number in hit_lines(text, query)}
-    return bar, frozenset(hits & set(bar) or bar)
+    return list(marked), frozenset(hits.intersection(marked))

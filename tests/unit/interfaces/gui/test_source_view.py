@@ -129,7 +129,7 @@ class TestTheViewOpens:
         async def test(user: User, window: app.Window) -> None:
             code = await read_beta(user, window, session)
             # The lines of beta, 5 and 6, are marked, and no other.
-            assert code.count('<span class="hll">') == 2
+            assert code.count('<span class="ish-mark">') == 2
             assert "linenos" in code
             assert shown(user, "view-note") == ""
             assert shown(user, "view-path") == "src/beta.py"
@@ -175,7 +175,7 @@ class TestTheViewOpens:
             code = shown(user, "view-code")
             assert '<span class="linenos">3000</span>' in code
             assert '<span class="linenos">100</span>' not in code
-            assert code.count('<span class="hll">') == 2
+            assert code.count('<span class="ish-mark">') == 2
             assert shown(user, "view-note").startswith(
                 "Showing lines 2800-4799 of 5000."
             )
@@ -322,8 +322,7 @@ class TestAFileThatDoesNotShowWhole:
             assert "alpha" in code
             # The text of a document is the whole result, so it carries
             # both marks, as the preview of Search draws them.
-            assert '<span class="hll">' in code
-            assert 'class="ish-mark"' in code
+            assert '<span class="ish-mark">' in code
             user.find(marker="view-edit").click()
             await opened_all()
             assert len(opened.commands) == 1
@@ -345,7 +344,7 @@ class TestAFileThatDoesNotShowWhole:
             )
             code = shown(user, "view-code")
             assert "alpha" in code
-            assert code.count('<span class="hll">') == 2
+            assert code.count('<span class="ish-mark">') == 2
             (button,) = user.find(marker="view-edit").elements
             assert button.text == "Open in editor"
 
@@ -389,7 +388,7 @@ class TestAFileOfAServer:
             await view_read()
             code = shown(user, "view-code")
             assert "import" in code
-            assert code.count('<span class="hll">') == 2
+            assert code.count('<span class="ish-mark">') == 2
             assert shown(user, "view-note") == ""
 
         simulate(session, test, tmp_path, connect=lambda: server)
@@ -409,7 +408,7 @@ class TestAFileOfAServer:
             user.find(marker="read-file").click()
             await view_read()
             assert "has no read_file tool" in shown(user, "view-note")
-            assert '<span class="hll">' in shown(user, "view-code")
+            assert '<span class="ish-mark">' in shown(user, "view-code")
 
         simulate(session, test, tmp_path, connect=lambda: server)
 
@@ -430,7 +429,7 @@ class TestASourceOfAnAnswer:
             user.find(marker="read-source").click()
             await view_read()
             assert window.source_view.dialog.value
-            assert shown(user, "view-code").count('<span class="hll">') == 2
+            assert shown(user, "view-code").count('<span class="ish-mark">') == 2
 
         simulate(session, test, tmp_path)
 
@@ -474,7 +473,7 @@ class TestASourceOfAnAnswer:
             await view_read()
             assert asked == [Path("/tree/src/alpha.py")]
             code = shown(user, "view-code")
-            assert code.count('<span class="hll">') == 2
+            assert code.count('<span class="ish-mark">') == 2
             assert "more" in code
 
         simulate(session, test, tmp_path)
@@ -482,21 +481,18 @@ class TestASourceOfAnAnswer:
 
 class TestTheLookOfTheMark:
     @pytest.mark.parametrize("name", sorted(theme.SCHEMES))
-    def test_the_bar_of_a_marked_line_shows_on_the_highlight_in_each_scheme(
-        self, name: str
-    ) -> None:
+    def test_the_number_of_a_marked_line_reads_in_each_scheme(self, name: str) -> None:
         for palette in theme.SCHEMES[name]:
-            assert contrast(palette.primary, palette.highlight) >= 3.0
-            assert contrast(palette.text, palette.highlight) >= 4.5
+            for ground in (palette.panel, palette.background):
+                assert contrast(palette.primary, ground) >= READABLE, (name, ground)
+                assert contrast(palette.text, ground) >= READABLE, (name, ground)
 
     @pytest.mark.parametrize("style", [PaperStyle, InkStyle])
-    def test_each_token_color_reads_on_the_tint_the_panel_and_the_page(
-        self, style: Any
-    ) -> None:
+    def test_each_token_color_reads_on_the_panel_and_the_page(self, style: Any) -> None:
         palette = next(
-            p for p in theme.SCHEMES["ish"] if p.highlight == style.highlight_color
+            p for p in theme.SCHEMES["ish"] if p.panel == style.background_color
         )
-        grounds = (palette.highlight, palette.panel, palette.background)
+        grounds = (palette.panel, palette.background)
         for token, spec in style.styles.items():
             found = re.search(r"#[0-9a-f]{6}", spec)
             if found is None:
@@ -652,7 +648,7 @@ def rows(html: str) -> list[tuple[int, bool, str]]:
             continue
         before, after = row.split(match.group(0), 1)
         text = unescape(re.sub(r"<[^>]+>", "", after))
-        found.append((int(match.group(1)), '<span class="hll">' in before, text))
+        found.append((int(match.group(1)), '<span class="ish-mark">' in before, text))
     return found
 
 
@@ -870,7 +866,7 @@ class TestAHugeTextCostsNoList:
 
 
 class TestTheViewDrawsTheQuery:
-    """The view tints the lines that hold a word of the query of Search."""
+    """The view marks each hit, a line that holds a word of the query of Search."""
 
     TEXT = "def f():\n    rank = 1\n    other = 2\n    return rank\n"
 
@@ -878,18 +874,18 @@ class TestTheViewDrawsTheQuery:
         found = Chunk(Path("f.py"), "", "function", "python", "f", 1, 4)
         return source_view.draw(found, Whole(self.TEXT), "", app.code_html, query)
 
-    def test_a_word_of_the_query_tints_only_its_lines(self) -> None:
+    def test_a_word_of_the_query_is_a_hit_on_its_lines_alone(self) -> None:
         shown = self.draw("rank")
         assert shown.html.count('class="ish-mark"') == 4
-        assert shown.html.count('class="hll"') == 2
+        assert shown.html.count('class="ish-lit"') == 2
         assert shown.lines == self.TEXT
 
-    def test_no_query_tints_the_whole_result(self) -> None:
+    def test_no_query_gives_no_hit(self) -> None:
         shown = self.draw("")
         assert shown.html.count('class="ish-mark"') == 4
-        assert shown.html.count('class="hll"') == 4
+        assert "ish-lit" not in shown.html
 
-    def test_a_document_carries_both_marks_by_the_query(self) -> None:
+    def test_a_document_is_marked_and_the_query_picks_its_hits(self) -> None:
         found = Chunk(Path("d.pdf"), "", "page", "pdf", "p", 1, 1)
         shown = source_view.draw(
             found,
@@ -899,7 +895,7 @@ class TestTheViewDrawsTheQuery:
             "rank",
         )
         assert shown.html.count('class="ish-mark"') == 3
-        assert shown.html.count('class="hll"') == 1
+        assert shown.html.count('class="ish-lit"') == 1
 
     def test_search_hands_its_query_to_the_view(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
@@ -928,7 +924,7 @@ class TestAMessageInPlaceOfASource:
             lambda text: False,
         )
         assert "ish-mark" not in shown.html
-        assert 'class="hll"' not in shown.html
+        assert 'class="ish-lit"' not in shown.html
         assert shown.note == "Cannot read f.py."
         assert shown.lines == ""
 
@@ -946,7 +942,7 @@ class TestAMessageInPlaceOfASource:
             code = shown(user, "view-code")
             assert "exists" in code
             assert "ish-mark" not in code
-            assert 'class="hll"' not in code
+            assert 'class="ish-lit"' not in code
             assert shown(user, "view-note") == "src/gone.py is gone."
 
         simulate(session, test, tmp_path)

@@ -152,19 +152,16 @@ class TestTheHits:
             await ready(window)
             await window.search_view.search_now("alp")
             content = window.search_view.preview.content
-            assert content.count('class="hll"') == 1
-            assert '<span class="hll"><span class="linenos">1</span>' in content
+            assert content.count('class="ish-lit"') == 1
+            assert '<span class="ish-lit"><span class="linenos">1</span>' in content
 
         simulate(FakeSession(), test, tmp_path)
 
-    def test_each_line_of_the_result_has_a_bar_and_the_hit_a_tint(
-        self, tmp_path: Path
-    ) -> None:
+    def test_each_line_of_the_result_is_marked(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await window.search_view.search_now("alp")
             content = window.search_view.preview.content
-            assert content.count('class="ish-mark"') >= content.count('class="hll"')
             assert content.count('class="ish-mark"') == content.count('class="linenos"')
 
         simulate(FakeSession(), test, tmp_path)
@@ -182,7 +179,7 @@ class TestTheHits:
             content = window.search_view.preview.content
             assert "exists" in content
             assert "ish-mark" not in content
-            assert 'class="hll"' not in content
+            assert 'class="ish-lit"' not in content
 
         simulate(FakeSession([gone]), test, tmp_path)
 
@@ -199,13 +196,14 @@ class TestTheHits:
 
         simulate(FakeSession(), test, tmp_path)
 
-    def test_a_filter_word_tints_the_whole_result(self, tmp_path: Path) -> None:
+    def test_a_filter_word_is_no_hit(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await window.search_view.search_now("type:code")
             content = window.search_view.preview.content
-            assert content.count('class="hll"') == content.count('class="linenos"')
-            assert 'class="hll"' in content
+            assert content.count('class="ish-mark"') == content.count('class="linenos"')
+            assert 'class="ish-mark"' in content
+            assert 'class="ish-lit"' not in content
 
         simulate(FakeSession(), test, tmp_path)
 

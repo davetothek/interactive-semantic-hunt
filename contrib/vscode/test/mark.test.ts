@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BAR_COLORS, barImage, type MarkHost, Marker, markLines, type MarkSide } from "../src/mark";
+import { type MarkHost, Marker, markLines, type MarkSide, RULER_COLORS } from "../src/mark";
 
 /** An editor of a test: a document, and the lines each side marks on it. */
 interface Editor {
@@ -94,10 +94,7 @@ test("a change of the marked document ends the mark, and another document does n
   assert.deepEqual(a.marked, {});
 });
 
-test("the bar is the accent of the palettes of ish, orange here and teal for a server", () => {
-  assert.deepEqual(BAR_COLORS.local, { light: "#b4460a", dark: "#f0894a" });
-  assert.deepEqual(BAR_COLORS.remote, { light: "#0b6e7f", dark: "#4fb8c9" });
-  const image = decodeURIComponent(barImage("#f0894a"));
-  assert.ok(image.startsWith("data:image/svg+xml;utf8,<svg"));
-  assert.ok(image.includes("fill='#f0894a'"));
+test("the ruler mark is the accent of the palettes of ish, orange here and teal for a server", () => {
+  assert.deepEqual(RULER_COLORS.local, { light: "#b4460a", dark: "#f0894a" });
+  assert.deepEqual(RULER_COLORS.remote, { light: "#0b6e7f", dark: "#4fb8c9" });
 });

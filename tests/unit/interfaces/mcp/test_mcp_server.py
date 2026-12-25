@@ -2651,6 +2651,7 @@ class TestATreeBesideAnIndexedPlace:
                 "results": results,
                 "entries": found.meta["entries"],
                 "note": no_index(tree.resolve()),
+                "words": ["walrus"],
             }
 
     def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
@@ -2687,6 +2688,7 @@ class TestATreeBesideAnIndexedPlace:
             "results": text.split("\n")[:-1],
             "entries": meta["entries"],
             "note": no_index(tree.resolve()),
+            "words": ["walrus"],
         }
         assert len(meta["entries"]) == len(meta["results"])
 

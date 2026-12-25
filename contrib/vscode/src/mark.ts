@@ -6,7 +6,7 @@
 // visible editors change. This module holds the state and the rules,
 // and it touches no editor: `MarkHost` is the part that does.
 
-/** Which side a marked result came from. The bar of the mark has its color. */
+/** Which side a marked result came from. The mark has the color of its side. */
 export type MarkSide = "local" | "remote";
 
 /** What the mark needs of an editor and of the decorations. */
@@ -35,23 +35,14 @@ export function markLines(start: number, end: number, lineCount: number): [numbe
 }
 
 /**
- * The color of the bar in the gutter, by side and by kind of theme. An
- * image cannot read a theme color, so these are the accents of the
- * palettes Paper and Ink of ish: orange for this machine, teal for a
- * server.
+ * The color of the mark in the overview ruler, by side and by kind of
+ * theme. These are the accents of the palettes Paper and Ink of ish:
+ * orange for this machine, teal for a server.
  */
-export const BAR_COLORS: Record<MarkSide, { light: string; dark: string }> = {
+export const RULER_COLORS: Record<MarkSide, { light: string; dark: string }> = {
   local: { light: "#b4460a", dark: "#f0894a" },
   remote: { light: "#0b6e7f", dark: "#4fb8c9" },
 };
-
-/** The bar as an SVG image, as the address a decoration takes. */
-export function barImage(color: string): string {
-  const svg =
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 16' preserveAspectRatio='none'>" +
-    `<rect width='4' height='16' fill='${color}'/></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
 
 /** The one mark of the window. */
 export class Marker<Editor> {

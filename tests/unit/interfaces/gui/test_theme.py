@@ -190,7 +190,6 @@ READS = [
             "chip",
             "primary_tint",
             "secondary_tint",
-            "highlight",
         )
     ),
     # A status label on the page, on a pane, and in its pill.
@@ -260,6 +259,9 @@ ACCENT_RULES: dict[str, tuple[tuple[str, ...], float]] = {
     ".ish-remote .ish-selected .ish-palette-icon": (("panel",), ICON),
     # The pin of a kept chat, on the page, and on the row of the open chat.
     ".ish-chat-pin": (("background", "panel"), ICON),
+    # The number of a line of a result that holds a word of the query, on
+    # the pane of the preview and on the page behind a source card.
+    ".ish-code .ish-lit .linenos": (("panel", "background"), TEXT),
     # A citation, and the number of a source.
     ".ish-cite": (("primary_tint",), TEXT),
     ".ish-remote .ish-cite": (("secondary_tint",), TEXT),
@@ -459,7 +461,8 @@ class TestTheIshScheme:
         sheet = theme.css()
         selector = f".ish-scheme-ish.body--light .{theme.CODE_CLASS}"
         assert f"{selector} {{ background: transparent; }}" in sheet
-        assert f"{selector} .hll {{ background-color: var(--ish-highlight); }}" in sheet
+        assert f"{selector} .hll" not in sheet
+        assert "--ish-highlight" not in sheet
 
 
 def mode_block(sheet: str, name: str, mode: str) -> str:
@@ -645,7 +648,6 @@ class TestComponents:
         sheet = theme.css()
         hidden = ".ish-search-split.ish-no-preview .q-splitter__before"
         assert f"{hidden} {{ width: 100% !important; }}" in sheet
-        assert "\n.ish-code .hll { display: block; }" in sheet
 
     def test_a_long_file_name_never_covers_its_count(self) -> None:
         sheet = theme.css()
@@ -682,7 +684,32 @@ class TestTheCodeOfAPaneCoversAllThatScrolls:
         assert "line-height: 22px; font-size: 13px; padding: 10px 0;" in sheet
 
     def test_every_marked_line_spans_the_block(self) -> None:
-        assert f"\n.{theme.CODE_CLASS} .hll {{ display: block; }}" in theme.css()
+        assert f"\n.{theme.CODE_CLASS} .ish-mark {{ display: block; }}" in theme.css()
+
+    def test_a_marked_line_has_no_background(self) -> None:
+        sheet = theme.css()
+        start = sheet.index(f".{theme.CODE_CLASS} .ish-mark {{")
+        rules = sheet[start : sheet.index("/* Code reads at the line height", start)]
+        assert "background:" not in rules
+        assert "background-color" not in rules
+
+    def test_a_bold_number_is_a_line_of_the_result(self) -> None:
+        rule = (
+            f"\n.{theme.CODE_CLASS} .ish-mark .linenos "
+            "{ color: var(--ish-text); font-weight: 700; }"
+        )
+        assert rule in theme.css()
+
+    def test_the_accent_of_a_number_is_a_hit(self) -> None:
+        """The two rules weigh the same, so the one of the hit comes last."""
+        sheet = theme.css()
+        hit = (
+            f"\n.{theme.CODE_CLASS} .ish-lit .linenos {{ color: var(--ish-primary); }}"
+        )
+        assert hit in sheet
+        assert sheet.index(hit) > sheet.index(
+            f"\n.{theme.CODE_CLASS} .ish-mark .linenos"
+        )
 
 
 class TestNoCodeStyleWritesARuleForAllCode:
@@ -712,7 +739,7 @@ class TestNoCodeStyleWritesARuleForAllCode:
     def test_the_line_numbers_keep_their_color_and_room(self) -> None:
         assert (
             f".{theme.CODE_CLASS} .linenos {{\n"
-            "  color: var(--ish-muted); padding-left: 5px; padding-right: 1em;\n}"
+            "  color: var(--ish-muted); padding-left: 0; padding-right: 1em;\n}"
         ) in theme.css()
 
     def test_a_row_the_keyboard_reaches_shows_a_ring(self) -> None:

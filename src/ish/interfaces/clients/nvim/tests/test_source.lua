@@ -627,7 +627,7 @@ check('what is no entry has no lines', { mark.span(7), mark.span(nil), mark.span
 local function with_entries(result)
   local made, reply, restore = fake_server()
   local got
-  made.search('x', { cwd = '/tree' }, function(lines, note, entries) got = { lines, note, entries } end)
+  made.search('x', { cwd = '/tree' }, function(lines, note, entries, words) got = { lines, note, entries, words } end)
   reply(result)
   restore()
   return got
@@ -642,6 +642,13 @@ check('the server hands over the entries of _meta', with_entries({
 check('an old server gives no entries', with_entries({
   content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
 })[3], {})
+check('the server hands over the words of _meta', with_entries({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
+  _meta = { results = { 'w.py:1:1:[0.50] function w' }, words = { 'walrus', 7 } },
+})[4], { 'walrus' })
+check('an old server gives no words', with_entries({
+  content = { { type = 'text', text = 'w.py:1:1:[0.50] function w' } },
+})[4], {})
 local listed_both
 ish._internal.search_all({
   search = function(_, _, cb)
@@ -660,6 +667,12 @@ ish._internal.search_all({
   search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a' }) end,
 }, { use_local = true, use_remote = false }, 'q', {}, function(_, _, listed) listed_both = listed end)
 check('no entries, no lines', listed_both, { false })
+local both_words
+ish._internal.search_all({
+  search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a' }, nil, nil, {}) end,
+  remote = { search = function(_, _, cb) cb({ 'a.py:4:1:[0.5] function a' }, nil, nil, { 'walrus' }) end },
+}, { use_local = true, use_remote = true }, 'q', {}, function(_, _, _, _, words) both_words = words end)
+check('the words of either server mark a hit', both_words, { 'walrus' })
 
 -- ---------------------------------------------------------------------
 -- The mark.
@@ -690,13 +703,29 @@ end
 local buffer = make_buffer('plain.lua', 10)
 check('a mark covers each line from the first to the last', mark.place(buffer, 3, 5), 3)
 check('one extmark for each line', covered(buffer), { 3, 4, 5 })
-check('the mark has a sign and a line highlight', vim.tbl_map(function(item)
-  return { item[4].sign_text, item[4].sign_hl_group, item[4].line_hl_group }
-end, marks(buffer)), {
-  { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' }, { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' },
-  { mark.sign .. ' ', 'IshMatchSign', 'IshMatch' },
-})
+do
+  -- What each mark sets: its number highlight, and whether it draws anything else.
+  local function drawn_as(buffer)
+    return vim.tbl_map(function(item)
+      local set = item[4]
+      return { set.number_hl_group, set.sign_text ~= nil or set.line_hl_group ~= nil or set.hl_group ~= nil }
+    end, marks(buffer))
+  end
+  check('with no word each number is bold, with no sign and no background', drawn_as(buffer),
+    { { 'IshMatchNumber', false }, { 'IshMatchNumber', false }, { 'IshMatchNumber', false } })
+  mark.clear()
+  mark.place(buffer, 3, 5, { '4' })
+  check('a line that holds a word has the color of a hit', drawn_as(buffer),
+    { { 'IshMatchNumber', false }, { 'IshHitNumber', false }, { 'IshMatchNumber', false } })
+end
 mark.clear()
+check('a hit starts a word, in any case', {
+  mark.hit('def fuse_rankings():', { 'rank' }), mark.hit('Rank it', { 'rank' }), mark.hit('frank', { 'rank' }),
+  mark.hit('frank rank', { 'rank' }), mark.hit('2rank', { 'rank' }), mark.hit('érank', { 'rank' }),
+  mark.hit('“rank”', { 'rank' }),
+}, { true, true, false, true, false, false, true })
+check('a word is text and never a pattern', { mark.hit('abc', { 'a.c' }), mark.hit('a.c', { 'a.c' }) }, { false, true })
+check('no word gives no hit', { mark.hit('rank', {}), mark.hit('rank', nil) }, { false, false })
 check('clear takes the mark away', #marks(buffer), 0)
 check('a range past the end is cut', mark.place(buffer, 9, 99), 2)
 check('a range past the end is cut to the buffer', covered(buffer), { 9, 10 })
@@ -760,13 +789,18 @@ end
 check('no file was made by a name', vim.uv.fs_stat(scratch .. '/x'), nil)
 mark.clear()
 
--- The groups link to the color scheme, and a user keeps a group.
-check('the groups are default links', {
-  vim.api.nvim_get_hl(0, { name = 'IshMatch', link = true }).link,
-  vim.api.nvim_get_hl(0, { name = 'IshMatchSign', link = true }).link,
+-- The groups take their color from the color scheme, and a user keeps a group.
+check('the groups of a side are default links', {
   vim.api.nvim_get_hl(0, { name = 'IshLocal', link = true }).link,
   vim.api.nvim_get_hl(0, { name = 'IshServer', link = true }).link,
-}, { 'Visual', 'DiagnosticSignWarn', 'DiagnosticOk', 'DiagnosticInfo' })
+}, { 'DiagnosticOk', 'DiagnosticInfo' })
+local function color_of(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
+check('both numbers are bold, and the color alone tells a hit', {
+  color_of('IshMatchNumber').bold, color_of('IshMatchNumber').fg == color_of('Normal').fg,
+  color_of('IshHitNumber').bold, color_of('IshHitNumber').fg == color_of('DiagnosticSignWarn').fg,
+  color_of('IshMatchNumber').fg ~= color_of('IshHitNumber').fg,
+}, { true, true, true, true, true })
+check('no number has a background', { color_of('IshMatchNumber').bg, color_of('IshHitNumber').bg }, {})
 vim.api.nvim_set_hl(0, 'IshLocal', { fg = '#ff0000' })
 mark.highlights()
 check('a group of the user stays', vim.api.nvim_get_hl(0, { name = 'IshLocal' }).fg, 0xff0000)
@@ -901,7 +935,7 @@ end
 local ordinary = preview(rows[1])
 check('an ordinary file: its lines, its first line, its title', { #ordinary.content, ordinary.line, ordinary.title, ordinary.filetype },
   { 20, 5, ' src/a.py ', 'python' })
-check('the entry names the lines of the result', ordinary.ish_span, { first = 5, last = 8 })
+check('the entry names the lines of the result', ordinary.ish_span, { first = 5, last = 8, words = {} })
 check('a long file is read whole, whatever its lines', #preview(rows[2]).content, 5000)
 check('a binary file has no preview', preview(rows[3]).content[1][1][1], 'No preview: a binary file.')
 check('a file that is gone has no preview', preview(rows[4]).content[1][1][1], 'No preview: the file is gone.')
@@ -1200,7 +1234,18 @@ do
     return vim.tbl_map(function(item) return item[2] + 1 end, vim.api.nvim_buf_get_extmarks(which, ish._internal.preview_namespace, 0, -1, {}))
   end
   check('the preview buffer carries the match, line by line', { drawn(buffer), base_calls }, { { 5, 6, 7, 8 }, 1 })
-  check('the match is a line highlight of IshMatch', vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4].line_hl_group, 'IshMatch')
+  local details = vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4]
+  check('the match is a number highlight of IshMatchNumber, with no line highlight', { details.number_hl_group, details.line_hl_group }, { 'IshMatchNumber', nil })
+  entry.ish_span.words = { 'line' }
+  view:preview_buf_post(entry)
+  details = vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4]
+  check('a line of the match that holds a word of the query is a hit', details.number_hl_group, 'IshHitNumber')
+  local pane = vim.api.nvim_get_current_win()
+  vim.wo[pane].number = false
+  view.win = { preview_winid = pane }
+  view:preview_buf_post(entry)
+  check('the preview shows the number column that carries the match', vim.wo[pane].number, true)
+  view.win = nil
   local second = view:parse_entry(own_rows[2])
   vim.api.nvim_buf_set_lines(buffer, 0, -1, false, second.content)
   view:preview_buf_post(second)
@@ -1556,7 +1601,7 @@ do
   check('the preview asks when the selection rests', settle(function() return #far_side.calls == 1 end), true)
   far_side.answer()
   check('the preview draws the source when it arrives', { #view.drawn, #view.drawn[2].content, view.drawn[2].line, view.drawn[2].ish_span, view.drawn[2].filetype },
-    { 2, 20, 5, { first = 5, last = 8 }, 'python' })
+    { 2, 20, 5, { first = 5, last = 8, words = {} }, 'python' })
   view:select(1)
   check('a source that is here shows at once', #view.drawn[3].content, 20)
 

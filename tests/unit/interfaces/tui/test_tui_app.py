@@ -2495,7 +2495,7 @@ class TestTheStatusLine:
 
 
 class TestThePreviewMarksTheChunk:
-    """The preview shows the chunk in its file, and tints the lines of the chunk."""
+    """The preview shows the chunk in its file, and marks the lines of the chunk."""
 
     def test_the_lines_of_the_chunk_are_marked(self, tmp_path: Path) -> None:
         source = tmp_path / "a.py"
@@ -2510,11 +2510,11 @@ class TestThePreviewMarksTheChunk:
 
         shown = run(body())
         assert shown.first == 5
-        assert shown.tinted() == [8, 9, 10]
+        assert shown.marked == range(8, 11)
+        assert shown.lit_lines() == []
         assert "x13 = 13" in shown.code
 
-    def test_an_ansi_theme_marks_the_lines_by_their_numbers(self) -> None:
-        """A tint under the colors of Pygments is not legible in every terminal."""
+    def test_an_ansi_theme_marks_the_lines_as_any_other_theme_does(self) -> None:
         app = IshApp(FakeSession(), Path("."), theme="ansi-dark")
 
         async def body():
@@ -2523,8 +2523,8 @@ class TestThePreviewMarksTheChunk:
                 return preview_content(app)
 
         shown = run(body())
-        assert shown.tint is False
-        assert shown.tinted() == []
+        assert shown.marked
+        assert shown.lit_lines() == []
 
 
 class TestTheThemesOfIsh:

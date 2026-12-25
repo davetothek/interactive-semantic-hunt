@@ -44,6 +44,7 @@ from ish.interfaces.mcp.server import (
     turns_of,
 )
 from ish.interfaces.python.remote import RemoteIsh
+from ish.interfaces.results import query_words
 from ish.settings import Settings
 
 
@@ -71,9 +72,11 @@ class RemoteTools:
 
         The text is the one the server sent. ``_meta`` holds what the
         server sent beside it: ``results``, ``entries``, and ``note``, as
-        a local search gives them. An older server sends its text alone,
-        and a client then reads its lines. A reply with no result gives an
-        empty ``results``, so no client reads its prose as a result.
+        a local search gives them, and the ``words`` of the query that mark
+        a hit, which this machine finds. An older server sends its text
+        alone, and a client then reads its lines. A reply with no result
+        gives an empty ``results``, so no client reads its prose as a
+        result.
         """
         query = _text(arguments, "query")
         found = self._remote.results(
@@ -91,7 +94,9 @@ class RemoteTools:
             "note": found.note,
         }
         sent = {name: part for name, part in beside.items() if part is not None}
-        return Reply(found.text, sent) if sent else found.text
+        if not sent:
+            return found.text
+        return Reply(found.text, {**sent, "words": query_words(query)})
 
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks of the server, as JSON.

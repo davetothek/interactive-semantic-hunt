@@ -843,39 +843,36 @@ class TestPreview:
 
         assert conversation._no_link(chunk("alpha")) == ""
 
-    def test_a_marked_line_has_a_bar_and_a_tint(self) -> None:
+    def test_a_marked_line_is_no_hit_on_its_own(self) -> None:
         html = app.code_html("a = 1\nb = 2\nc = 3\n", "python", 1, [2])
         assert html.count('class="ish-mark"') == 1
-        assert html.count('class="hll"') == 1
-        assert (
-            '<span class="ish-mark"><span class="hll"><span class="linenos">2' in html
-        )
+        assert '<span class="ish-mark"><span class="linenos">2' in html
+        assert "ish-lit" not in html
 
-    def test_a_line_can_have_a_bar_and_no_tint(self) -> None:
+    def test_a_hit_sits_inside_the_mark_of_its_line(self) -> None:
         html = app.code_html("a = 1\nb = 2\nc = 3\n", "python", 1, [1, 2, 3], [2])
         assert html.count('class="ish-mark"') == 3
-        assert html.count('class="hll"') == 1
+        assert html.count('class="ish-lit"') == 1
+        assert (
+            '<span class="ish-mark"><span class="ish-lit"><span class="linenos">2'
+            in html
+        )
 
-    def test_the_lines_of_a_result_get_a_bar_and_the_hits_a_tint(self) -> None:
+    def test_each_line_of_a_result_is_marked_and_the_query_picks_the_hits(self) -> None:
         html = app.marked_code("one\nrank here\nthree\n", "text", 5, "rank")
         assert html.count('class="ish-mark"') == 3
-        assert html.count('class="hll"') == 1
-        assert '<span class="hll"><span class="linenos">6</span>' in html
+        assert html.count('class="ish-lit"') == 1
+        assert '<span class="ish-lit"><span class="linenos">6</span>' in html
 
-    def test_a_result_with_no_query_is_marked_and_tinted_whole(self) -> None:
+    def test_a_result_with_no_query_is_marked_with_no_hit(self) -> None:
         html = app.marked_code("one\ntwo\n", "text", 5)
         assert html.count('class="ish-mark"') == 2
-        assert html.count('class="hll"') == 2
+        assert "ish-lit" not in html
 
     def test_a_marked_text_stays_escaped(self) -> None:
         html = app.marked_code("<b>x</b>\n", "text", 1, "x")
         assert "<b>" not in html
         assert "&lt;b&gt;" in html
-
-    def test_the_bar_is_drawn_for_each_scheme(self) -> None:
-        sheet = theme.css()
-        assert f".{theme.CODE_CLASS} .ish-mark::before" in sheet
-        assert "background: var(--ish-primary);" in sheet
 
     def test_a_language_pygments_does_not_know_shows_as_text(self) -> None:
         html = app.code_html("<b>", "no-such-language", 4)
@@ -3017,7 +3014,7 @@ class TestSchemes:
 def style_sheet(style: str) -> str:
     """Return a rule that the stylesheet of code style *style* alone holds."""
     selector = "." + ".".join([theme.style_class(style)] * 3)
-    return f"{selector} .{theme.CODE_CLASS} .hll"
+    return f"{selector} .{theme.CODE_CLASS} .k {{"
 
 
 class Body:

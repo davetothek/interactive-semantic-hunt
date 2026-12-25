@@ -64,12 +64,13 @@ the row. The title names the side, the count, and the time of the search:
 Move the highlight and the chunk shows in the editor beside the
 picker, with its lines selected. Press Enter to open it for editing, or
 Escape to go back to where you were. An opened chunk is in the center,
-with the cursor at its first line. Its lines keep a mark until you open
-the next result, edit the file, or close it: a tint of the theme, and a
-bar in the gutter. The bar is orange for a result of this machine and
-teal for a result of the server. Only one mark exists in the window, so
-a source that the Chat view opens takes the mark from the chunk before
-it. When you switch to another tab and come back, the mark is there.
+with the cursor at its first line. Its lines keep a mark in the overview
+ruler until you open the next result, edit the file, or close it. The
+mark is orange for a result of this machine and teal for a result of the
+server. The text and the gutter stay as they are. Only one mark exists
+in the window, so a source that the Chat view opens takes the mark from
+the chunk before it. When you switch to another tab and come back, the
+mark is there.
 
 The keys of the picker, and the buttons of a row:
 

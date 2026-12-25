@@ -222,7 +222,8 @@ class Home(Protocol):
     def read_in_window(self, chunk: Chunk, query: str = "") -> None:
         """Show the whole file of *chunk* in the source view, at its lines.
 
-        The lines of the result that hold a word of *query* get the tint.
+        The number of each line of the result that holds a word of *query*
+        shows in the accent color.
         """
         ...
 
@@ -249,12 +250,13 @@ class Home(Protocol):
         language: str,
         first: int,
         marked: Sequence[int],
-        tinted: Sequence[int] | None = None,
+        lit: Sequence[int] = (),
     ) -> str:
         """Return *text* as code HTML from line *first*, with *marked* lines set.
 
-        Each line of *tinted* gets a tint, and each line of *marked* when
-        *tinted* is None."""
+        The number of each line of *marked* is bold, and of each line of
+        *lit* in the accent color.
+        """
         ...
 
     def open_from(self, chunk: Chunk, where: Callable[[], Opening]) -> None:

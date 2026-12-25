@@ -126,14 +126,21 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `search_code` writes its reply in one place, `found_reply()`. The
   text keeps its shape for an agent: the results, or "No results for
   ...", then the note. `_meta` holds `results`, the list of entries,
-  empty when nothing matched, and `note` when there is one. An entry
+  empty when nothing matched, `words`, the words of `query_words()` that
+  mark a hit, and `note` when there is one. An entry
   of the text shape spans lines. A local search also gives `entries`,
   each result as data: the fields of a source, the score, and the line
   of `result_summaries()`, which reads a file on the disk alone and
   never a tree on a server. An editor client takes its results from
   `entries` first, else from `results`. It reads the lines of the text
-  only when a server sends neither: an older server, or `ish remote
-  mcp` with results, because the server sends that tool its text alone.
+  only when a server sends neither, as an older server does. `ish remote
+  mcp` passes on what the server sent, and adds the `words` itself.
+- `marks_of()` of `interfaces/results.py` decides the mark of each line
+  of a source. A bold number says that the line is in the result. The
+  accent color says that the line holds a word of the query. No mark is
+  a background, a bar, or a sign. The Neovim client keeps the same rule
+  with the `words` of `_meta`. VS Code has no style for a line number, so
+  its mark is in the overview ruler alone.
 - `chat` writes its reply in one place, `chat_result()`, for the tool
   of this tree and the tool of `ish remote mcp`. The text keeps the
   JSON of `ask` with what a chat adds, for an agent. `_meta` holds what

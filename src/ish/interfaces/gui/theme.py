@@ -64,7 +64,6 @@ DARK = Palette(
     negative_tint="#4e2e2a",
     warning="#fabd2f",
     warning_tint="#4e4329",
-    highlight="#363332",
     lift="rgba(0, 0, 0, 0.45)",
     syntax="gruvbox-dark",
 )
@@ -89,7 +88,6 @@ LIGHT = Palette(
     negative_tint="#f0dcc2",
     warning="#8d5c10",
     warning_tint="#f2e8c4",
-    highlight="#f4e1a6",
     lift="rgba(0, 0, 0, 0.14)",
     syntax="gruvbox-light",
 )
@@ -114,7 +112,6 @@ SOLARIZED_DARK = Palette(
     negative_tint="#2d353f",
     warning="#de8c6a",
     warning_tint="#2a3a3a",
-    highlight="#183e3c",
     lift="rgba(0, 0, 0, 0.45)",
     syntax="solarized-dark",
 )
@@ -139,7 +136,6 @@ SOLARIZED_LIGHT = Palette(
     negative_tint="#ecd6c4",
     warning="#a83e12",
     warning_tint="#ebd8c2",
-    highlight="#ece0b9",
     lift="rgba(0, 0, 0, 0.14)",
     syntax="solarized-light",
 )
@@ -164,7 +160,6 @@ NORD_DARK = Palette(
     negative_tint="#534856",
     warning="#e4b9ac",
     warning_tint="#564e57",
-    highlight="#4c5058",
     lift="rgba(0, 0, 0, 0.45)",
     syntax="nord",
 )
@@ -189,7 +184,6 @@ NORD_LIGHT = Palette(
     negative_tint="#e1dbe3",
     warning="#875849",
     warning_tint="#e3dfe3",
-    highlight="#e6e2d7",
     lift="rgba(0, 0, 0, 0.14)",
     syntax="friendly",
 )
@@ -214,7 +208,6 @@ CATPPUCCIN_DARK = Palette(
     negative_tint="#544256",
     warning="#fab387",
     warning_tint="#554950",
-    highlight="#45444e",
     lift="rgba(0, 0, 0, 0.45)",
     syntax="one-dark",
 )
@@ -239,7 +232,6 @@ CATPPUCCIN_LIGHT = Palette(
     negative_tint="#e4d3dd",
     warning="#a84207",
     warning_tint="#e8dcd8",
-    highlight="#e5d9cb",
     lift="rgba(0, 0, 0, 0.14)",
     syntax="tango",
 )
@@ -469,14 +461,15 @@ def _code_colors(style: str | type[Style], selector: str) -> str:
     Each rule names *selector*. Pygments also writes rules for ``pre``
     and the line numbers with no selector. Such a rule reaches all code
     on the page, and the style added last wins. Leave them out, so the
-    line numbers of every scheme take the rule of the base CSS alone.
+    line numbers of every scheme take the rule of the base CSS alone. Also
+    leave out the rule of ``.hll``, because no line of code has a background.
     """
     formatter = HtmlFormatter(style=style)
     rules = [
         *formatter.get_background_style_defs(selector),
         *formatter.get_token_style_defs(selector),
     ]
-    return "\n".join(rules)
+    return "\n".join(rule for rule in rules if not rule.startswith(f"{selector} .hll"))
 
 
 def _swatch(name: str, dark: Palette, light: Palette) -> str:
@@ -514,12 +507,8 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
             f"--q-dark-page: {palette.background} !important;",
         ]
     code = _code_colors(palette.syntax, f"{selector} .{CODE_CLASS}")
-    # The code of a scheme sits on its pane, as text does, and a
-    # highlighted line takes the highlight of the palette.
-    pane = (
-        f"{selector} .{CODE_CLASS} {{ background: transparent; }}\n"
-        f"{selector} .{CODE_CLASS} .hll {{ background-color: var(--ish-highlight); }}"
-    )
+    # The code of a scheme sits on its pane, as text does.
+    pane = f"{selector} .{CODE_CLASS} {{ background: transparent; }}"
     return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}\n{pane}"
 
 
@@ -589,18 +578,15 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
   max-width: 100%;
 }}
 .{CODE_CLASS} .linenos {{
-  color: var(--ish-muted); padding-left: 5px; padding-right: 1em;
+  color: var(--ish-muted); padding-left: 0; padding-right: 1em;
 }}
-/* A marked line spans the block of code, as wide as its longest line. A
-   line of the result also carries a bar of the primary color at the left
-   edge of its gutter. The bar sits over the tint of the line. */
-.{CODE_CLASS} .hll {{ display: block; }}
-.{CODE_CLASS} .ish-mark {{ display: block; position: relative; }}
-.{CODE_CLASS} .ish-mark::before {{
-  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
-  background: var(--ish-primary);
-}}
-.{CODE_CLASS} .ish-mark .linenos {{ color: var(--ish-text); font-weight: 600; }}
+/* The number of a line of the result is bold, in the color of the text.
+   The number of a line that also holds a word of the query is in the
+   primary color, which reads at 4.5:1 on the panel and on the page in
+   each scheme. No line has a background of its own. */
+.{CODE_CLASS} .ish-mark {{ display: block; }}
+.{CODE_CLASS} .ish-mark .linenos {{ color: var(--ish-text); font-weight: 700; }}
+.{CODE_CLASS} .ish-lit .linenos {{ color: var(--ish-primary); }}
 /* Code reads at the line height that Pygments gives it. */
 pre {{ line-height: 125%; }}
 /* A pane of source that scrolls: the preview of Search and a source

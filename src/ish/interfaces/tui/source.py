@@ -1,12 +1,12 @@
 """The source in the preview of the picker and the chat, its lines marked.
 
 Each line shows its number and its text in the colors of a Pygments
-theme. Each line of the result carries a bar in the gutter, and its
-number stands out. The lines that hold a word of the query carry a tint
-across the whole width. A line that does not fit ends in ``…``, so the
-preview never wraps a line and the numbers stay in one column. A person
-selects a part of the text with the mouse, and gets the text of the file
-without the numbers.
+theme. No line has a background of its own. The number of each line of
+the result is bold. The number of a line that also holds a word of the
+query is in the accent color. A line that does not fit ends in ``…``, so
+the preview never wraps a line and the numbers stay in one column. A
+person selects a part of the text with the mouse, and gets the text of the
+file without the numbers.
 """
 
 from collections.abc import Collection
@@ -30,15 +30,9 @@ from ish.domain.text import split_lines
 # The cells of a tab in the preview.
 TAB_SIZE = 4
 
-# The bar in the gutter of each line of the result, after its number. A
-# theme with no background colors cannot tint a line that holds a word of
-# the query, so that line shows a full block in place of the half block.
-BAR = "▌"
-LIT_BAR = "█"
-
 
 def _foreground(style: str | RichStyle) -> RichStyle:
-    """Return *style* without its background, so the tint of a line shows."""
+    """Return *style* without its background, so the pane shows through."""
     if isinstance(style, str):
         style = RichStyle.parse(style)
     return RichStyle(
@@ -69,14 +63,11 @@ def _shown_by(line: str, start: int, end: int) -> str:
 class Source(Visual):
     """Lines of source from line *first*, with the lines of *marked* marked.
 
-    A marked line carries a bar in the gutter. With *tint*, the lines of
-    *lit* also carry a tint across the whole width, and *lit* is *marked*
-    when it is None. An ANSI theme has no tint that every terminal draws
-    legibly under the colors of Pygments, so without *tint* a line of
-    *lit* shows a full block in the gutter in place of the half block.
-    The view starts *top* lines below line *first*. The whole text is
-    highlighted, so a line below the top keeps the colors it has in the
-    file.
+    The number of a marked line is bold, in the color of the text, and in
+    the accent color when *lit* holds the line too. No line gets a
+    background, so one rule serves every theme. The view starts *top*
+    lines below line *first*. The whole text is highlighted, so a line
+    below the top keeps the colors it has in the file.
     """
 
     def __init__(
@@ -87,19 +78,17 @@ class Source(Visual):
         first: int,
         marked: range,
         *,
-        tint: bool = True,
         top: int = 0,
-        lit: Collection[int] | None = None,
+        lit: Collection[int] = (),
     ) -> None:
         self.code = code
-        self.tint = tint
         self.first = first
         self.marked = marked
-        self.lit = marked if lit is None else lit
+        self.lit = lit
         self.syntax = Syntax(code, lexer, theme=theme)
         text = self.syntax.highlight(code.expandtabs(TAB_SIZE))
         # Drop the background of the Pygments theme. The pane draws in
-        # the background of the Textual theme, and a marked line in its tint.
+        # the background of the Textual theme.
         text.style = ""
         text.spans = [Span(s.start, s.end, _foreground(s.style)) for s in text.spans]
         # Pygments ends the text with a newline, which is no line of the code.
@@ -120,19 +109,14 @@ class Source(Visual):
 
     def _line(self, number: int, code: Content, width: int) -> Content:
         """Return line *number* in exactly *width* cells."""
-        hit = number in self.marked
-        held = hit and number in self.lit
-        lit = held and self.tint
-        bar = LIT_BAR if held and not self.tint else BAR
-        gutter = Content.assemble(
-            (f"{number:>{self._gutter}} ", "bold $accent" if hit else "$text-disabled"),
-            (bar, "$accent") if hit else " ",
-        )
+        style = "$text-disabled"
+        if number in self.marked:
+            style = "bold $accent" if number in self.lit else "bold $text"
+        gutter = Content.assemble((f"{number:>{self._gutter}}  ", style))
         room = max(0, width - gutter.cell_length)
-        line = Content.assemble(
-            gutter, code.truncate(room, ellipsis=True, pad=lit)
-        ).truncate(width, ellipsis=True)
-        return line.stylize("on $warning-muted") if lit else line
+        return Content.assemble(gutter, code.truncate(room, ellipsis=True)).truncate(
+            width, ellipsis=True
+        )
 
     def render_strips(
         self, width: int, height: int | None, style: Style, options: RenderOptions
@@ -156,7 +140,7 @@ class Source(Visual):
 
     @property
     def _margin(self) -> int:
-        """Return the cells that the number and the bar of a line take."""
+        """Return the cells that the number of a line and the gap after it take."""
         return self._gutter + 2
 
     def _seen(self, code: Content, width: int) -> int:
@@ -207,10 +191,8 @@ class Source(Visual):
         """Return each line in view at *width* cells, without its styles."""
         return [self._line(number, code, width).plain for number, code in self._shown()]
 
-    def tinted(self) -> list[int]:
-        """Return the number of each line in view that carries the tint."""
-        if not self.tint:
-            return []
+    def lit_lines(self) -> list[int]:
+        """Return the number of each line in view with its number in the accent."""
         return [
             number
             for number, _code in self._shown()

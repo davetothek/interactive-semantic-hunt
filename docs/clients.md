@@ -89,7 +89,7 @@ private copy. The line and the column of a place stay between 1 and
 2,147,483,647. A file opens with the name that `:edit` gives, the jump list
 keeps the place that you leave, and a closed fold opens at the result. A
 file of CRLF line ends previews with no carriage return, and the preview
-marks the lines of the result with `IshMatch`. Without `ish-mcp`, the client
+marks the lines of the result as an opened file does. Without `ish-mcp`, the client
 runs `ish` in the folder of the search. It drops an absolute path and a name
 that a line break split, and it tries each `:line:column:` cut of a name
 against the disk, from the right. A result that is a PDF, Word, PowerPoint,
@@ -104,22 +104,26 @@ or Excel file opens in the system opener, not in a buffer. A `lang:`,
 | `alt-enter` | take the query to `:Ish ask` |
 | `Tab` | finish a filter word |
 
-After a result opens, its lines carry a sign in the sign column and a line
-highlight, from the first line to the last, in one extmark for each line. A
+After a result opens, each of its lines has a bold number, from the first
+line to the last. The number has the color of a hit when the line holds a
+word of the query. No line gets a background or a sign. Show the numbers
+with `:set number`, because the mark has no other sign in the buffer. A
 mark hides when you delete its line, so the marks that stay are the lines of
 the result that stay. The mark stays until the next result opens, the buffer
-is wiped, or `:Ish clear` runs. The client reads the lines from
-`_meta.entries` of `search_code`. A server of an older release sends none,
-and the mark then covers the first line alone. The preview shows the same
-lines with the same highlight.
+is wiped, or `:Ish clear` runs. The preview shows the same mark.
 
-Each highlight group links to a group of your color scheme and is a default,
-so a color scheme or your own `nvim_set_hl` wins.
+The client reads the lines from `_meta.entries` of `search_code`, and the
+words of the query from `_meta.words`. A server of an older release can
+send neither. With no entries, the mark covers the first line alone. With
+no words, no line is a hit.
 
-| group | links to | where it shows |
+Each highlight group takes its color from a group of your color scheme and
+is a default, so a color scheme or your own `nvim_set_hl` wins.
+
+| group | color of | where it shows |
 |---|---|---|
-| `IshMatch` | `Visual` | the lines of the mark |
-| `IshMatchSign` | `DiagnosticSignWarn` | the sign of the mark |
+| `IshMatchNumber` | `Normal`, in bold | the number of a line of the result |
+| `IshHitNumber` | `DiagnosticSignWarn`, in bold | the number of a line of the result that holds a word of the query |
 | `IshLocal` | `DiagnosticOk` | the header, when the list reads this machine |
 | `IshServer` | `DiagnosticInfo` | the header and the `server` word of a row of the server |
 
@@ -294,8 +298,8 @@ row shows the symbol, the lines of the result, the kind, and the first
 line of a docstring or the path of the headings of a section. That line
 is the first line as the file writes it, the same text a search already
 returns. The highlighted chunk shows in the editor
-beside the picker, Enter opens it and keeps a mark on its lines, with a
-bar in the gutter, until the next result opens or the file changes. Tab
+beside the picker, Enter opens it and keeps a mark on its lines, in the
+overview ruler, until the next result opens or the file changes. Tab
 finishes a filter word, `Ctrl+Y` copies `path:line`, and `Alt+Enter`
 takes the query to the Chat view as a question. The buttons of a row open
 the chunk to the side, copy `path:line`, and start a question about it in

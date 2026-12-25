@@ -6,18 +6,20 @@
 
 import * as vscode from "vscode";
 
-import { BAR_COLORS, barImage, type MarkHost, Marker, type MarkSide } from "./mark";
+import { type MarkHost, Marker, type MarkSide, RULER_COLORS } from "./mark";
 
-/** The decoration of one side: a tint of the theme, and a bar in the gutter. */
+/**
+ * The decoration of one side: a mark in the overview ruler. The other front
+ * ends of ish make the line numbers of a result bold. VS Code gives an
+ * extension no way to style a line number, so the text and the gutter stay
+ * as they are.
+ */
 function typeOf(side: MarkSide): vscode.TextEditorDecorationType {
   return vscode.window.createTextEditorDecorationType({
     isWholeLine: true,
-    backgroundColor: new vscode.ThemeColor("editor.rangeHighlightBackground"),
-    overviewRulerColor: new vscode.ThemeColor("editorOverviewRuler.rangeHighlightForeground"),
     overviewRulerLane: vscode.OverviewRulerLane.Center,
-    gutterIconSize: "contain",
-    light: { gutterIconPath: vscode.Uri.parse(barImage(BAR_COLORS[side].light)) },
-    dark: { gutterIconPath: vscode.Uri.parse(barImage(BAR_COLORS[side].dark)) },
+    light: { overviewRulerColor: RULER_COLORS[side].light },
+    dark: { overviewRulerColor: RULER_COLORS[side].dark },
   });
 }
 
