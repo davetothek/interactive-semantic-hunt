@@ -12,6 +12,9 @@
 -- `ish-mcp`. `M.remote` is a second one, `ish remote mcp`, for the tree
 -- of the server that `ISH_REMOTE` or the user config names. It starts
 -- only when a server is set, so `M.available` tells whether there is one.
+-- `M.opener` reads the sources of that server through a process of its
+-- own, because a process answers one call at a time and a source can take
+-- many seconds.
 
 local M = {}
 
@@ -33,8 +36,13 @@ local function new(argv, paths)
     job = nil,
     next_id = 0,
     pending = {},
-    buffer = '',
     ready = false,
+    -- The run of the process that answers now. A stopped process still
+    -- reports its last output and its end, and neither may reach a later
+    -- run.
+    run = nil,
+    -- What to do when the process ends or `stop` runs.
+    stopped = function() end,
     -- The last line the process wrote on stderr, to say why it stopped.
     last_error = '',
     -- Callbacks that wait for `ready`, or for the process to stop.
@@ -57,16 +65,19 @@ local function new(argv, paths)
     callback(message.result, message.error)
   end
 
-  local function on_stdout(_, data)
-    if not data or #data == 0 then
-      return
-    end
-    -- Neovim splits a chunk on newlines: the first element continues the
-    -- previous partial line, and every element after it starts a new one.
-    server.buffer = server.buffer .. data[1]
-    for index = 2, #data do
-      handle(server.buffer)
-      server.buffer = data[index]
+  -- Return the reader of the output of *run*.
+  local function reader(run)
+    return function(_, data)
+      if not data or #data == 0 or server.run ~= run then
+        return
+      end
+      -- Neovim splits a chunk on newlines: the first element continues the
+      -- previous partial line, and every element after it starts a new one.
+      run.partial = run.partial .. data[1]
+      for index = 2, #data do
+        handle(run.partial)
+        run.partial = data[index]
+      end
     end
   end
 
@@ -130,7 +141,8 @@ local function new(argv, paths)
       return true
     end
 
-    server.job, server.ready, server.pending, server.buffer = nil, false, {}, ''
+    local run = { partial = '', pending = {} }
+    server.job, server.ready, server.run, server.pending = nil, false, run, run.pending
     if vim.fn.executable(argv[1]) ~= 1 then
       server.last_error = argv[1] .. ' is not on PATH'
       vim.notify(server.last_error, vim.log.levels.WARN)
@@ -139,16 +151,20 @@ local function new(argv, paths)
     end
 
     server.job = vim.fn.jobstart(argv, {
-      on_stdout = on_stdout,
+      on_stdout = reader(run),
       on_stderr = on_stderr,
       on_exit = function()
-        server.job, server.ready = nil, false
-        local in_flight = server.pending
-        server.pending = {}
-        for _, callback in pairs(in_flight) do
+        local last = server.run == run
+        if last then
+          server.job, server.ready, server.pending = nil, false, {}
+        end
+        for _, callback in pairs(run.pending) do
           pcall(callback, nil, 'the server stopped')
         end
-        settle(false)
+        if last then
+          settle(false)
+          server.stopped()
+        end
       end,
       stderr_buffered = false,
     })
@@ -184,14 +200,14 @@ local function new(argv, paths)
   end
 
   -- The entries of `_meta`, each result as data, or an empty list.
-local function entries_of(meta)
-  if type(meta.entries) ~= 'table' then
-    return {}
+  local function entries_of(meta)
+    if type(meta.entries) ~= 'table' then
+      return {}
+    end
+    return vim.tbl_filter(function(entry) return type(entry) == 'table' end, meta.entries)
   end
-  return vim.tbl_filter(function(entry) return type(entry) == 'table' end, meta.entries)
-end
 
--- The arguments of a call, with the path only where the server takes one.
+  -- The arguments of a call, with the path only where the server takes one.
   local function located(arguments, path)
     if server.paths and path then
       arguments.path = path
@@ -328,6 +344,7 @@ end
       vim.fn.jobstop(server.job)
       server.job, server.ready = nil, false
     end
+    server.stopped()
   end
 
   return server
@@ -336,6 +353,99 @@ end
 M.new = new
 M.local_server = new({ 'ish-mcp' }, true)
 M.remote = new({ 'ish', 'remote', 'mcp' }, false)
+
+-- Make the opener that reads the sources of a server through *process*,
+-- with one call at a time. *process* starts at the first source.
+--
+-- A request is a table with the `arguments` of `open_source`, `answer`,
+-- which takes the text of the reply or nil and why, and `dropped`, which
+-- runs in place of `answer` when no person waits for the source any more.
+local function new_opener(process)
+  local opener = {
+    process = process,
+    -- The request that the process answers now.
+    flight = nil,
+    -- The source that a person opens, and the newest preview. Each waits
+    -- for the process.
+    open = nil,
+    preview = nil,
+  }
+
+  local function drop(request)
+    if request then
+      request.dropped()
+    end
+  end
+
+  local function pump()
+    if opener.flight then
+      return
+    end
+    local request = opener.open or opener.preview
+    if not request then
+      return
+    end
+    opener[opener.open and 'open' or 'preview'] = nil
+    opener.flight = request
+    process.call('open_source', request.arguments, function(text, why)
+      if opener.flight ~= request then
+        return
+      end
+      opener.flight = nil
+      request.answer(text, why)
+      pump()
+    end)
+  end
+
+  --- Ask for the source of *request* as a preview. It waits for the call
+  --- in flight, and it takes the place of an earlier preview that waits.
+  function opener.look(request)
+    if request == opener.flight or request == opener.open or request == opener.preview then
+      return
+    end
+    drop(opener.preview)
+    opener.preview = request
+    pump()
+  end
+
+  --- Ask for the source of *request* to open it now. A call in flight for
+  --- another source ends with its process, because it can take many
+  --- seconds. The next process starts in less than one.
+  function opener.want(request)
+    if request == opener.flight or request == opener.open then
+      return
+    end
+    if request == opener.preview then
+      opener.preview = nil
+    end
+    drop(opener.open)
+    opener.open = request
+    local left = opener.flight
+    if left then
+      opener.flight = nil
+      process.stop()
+      drop(left)
+    end
+    pump()
+  end
+
+  --- Stop the process and ask for nothing more. The request in flight
+  --- fails with the end of the process.
+  function opener.stop()
+    local waiting = { opener.open, opener.preview }
+    opener.open, opener.preview = nil, nil
+    for _, request in pairs(waiting) do
+      drop(request)
+    end
+    process.stop()
+  end
+
+  return opener
+end
+
+M.new_opener = new_opener
+M.opener = new_opener(new({ 'ish', 'remote', 'mcp' }, false))
+M.remote.stopped = M.opener.stop
 
 -- The trees this session chose to search locally. A save refreshes only
 -- these, so a tree the person chose not to index never gets one.

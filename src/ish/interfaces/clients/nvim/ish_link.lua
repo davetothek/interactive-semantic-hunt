@@ -291,48 +291,106 @@ function M.read_lines(path, most)
   return lines
 end
 
+-- Each private copy that a buffer showed, by the name of the buffer: `file`,
+-- the path of the copy, and `source`, the name of its source.
+local COPIES = {}
+
+-- Put *lines*, the text of a private copy, in *buffer*. The buffer has no
+-- file to write and takes no change, and no modeline sets an option in it.
+local function show_copy(buffer, lines)
+  local options = vim.bo[buffer]
+  options.buftype = "nowrite"
+  options.bufhidden = "hide"
+  options.swapfile = false
+  options.modeline = false
+  if not vim.deep_equal(vim.api.nvim_buf_get_lines(buffer, 0, -1, false), lines) then
+    -- Neovim warns about a change of a buffer that is read only.
+    options.readonly = false
+    options.modifiable = true
+    vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+  end
+  options.modified = false
+  options.modifiable = false
+  options.readonly = true
+  local name = vim.api.nvim_buf_get_name(buffer)
+  local source = COPIES[name] and COPIES[name].source or name
+  local ok, filetype = pcall(vim.filetype.match, { filename = source, contents = lines })
+  if ok and filetype and options.filetype ~= filetype then
+    options.filetype = filetype
+  end
+end
+
+-- The group of the autocommand of `guard_folder`.
+local COPY_GROUP = "IshCopies"
+
+-- Return whether a plugin reads a file named *name* itself, as the one for
+-- zip files does. It can hand the text back to Neovim, with its modelines.
+local function claimed(name)
+  for _, command in ipairs(vim.api.nvim_get_autocmds({ event = "BufReadCmd" })) do
+    if command.group_name ~= COPY_GROUP and vim.fn.match(name, vim.fn.glob2regpat(command.pattern)) >= 0 then
+      return true
+    end
+  end
+  return false
+end
+
+-- The folders of private copies that `guard_folder` knows.
+local guarded = {}
+
+-- Make each load of a file of *folder* show a private copy. Neovim loads
+-- one by itself after `:bdelete`, for a jump of the quickfix list or of the
+-- jump list, and on `:edit`. The autocommand then takes the place of the
+-- read, so no other autocommand and no modeline sees the text.
+local function guard_folder(folder)
+  if guarded[folder] then
+    return
+  end
+  guarded[folder] = true
+  -- `?` stands for each character that a pattern reads in its own way.
+  local pattern = folder:gsub("[%*%?%[%]{},\\$~]", "?") .. "/*"
+  vim.api.nvim_create_autocmd("BufReadCmd", {
+    group = vim.api.nvim_create_augroup(COPY_GROUP, { clear = false }),
+    pattern = pattern,
+    nested = true,
+    callback = function(event)
+      local name = vim.api.nvim_buf_get_name(event.buf)
+      local lines, reason = M.read_lines(COPIES[name] and COPIES[name].file or name, COPY_BYTES)
+      show_copy(event.buf, lines or {})
+      if not lines then
+        vim.notify("ish: " .. reason .. ". Open the result again.", vim.log.levels.WARN)
+      end
+    end,
+  })
+end
+
 --- Return the buffer that shows the private copy at *path*, or nil and a
 --- reason. A server wrote the text, so Neovim never reads the file itself:
 --- no autocommand unpacks it, and no modeline in it sets an option. The
 --- buffer has no file to write and takes no change. *name* is the name of
---- the source, which gives the filetype.
+--- the source, which gives the filetype. The buffer has the name of the
+--- copy, with `.txt` after it when a plugin claims the name of the copy.
 function M.copy_buffer(path, name)
   local lines, reason = M.read_lines(path, COPY_BYTES)
   if not lines then
     return nil, reason
   end
+  local shown = claimed(path) and not claimed(path .. ".txt") and path .. ".txt" or path
+  COPIES[shown] = { file = path, source = name or path }
+  guard_folder(vim.fs.dirname(path))
   local buffer
   for _, held in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_get_name(held) == path then
-      if vim.api.nvim_buf_is_loaded(held) then
-        buffer = held
-      else
-        -- To load it again would read the file.
-        pcall(vim.api.nvim_buf_delete, held, { force = true })
-      end
+    if vim.api.nvim_buf_get_name(held) == shown then
+      buffer = held
     end
   end
   if not buffer then
     buffer = vim.api.nvim_create_buf(true, false)
-    vim.bo[buffer].buftype = "nowrite"
-    vim.bo[buffer].bufhidden = "hide"
-    vim.bo[buffer].swapfile = false
-    vim.bo[buffer].modeline = false
-    vim.api.nvim_buf_set_name(buffer, path)
+    vim.api.nvim_buf_set_name(buffer, shown)
   end
-  if not vim.deep_equal(vim.api.nvim_buf_get_lines(buffer, 0, -1, false), lines) then
-    -- Neovim warns about a change of a buffer that is read only.
-    vim.bo[buffer].readonly = false
-    vim.bo[buffer].modifiable = true
-    vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+  if not vim.api.nvim_buf_is_loaded(buffer) then
+    vim.fn.bufload(buffer)
   end
-  vim.bo[buffer].modified = false
-  vim.bo[buffer].modifiable = false
-  vim.bo[buffer].readonly = true
-  local ok, filetype = pcall(vim.filetype.match, { filename = name or path, contents = lines })
-  if ok and filetype and vim.bo[buffer].filetype ~= filetype then
-    vim.bo[buffer].filetype = filetype
-  end
+  show_copy(buffer, lines)
   return buffer
 end
 

@@ -182,8 +182,9 @@ end
 -- wins when the line starts with it, so a file name that holds `:7:3:`
 -- stays whole. Return nil for a line that is no result, that holds a line
 -- break or a NUL, which no row of fzf can carry, or whose path is an
--- address.
-local function parse_result(line, entry, exists)
+-- address. *far* says whether the line is one of the server. With nil,
+-- the mark says it.
+local function parse_result(line, entry, exists, far)
   if line:find('[\r\n]') or line:find('\0', 1, true) then
     return nil
   end
@@ -226,11 +227,15 @@ local function parse_result(line, entry, exists)
   if not rank then
     text = rest
   end
+  -- The name of a definition of this machine can start with the mark.
   local remote, after = text:match('^(%[server%])%s*(.*)$')
-  if remote then
+  if remote and far ~= false then
     text = after
   end
-  result.score, result.server = tonumber(rank), remote ~= nil
+  if far == nil then
+    far = remote ~= nil
+  end
+  result.score, result.server = tonumber(rank), far
   local kind, name = text:match('^(%S+)%s+(.*)$')
   result.kind, result.name = kind or text, name or ''
   return result
@@ -240,6 +245,9 @@ end
 --- table of the list. *entry* is the result as data, which gives its first
 --- and last line. *paint* holds the function of each part: `kind`, `dim`,
 --- `score`, `server`, and `path`. A part with no function stays plain.
+--- *options* may hold `server`, whether the line is one of the server,
+--- and `query`, the search that gave the line. The side comes from the
+--- caller, because a server writes the text of its line.
 --- Return nil for a line that is no result.
 local function row(line, entry, paint, options)
   options = options or {}
@@ -248,7 +256,8 @@ local function row(line, entry, paint, options)
     local stat = vim.uv.fs_stat(is_absolute(path) and path or ((list.cwd or vim.uv.cwd()) .. '/' .. path))
     return stat ~= nil and stat.type == 'file'
   end
-  local result = parse_result(line, entry, is_file)
+  -- The disk of this machine says nothing about a name of a server.
+  local result = parse_result(line, entry, not options.server and is_file or nil, options.server)
   if not result then
     return nil
   end
@@ -271,7 +280,10 @@ local function row(line, entry, paint, options)
     column = bounded(result.column),
     first = first,
     last = math.max(first, bounded(span and span.last or first)),
+    -- An older server gives the first line alone.
+    ended = span ~= nil,
     server = result.server,
+    query = options.query,
     name = result.name,
     -- The file of this machine. The path of a server names no file here.
     abs = not result.server and (is_absolute(result.path) and result.path or (base .. '/' .. result.path)) or nil,
@@ -322,10 +334,19 @@ local function painters()
 end
 
 -- Mark a line of the server in its text, after the location, so the
--- actions that read the path out of a line read it as before.
+-- actions that read the path out of a line read it as before. The path of
+-- *entry*, the result as data, says where the location starts.
 local SERVER_MARK = '[server] '
-local function mark_remote(line)
-  local head, rest = line:match('^(.-:%d+:%d+:)(.*)$')
+local function mark_remote(line, entry)
+  local head, rest
+  local known = type(entry) == 'table' and type(entry.path) == 'string' and entry.path or nil
+  if known and line:sub(1, #known + 1) == known .. ':' then
+    head, rest = line:sub(#known + 2):match('^(%d+:%d+:)(.*)$')
+    head = head and (known .. ':' .. head)
+  end
+  if not head then
+    head, rest = line:match('^(.-:%d+:%d+:)(.*)$')
+  end
   if not head then
     return line
   end
@@ -341,6 +362,7 @@ end
 -- The second argument of *done* holds the note of each server that gave
 -- one, in the same order. The third holds the result as data of each
 -- line, in the order of the lines, or false where a server sent none.
+-- The fourth holds for each line whether it is one of the server.
 local function search_all(server, choice, text, opts, done)
   local wanted = (choice.use_local and 1 or 0) + (choice.use_remote and 1 or 0)
   local found = { here = {}, there = {} }
@@ -353,12 +375,15 @@ local function search_all(server, choice, text, opts, done)
     end
     local lines = {}
     local listed = {}
+    local far = {}
     for _, side in ipairs({ 'here', 'there' }) do
       -- The entries belong to the lines only when there is one for each.
       local aligned = #entries[side] == #found[side]
       for index, line in ipairs(found[side]) do
-        table.insert(lines, side == 'there' and mark_remote(line) or line)
-        table.insert(listed, aligned and entries[side][index] or false)
+        local entry = aligned and entries[side][index] or false
+        table.insert(lines, side == 'there' and mark_remote(line, entry) or line)
+        table.insert(listed, entry)
+        table.insert(far, side == 'there')
       end
     end
     local notes = {}
@@ -367,7 +392,7 @@ local function search_all(server, choice, text, opts, done)
         table.insert(notes, said[side])
       end
     end
-    done(lines, notes, listed)
+    done(lines, notes, listed, far)
   end
   if choice.use_local then
     server.search(text, opts, function(lines, note, listed)
@@ -465,22 +490,35 @@ end
 -- ish on this machine reads the server, writes a private copy, and gives
 -- its path. The rule of what the copy holds stays in ish. The client asks
 -- for one result at a time, when a person previews or opens it. A failure
--- is not kept, so the next look asks again.
-local function resolve(place, done)
+-- is not kept, so the next look asks again. With *look* true, the call is
+-- for a preview: it waits its turn, and a later preview can drop it. A
+-- dropped call never runs *done*.
+local function resolve(place, done, look)
   if not on_server(place) then
     return done(place.refused)
   end
-  if place.waiting then
-    table.insert(place.waiting, done)
-    return
+  local opener = require('utils.ish_server').opener
+  local ask = look and opener.look or opener.want
+  if place.request then
+    table.insert(place.request.waiting, done)
+    return ask(place.request)
   end
   place.copy = nil
-  place.waiting = { done }
   local arguments = { file = place.path, line = place.line }
+  if place.ended and place.last >= place.line then
+    arguments.last = place.last
+  end
   if place.name and place.name ~= '' and place.name ~= '<anonymous>' then
     arguments.symbol = place.name
   end
-  require('utils.ish_server').remote.call('open_source', arguments, function(text, why)
+  if place.query and place.query ~= '' then
+    arguments.query = place.query
+  end
+  local request = { arguments = arguments, waiting = { done } }
+  function request.dropped()
+    place.request = nil
+  end
+  function request.answer(text, why)
     local ok, reply = pcall(vim.json.decode, text or '')
     if ok and type(reply) == 'table' and type(reply.file) == 'string' then
       local first = bounded(reply.first)
@@ -490,6 +528,7 @@ local function resolve(place, done)
         first = first,
         last = math.max(first, bounded(reply.last)),
         note = type(reply.note) == 'string' and reply.note or '',
+        document = reply.document == true,
       }
       why = nil
     elseif why and why:find('Unknown tool', 1, true) then
@@ -497,19 +536,20 @@ local function resolve(place, done)
     else
       why = why or 'the answer names no file'
     end
-    local waiting = place.waiting
-    place.waiting = nil
-    for _, callback in ipairs(waiting) do
+    place.request = nil
+    for _, callback in ipairs(request.waiting) do
       callback(why)
     end
-  end)
+  end
+  place.request = request
+  ask(request)
 end
 
--- The name that gives the filetype of *place*. The text of a document of a
--- server, such as a PDF, is a copy that ends in `.txt`.
+-- The name that gives the filetype of *place*. The copy of a document of a
+-- server, such as a PDF, holds plain text under a name that ends in `.txt`.
 local function filetype_name(place)
   local copy = place.server and place.copy
-  return copy and copy.file:match('%.txt$') and copy.file or place.path
+  return copy and copy.document and copy.file or place.path
 end
 
 -- The most bytes that the preview reads.
@@ -1007,7 +1047,7 @@ local function list_previewer(builtin)
           self.ish_failed = why and { entry = entry, why = why }
           self:display_entry(entry)
         end
-      end)
+      end, true)
     end, REST_MS)
     return { content = { { { READING, 'Comment' } } }, do_not_cache = true }
   end
@@ -1094,11 +1134,11 @@ function M._pick(server, choice, opts)
     -- arrives. Waiting for it here would stop Neovim redrawing for the
     -- length of a round trip, which is what made typing feel heavy.
     return function(write_line, write)
-      search_all(server, choice, text, opts, function(lines, notes, listed)
+      search_all(server, choice, text, opts, function(lines, notes, listed, far)
         tell(notes)
         local shown = 0
         for index, line in ipairs(lines) do
-          local laid = row(line, listed[index] or nil, paint)
+          local laid = row(line, listed[index] or nil, paint, { server = far[index], query = text })
           if laid then
             write_line(laid)
             shown = shown + 1

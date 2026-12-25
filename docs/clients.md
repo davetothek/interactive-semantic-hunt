@@ -151,9 +151,10 @@ it. The rule is the one of the terminal picker and the window:
   text of its result. The title of the preview and a notice say why.
 
 The buffer of a copy is read only and has no file to write, because a change
-would not reach the server. No modeline of the copy sets an option. The lines
-of the result carry the same mark as each other result. The quickfix list
-names the copies.
+would not reach the server. No modeline of the copy sets an option. Both hold
+for each later load of the copy too, such as a jump of the quickfix list after
+`:bdelete`. The lines of the result carry the same mark as each other result.
+The quickfix list names the copies.
 
 The preview shows one line of text while the server answers, and Neovim takes
 your keys. It asks when a row stays selected for 120 ms, so a run down the
@@ -161,13 +162,19 @@ list asks for nothing on the way. An answer for a row that you left draws
 nothing. When you go to another window or buffer before the source arrives,
 it opens nothing and says so.
 
+A process of its own reads the sources, so a slow source does not delay a
+search. It reads one source at a time, and only the newest preview waits for
+it. `Enter` on another row ends a preview that is under way.
+
 A path of a server that is absolute, or that leaves the tree, opens nothing.
 An ish on this machine that cannot open a result of a server says so in one
 line: update it.
 
 `ish_server.lua` keeps one `ish-mcp` process per session. It
 starts on the first search and is reused after that, which cuts a keystroke
-from about 500 ms to about 150 ms.
+from about 500 ms to about 150 ms. With a server set, it keeps two processes
+of `ish remote mcp` too: one for the searches, and one for the sources, which
+starts at the first preview.
 
 `ish_link.lua` opens a source of an answer at the lines it
 names. Bind it to `gf`:
