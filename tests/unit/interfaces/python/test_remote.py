@@ -1,13 +1,19 @@
 """Test the session that answers from the chunks of a server."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from ish import bootstrap
 from ish.application.answer import AnswerStep, AnswerTerm
-from ish.application.ports.chunk_source import ChunkSourceError, ChunkText, Sources
+from ish.application.ports.chunk_source import (
+    ChunkSourceError,
+    ChunkText,
+    Found,
+    Sources,
+)
 from ish.application.ports.language_model import (
     LanguageModelError,
     Passage,
@@ -55,6 +61,8 @@ class Server:
     def __init__(self, found: dict[str, Sources] | None = None) -> None:
         self.found = found or {}
         self.lines = "exposure.md:1-3  section  Exposure"
+        # What a newer server sends beside the lines of a search.
+        self.beside: dict = {}
         self.searches: list[tuple] = []
         self.calls: list[tuple] = []
         self.reads: list[tuple] = []
@@ -64,7 +72,7 @@ class Server:
     def search(self, query, limit, shape, *, lang=(), under="", type=(), label=()):
         self.searches.append((query, limit, shape, tuple(lang), under, tuple(type)))
         self.labels.append(tuple(label))
-        return self.lines
+        return Found(self.lines, **self.beside)
 
     def sources(self, query, limit, *, lang=(), under="", type=(), label=()):
         self.calls.append((query, limit, tuple(lang), under, tuple(type)))
@@ -761,16 +769,22 @@ class TestASourceOfAServerOpensItsWholeFile:
     def test_a_result_opens_from_its_path_and_its_first_line(
         self, server: Server
     ) -> None:
-        """A result line of the server gives no text and no last line."""
-        server.found["Stage"] = _found(_chunk("docs/gain.md", 1), self.STAGE)
+        """A search found the file again, and lost a result past its page.
+
+        22 of 291 results of one repository then gave a message that the
+        server held no such result. The path is enough for a whole file.
+        """
         asked = self._reading(server, json.dumps({"path": "x", "text": self.WHOLE}))
         path = Path("docs/gain.md")
-        found = RemoteIsh(_settings()).open_at(path, 5, "Stage")
+        remote = RemoteIsh(_settings())
+        found = remote.open_at(path, 5, "Stage", last=7, query="the gain")
         assert asked == [("read_file", {"file": "docs/gain.md"})]
         assert found.file is not None
         assert found.file.read_text() == self.WHOLE
         assert (found.line, found.lines) == (5, (5, 7))
-        assert server.calls == [("Stage", 50, (), "docs/gain.md", ())]
+        assert server.calls == []
+        # With no last line, the first line alone stands for the result.
+        assert remote.open_at(path, 5).lines == (5, 5)
 
     @pytest.mark.parametrize(
         ("symbol", "text"), [("two", "Text of two."), ("", "Text of one.")]
@@ -796,8 +810,82 @@ class TestASourceOfAServerOpensItsWholeFile:
         asked = self._reading(server, "")
         found = RemoteIsh(_settings()).open_at(Path("docs/gain.md"), 9, "Stage")
         assert found.file is None
-        assert found.missing == "The server holds no result at docs/gain.md:9 now."
-        assert asked == []
+        assert found.missing == (
+            "The server holds no result at docs/gain.md:9 now. docs.example.invalid "
+            "answered read_file in a shape this ish cannot read."
+        )
+        assert asked == [("read_file", {"file": "docs/gain.md"})]
+
+    def _pages(self, server: Server, count: int) -> list[int]:
+        """Let *server* give the first chunks of a book of *count* pages."""
+        limits: list[int] = []
+        pages = [
+            Chunk(Path("a.pdf"), "", "page", "pdf", f"p{n}", n, n)
+            for n in range(1, count + 1)
+        ]
+
+        def sources(query, limit, **filters):
+            limits.append(limit)
+            server.calls.append((query, filters))
+            return _found(*pages[:limit])
+
+        server.sources = sources  # type: ignore[method-assign]
+        self._reading(server, ChunkSourceError("a.pdf is a document."))
+        return limits
+
+    def test_a_result_of_a_document_past_the_first_page_opens(
+        self, server: Server
+    ) -> None:
+        """The server gives no whole document, so the text of its chunk opens."""
+        limits = self._pages(server, 120)
+        found = RemoteIsh(_settings()).open_at(
+            Path("a.pdf"), 90, "p90", query="the watchdog type:doc lang:pdf"
+        )
+        assert found.document
+        assert found.file is not None
+        assert found.file.read_text() == "Text of p90."
+        assert limits == [50, 200]
+        # The search that gave the result finds it again in its file.
+        words, filters = server.calls[-1]
+        assert words == "the watchdog"
+        assert (tuple(filters["type"]), tuple(filters["lang"])) == (("doc",), ("pdf",))
+        assert filters["under"] == "a.pdf"
+
+    def test_a_result_past_the_bound_of_the_server_is_not_called_gone(
+        self, server: Server
+    ) -> None:
+        """A message said that the server held no result, and it did."""
+        limits = self._pages(server, 300)
+        remote = RemoteIsh(_settings())
+        found = remote.open_at(Path("a.pdf"), 290, "p290")
+        assert found.file is None
+        assert found.missing == (
+            "ish found no result at a.pdf:290 among the 200 results of this file "
+            "that the server sent. The file can hold more. a.pdf is a document."
+        )
+        assert limits == [50, 200]
+        # A kept source of the same file gets the same care.
+        kept = Chunk(Path("a.pdf"), "", "", "", "p290", 290, 290)
+        assert remote.reread(kept).reason == (
+            "ish found no lines 290-290 of a.pdf among the 200 results of this "
+            "file that the server sent. The file can hold more."
+        )
+
+    def test_one_path_on_two_servers_opens_two_copies(self, server: Server) -> None:
+        """A list of one server showed the text of the other one."""
+        copies = []
+        for host in ("one", "two"):
+            reply = json.dumps({"path": "x", "text": f"text of {host}\n"})
+            self._reading(server, reply)
+            url = f"https://{host}.example.invalid/mcp"
+            remote = RemoteIsh(replace(_settings(), remote=url))
+            copies.append(remote.open_at(Path("docs/gain.md"), 5).file)
+        assert copies[0] != copies[1]
+        assert [copy.read_text() for copy in copies] == [
+            "text of one\n",
+            "text of two\n",
+        ]
+        assert "example" not in copies[0].name
 
 
 class TestTheWholeFileOfAChunkOfAServer:

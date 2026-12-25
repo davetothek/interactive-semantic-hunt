@@ -48,6 +48,18 @@ def test_two_files_of_one_name_get_two_copies() -> None:
     assert copy_of(first, "text of a, later") == one
 
 
+def test_one_path_on_two_servers_gets_two_copies() -> None:
+    """The hash held the path alone, so one server showed the text of the other."""
+    here, there = "https://a.example.invalid/mcp", "https://b.example.invalid/mcp"
+    for whole in (False, True):
+        one = copy_of(CODE, "text of a", origin=here, whole=whole)
+        two = copy_of(CODE, "text of b", origin=there, whole=whole)
+        assert (one.read_text(), two.read_text()) == ("text of a", "text of b")
+        # No part of the address shows in the name.
+        assert re.fullmatch(r"boot(-12-27)?-[0-9a-f]{8}\.c", one.name)
+        assert copy_of(CODE, "text of a", origin=here, whole=whole) == one
+
+
 def test_only_this_user_reads_a_copy() -> None:
     copy = copy_of(CODE, "int arm(void);")
     assert copy.stat().st_mode & 0o777 == 0o600
@@ -196,6 +208,9 @@ class TestAWholeFileOfAServer:
         assert part.lines == (1, 2)
         assert slide.lines == (1, 1)
         assert here.lines is None
+        # The name of a text can end in .txt too, so a client asks this field.
+        assert slide.document
+        assert not (whole.document or part.document or here.document)
 
 
 class TestAServerDoesNotChooseWhereACopyGoes:

@@ -1167,7 +1167,8 @@ class Ish:
         from ish.interfaces.copies import opening
 
         documents = bootstrap.build_documents(self.settings)
-        if self.files.mount_of(chunk.path) is None:
+        root = self.files.mount_of(chunk.path)
+        if root is None:
             return opening(chunk, remote=False, documents=documents)
         return opening(
             chunk,
@@ -1175,6 +1176,7 @@ class Ish:
             documents=documents,
             text=lambda: sent or self.text_of(chunk),
             whole=lambda: read_whole(chunk.path, self.settings.encodings, self.files),
+            origin=self.files.url_of(root),
         )
 
     def whole(self, chunk: Chunk) -> Whole:

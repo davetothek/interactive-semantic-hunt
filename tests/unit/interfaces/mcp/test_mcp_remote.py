@@ -120,8 +120,24 @@ class TestSearch:
         reply = _tools().search({"query": "foo:1:2:"})
         assert reply.meta == {"results": []}
 
-    def test_results_give_no_entries_in_meta(self, server: Server) -> None:
-        """The server sends text alone, so a client reads the lines of it."""
+    def test_the_meta_of_the_server_travels(self, server: Server) -> None:
+        """An editor read the lines of a result, which name no last line."""
+        entry = {"path": "exposure.md", "location": {"start": 1, "end": 3}}
+        server.beside = {
+            "results": (server.lines,),
+            "entries": (entry,),
+            "note": "one source",
+        }
+        reply = _tools().search({"query": "exposure"})
+        assert reply == server.lines
+        assert reply.meta == {
+            "results": (server.lines,),
+            "entries": (entry,),
+            "note": "one source",
+        }
+
+    def test_an_older_server_gives_no_meta(self, server: Server) -> None:
+        """Such a server sends text alone, so a client reads the lines of it."""
         assert not hasattr(_tools().search({"query": "exposure"}), "meta")
 
     @pytest.mark.parametrize("name", ["search", "ask"])
@@ -217,18 +233,25 @@ class TestOpenSource:
 
     def _open(self, **call) -> dict:
         call = {"file": "docs/gain.md", "line": 5, "symbol": "Gain"} | call
+        call.setdefault("last", call["line"])
         return json.loads(_tools().open_source(call))
 
     def test_the_whole_file_opens_with_the_lines_of_the_result(
         self, server: Server, monkeypatch
     ) -> None:
-        server.found["Gain"] = _found(self.GAIN)
         whole = json.dumps({"path": "docs/gain.md", "text": self.WHOLE})
         monkeypatch.setattr(server, "read", lambda tool, arguments: whole)
-        reply = self._open()
+        reply = self._open(last=7)
         copy = Path(reply.pop("file"))
         assert copy.read_text() == self.WHOLE
-        assert reply == {"line": 5, "first": 5, "last": 7, "note": ""}
+        assert reply == {
+            "line": 5,
+            "first": 5,
+            "last": 7,
+            "note": "",
+            "document": False,
+        }
+        assert server.calls == []
 
     def test_an_older_server_gives_the_lines_of_the_result_and_says_why(
         self, server: Server, monkeypatch
@@ -247,11 +270,12 @@ class TestOpenSource:
 
     def test_a_document_opens_as_the_text_of_its_result(self, server: Server) -> None:
         page = Chunk(Path("a.pdf"), "", "page", "pdf", "Gain", 40, 60)
-        server.found["Gain"] = _found(page)
-        reply = self._open(file="a.pdf", line=40)
+        server.found["how to set the gain"] = _found(page)
+        query = "how to set the gain"
+        reply = self._open(file="a.pdf", line=40, query=query)
         assert Path(reply["file"]).suffix == ".txt"
         assert (reply["first"], reply["last"], reply["note"]) == (1, 1, "")
-        assert server.reads == []
+        assert reply["document"] is True
 
     @pytest.mark.parametrize("path", ["/etc/passwd", "../x", "a|b", "`x`", "term://sh"])
     def test_a_path_the_server_does_not_give_opens_nothing(
@@ -260,13 +284,20 @@ class TestOpenSource:
         server.found["Gain"] = _found(self.GAIN)
         with pytest.raises(ValueError, match="The server holds no result at "):
             self._open(file=path)
-        assert server.reads == []
+        # The server decides what it serves, by the path as it gave it.
+        assert server.reads == [("read_file", {"file": Path(path).as_posix()})]
 
     @pytest.mark.parametrize("line", [None, "5", True, 0, 1.5])
     def test_a_line_that_is_no_line_is_refused(self, line, server: Server) -> None:
         with pytest.raises(ValueError, match="'line' argument"):
             self._open(line=line)
-        assert server.calls == []
+        assert server.calls == server.reads == []
+
+    @pytest.mark.parametrize("last", [None, "7", True, 4, 7.5])
+    def test_a_last_line_that_is_no_line_is_refused(self, last, server: Server) -> None:
+        with pytest.raises(ValueError, match="'last' argument"):
+            self._open(last=last)
+        assert server.calls == server.reads == []
 
     def test_a_call_needs_a_file_and_takes_no_path(self, server: Server) -> None:
         with pytest.raises(ValueError, match="'file' argument is required"):

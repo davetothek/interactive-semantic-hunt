@@ -1659,10 +1659,10 @@ def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "server on this machine, for an editor that previews or opens "
             "it. Returns JSON: 'file', the path of the copy, 'line', where "
             "it opens, 'first' and 'last', the lines of the result in the "
-            "copy, and 'note', why the copy holds the result alone, or an "
-            "empty text. A document, such as a PDF, gives the text of the "
-            "result alone. A result that the server does not hold fails the "
-            "call with the reason."
+            "copy, 'note', why the copy holds the result alone, or an "
+            "empty text, and 'document', true for the text of a document. A "
+            "document, such as a PDF, gives the text of the result alone. A "
+            "result that ish cannot open fails the call with the reason."
         ),
         schema={
             "type": "object",
@@ -1676,11 +1676,27 @@ def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                     "description": "The first line of the result.",
                     "minimum": 1,
                 },
+                "last": {
+                    "type": "integer",
+                    "description": (
+                        "The last line of the result. Without it, the first "
+                        "line stands for the result."
+                    ),
+                    "minimum": 1,
+                },
                 "symbol": {
                     "type": "string",
                     "description": (
-                        "The name of the result. It finds the result in a "
-                        "file that holds many."
+                        "The name of the result. It finds a result of a "
+                        "document that holds many."
+                    ),
+                },
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "The query that gave the result. It finds a result "
+                        "of a document that holds more results than one "
+                        "reply of the server."
                     ),
                 },
             },

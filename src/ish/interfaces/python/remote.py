@@ -23,7 +23,7 @@ from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query, under_path
 from ish.application.glossary import Glossary
-from ish.application.ports.chunk_source import ChunkSourceError, ChunkText
+from ish.application.ports.chunk_source import ChunkSourceError, ChunkText, Found
 from ish.application.ports.language_model import LanguageModel
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
@@ -51,8 +51,17 @@ KEPT_CHATS = 16
 # What a preview shows of a chunk whose text the server did not send.
 NO_TEXT_SENT = "The server sent no text of this chunk."
 
-# The most chunks of one file that a read of a kept source asks for.
-REREAD_CHUNKS = 50
+# How many chunks of one file a search for one of them asks for: a page,
+# and then the most that a server gives in one reply.
+FILE_CHUNKS = (50, 200)
+
+# What a person reads when the server gave each chunk of a file and none
+# is the one asked for, and when it gave only a part of them.
+GONE = "The server holds no {what} now."
+NOT_AMONG = (
+    "ish found no {what} among the {count} results of this file that the "
+    "server sent. The file can hold more."
+)
 
 # The tool of a server that gives the whole text of a file its index holds.
 FILE_TOOL = "read_file"
@@ -120,6 +129,25 @@ class RemoteIsh:
         out of *query*, and writes each path from the top of its tree. Write
         each line in *shape*, or in ``format`` when no shape is given.
         Return an empty text when nothing matches.
+        """
+        return self.results(
+            query, limit, lang=lang, under=under, type=type, label=label, shape=shape
+        ).text
+
+    def results(
+        self,
+        query: str,
+        limit: int | None = None,
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+        shape: str = "",
+    ) -> Found:
+        """Return the text of ``search()``, with each result as data beside it.
+
+        A server of an older release sends the text alone.
         """
         return self._source.search(
             query,
@@ -320,51 +348,105 @@ class RemoteIsh:
         Take the chunk with the same path and lines. The server says no
         time of a change, so none is given.
         """
+        symbol = chunk.symbol or ""
+        lines = (chunk.start_line, chunk.end_line)
+        asked = (symbol or chunk.path.name, Filters())
         try:
-            found = self._in_file(chunk.path, chunk.symbol or "")
+            entry, missing = self._held(chunk.path, lines, symbol, asked)
         except (ChunkSourceError, OSError) as exc:
             return Reread(None, f"The server did not answer: {exc}", down=True)
-        for entry in found:
-            held = entry.chunk
-            if (held.start_line, held.end_line) == (chunk.start_line, chunk.end_line):
-                return Reread(entry.text, language=held.language, path=held.path)
-        lines = f"{chunk.start_line}-{chunk.end_line}"
-        return Reread(None, f"The server holds no lines {lines} of {chunk.path} now.")
+        if entry is None:
+            return Reread(None, missing)
+        held = entry.chunk
+        return Reread(entry.text, language=held.language, path=held.path)
 
-    def open_at(self, path: Path, line: int, symbol: str = "") -> "Opening":
+    def open_at(
+        self,
+        path: Path,
+        line: int,
+        symbol: str = "",
+        *,
+        last: int | None = None,
+        query: str = "",
+    ) -> "Opening":
         """Return where the result of a search at *line* of *path* opens.
 
-        A result line of the server gives a path, a first line, and a
-        name, and no text. Take the chunk that starts there, and the one
-        of the name *symbol* when several do. A result that the server
-        does not hold opens nothing and says so. Raise
-        ``ChunkSourceError`` when the server does not answer.
+        The path and the lines are enough for a file that the server gives
+        whole, so ask for the file and run no search. *last* is the last
+        line of the result. With None, the first line alone stands for the
+        result.
+
+        The server gives no whole text of a document, and an older server
+        gives none of any file. Then find the chunk that starts at *line*,
+        and open its text. *query* is the search that gave the result, and
+        the name *symbol* takes its place when there is none. A chunk that
+        no search finds opens nothing, and the opening says what ish knows
+        of it. Raise ``ChunkSourceError`` when the server does not answer.
         """
         from ish.interfaces.copies import Opening
 
-        held = [
-            entry
-            for entry in self._in_file(path, symbol)
-            if entry.chunk.start_line == line
-        ]
-        if not held:
-            return Opening(missing=f"The server holds no result at {path}:{line} now.")
-        named = (entry for entry in held if entry.chunk.symbol == symbol)
-        entry = next(named, held[0])
-        return self.opening(entry.chunk, entry.text)
+        end = max(line, last or line)
+        chunk = Chunk(path, "", "", "", symbol or None, line, end)
+        whole = self._whole(chunk)
+        if whole.text is not None:
+            return self._opening(chunk, "", lambda: whole)
+        words, filters = parse_query(query)
+        asked = (words, filters) if words else (symbol or path.name, Filters())
+        entry, missing = self._held(path, (line, None), symbol, asked)
+        if entry is None:
+            return Opening(missing=f"{missing} {whole.reason}")
+        return self._opening(entry.chunk, entry.text, lambda: whole)
 
-    def _in_file(self, path: Path, symbol: str) -> list[ChunkText]:
-        """Return the chunks of the file *path* that a search for *symbol* finds.
+    def _held(
+        self,
+        path: Path,
+        lines: tuple[int, int | None],
+        symbol: str,
+        asked: tuple[str, Filters],
+    ) -> tuple[ChunkText | None, str]:
+        """Return the chunk at *lines* of *path*, or None and what to say of it.
 
-        Ask through the ``sources`` tool that an answer reads. The filter
-        names the whole path, so another file of the same name takes no
-        place in the result. A path with a character that ``under``
-        refuses names its deepest directory that it takes.
+        Ask through the ``sources`` tool that an answer reads, with the
+        words and the filters of *asked*. The filter ``under`` names the
+        whole path, so another file of the same name takes no place in
+        the reply. A path with a character that ``under`` refuses names
+        its deepest directory that it takes.
+
+        A server bounds a reply, so a file of many chunks can hide the
+        one asked for. Ask for a page, then for the most that a server
+        gives. Only a reply with fewer chunks than the call asked for
+        holds each chunk, so only then say that the server holds no such
+        result. Take a chunk named *symbol* before another one that
+        starts at the same line.
         """
-        found = self._source.sources(
-            symbol or path.name, REREAD_CHUNKS, under=under_path(path.as_posix())
-        )
-        return [entry for entry in found.chunks if entry.chunk.path == path]
+        words, filters = asked
+        first, last = lines
+        what = f"result at {path}:{first}"
+        if last is not None:
+            what = f"lines {first}-{last} of {path}"
+        held: ChunkText | None = None
+        count = 0
+        for limit in FILE_CHUNKS:
+            found = self._source.sources(
+                words,
+                limit,
+                lang=filters.lang,
+                under=under_path(path.as_posix()),
+                type=filters.type,
+                label=filters.label,
+            ).chunks
+            mine = [entry for entry in found if entry.chunk.path == path]
+            count = len(mine)
+            for entry in mine:
+                chunk = entry.chunk
+                if chunk.start_line != first or last not in (None, chunk.end_line):
+                    continue
+                if (chunk.symbol or "") == symbol:
+                    return entry, ""
+                held = held or entry
+            if len(found) < limit:
+                return held, GONE.format(what=what)
+        return held, NOT_AMONG.format(what=what, count=count)
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens: a private copy of its file, from the server.
@@ -372,15 +454,30 @@ class RemoteIsh:
         Ask the server for the whole file. When the server cannot give
         it, the copy holds the text of the chunk that the server sent.
         """
+        text = self._sent(chunk, sent)
+        return self._opening(chunk, text, lambda: self._whole(chunk))
+
+    def part(self, chunk: Chunk) -> "Opening":
+        """Return where the text of *chunk* alone opens: a private copy of it.
+
+        The copy holds the text that the server sent with the chunk. Ask
+        the server for nothing.
+        """
+        return self._opening(chunk, self._sent(chunk, None), None)
+
+    def _opening(
+        self, chunk: Chunk, text: str, whole: Callable[[], Whole] | None
+    ) -> "Opening":
+        """Ask ``copies.opening()`` where *chunk* of this server opens."""
         from ish.interfaces.copies import opening
 
-        documents = bootstrap.build_documents(self.settings)
         return opening(
             chunk,
             remote=True,
-            documents=documents,
-            text=self._sent(chunk, sent),
-            whole=lambda: self._whole(chunk),
+            documents=bootstrap.build_documents(self.settings),
+            text=text,
+            whole=whole,
+            origin=self.settings.remote,
         )
 
     def whole(self, chunk: Chunk) -> Whole:

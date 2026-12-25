@@ -64,7 +64,8 @@ class Opening:
     opens. *note* is one line that an interface shows beside the file,
     such as why a copy holds the lines of the chunk alone. *lines* are
     the first and the last line of the chunk in a copy, and None for a
-    file of this machine.
+    file of this machine. *document* says that the copy holds the text of
+    a document, such as a PDF, so it is plain text under any name.
     """
 
     file: Path | None = None
@@ -73,6 +74,7 @@ class Opening:
     missing: str = ""
     note: str = ""
     lines: tuple[int, int] | None = None
+    document: bool = False
 
 
 def opening(
@@ -82,6 +84,7 @@ def opening(
     documents: Collection[str],
     text: str | Callable[[], str | None] | None = None,
     whole: Callable[[], Whole] | None = None,
+    origin: str = "",
 ) -> Opening:
     """Return where *chunk* opens.
 
@@ -89,8 +92,9 @@ def opening(
     *whole* reads the whole text of its file. *text* is the text of the
     chunk, or a function that reads it, which runs only when the whole
     text does not open. *documents* names each language whose parser
-    reads a document that is not text. When neither opens, say why the
-    whole text did not open too.
+    reads a document that is not text. *origin* is the address of the
+    server that holds the file, for ``copy_of()``. When neither opens,
+    say why the whole text did not open too.
     """
     document = chunk.is_document(documents)
     if not remote:
@@ -102,7 +106,7 @@ def opening(
         found = whole()
         if found.text is not None:
             return Opening(
-                copy_of(chunk, found.text, whole=True),
+                copy_of(chunk, found.text, whole=True, origin=origin),
                 chunk.start_line,
                 lines=(chunk.start_line, chunk.end_line),
             )
@@ -115,10 +119,18 @@ def opening(
     # The text of a document is plain text, under any name.
     suffix = ".txt" if document else ""
     held = (1, max(1, len(split_lines(said))))
-    return Opening(copy_of(chunk, said, suffix), note=note, lines=held)
+    copy = copy_of(chunk, said, suffix, origin=origin)
+    return Opening(copy, note=note, lines=held, document=document)
 
 
-def copy_of(chunk: Chunk, text: str, suffix: str = "", *, whole: bool = False) -> Path:
+def copy_of(
+    chunk: Chunk,
+    text: str,
+    suffix: str = "",
+    *,
+    whole: bool = False,
+    origin: str = "",
+) -> Path:
     """Write *text* of *chunk* to a file only this user can read, and return it.
 
     The file sits in the run-time directory of the user, which the system
@@ -126,7 +138,9 @@ def copy_of(chunk: Chunk, text: str, suffix: str = "", *, whole: bool = False) -
     colors it. The lines in the name say where the text sits in the
     source. A copy of the *whole* file has no lines in its name, so it
     differs from a copy of a chunk of the file. A short hash of the
-    whole path keeps two files of one name apart. *suffix* names the
+    whole path and of *origin*, the address of the server, keeps apart
+    two files of one name, and one path on two servers. An address can
+    hold a secret, so the name shows only the hash. *suffix* names the
     copy otherwise, such as ``.txt`` for the text of an Office file,
     which no program reads with the suffix of the file.
 
@@ -137,8 +151,9 @@ def copy_of(chunk: Chunk, text: str, suffix: str = "", *, whole: bool = False) -
     folder = runtime_dir() / "open"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder.chmod(0o700)
-    whole_path = chunk.path.as_posix().encode("utf-8", "surrogatepass")
-    tag = hashlib.sha256(whole_path).hexdigest()[:8]
+    # No address and no path holds a NUL, so no two pairs give one text.
+    source = f"{origin}\0{chunk.path.as_posix()}".encode("utf-8", "surrogatepass")
+    tag = hashlib.sha256(source).hexdigest()[:8]
     lines = "" if whole else f"-{chunk.start_line}-{chunk.end_line}"
     name = f"{_safe(chunk.path.stem, STEM_BYTES)}{lines}-{tag}"
     name += _safe(suffix or chunk.path.suffix, SUFFIX_BYTES)
