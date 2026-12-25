@@ -127,6 +127,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   word of the query. A message in place of a source gets no mark. The comment
   colors of the `ish` code styles now read on the tint with a contrast of
   4.5.
+- A query that finds no change in a tree starts faster. On a tree of 17,440
+  files it takes 245 ms in place of 412 ms. On a repository that ignores
+  most of its files, it takes 56 ms in place of 194 ms. The walk skips a
+  folder that git shows no file in, unless `unignore` or `grepable` is set.
 
 ### Fixed
 

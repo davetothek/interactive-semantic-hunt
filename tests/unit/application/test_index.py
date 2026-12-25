@@ -210,7 +210,7 @@ class TestRefreshSettles:
         build(embedder, store).refresh(tmp_path)
 
         assert store.chunks() == []
-        assert set(store.file_stamps()) == {tmp_path / "bad.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "bad.py"}
 
     def test_a_file_that_breaks_its_parser_stops_no_other_file(
         self, embedder, store, tmp_path: Path
@@ -225,7 +225,7 @@ class TestRefreshSettles:
         index.refresh(tmp_path)
 
         assert {chunk.symbol for chunk in store.chunks()} == {"alpha", "omega"}
-        assert set(store.file_stamps()) == {
+        assert set(map(Path, store.file_stamps())) == {
             tmp_path / name for name in ("a.py", "bad.py", "z.py")
         }
         assert scan.parsed == []
@@ -362,7 +362,7 @@ class TestOrphans:
         stats = index.refresh(tmp_path)
 
         assert stats.files_removed == 1
-        assert set(store.file_stamps()) == {tmp_path / "b.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "b.py"}
         assert stats.changed is True
 
     def test_scanning_a_subtree_keeps_the_rest(
@@ -401,7 +401,10 @@ class TestFailures:
         assert stats.files_seen == 2
         assert stats.chunks_indexed == 1
         assert [c.symbol for c in store.chunks()] == ["alpha"]
-        assert set(store.file_stamps()) == {tmp_path / "good.py", tmp_path / "bad.py"}
+        assert set(map(Path, store.file_stamps())) == {
+            tmp_path / "good.py",
+            tmp_path / "bad.py",
+        }
 
     def test_file_that_vanishes_mid_scan_is_skipped(
         self, embedder, store, tmp_path: Path, monkeypatch
@@ -509,7 +512,7 @@ class TestPruningIsConservative:
         stats = index.refresh(tmp_path)
 
         assert stats.files_removed == 1
-        assert set(store.file_stamps()) == {tmp_path / "b.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "b.py"}
 
     def test_newly_ignored_file_is_removed(
         self, embedder, store, tmp_path: Path
@@ -527,7 +530,7 @@ class TestPruningIsConservative:
         stats = narrowed.refresh(tmp_path)
 
         assert stats.files_removed == 1
-        assert set(store.file_stamps()) == {tmp_path / "app.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "app.py"}
 
     def test_a_targeted_scan_never_prunes_a_sibling(
         self, embedder, store, tmp_path: Path
@@ -740,7 +743,7 @@ class TestRowsLandAsTheRunGoes:
             build(Flaky(), store).refresh(tree)
 
         # Two batches landed, and the four files they covered with them.
-        assert {p.name for p in store.file_stamps()} == {
+        assert {Path(p).name for p in store.file_stamps()} == {
             "f0.py",
             "f1.py",
             "f2.py",
@@ -960,7 +963,9 @@ class TestChunkingStamp:
         index = self._index(embedder, store, "1")
         index.refresh(tmp_path)
         # Stand in for a parser that now divides differently.
-        store.set_file(tmp_path / "a.py", store.file_stamps()[tmp_path / "a.py"], [])
+        store.set_file(
+            tmp_path / "a.py", store.file_stamps()[str(tmp_path / "a.py")], []
+        )
         assert store.chunks() == []
 
         self._index(embedder, store, "2").refresh(tmp_path)
@@ -1189,7 +1194,7 @@ class TestAMovedFileIsFoundThroughTheRefresh:
 
         assert stats.files_removed == 1
         assert min(store.seen) == 2
-        assert set(store.file_stamps()) == {tmp_path / "new.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "new.py"}
 
     def test_a_refresh_that_stops_keeps_the_file_that_is_gone(
         self, embedder, tmp_path: Path, monkeypatch
@@ -1207,12 +1212,12 @@ class TestAMovedFileIsFoundThroughTheRefresh:
         monkeypatch.setattr(embedder, "embed_documents", down)
         with pytest.raises(ConnectionError):
             build(embedder, store).refresh(tmp_path)
-        assert set(store.file_stamps()) == {tmp_path / "old.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "old.py"}
 
         monkeypatch.undo()
         stats = build(embedder, store).refresh(tmp_path)
         assert stats.files_removed == 1
-        assert set(store.file_stamps()) == {tmp_path / "other.py"}
+        assert set(map(Path, store.file_stamps())) == {tmp_path / "other.py"}
 
 
 class TestAfterRefresh:
@@ -1585,7 +1590,8 @@ class TestAChangedFileThatCannotBeReadKeepsItsVersion:
                 chunking=stamp,
             ).refresh(SOURCE_ROOT)
             held = {
-                path.name: stamp.mtime_ns for path, stamp in store.file_stamps().items()
+                Path(path).name: stamp.mtime_ns
+                for path, stamp in store.file_stamps().items()
             }
             texts = sorted(c.symbol or "" for c in store.chunks())
             return stats, held, texts, store.chunking(), _generation(tmp_path / "i.db")
@@ -1833,7 +1839,7 @@ class TestARunWritesWhatItParsedAfterEachBound:
         with pytest.raises(KeyboardInterrupt):
             self._refresh(tmp_path, store, PARSE_SECONDS)
 
-        assert {p.name for p in store.file_stamps()} == {"a.py", "b.py"}
+        assert {Path(p).name for p in store.file_stamps()} == {"a.py", "b.py"}
         assert len(store.chunks()) == 2
 
     def test_progress_counts_every_batch_of_the_run(self, tmp_path: Path) -> None:
@@ -2053,7 +2059,7 @@ class TestASlowParserDoesNotHoldBackTheFilesBeforeIt:
         with pytest.raises(KeyboardInterrupt):
             self._refresh(tmp_path, store)
 
-        assert {p.name for p in store.file_stamps()} == {"a.py"}
+        assert {Path(p).name for p in store.file_stamps()} == {"a.py"}
 
     def test_two_slow_files_in_a_row_write_no_empty_batch(self, tmp_path: Path) -> None:
         (tmp_path / "a.pdf").write_text("a\n")
@@ -2131,3 +2137,77 @@ class TestTheBusyLineCountsNoParseAsEmbedding:
             "Embedded 20 of 30 chunks",
             "Embedded 30 of 30 chunks, 100.0 chunks/s, about 1 s left",
         ]
+
+
+class TestAStoredPathIsComparedAsThePlatformComparesIt:
+    """Verify a stored path in another letter case still names the file.
+
+    A store gives each path as text, and a platform that folds case
+    compares two spellings of one path as equal. A root typed in another
+    case then finds the stamps of its files, parses nothing again, and
+    drops no file.
+    """
+
+    class Shouting(PurePythonVectorStore):
+        """Hold each path in capitals, as another spelling of the same root."""
+
+        def file_stamps(self):
+            return {
+                text.upper(): stamp for text, stamp in super().file_stamps().items()
+            }
+
+    @pytest.fixture()
+    def folding(self, monkeypatch) -> None:
+        from types import SimpleNamespace
+
+        from ish.application import index as module
+
+        monkeypatch.setattr(
+            module, "os", SimpleNamespace(path=SimpleNamespace(normcase=str.lower))
+        )
+
+    def test_the_files_are_fresh(self, embedder, folding, tmp_path: Path) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        store = self.Shouting(ranker=rank)
+        build(embedder, store).refresh(tmp_path)
+        stats = build(embedder, store).refresh(tmp_path)
+        assert stats == IndexStats(files_seen=1)
+
+    def test_the_files_are_not_orphans(self, embedder, folding, tmp_path: Path) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        store = self.Shouting(ranker=rank)
+        build(embedder, store).refresh(tmp_path)
+        (tmp_path / "b.py").write_text("beta\n")
+        stats = build(embedder, store).refresh(tmp_path)
+        assert stats.files_removed == 0
+        assert stats.files_parsed == 1
+
+    def test_a_platform_that_keeps_case_keeps_the_mapping(self) -> None:
+        from ish.application.index import _folded
+
+        stamps = {"/T/a.py": FileStamp(1, 2)}
+        assert _folded(stamps) is stamps
+
+    def test_a_platform_that_folds_case_gets_a_copy(self, folding) -> None:
+        from ish.application.index import _folded
+
+        stamps = {"/T/a.py": FileStamp(1, 2)}
+        assert _folded(stamps) == {"/t/a.py": FileStamp(1, 2)}
+
+
+class TestTheStoreGivesPathsAsText:
+    """Verify a refresh needs no ``Path`` for a file that it does not ask about."""
+
+    def test_the_hook_after_a_refresh_gets_paths(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        told: list[tuple[Path, list[Path]]] = []
+        (tmp_path / "a.py").write_text("alpha\n")
+        index = Index(
+            scan=Scan(parsers=[LineParser()]),
+            embedder=embedder,
+            vector_store=store,
+            after_refresh=lambda root, paths: told.append((root, list(paths))),
+        )
+        index.refresh(tmp_path)
+        assert told == [(tmp_path, [tmp_path / "a.py"])]

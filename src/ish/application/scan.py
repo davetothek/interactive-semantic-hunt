@@ -54,6 +54,23 @@ def _storable_chunk(chunk: Chunk) -> Chunk:
     return replace(chunk, text=text, symbol=symbol)
 
 
+def _is(test: Callable[[], bool]) -> bool:
+    """Return the answer of a type test of a listing entry, False when it fails.
+
+    The test follows a link. A link that leads nowhere, or into a
+    directory that nobody can search, is neither a directory nor a file.
+    """
+    try:
+        return test()
+    except OSError:
+        return False
+
+
+def _by_name(entry: os.DirEntry[str]) -> str:
+    """Return the sort key of *entry*: its name, as the platform compares paths."""
+    return os.path.normcase(entry.name)
+
+
 class Scan:
     """Orchestrate file discovery and parsing for a directory tree.
 
@@ -70,6 +87,7 @@ class Scan:
         include: Sequence[str] = (),
         exclude: Sequence[str] = (),
         ignored_by: Callable[[Path], bool] | None = None,
+        empty_dir: Callable[[Path], bool] | None = None,
         unignore: Sequence[str] = (),
         grepable: Sequence[str] = (),
         root: Path | None = None,
@@ -97,7 +115,22 @@ class Scan:
         # is never rejected for where it sits. Without one, the whole
         # path is judged.
         self._anchor = anchor
+        # The anchor as a path text starts the text of a path inside it.
+        # A text is compared as the platform compares a path.
+        self._anchor_folded = (
+            None if anchor is None else os.path.normcase(anchor.as_posix())
+        )
+        self._anchor_prefix = (
+            None
+            if anchor is None
+            else os.path.normcase(anchor.as_posix().rstrip("/") + "/")
+        )
         self._ignored_dirs = frozenset(ignored_dirs) or DEFAULT_IGNORED_DIRS
+        # The names that one segment of a path can carry. A path that
+        # starts at the root also has the root as its first part, which
+        # only the name "/" can match.
+        self._ignored_names = self._ignored_dirs - {"", ".", "/"}
+        self._ignores_root = "/" in self._ignored_dirs
         self._include = _compile(include, "include")
         self._exclude = _compile(exclude, "exclude")
         # The globs of each source, innermost root first, matched from the
@@ -130,10 +163,16 @@ class Scan:
         # A predicate supplied by the caller, so the application never
         # learns how a version control system is asked.
         self._ignored_by = ignored_by
+        # Whether the same system shows no file below a directory. An
+        # ignored file stays out of the index only without ``unignore``.
+        # The walk reports a grepable entry that an ignored name hides, so
+        # with ``grepable`` it must reach each directory that could do so.
+        self._empty_dir = None if unignore or grepable else empty_dir
         self._unreadable: list[Path] = []
         self._unparsed: list[Path] = []
         self._unnamed: list[Path] = []
         self._by_suffix: dict[str, Parser] = {}
+        self._suffixes: tuple[str, ...] = ()
         for parser in parsers:
             for suffix in parser.suffixes:
                 owner = self._by_suffix.get(suffix)
@@ -144,6 +183,8 @@ class Scan:
                         f"enable only one of them."
                     )
                 self._by_suffix[suffix] = parser
+        # A file whose name ends with none of these has no parser.
+        self._suffixes = tuple(self._by_suffix)
 
     def run(self, root: Path) -> Sequence[Chunk]:
         """Discover parseable files under *root*, parse each, return all chunks.
@@ -235,7 +276,8 @@ class Scan:
         """
         if path.suffix not in self._by_suffix:
             return False
-        if any(part in self._ignored_dirs for part in Path(self._judged(path)).parts):
+        judged = self._judged(path)
+        if self._ignores_name(judged):
             return False
 
         # An include pattern is anchored at the root of the tree. One
@@ -256,12 +298,14 @@ class Scan:
         # Search the path from the top of the checkout, written with a
         # leading slash, so "/vendor/" matches at any depth and
         # "^/vendor/" at the top.
-        if any(p.search(self._judged(path)) for p in self._exclude):
+        if any(p.search(judged) for p in self._exclude):
             return False
-        if any(p.search(self._judged(path)) for p in self._grepable):
+        if any(p.search(judged) for p in self._grepable):
             return False
         if self._ignored_by is None or not self._ignored_by(path):
             return True
+        if not self._unignore:
+            return False
         inside = self._relative(path)
         return any(p.match(inside) for p in self._unignore)
 
@@ -302,12 +346,34 @@ class Scan:
         too. Its own files must still be indexed, so nothing above the
         checkout is seen. Outside a checkout, the whole path is.
         """
-        if self._anchor is not None:
+        text = path.as_posix()
+        if self._anchor_prefix is None:
+            return text
+        folded = os.path.normcase(text)
+        if len(folded) != len(text):
+            # A fold that changes the length of the text gives no place to
+            # cut the text at, so ask the paths.
             try:
-                return "/" + path.relative_to(self._anchor).as_posix()
+                return "/" + path.relative_to(cast(Path, self._anchor)).as_posix()
             except ValueError:
-                pass
-        return path.as_posix()
+                return text
+        if folded.startswith(self._anchor_prefix):
+            return "/" + text[len(self._anchor_prefix) :]
+        if folded == self._anchor_folded:
+            return "/."
+        return text
+
+    def _ignores_name(self, judged: str) -> bool:
+        """Return True when a segment of *judged* is an ignored name.
+
+        Split the text and build no path, because the scan asks
+        this about every file. A drive or a share of a whole path is not
+        a segment, as it is not a segment of a path.
+        """
+        if self._ignores_root and judged.startswith("/"):
+            return True
+        _drive, rest = os.path.splitdrive(judged)
+        return not self._ignored_names.isdisjoint(rest.split("/"))
 
     def parse_file(self, path: Path) -> Sequence[Chunk] | None:
         """Read and parse one discovered file.
@@ -501,27 +567,39 @@ class Scan:
         """Add each accepted file below *directory*, depth first, each level sorted.
 
         Keep the rest of each open directory in a list, so the depth of a
-        tree is not bound by the call stack. Ask ``os.path`` what an entry
-        is, because ``Path`` raises for one in a directory that lists its
-        names and lets nobody enter, on Python 3.12 and 3.13.
+        tree is not bound by the call stack. Take the type of an entry
+        from the listing, and build a ``Path`` only for a directory that
+        the walk may enter and for a file that a parser may claim.
         """
-        open_dirs = [self._entries_of(directory)]
+        open_dirs = [(directory, self._entries_of(directory))]
         while open_dirs:
-            for entry in open_dirs[-1]:
-                if os.path.isdir(entry):
-                    if self._enters(entry):
-                        open_dirs.append(self._entries_of(entry))
+            here, entries = open_dirs[-1]
+            for entry in entries:
+                if _is(entry.is_dir):
+                    found = here / entry.name
+                    if self._enters(found):
+                        open_dirs.append((found, self._entries_of(found)))
                         break
-                elif os.path.isfile(entry) and self.accepts(entry):
-                    result.append(entry)
+                elif entry.name.endswith(self._suffixes) and _is(entry.is_file):
+                    found = here / entry.name
+                    if self.accepts(found):
+                        result.append(found)
             else:
                 open_dirs.pop()
 
     @staticmethod
-    def _entries_of(directory: Path) -> Iterator[Path]:
-        """Return the sorted entries of *directory*, or none if nobody can list it."""
+    def _entries_of(directory: Path) -> Iterator[os.DirEntry[str]]:
+        """Return the sorted entries of *directory*, or none if nobody can list it.
+
+        Sort by name, which is the order of the paths of one directory.
+        A listing of a directory that nobody can search names its entries
+        but gives no type for any of them, so such a directory has none.
+        """
         try:
-            return iter(sorted(directory.iterdir()))
+            if not os.access(directory, os.X_OK):
+                return iter(())
+            with os.scandir(directory) as listing:
+                return iter(sorted(listing, key=_by_name))
         except OSError:
             return iter(())
 
@@ -529,7 +607,9 @@ class Scan:
         """Return True unless an ignored name or a pattern prunes *directory*.
 
         Skip a link to a directory, a junction of Windows included, to
-        prevent cycles and duplicate files.
+        prevent cycles and duplicate files. Ask the path as the walk enters
+        it, because a directory can become a link after its parent was
+        listed.
         """
         if is_link(directory):
             log.debug("Skip linked directory %s", directory)
@@ -539,6 +619,8 @@ class Scan:
             self._note_hidden(directory, "exclude", pattern)
         elif self._is_grepable_dir(directory):
             log.debug("Skip grepable directory %s", directory)
+        elif self._empty_dir is not None and self._empty_dir(directory):
+            log.debug("Skip directory %s: its files are all ignored", directory)
         else:
             return True
         return False

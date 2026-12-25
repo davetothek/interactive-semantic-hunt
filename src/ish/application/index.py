@@ -7,6 +7,7 @@ files that no longer exist.
 
 import hashlib
 import logging
+import os
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -210,6 +211,17 @@ class _Batch:
         return digests
 
 
+def _folded(stamps: Mapping[str, FileStamp]) -> Mapping[str, FileStamp]:
+    """Return *stamps* by path text as the platform compares paths.
+
+    A platform that folds the case of a path gets a copy. Any other keeps
+    the mapping it has, so a large index costs nothing here.
+    """
+    if os.path.normcase("A") == "A":
+        return stamps
+    return {os.path.normcase(text): stamp for text, stamp in stamps.items()}
+
+
 class Index:
     """Keep a vector store in step with a directory tree."""
 
@@ -280,11 +292,15 @@ class Index:
         self._report(Progress(DISCOVER))
         found = self._scanner.stamps(self._scanner.discover(root))
         stored = self._store.file_stamps()
+        # A path is stored as text. Look it up as the platform compares
+        # paths, so a root written in another letter case finds its files.
+        stamps = _folded(stored)
 
         stale = [
             path
             for path, stamp in found.items()
-            if every or not self._scanner.fresh(stored.get(path), stamp)
+            if every
+            or not self._scanner.fresh(stamps.get(os.path.normcase(str(path))), stamp)
         ]
 
         log.info("Index: %d files found, %d stale", len(found), len(stale))
@@ -307,7 +323,11 @@ class Index:
         # never be stale again, and its chunks would stay those of the old
         # division. Any other waiting file is stale already. Leave it, so
         # a file of a server keeps the version its chunks were read at.
-        held = [p for p in waiting if self._scanner.fresh(stored.get(p), found[p])]
+        held = [
+            p
+            for p in waiting
+            if self._scanner.fresh(stamps.get(os.path.normcase(str(p))), found[p])
+        ]
         self._store.forget_stamps(held)
         self._finish_pass(every)
         return self._told(
@@ -328,7 +348,9 @@ class Index:
     def _told(self, root: Path, stats: IndexStats) -> IndexStats:
         """Tell ``after_refresh`` of a refresh that changed the store."""
         if self._after_refresh is not None and stats.changed:
-            self._after_refresh(root, self._store.file_stamps().keys())
+            self._after_refresh(
+                root, [Path(text) for text in self._store.file_stamps()]
+            )
         return stats
 
     def _rechunks(self, root: Path) -> bool:
@@ -370,7 +392,7 @@ class Index:
     def _prune(
         self,
         found: Mapping[Path, FileStamp],
-        stored: Mapping[Path, FileStamp],
+        stored: Mapping[str, FileStamp],
         root: Path,
     ) -> int:
         """Drop indexed files that are gone or no longer wanted.
@@ -383,11 +405,12 @@ class Index:
         Leave entries for other trees alone, so indexing one subdirectory
         never discards another.
         """
+        known = {os.path.normcase(str(path)) for path in found}
         orphans = [
             path
-            for path in stored
-            if path not in found
-            and self._within(path, root)
+            for text in stored
+            if os.path.normcase(text) not in known
+            and self._within(path := Path(text), root)
             and (not self._scanner.present(path) or not self._scanner.accepts(path))
         ]
         if orphans:

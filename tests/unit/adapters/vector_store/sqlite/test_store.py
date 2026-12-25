@@ -56,7 +56,7 @@ class TestPersistence:
 
         second = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
-            assert second.file_stamps() == {Path("a.py"): STAMP}
+            assert second.file_stamps() == {str(Path("a.py")): STAMP}
             assert [c.symbol for c in second.chunks()] == ["f"]
             assert second.missing_vectors(["h1"]) == set()
         finally:
@@ -330,7 +330,7 @@ class TestSchemaVersion:
 
         again = SqliteVectorStore(db_path, model_id="m", ranker=rank)
         try:
-            assert again.file_stamps() == {Path("a.py"): STAMP}
+            assert again.file_stamps() == {str(Path("a.py")): STAMP}
         finally:
             again.close()
 
@@ -454,8 +454,8 @@ class TestAFileKeepsTheVersionItsServerReadsItBy:
         with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
             store.set_file(Path("/t/a.py"), stamp, [])
             store.set_file(Path("/t/b.py"), STAMP, [])
-            assert store.file_stamps()[Path("/t/a.py")] == stamp
-            assert store.file_stamps()[Path("/t/b.py")] == STAMP
+            assert store.file_stamps()[str(Path("/t/a.py"))] == stamp
+            assert store.file_stamps()[str(Path("/t/b.py"))] == STAMP
         assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == stamp
         assert SqliteVectorStore.read_stamp(db_path, Path("/t/b.py")) == STAMP
         assert SqliteVectorStore.read_stamp(db_path, Path("/t/c.py")) is None
@@ -470,9 +470,9 @@ class TestAFileKeepsTheVersionItsServerReadsItBy:
         assert SqliteVectorStore.read_stamp(db_path, Path("/t/a.py")) == STAMP
 
         with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
-            assert store.file_stamps() == {Path("/t/a.py"): STAMP}
+            assert store.file_stamps() == {str(Path("/t/a.py")): STAMP}
             store.set_file(Path("/t/a.py"), FileStamp(1, 2, self.BLOB), [])
-            assert store.file_stamps()[Path("/t/a.py")].version == self.BLOB
+            assert store.file_stamps()[str(Path("/t/a.py"))].version == self.BLOB
 
     def test_no_index_holds_no_stamp(self, tmp_path: Path) -> None:
         assert SqliteVectorStore.read_stamp(tmp_path / "no.db", Path("a")) is None
@@ -1477,7 +1477,7 @@ class TestForgetStamps:
 
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f", "a.py"), "h")])
         store.forget_stamps([Path("a.py"), Path("gone.py")])
-        assert store.file_stamps() == {Path("a.py"): STALE}
+        assert store.file_stamps() == {str(Path("a.py")): STALE}
         assert [c.symbol for c in store.chunks()] == ["f"]
 
     def test_nothing_to_forget_writes_nothing(self, store) -> None:

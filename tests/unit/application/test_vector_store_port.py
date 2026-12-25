@@ -12,7 +12,7 @@ from ish.domain.stamp import FileStamp
 class FakeVectorStore:
     """Minimal implementation that satisfies the VectorStore protocol."""
 
-    def file_stamps(self) -> Mapping[Path, FileStamp]:
+    def file_stamps(self) -> Mapping[str, FileStamp]:
         return {}
 
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:

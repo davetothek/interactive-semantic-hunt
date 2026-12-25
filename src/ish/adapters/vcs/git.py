@@ -187,6 +187,8 @@ class GitVisibleFiles:
         """
         self._root = root
         self._visible: set[Path] | None = None
+        # The folders that hold a visible file, at any depth, as path texts.
+        self._folders: set[str] = set()
         self._repo: Path | None = checkout
         self._inside: str | None = None
         self._asked = False
@@ -203,6 +205,19 @@ class GitVisibleFiles:
             # Outside the repository, so git has no opinion.
             return False
         return path not in visible
+
+    def empty(self, directory: Path) -> bool:
+        """Return True when git shows no file below *directory*.
+
+        Say False for a folder outside the repository, and for every
+        folder when git gives no answer, as ``ignores`` does for a file.
+        """
+        if self._load() is None:
+            return False
+        text = os.path.normcase(str(directory))
+        if self._inside is not None and not (text + os.sep).startswith(self._inside):
+            return False
+        return text not in self._folders
 
     def _load(self) -> set[Path] | None:
         """Read the visible file set once.
@@ -260,5 +275,24 @@ class GitVisibleFiles:
 
         # Each entry is a tag of one letter, a space, and the name.
         self._visible = {(self._repo / entry[2:]).resolve() for entry in entries}
+        self._folders = self._folders_of(self._visible)
         log.debug("git reports %d visible files in %s", len(self._visible), self._repo)
         return self._visible
+
+    @staticmethod
+    def _folders_of(visible: set[Path]) -> set[str]:
+        """Return every folder above a visible file, as a path text.
+
+        Write each as ``ignores`` compares a path, so a file that is
+        visible always has its folders in the set.
+        """
+        folders: set[str] = set()
+        for path in visible:
+            folder = os.path.dirname(os.path.normcase(str(path)))
+            while folder not in folders:
+                folders.add(folder)
+                above = os.path.dirname(folder)
+                if above == folder:
+                    break
+                folder = above
+        return folders
