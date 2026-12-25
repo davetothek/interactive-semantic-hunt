@@ -249,6 +249,21 @@
           "default": "ish",
           "description": "The command that answers a question, and that starts `ish remote mcp` for a server. It must be on PATH, or name the full path."
         },
+        "ish.keymap": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "standard",
+            "vim"
+          ],
+          "enumDescriptions": [
+            "As `keymap` of the ish config says.",
+            "The text fields of the views are ready for typing at all times.",
+            "Esc in a text field of a view starts a normal mode with the keys of Vim."
+          ],
+          "default": "auto",
+          "description": "The keys of the question field of the Chat view and the query field of the Search view."
+        },
         "ish.source": {
           "type": "string",
           "enum": [
@@ -393,8 +408,9 @@
     ]
   },
   "scripts": {
-    "build": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "build": "tsc -p ./ && node scripts/assets.js",
+    "vscode:prepublish": "npm run build",
+    "watch": "node scripts/assets.js && tsc -watch -p ./",
     "test": "node --test \"out/test/**/*.test.js\"",
     "check": "npm run build && npm test",
     "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"

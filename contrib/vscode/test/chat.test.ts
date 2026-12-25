@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as vm from "node:vm";
 
+import { pageScript } from "./page_script";
+
 import {
   bodyOf,
   CHAT_ACTIONS_AFTER,
@@ -211,8 +213,7 @@ test("the page runs its own script alone, and loads nothing", () => {
 test("the page puts a filled text in the question field, and sends nothing", () => {
   // "Chat about this" of the picker sends the start of a question. Run
   // the script of the page against stand-ins for the page and the API.
-  const script = /<script nonce="abc123">([\s\S]*?)<\/script>/.exec(page("abc123"))?.[1];
-  assert.ok(script !== undefined);
+  const script = pageScript(page("abc123"), "abc123");
   const listeners = new Map<string, (event: unknown) => void>();
   const element = () => ({
     value: "",
@@ -243,6 +244,7 @@ test("the page puts a filled text in the question field, and sends nothing", () 
         }
         return elements.get(id);
       },
+      addEventListener: () => undefined,
     },
     window: {
       addEventListener: (name: string, listener: (event: unknown) => void) =>

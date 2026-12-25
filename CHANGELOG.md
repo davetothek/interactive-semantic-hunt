@@ -17,6 +17,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - With the keymap `vim`, the question of Chat in the window has a normal
   mode on Esc. It moves and edits with the keys of Vim, scrolls the chat,
   and selects the sources of an answer.
+- `ish-mcp` and `ish remote mcp` on stdio give the value of `keymap` in
+  `_meta` of the handshake. The VS Code extension reads it for its own
+  text fields.
 
 ### Changed
 

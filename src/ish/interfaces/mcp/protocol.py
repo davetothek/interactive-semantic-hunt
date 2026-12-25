@@ -74,12 +74,19 @@ class Server:
     """Dispatch JSON-RPC messages to a set of tools."""
 
     def __init__(
-        self, name: str, version: str, tools: list[Tool], instructions: str = ""
+        self,
+        name: str,
+        version: str,
+        tools: list[Tool],
+        instructions: str = "",
+        meta: Mapping[str, Any] | None = None,
     ) -> None:
+        """Serve *tools*. A client reads *meta* as ``_meta`` of the handshake."""
         self._name = name
         self._version = version
         self._tools = {tool.name: tool for tool in tools}
         self._instructions = instructions
+        self._meta = dict(meta or {})
 
     # ------------------------------------------------------------------
     # Transport
@@ -167,6 +174,8 @@ class Server:
         # before it calls a tool.
         if self._instructions:
             reply["instructions"] = self._instructions
+        if self._meta:
+            reply["_meta"] = self._meta
         return reply
 
     def _call(self, params: Mapping[str, Any], who: str = "") -> dict[str, Any]:

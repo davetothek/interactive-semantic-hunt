@@ -178,6 +178,18 @@ chat. When the Chat view reads a server, `ish remote mcp` answers
 git diff "$(git describe --tags --match 'v[0-9]*' --abbrev=0 vX.Y.Z^)" vX.Y.Z -- src/ish/interfaces/mcp/server.py src/ish/interfaces/mcp/chats.py src/ish/interfaces/mcp/remote.py
 ```
 
+The package of the extension also holds two files of the Python package.
+Read what changed in them since the last release of the extension:
+
+```
+git log --oneline "$(git describe --tags --match 'vscode-v*' --abbrev=0 vX.Y.Z)"..vX.Y.Z -- \
+  src/ish/interfaces/assets/editing.js src/ish/interfaces/assets/editing_field.js
+```
+
+A change there that a user can notice owes a release of the extension.
+It needs an entry in `contrib/vscode/CHANGELOG.md`. When it has none,
+stop and say so.
+
 Then ask the extension what it owes:
 
 ```

@@ -226,6 +226,17 @@ class TestMcp:
         ]
         assert built == [NOWHERE]
 
+    def test_the_handshake_gives_the_keymap_of_this_machine(
+        self, built: list[str], monkeypatch
+    ) -> None:
+        monkeypatch.setenv("ISH_KEYMAP", "vim")
+        hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+        code, replies = self._serve(
+            monkeypatch, ["remote", "mcp", "--url", NOWHERE], hello
+        )
+        assert code == 0
+        assert replies[0]["result"]["_meta"] == {"keymap": "vim"}
+
     def test_ish_remote_names_the_server(self, built: list[str], monkeypatch) -> None:
         monkeypatch.setenv(REMOTE_ENV_VAR, NOWHERE)
         assert self._serve(monkeypatch, ["remote", "mcp"])[0] == 0

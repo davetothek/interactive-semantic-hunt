@@ -5,6 +5,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as vm from "node:vm";
 
+import { pageScript } from "./page_script";
+
 import {
   adopted,
   chipsHtml,
@@ -350,7 +352,7 @@ test("a selection is quoted with where it is, as code", () => {
 
 test("the script of the page is valid, and runs the functions the tests check", () => {
   const html = page("n0nce");
-  const script = html.slice(html.indexOf('<script nonce="n0nce">') + 22, html.lastIndexOf("</script>"));
+  const script = pageScript(html, "n0nce");
   // A syntax error in the page shows nothing in VS Code and fails no build.
   assert.doesNotThrow(() => new vm.Script(script));
   assert.ok(script.includes("function slashMatches("));

@@ -102,6 +102,7 @@ export enum ViewColumn {
 
 export enum TextEditorRevealType {
   InCenter = 2,
+  AtTop = 3,
 }
 
 export enum QuickPickItemKind {

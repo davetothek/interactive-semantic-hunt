@@ -1,6 +1,7 @@
-/* The keys of `editing.js` on a textarea of a page.
+/* The keys of `editing.js` on a text field of a page: a textarea, or an
+ * input of one line.
  *
- * It imports nothing and names no window. A textarea reads the normal mode
+ * It imports nothing and names no window. A field reads the normal mode
  * while an element above it has the class `ish-vim`. That element gets the
  * attribute `data-ish-mode`, `insert` or `normal`, for its style sheet.
  * The selection of one character is the block cursor of the normal mode.
@@ -17,7 +18,8 @@ var ishField = (() => {
   // The field with a pending key, and where that key was typed.
   let chord = null;
   const boxOf = (field) =>
-    field && field.tagName === "TEXTAREA" ? field.closest(".ish-vim") : null;
+    field && (field.tagName === "TEXTAREA" || field.tagName === "INPUT")
+      ? field.closest(".ish-vim") : null;
   const stateOf = (field) => states.get(field) || ishEditing.fresh();
   const isNormal = (field) => !!boxOf(field) && stateOf(field).normal;
   const cursorOf = (field) => ishEditing.characters(field.value, field.selectionStart);
@@ -209,5 +211,5 @@ var ishField = (() => {
     });
   }, true);
 
-  return {key, sent, refresh};
+  return {key, sent, refresh, reset: forget};
 })();

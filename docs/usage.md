@@ -1304,7 +1304,8 @@ monochrome, the preview included, whatever theme is chosen.
 ## Use the keys of Vim
 
 One setting turns the keys of Vim on in the picker, the chat of the
-terminal, and the Chat view of `ish gui`:
+terminal, the Chat view of `ish gui`, and the views of the VS Code
+extension:
 
 ```toml
 keymap = "vim"
@@ -1315,7 +1316,11 @@ typing at all times. `vim` adds a normal mode.
 
 `tui_keymap` and `gui_keymap` override `keymap` for one interface.
 `tui_keymap` covers the picker and the chat of the terminal, and
-`gui_keymap` the window. Empty, the default, takes `keymap`. For Vim
+`gui_keymap` the window. Empty, the default, takes `keymap`. The VS
+Code extension follows `keymap` too, and its `ish.keymap` setting
+overrides it, as
+[its README](https://github.com/davetothek/interactive-semantic-hunt/tree/main/contrib/vscode#the-keys-of-vim)
+says. For Vim
 everywhere but in the window:
 
 ```toml

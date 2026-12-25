@@ -421,6 +421,26 @@ class TestEntryPoint:
         reply = json.loads(out.getvalue().splitlines()[0])
         assert reply["result"]["instructions"] == AGENT_INSTRUCTIONS
 
+    def test_the_handshake_gives_the_keymap(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """The VS Code extension takes it while its setting is ``auto``."""
+        import io
+        import json
+        import sys
+
+        (tmp_path / ".ish").mkdir()
+        (tmp_path / ".ish" / "config.toml").write_text('keymap = "vim"\n')
+        monkeypatch.chdir(tmp_path)
+        out = io.StringIO()
+        hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hello) + "\n"))
+        monkeypatch.setattr(sys, "stdout", out)
+        main([])
+
+        reply = json.loads(out.getvalue().splitlines()[0])
+        assert reply["result"]["_meta"] == {"keymap": "vim"}
+
     def test_the_handshake_names_the_grepable_paths(
         self, monkeypatch, tmp_path: Path
     ) -> None:

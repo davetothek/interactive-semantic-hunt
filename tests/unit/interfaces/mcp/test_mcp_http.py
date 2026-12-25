@@ -269,6 +269,22 @@ class TestEntryPoint:
         assert "read_file" in offered
         assert "ask" not in offered
 
+    def test_a_server_over_http_tells_no_client_its_keymap(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        replies: list[dict] = []
+
+        def serve(self, server) -> None:
+            hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+            replies.append(server.handle(hello)["result"])
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+        monkeypatch.setenv("ISH_KEYMAP", "vim")
+        monkeypatch.setattr(HttpTransport, "serve", serve)
+        assert server_module.main(["--http", "127.0.0.1:8765"]) == 0
+        assert "_meta" not in replies[0]
+
     def test_a_server_over_http_shows_who_calls_at_every_verbosity(
         self, monkeypatch, tmp_path
     ) -> None:

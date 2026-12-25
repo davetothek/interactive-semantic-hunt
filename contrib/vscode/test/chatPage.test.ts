@@ -6,6 +6,7 @@ import { test } from "node:test";
 import * as vm from "node:vm";
 
 import { candidateHtml, page } from "../src/chat";
+import { pageScript } from "./page_script";
 
 interface Element {
   value: string;
@@ -46,8 +47,7 @@ function element(): Element {
 
 /** The page, started, with the text of the box and what it sends. */
 function started() {
-  const script = /<script nonce="n">([\s\S]*?)<\/script>/.exec(page("n"))?.[1];
-  assert.ok(script !== undefined);
+  const script = pageScript(page("n"), "n");
   const elements = new Map<string, Element>();
   const window = new Map<string, (event: unknown) => void>();
   const sent: Array<Record<string, unknown>> = [];
@@ -62,6 +62,8 @@ function started() {
         }
         return elements.get(id);
       },
+      addEventListener: () => undefined,
+      body: { ...element(), classList: { toggle: () => undefined } },
     },
     window: { addEventListener: (name: string, listener: (event: unknown) => void) => window.set(name, listener) },
   });
@@ -86,7 +88,7 @@ function started() {
     }
     return elements.get(id) as Element;
   };
-  return { element: byId, question, slash, sent, type, press, reply, slashMouse };
+  return { element: byId, question, slash, sent, type, press, reply, slashMouse, window };
 }
 
 test("Tab on a filter word asks the server to finish it, and keeps the focus in the box", () => {
@@ -237,4 +239,16 @@ test("the page takes the accent of the side from its theme", () => {
   const html = page("n");
   assert.match(html, /body\.remote \{ --ish-accent: var\(--ish-server\); \}/);
   assert.match(html, /--ish-local: #b4460a; --ish-server: #0b6e7f;/);
+});
+
+test("the box takes no focus that no command asks for, so a selection stays", () => {
+  const page = started();
+  page.window.get("focus")?.({});
+  assert.equal(page.question.focused, false);
+});
+
+test("a command that shows the chat puts the cursor in the box", () => {
+  const page = started();
+  page.reply({ type: "focus" });
+  assert.equal(page.question.focused, true);
 });

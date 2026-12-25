@@ -64,6 +64,13 @@ class TestInitialize:
     def test_gives_no_instructions_when_it_has_none(self) -> None:
         assert "instructions" not in call(build(), "initialize", {})["result"]
 
+    def test_gives_a_client_the_meta_of_the_server(self) -> None:
+        server = Server("ish", "1.2.3", [echo_tool()], meta={"keymap": "vim"})
+        assert call(server, "initialize", {})["result"]["_meta"] == {"keymap": "vim"}
+
+    def test_gives_no_meta_when_it_has_none(self) -> None:
+        assert "_meta" not in call(build(), "initialize", {})["result"]
+
 
 class TestToolListing:
     """Verify discovery."""
