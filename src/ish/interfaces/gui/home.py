@@ -367,6 +367,16 @@ def keys_dialog(keys: Sequence[tuple[Sequence[str], str]], note: str) -> None:
     dialog.open()
 
 
+def labelled(element: Any, label: str) -> Any:
+    """Give *element* the ``aria-label`` *label*, and return it.
+
+    ``props()`` parses its text, so a quote or a line break in the name of a
+    file or a chat breaks it. Set each such label through this function.
+    """
+    element.props["aria-label"] = label
+    return element
+
+
 def reveal(element: Any) -> None:
     """Scroll *element* into view, as far as it needs and no more."""
     element.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(element.id)))

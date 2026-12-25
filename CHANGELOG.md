@@ -29,6 +29,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - In the window, the pointer is a text cursor over the question of the chat
   and over the query of Search. It was the hand of a button.
+- The window lists a kept chat whose title has a line break, a quote, or a
+  backslash. A tree or a filter word with such a character no longer
+  breaks its label.
 
 ## 0.27.0 - 2026-12-25
 

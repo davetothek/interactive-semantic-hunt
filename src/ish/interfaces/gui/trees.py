@@ -32,7 +32,7 @@ from ish.interfaces import doctor, heartbeat, places
 from ish.interfaces.conversation import model_failed, refresh_failed
 from ish.interfaces.format import cut_left
 from ish.interfaces.gui.health import HealthCard
-from ish.interfaces.gui.home import Home
+from ish.interfaces.gui.home import Home, labelled
 from ish.interfaces.gui.service import ServiceCard
 from ish.interfaces.places import listed, short_path
 from ish.interfaces.refresher import Refresher
@@ -667,11 +667,12 @@ class TreesView:
                         ui.label("open").classes("ish-pill ish-open text-sm")
                     else:
                         # A button, so the keyboard reaches it.
-                        ui.button(
+                        opener = ui.button(
                             name, on_click=lambda t=tree: self.home.open_tree(t)
-                        ).props(f'flat dense no-caps aria-label="Open {name}"').classes(
-                            "ish-tree-name"
-                        ).mark("recent-tree")
+                        ).props("flat dense no-caps")
+                        labelled(opener, f"Open {name}").classes("ish-tree-name").mark(
+                            "recent-tree"
+                        )
                 ui.label(cut_left(short_path(tree), PATH_CELLS)).classes(
                     "font-mono text-sm ish-muted ish-line"
                 ).tooltip(str(tree))
@@ -696,24 +697,24 @@ class TreesView:
             with ui.row().classes("items-center no-wrap gap-2 shrink-0"):
                 # A folder that is gone has nothing to keep current.
                 if not fresh.gone:
-                    ui.switch(
+                    switch = ui.switch(
                         "Keep current",
                         value=kept,
                         on_change=lambda e, t=tree: self.keep(t, e.value),
-                    ).props(f'aria-label="Keep {name} current"').classes(
-                        "shrink-0"
-                    ).mark("keep")
+                    )
+                    labelled(switch, f"Keep {name} current").classes("shrink-0").mark(
+                        "keep"
+                    )
                 if not open_now and not fresh.gone:
-                    ui.button(
+                    button = ui.button(
                         "Open", on_click=lambda t=tree: self.home.open_tree(t)
-                    ).props(
-                        f'no-caps outline dense aria-label="Open the tree {name}"'
-                    ).classes("shrink-0 ish-local").mark("open-button")
+                    ).props("no-caps outline dense")
+                    labelled(button, f"Open the tree {name}").classes(
+                        "shrink-0 ish-local"
+                    ).mark("open-button")
+                more = ui.button(icon="more_horiz").props("flat dense round")
                 with (
-                    ui.button(icon="more_horiz")
-                    .props(f'flat dense round aria-label="More for {name}"')
-                    .tooltip("More")
-                    .mark("tree-menu")
+                    labelled(more, f"More for {name}").tooltip("More").mark("tree-menu")
                 ):
                     with ui.menu():
                         if not open_now and not fresh.gone:

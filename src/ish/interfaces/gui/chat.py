@@ -102,6 +102,7 @@ from ish.interfaces.gui.home import (
     dialog_open,
     key_script,
     keys_dialog,
+    labelled,
     reveal,
 )
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
@@ -1307,7 +1308,6 @@ class ChatView:
 
     def _chat_row(self, kept: StoredChat, on: bool) -> None:
         """Add the row of the kept chat *kept*, with its ⋯ button and its menu."""
-        name = html.escape(kept.name, quote=True)
         with ui.element("div").classes("ish-chat-item").mark("kept-item"):
             with (
                 ui.button(on_click=lambda k=kept: self.open_kept(k))
@@ -1328,11 +1328,11 @@ class ChatView:
                     ui.label(chat_meta(kept)).classes("ish-muted text-xs")
             for event in ("contextmenu", "keydown"):
                 row.on(event, js_handler=ROW_MENU_SCRIPT)
+            more = ui.button(icon="more_horiz").props(
+                "flat dense round aria-haspopup=menu"
+            )
             with (
-                ui.button(icon="more_horiz")
-                .props(
-                    f'flat dense round aria-label="More for {name}" aria-haspopup=menu'
-                )
+                labelled(more, f"More for {kept.name}")
                 .classes("ish-chat-more")
                 .mark("chat-more")
             ):

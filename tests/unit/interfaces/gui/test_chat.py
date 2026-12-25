@@ -2296,6 +2296,21 @@ class TestTheMenuOfAKeptChat:
 
         simulate(session, test, tmp_path)
 
+    def test_a_title_with_a_break_a_quote_and_a_backslash_lists(
+        self, tmp_path: Path
+    ) -> None:
+        title = 'say "why"\nC:\\temp\\'
+        session, store = kept_chats(tmp_path, "boot")
+        store.save(replace(store.load("boot"), title=title))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await user.should_see(marker="chat-more")
+            more = user.find(marker="chat-more").elements.pop()
+            assert more.props["aria-label"] == f"More for {title}"
+
+        simulate(session, test, tmp_path)
+
     def test_delete_asks_first_and_cancel_keeps_the_chat(self, tmp_path: Path) -> None:
         session, store = kept_chats(tmp_path, "boot", "reset")
 
