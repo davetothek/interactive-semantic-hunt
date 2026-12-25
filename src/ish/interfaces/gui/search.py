@@ -560,7 +560,7 @@ class SearchView:
             return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
-            home.status.set_text(f"The search failed: {exc}")
+            home.show_found(f"The search failed: {exc}")
             if home.remote_on and needs_login(exc):
                 home.ask_sign_in()
             return
@@ -574,23 +574,23 @@ class SearchView:
             if remote is not None:
                 # The place beside this text names the server, and the
                 # preview says to type. A count of a server is not at hand.
-                home.status.set_text("")
+                home.show_found("")
                 return
             counted = f"{total} chunks"
             if home.note:
                 # A tree with no index holds no chunk, and the note says why.
                 counted = f"{counted}. {home.note}" if total else home.note
-            home.status.set_text(counted)
+            home.show_found(counted)
             return
         self._shown_query = query
         self._took, self._total = took, total
         self.show_results(results, kinds, scored=bool(words))
         shown = len(results)
         if remote is not None:
-            home.status.set_text(f"{shown} results" if words else "")
+            home.show_found(f"{shown} results" if words else "")
             return
         counted = f"{shown} results" if words else f"{shown} of {total} chunks"
-        home.status.set_text(f"{counted}. {home.note}" if home.note else counted)
+        home.show_found(f"{counted}. {home.note}" if home.note else counted)
 
     def _find_if_current(
         self, generation: int, text: str, ranked: bool

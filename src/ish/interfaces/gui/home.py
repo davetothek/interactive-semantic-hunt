@@ -126,6 +126,10 @@ class Home(Protocol):
         """Return each server that is set."""
         ...
 
+    def show_found(self, text: str) -> None:
+        """Show *text*, what the search found, in the status line of Search."""
+        ...
+
     def choose_server(self, url: str) -> None:
         """Take the server at *url* as the one that the window reads and signs in to."""
         ...

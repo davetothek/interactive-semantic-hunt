@@ -338,7 +338,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - The Settings view builds its form from `Settings`. A change goes
   through `option_value()` and `src/ish/interfaces/gui/config.py`, which writes one key and
   keeps the rest of the file.
-- The status line names the server once, in the place.
+- The status line names the server once, in the place. What Search found
+  goes through `Window.show_found()`, so no other view shows it.
 - Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A
   view names no color.
 - No link in a reply leads the window away. A source shows in a dialog.

@@ -29,7 +29,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The status line of the window names the server once. It named it three
-  times.
+  times. The count of Search no longer shows in the other views.
 - The list of sources in the chat of the terminal starts tall at 120
   columns and more. Below that, the short list takes a fifth of the rows of
   the terminal, and at least three.

@@ -6648,3 +6648,29 @@ class TestSeveralServers:
             assert window.server_settings.remote == ""
 
         simulate(with_servers(), test, tmp_path)
+
+
+class TestTheStatusLineOfAnotherView:
+    """Chat showed what Search had found, and named the server a third time."""
+
+    def test_only_search_shows_what_it_found(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: window.status.text == "2 chunks", "no count")
+            with user:
+                window.tabs.set_value("chat")
+            assert window.status.text == ""
+            window.show_found("5 results")
+            assert window.status.text == ""
+            with user:
+                window.tabs.set_value("search")
+            await until(lambda: window.status.text != "", "no text came back")
+            window.status.set_text("Reading 3 of 9")
+            with user:
+                window.tabs.set_value("chat")
+            assert window.status.text == "Reading 3 of 9"
+            with user:
+                window.tabs.set_value("search")
+            assert window.status.text == "Reading 3 of 9"
+
+        simulate(FakeSession(), test, tmp_path)

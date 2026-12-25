@@ -333,6 +333,8 @@ class Window:
         # What the status line says while a switch opens a tree, and what
         # it said before.
         self._switch_text = self._text_before_switch = ""
+        # What the search found last, which only Search shows.
+        self._found_text = ""
         self._filter_fields: list[Any] = []
         self.search_view = SearchView(self, debounce=delay / 1000)
         self.chat_view = ChatView(self)
@@ -1510,10 +1512,28 @@ class Window:
         if self.footer is not None:
             self.footer.set_value(not (shown == SETUP and self.first_run))
             self.key_bar.set_visibility(shown == "search")
+            self._scope_found(shown == "search")
         if shown == SETTINGS:
             self.gear.classes(add="ish-active")
         else:
             self.gear.classes(remove="ish-active")
+
+    def show_found(self, text: str) -> None:
+        """Show *text*, what the search found, in the status line of Search.
+
+        A search can end while another view shows. Its text then waits, and
+        the step before it, such as the open of the index, still goes.
+        """
+        self._found_text = text
+        self.status.set_text(text if self.tabs.value == "search" else "")
+
+    def _scope_found(self, searching: bool) -> None:
+        """Show what the search found with Search alone, and keep any other text."""
+        if searching:
+            if not self.status.text:
+                self.status.set_text(self._found_text)
+        elif self.status.text == self._found_text:
+            self.status.set_text("")
 
     def show_fresh(self, fresh: Fresh) -> None:
         """Show in the status line how fresh the index of the open tree is.
