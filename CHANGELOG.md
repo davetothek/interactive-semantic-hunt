@@ -138,6 +138,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - Open in the Trees view of the window says why it cannot open a typed path
   such as `~nobody/x`, or a folder with no permission. Before, the click did
   nothing.
+- A server that sends a reply in the wrong shape gets a line that says so.
+  Before, ish showed an error of Python, such as `'str' object has no
+  attribute 'get'`.
+- A message that names an ish server shows its URL with no query, because a
+  query can hold a token.
 - A git server with no Git LFS no longer gets a failing request for each
   fetch. After one batch request that the server answers with 404, 422, or
   501, the source asks no more. It logs one warning for each run that names

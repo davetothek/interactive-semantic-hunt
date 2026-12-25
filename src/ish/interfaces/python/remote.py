@@ -23,7 +23,12 @@ from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query, under_path
 from ish.application.glossary import Glossary
-from ish.application.ports.chunk_source import ChunkSourceError, ChunkText, Found
+from ish.application.ports.chunk_source import (
+    NOT_UNDERSTOOD,
+    ChunkSourceError,
+    ChunkText,
+    Found,
+)
 from ish.application.ports.language_model import LanguageModel
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
@@ -330,9 +335,42 @@ class RemoteIsh:
         """
         return self._texts.get(chunk) or self._shown.get(chunk)
 
-    def entries(self, kind: str) -> list[dict[str, object]]:
+    def entries(self, kind: str) -> list[dict[str, Any]]:
         """Return each source, label, or type the server lists, with no filter."""
-        return json.loads(self.listing(kind))["entries"]
+        return self.narrowed_entries(kind)
+
+    def narrowed_entries(self, kind: str, **narrowing: Any) -> list[dict[str, Any]]:
+        """Return each source, label, or type that passes, with its count.
+
+        *narrowing* holds the filters of ``listing()``. Raise
+        ``ChunkSourceError`` for a reply that lists something else.
+        """
+        listed = self._object(self.listing(kind, **narrowing)).get("entries")
+        if not isinstance(listed, list) or not all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("name"), str)
+            and isinstance(entry.get("chunks"), int)
+            for entry in listed
+        ):
+            raise ChunkSourceError(f"{self.host} {NOT_UNDERSTOOD}")
+        return listed
+
+    def about(self) -> dict[str, Any]:
+        """Return what the ``about`` tool of the server says it holds.
+
+        Raise ``ChunkSourceError`` for a reply that is no JSON object.
+        """
+        return self._object(self.read("about", {}))
+
+    def _object(self, reply: str) -> dict[str, Any]:
+        """Return the JSON object that *reply*, the text of a tool, holds."""
+        try:
+            told = json.loads(reply)
+        except (ValueError, RecursionError):
+            told = None
+        if not isinstance(told, dict):
+            raise ChunkSourceError(f"{self.host} {NOT_UNDERSTOOD}")
+        return told
 
     def preview(self, chunk: Chunk, sent: str | None = None) -> str:
         """Return the text a front end shows of *chunk*: the text the server sent.

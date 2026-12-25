@@ -450,6 +450,21 @@ class TestServerWithoutTheListTool:
             running.close()
 
 
+# One entry of a reply of the sources tool.
+SOURCE = {
+    "path": "a.md",
+    "kind": "section",
+    "language": "markdown",
+    "symbol": None,
+    "lines": [1, 2],
+    "location": {"start": 1, "end": 2},
+    "url": "",
+    "type": "doc",
+    "score": 0.5,
+    "text": "A",
+}
+
+
 class TestUnreadableAnswer:
     @pytest.mark.parametrize(
         "answer",
@@ -460,6 +475,8 @@ class TestUnreadableAnswer:
             json.dumps({"sources": [{"path": "a.md"}], "terms": []}),
             json.dumps({"sources": [], "terms": [{"term": "AE"}]}),
             json.dumps({"sources": 3, "terms": []}),
+            json.dumps({"sources": [SOURCE | {"location": "12"}], "terms": []}),
+            json.dumps({"sources": [SOURCE | {"score": 10**400}], "terms": []}),
         ],
     )
     def test_an_answer_in_another_shape_names_the_host(self, answer: str) -> None:

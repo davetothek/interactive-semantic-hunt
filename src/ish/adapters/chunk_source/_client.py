@@ -24,7 +24,8 @@ from ish.adapters._http import (
     open_without_redirects,
     read_within,
 )
-from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.ports.chunk_source import NOT_UNDERSTOOD, ChunkSourceError
+from ish.domain.address import shown_url, words_of
 
 PROTOCOL_VERSION = "2025-06-18"
 
@@ -66,7 +67,7 @@ class RemoteClient:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
             # An address with an `@` can hold a password. Do not show it.
-            shown = "The URL of the server" if "@" in url else repr(url)
+            shown = "The URL of the server" if "@" in url else repr(shown_url(url))
             raise ChunkSourceError(f"{shown} is not an http or https URL.")
         if "@" in parts.netloc:
             # Each error and the usage line name the server. A password
@@ -77,9 +78,12 @@ class RemoteClient:
             )
         if not token:
             raise ChunkSourceError(
-                f"Set {token_variable} to the token of {url}, or run: ish remote login"
+                f"Set {token_variable} to the token of {shown_url(url)}, or run: "
+                "ish remote login"
             )
         self._url = url
+        # What a message calls the server. A query can hold a token.
+        self._shown = shown_url(url)
         self.host = parts.netloc
         self._token = token
         self._token_variable = token_variable
@@ -109,11 +113,11 @@ class RemoteClient:
         result = self._request("tools/call", {"name": tool, "arguments": arguments})
         text = "".join(
             str(item.get("text", ""))
-            for item in result.get("content", [])
-            if item.get("type") == "text"
+            for item in self._listed(result, "content")
+            if self._object(item).get("type") == "text"
         )
         if result.get("isError"):
-            raise ChunkSourceError(text or f"The {tool} tool failed on {self._url}.")
+            raise ChunkSourceError(text or f"The {tool} tool failed on {self._shown}.")
         meta = result.get("_meta")
         return text, meta if isinstance(meta, dict) else {}
 
@@ -128,10 +132,12 @@ class RemoteClient:
         """
         self._start()
         if self._arguments is None:
-            listed = self._request("tools/list", {}).get("tools", [])
+            listed = self._listed(self._request("tools/list", {}), "tools")
             self._arguments = {
                 str(entry.get("name")): set(
-                    entry.get("inputSchema", {}).get("properties", {})
+                    self._object(
+                        self._object(entry.get("inputSchema", {})).get("properties", {})
+                    )
                 )
                 for entry in listed
                 if isinstance(entry, dict)
@@ -174,12 +180,34 @@ class RemoteClient:
         reply = self._post(
             {"jsonrpc": "2.0", "id": self._last_id, "method": method, "params": params}
         )
-        if not isinstance(reply, dict):
-            raise ChunkSourceError(f"{self._url} sent no reply to {method}.")
+        if reply is None:
+            raise ChunkSourceError(f"{self._shown} sent no reply to {method}.")
+        reply = self._object(reply)
         if "error" in reply:
-            message = reply["error"].get("message", "unknown error")
-            raise ChunkSourceError(f"{self._url} refused {method}: {message}")
-        return reply.get("result") or {}
+            message = self._object(reply["error"]).get("message", "unknown error")
+            raise ChunkSourceError(
+                f"{self._shown} refused {method}: {words_of(str(message))}"
+            )
+        return self._object(reply.get("result"))
+
+    def _object(self, value: Any) -> dict[str, Any]:
+        """Return *value*, a part of a reply, when it is a JSON object.
+
+        Raise ``ChunkSourceError`` for any other value.
+        """
+        if not isinstance(value, dict):
+            raise ChunkSourceError(f"{self._shown} {NOT_UNDERSTOOD}")
+        return value
+
+    def _listed(self, result: dict[str, Any], name: str) -> list[Any]:
+        """Return the list *name* of *result*, or an empty list when it has none.
+
+        Raise ``ChunkSourceError`` when *name* holds any other value.
+        """
+        value = result.get(name, [])
+        if not isinstance(value, list):
+            raise ChunkSourceError(f"{self._shown} {NOT_UNDERSTOOD}")
+        return value
 
     def _post(self, message: dict[str, Any]) -> Any:
         """Post *message* and return the JSON reply, or None for an empty one."""
@@ -197,29 +225,29 @@ class RemoteClient:
             with open_without_redirects(request, self._timeout) as response:
                 body = read_within(response, MAX_REPLY_BYTES, REPLY_SECONDS)
         except TooLarge as exc:
-            raise ChunkSourceError(f"{self._url}: {exc}") from exc
+            raise ChunkSourceError(f"{self._shown}: {exc}") from exc
         except urllib.error.HTTPError as exc:
             if exc.code in REDIRECTS:
                 raise ChunkSourceError(
-                    f"{self._url} answered with a redirect. ish follows no "
+                    f"{self._shown} answered with a redirect. ish follows no "
                     "redirect, so the token goes to no other address. Give the "
                     "URL the server answers on."
                 ) from exc
             if exc.code == 401 and self._login:
                 raise ChunkSourceError(
-                    f"{self._url} refused your login. Run: ish remote login"
+                    f"{self._shown} refused your login. Run: ish remote login"
                 ) from exc
             if exc.code == 401:
                 raise ChunkSourceError(
-                    f"{self._url} refused the token in {self._token_variable}."
+                    f"{self._shown} refused the token in {self._token_variable}."
                 ) from exc
-            raise ChunkSourceError(f"{self._url} answered HTTP {exc.code}.") from exc
+            raise ChunkSourceError(f"{self._shown} answered HTTP {exc.code}.") from exc
         except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
-            raise ChunkSourceError(f"Cannot reach {self._url}: {reason}") from exc
+            raise ChunkSourceError(f"Cannot reach {self._shown}: {reason}") from exc
         if not body:
             return None
         try:
             return decoded(body)
         except NotJson as exc:
-            raise ChunkSourceError(f"{self._url} did not answer with JSON.") from exc
+            raise ChunkSourceError(f"{self._shown} did not answer with JSON.") from exc

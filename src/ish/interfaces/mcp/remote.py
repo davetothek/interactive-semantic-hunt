@@ -147,7 +147,7 @@ class RemoteTools:
         call, which is the one that learns it.
         """
         try:
-            told = json.loads(self._remote.read("about", {}))
+            told = self._remote.about()
         except ChunkSourceError as exc:
             if "has no about tool" not in str(exc):
                 raise
@@ -158,9 +158,9 @@ class RemoteTools:
         """Return what the listings of the server count, with no sentence."""
         counted: dict[str, Any] = {"about": ""}
         for kind in ("types", "labels"):
-            entries = json.loads(self._remote.listing(kind)).get("entries", [])
-            counted[kind] = {e["name"]: e["chunks"] for e in entries if e.get("chunks")}
-        sources = json.loads(self._remote.listing("sources")).get("entries", [])
+            entries = self._remote.entries(kind)
+            counted[kind] = {e["name"]: e["chunks"] for e in entries if e["chunks"]}
+        sources = self._remote.entries("sources")
         if sources:
             counted["sources"] = sources
         counted["chunks"] = sum(counted["types"].values())

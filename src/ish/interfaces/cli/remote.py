@@ -9,7 +9,6 @@ module, so a search of a local tree does not import it.
 """
 
 import argparse
-import json
 import logging
 import sys
 from collections.abc import Mapping, Sequence
@@ -396,8 +395,8 @@ def listing(
             if on_terminal(settings.format):
                 text = plain(text)
         else:
-            reply = json.loads(remote.listing(kind, **narrowing))
-            text = "\n".join(listing_lines(reply["entries"]))
+            entries = remote.narrowed_entries(kind, **narrowing)
+            text = "\n".join(listing_lines(entries))
     except Exception as exc:
         return _failed(exc)
     if text:
