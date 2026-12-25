@@ -28,6 +28,8 @@ class State:
     view: str = "search"
     sidebar: bool = True
     remote: bool = False
+    # The URL of the server read last, for a config that names several.
+    server: str = ""
     types: list[str] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)
     remote_types: list[str] = field(default_factory=list)
@@ -60,6 +62,8 @@ def load(path: Path) -> State:
     state = State()
     if isinstance(raw.get("view"), str):
         state.view = raw["view"]
+    if isinstance(raw.get("server"), str):
+        state.server = raw["server"]
     for name in ("sidebar", "remote", "launcher_offered"):
         if isinstance(raw.get(name), bool):
             setattr(state, name, raw[name])

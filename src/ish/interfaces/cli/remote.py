@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ish.application import named_servers
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli import actions
 from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
@@ -114,7 +115,9 @@ _LINES = {
 
 _SERVER = (
     f"--url, {REMOTE_ENV_VAR}, or `remote` in the user config file names the\n"
-    "server, in that order. A config file in a tree names no server."
+    "server, in that order. A config file in a tree names no server.\n"
+    "`remotes` in the user config file gives a server a name, which goes\n"
+    "first on the line: ish remote NAME search QUERY."
 )
 
 _DESCRIPTION = {
@@ -135,8 +138,8 @@ _DESCRIPTION = {
         "\n"
         "ish remote COMMAND --help shows the options of one command.\n"
         "\n"
-        f"{_SERVER} The\n"
-        "server searches its own tree, so the line takes no path."
+        f"{_SERVER}\n"
+        "The server searches its own tree, so the line takes no path."
     ),
     SEARCH: (
         "Print the results of the server for QUERY. The server searches its\n"
@@ -294,11 +297,17 @@ def build_parser(
 def _problem(args: argparse.Namespace, settings: Settings) -> str:
     """Return what is wrong with the line, or an empty text."""
     no_server = f"No server is set. Give --url URL, or set {REMOTE_ENV_VAR}."
+    if settings.remotes:
+        no_server = named_servers.problem(settings.remote, settings.remotes)
+        no_server = no_server and f"{no_server} Use: ish remote NAME COMMAND"
+        names = [s.name for s in named_servers.parse_servers(settings.remotes)]
+        if args.command in names:
+            return f"ish remote {args.command} needs a command. {_USE}"
     if not args.command:
         return f"ish remote needs a command. {_USE}" if settings.remote else no_server
     if args.command not in COMMANDS:
         return f"{args.command!r} is not a command of ish remote. {_USE}"
-    if not settings.remote:
+    if not settings.remote or settings.remotes and no_server:
         return no_server
     if args.copy and args.command != ASK:
         return "--copy is an option of ish remote ask."
@@ -580,7 +589,10 @@ def login(settings: Settings, method: str = "", user: str = "") -> int:
         log.error(
             "%s offers no sign-in. Ask its operator for a token, and set %s.",
             desk.host,
-            MCP_TOKEN_ENV_VAR,
+            named_servers.token_variable(
+                MCP_TOKEN_ENV_VAR,
+                named_servers.name_of(settings.remote, settings.remotes),
+            ),
         )
         return 1
     chosen = _method(desk.host, methods, method)
@@ -724,15 +736,34 @@ def _failed(exc: Exception) -> int:
     return 1
 
 
+def _server_first(words: Sequence[str]) -> str:
+    """Return the name of a server that starts the line, or "" for none.
+
+    The name stands before a command, so a line that starts with a query
+    and no command still gets the error that names the command.
+    """
+    if len(words) < 2 or words[0] in COMMANDS or words[0].startswith("-"):
+        return ""
+    return words[0] if words[1] in COMMANDS else ""
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the remote program from the command line. Return an exit code.
 
     Accept *argv* for testability. Default to ``sys.argv[1:]``.
     """
     # An option may stand between the command and its text, or after both.
-    words = sys.argv[1:] if argv is None else argv
+    words = list(sys.argv[1:] if argv is None else argv)
+    server = _server_first(words)
+    if server:
+        del words[0]
     command = words[0] if words and words[0] in COMMANDS else ""
-    args = build_parser(command).parse_intermixed_args(words)
+    parser = build_parser(command)
+    args = parser.parse_intermixed_args(words)
+    if server:
+        if args.remote:
+            parser.error(f"give the server once: {server} or --url")
+        args.remote = server
     overrides = {name: getattr(args, name) for name in OPTIONS}
     overrides[CONFIG_OPTION] = args.config
     setup_logging(color=False)
@@ -754,9 +785,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     problem = _problem(args, settings)
+    if server and not settings.remotes:
+        problem = (
+            f"No server has the name {server!r}. Give a server a name with "
+            f"remotes in {user_config_path()}."
+        )
     if problem:
         log.error("%s", problem)
-        if not settings.remote:
+        if not settings.remote and not settings.remotes:
             from ish.interfaces.cli import setup
 
             setup.offer("server")

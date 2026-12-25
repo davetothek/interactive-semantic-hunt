@@ -139,6 +139,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds. `Within`, the rule of what a server serves and what an include may read, and `Confined`, the reader that keeps an include to it |
 | Application | `src/ish/application/beneath.py` | Open a file of the disk for a read, and refuse a pipe or a device. `open_beneath()` and `directories_beneath()`: follow no link on the way, for each read and each name that a reply over HTTP shows. `open_found()`: the file that a walk found, for an index run |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
+| Application | `src/ish/application/named_servers.py` | `NamedServer`, `parse_servers()`: the servers of the `remotes` option, the one that `remote` chooses, and the token variable and login line of each |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |

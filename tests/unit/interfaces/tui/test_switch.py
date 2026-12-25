@@ -154,7 +154,7 @@ class Machine:
         self.places = Places(
             first,
             open_tree=self.open_tree,
-            open_server=lambda: Opened(self.server),
+            open_server=lambda _url: Opened(self.server),
             remote=remote,
             known=lambda: self.known,
         )
@@ -918,3 +918,40 @@ class TestTheKeyBarFits:
             app.exit()
 
         machine.run(act, size=(80, 24))
+
+
+class TestSeveralServers:
+    """With several servers set, the person names the one to read."""
+
+    def machine(self, tmp_path) -> Machine:
+        machine = Machine(tmp_path, remote="")
+        machine.places.servers = [
+            Place(machine.server.place, "docs"),
+            Place("https://lab.example.invalid/mcp", "lab"),
+        ]
+        return machine
+
+    def test_no_name_asks_for_one_and_a_name_opens_it(self, tmp_path) -> None:
+        machine = self.machine(tmp_path)
+        several = "Several servers are set. Name one: docs, lab."
+
+        async def ask_for(app: Any, pilot: Any) -> None:
+            await line(app, pilot, "/server")
+            assert told(app) == [several]
+            assert field(app).value == "/server"
+            await pilot.press("ctrl+r")
+            await pilot.pause()
+            assert [row.split()[0] for row in rows(app)[-2:]] == ["docs", "lab"]
+            await pilot.press("ctrl+r")
+            assert told(app) == [several, several]
+            await pilot.press("escape")
+            await pilot.pause()
+            # The list of the commands closes as the name follows the command.
+            field(app).value = "/server docs"
+            await pilot.pause()
+            await pilot.press("enter")
+            await over(app)
+
+        machine.run(ask_for, leave)
+        assert machine.server.requests == ["index_status"]
+        assert machine.places.place == Place(machine.server.place)

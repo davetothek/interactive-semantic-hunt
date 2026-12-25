@@ -2155,7 +2155,7 @@ class TestOneServerForBothPlaces:
         )
         tools = IshTools(settings, project)
         server = FakeServer()
-        monkeypatch.setattr(tools, "_server", lambda: server)
+        monkeypatch.setattr(tools, "_server", lambda _url: server)
         yield tools, server
         tools.close()
 
@@ -2272,7 +2272,7 @@ class TestOneServerForBothPlaces:
         monkeypatch.setattr(remote, "RemoteTools", Built)
         tools = IshTools(Settings(remote=self.URL, no_cache=True), project)
         assert built == []
-        assert tools._server() is tools._server()
+        assert tools._server(self.URL) is tools._server(self.URL)
         assert len(built) == 1
         tools.close()
 
@@ -2294,7 +2294,7 @@ class TestAbout:
             cache_dir=str(tmp_path_factory.mktemp("idx")),
         )
         tools = IshTools(settings, project)
-        monkeypatch.setattr(tools, "_server", lambda: FakeServer())
+        monkeypatch.setattr(tools, "_server", lambda _url: FakeServer())
         empty = json.loads(tools.about({"path": str(project)}))
         assert empty["default"] == "auto"
         assert empty["answers"] is False
@@ -2344,7 +2344,7 @@ class TestAbout:
             project,
         )
 
-        def unreachable():
+        def unreachable(_url: str):
             raise RuntimeError("Cannot reach docs.example.invalid")
 
         monkeypatch.setattr(tools, "_server", unreachable)
@@ -2798,3 +2798,88 @@ class TestATreeBesideAnIndexedPlace:
         tools.refresh({})
         tools._refresh_once(resolved)
         assert tools._session_for(resolved).no_index() is None
+
+
+class TestSeveralServers:
+    """A call names one of several servers by its name."""
+
+    LAB = "https://lab.example.invalid/mcp"
+    DOCS = "https://docs.example.invalid/mcp"
+
+    def made(
+        self, project: Path, monkeypatch, remote: str = ""
+    ) -> tuple[IshTools, dict[str, FakeServer]]:
+        remotes = (f"lab={self.LAB}", f"docs={self.DOCS}")
+        settings = Settings(remote=remote, remotes=remotes, git=False, no_cache=True)
+        tools = IshTools(settings, project)
+        servers = {self.LAB: FakeServer(), self.DOCS: FakeServer()}
+        monkeypatch.setattr(tools, "_server", servers.__getitem__)
+        return tools, servers
+
+    @staticmethod
+    def tool(tools: IshTools, name: str):
+        return next(tool for tool in tools.tools() if tool.name == name)
+
+    def test_the_schema_of_source_lists_each_name(self, project, monkeypatch) -> None:
+        tools, _servers = self.made(project, monkeypatch)
+        search = self.tool(tools, "search_code").schema["properties"]["source"]
+        assert search["enum"][-2:] == ["lab", "docs"]
+        opened = self.tool(tools, "open_source").schema["properties"]["source"]
+        assert opened["enum"] == ["server", "lab", "docs"]
+
+    def test_a_name_reads_that_server_alone(self, project, monkeypatch) -> None:
+        tools, servers = self.made(project, monkeypatch)
+        self.tool(tools, "search_code").handler({"query": "gain", "source": "docs"})
+        assert servers[self.DOCS].calls == [("search", {"query": "gain"})]
+        call = {"file": "docs/gain.md", "line": 5}
+        self.tool(tools, "open_source").handler({**call, "source": "lab"})
+        assert servers[self.LAB].calls == [("open_source", call)]
+
+    def test_a_path_with_a_name_is_refused(self, project, monkeypatch) -> None:
+        tools, _servers = self.made(project, monkeypatch)
+        call = {"query": "gain", "source": "lab", "path": str(project)}
+        with pytest.raises(ValueError, match="takes no"):
+            self.tool(tools, "search_code").handler(call)
+
+    def test_server_with_none_chosen_asks_for_a_name(
+        self, project, monkeypatch
+    ) -> None:
+        tools, _servers = self.made(project, monkeypatch)
+        with pytest.raises(ValueError, match="Name one of: lab, docs"):
+            self.tool(tools, "search_code").handler({"query": "x", "source": "server"})
+        with pytest.raises(ValueError, match="Name one of: lab, docs"):
+            self.tool(tools, "open_source").handler({"file": "a", "line": 1})
+        with pytest.raises(ValueError, match="must be one of: server, lab, docs"):
+            self.tool(tools, "open_source").handler(
+                {"file": "a", "line": 1, "source": "here"}
+            )
+
+    def test_auto_reads_no_server_that_nobody_chose(self, project, monkeypatch) -> None:
+        tools, _servers = self.made(project, monkeypatch)
+        assert tools.side({"path": str(project)}) == "here"
+        chosen, _servers = self.made(project, monkeypatch, remote=self.LAB)
+        assert chosen._url_of("server") == self.LAB
+
+    def test_about_gives_each_server_under_its_name(self, project, monkeypatch) -> None:
+        import json
+
+        tools, _servers = self.made(project, monkeypatch)
+        reply = json.loads(tools.about({"path": str(project)}))
+        assert set(reply["servers"]) == {"lab", "docs"}
+        assert "server" not in reply
+
+    def test_each_server_gets_a_client_of_its_own(self, project, monkeypatch) -> None:
+        from ish.interfaces.mcp import remote
+
+        monkeypatch.setattr(remote, "RemoteTools", lambda settings: settings.remote)
+        tools = IshTools(Settings(remotes=(f"lab={self.LAB}",), no_cache=True), project)
+        assert tools._server(self.LAB) == self.LAB
+        assert tools._server(self.DOCS) == self.DOCS
+
+    def test_the_instructions_name_the_servers(self) -> None:
+        from ish.interfaces.mcp.server import agent_instructions
+
+        remotes = (f"lab={self.LAB}", f"docs={self.DOCS}")
+        assert '"lab", "docs"' in agent_instructions(Settings(remotes=remotes))
+        one = agent_instructions(Settings(remotes=remotes[:1]))
+        assert "several servers" not in one

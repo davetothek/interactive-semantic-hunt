@@ -34,7 +34,7 @@ from ish.adapters.parser import (
     spellings,
 )
 from ish.adapters.vector_store._catalog import IndexCatalog
-from ish.application import stored
+from ish.application import named_servers, stored
 from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import (
     Confined,
@@ -648,11 +648,12 @@ def _ldap_password() -> str:
 def build_chunk_source(settings: Settings) -> ChunkSource:
     """Construct the source that reads the chunks of the server at ``remote``.
 
-    Read the token from ``ISH_MCP_TOKEN``, or else the login token that
-    ``ish remote login`` kept for that URL. Import the adapter here, so a
-    run that reads no server loads no client. Raise ``ChunkSourceError``
-    for a URL that is not http or https, for no token, for a login token
-    that has expired, and for a token file that ish refuses.
+    Read the token from ``ISH_MCP_TOKEN``, or from ``ISH_MCP_TOKEN_NAME``
+    for a server with a name, or else the login token that ``ish remote
+    login`` kept for that URL. Import the adapter here, so a run that reads
+    no server loads no client. Raise ``ChunkSourceError`` for a name that
+    no server has, for a URL that is not http or https, for no token, for
+    a login token that has expired, and for a token file that ish refuses.
     """
     import datetime
     import time
@@ -661,9 +662,15 @@ def build_chunk_source(settings: Settings) -> ChunkSource:
     from ish.adapters.chunk_source.mcp import McpChunkSource
     from ish.application.ports.chunk_source import ChunkSourceError
 
-    token = os.environ.get(MCP_TOKEN_ENV_VAR, "")
+    why = named_servers.problem(settings.remote, settings.remotes)
+    if why:
+        raise ChunkSourceError(why)
+    name = named_servers.name_of(settings.remote, settings.remotes)
+    variable = named_servers.token_variable(MCP_TOKEN_ENV_VAR, name)
+    sign_in = named_servers.login_line(name)
+    token = os.environ.get(variable, "")
     if token:
-        return McpChunkSource(settings.remote, token, MCP_TOKEN_ENV_VAR)
+        return McpChunkSource(settings.remote, token, variable, sign_in=sign_in)
     try:
         saved = TokenFile(token_file()).get(settings.remote)
     except (OSError, TokenFileError) as exc:
@@ -672,13 +679,14 @@ def build_chunk_source(settings: Settings) -> ChunkSource:
         ended = datetime.datetime.fromtimestamp(saved.expires, datetime.UTC)
         raise ChunkSourceError(
             f"Your login to {settings.remote} ended on "
-            f"{ended:%Y-%m-%d %H:%M} UTC. Run: ish remote login"
+            f"{ended:%Y-%m-%d %H:%M} UTC. Run: {sign_in}"
         )
     return McpChunkSource(
         settings.remote,
         saved.token if saved else "",
-        MCP_TOKEN_ENV_VAR,
+        variable,
         login=saved is not None,
+        sign_in=sign_in,
     )
 
 
@@ -705,10 +713,16 @@ def build_login(settings: Settings) -> "Login":
     """Construct what signs this machine in to the server at ``remote``.
 
     Import the adapter here, so a run that signs nobody in loads none of
-    it. Raise ``LoginError`` for a URL that it refuses.
+    it. Raise ``LoginError`` for a name that no server has, and for a URL
+    that it refuses.
     """
     from ish.adapters._logins import TokenFile
     from ish.adapters.login import HttpLogin
+    from ish.application.ports.login import LoginError
+
+    why = named_servers.problem(settings.remote, settings.remotes)
+    if why:
+        raise LoginError(why)
 
     return HttpLogin(settings.remote, TokenFile(token_file()))
 

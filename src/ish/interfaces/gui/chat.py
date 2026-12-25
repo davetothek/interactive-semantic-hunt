@@ -112,8 +112,8 @@ from ish.interfaces.results import lines_of
 from ish.interfaces.vocabulary import (
     BAR_LABELS,
     Shared,
+    name_of_server,
     sentence,
-    server_name,
     side_words,
 )
 from ish.interfaces.worker import DaemonWorker
@@ -1134,7 +1134,7 @@ class ChatView:
         self.side_pill.classes(replace=f"ish-pill shrink-0 {side}")
         # Only the words of this machine take a capital letter.
         self.side_pill.set_text(
-            server_name(home.session.settings.remote)
+            name_of_server(home.server_settings)
             if remote is not None
             else sentence(side_words(None))
         )

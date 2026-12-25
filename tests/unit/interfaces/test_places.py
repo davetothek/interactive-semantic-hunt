@@ -28,7 +28,7 @@ from ish.interfaces.places import (
     Switch,
 )
 from ish.interfaces.python.session import Reach
-from ish.settings import ConfigError
+from ish.settings import ConfigError, Settings
 
 URL = "https://me:secret@ish.example.com:8443/mcp?token=abc"
 SERVER = "https://ish.example.com/mcp"
@@ -247,10 +247,10 @@ class TestTheList:
 
     def test_the_server_comes_last_and_only_when_it_is_set(self) -> None:
         shown = Place("/b")
-        found = places.rows([Path("/a"), Path("/b")], SERVER, shown)
+        found = places.rows([Path("/a"), Path("/b")], [Place(SERVER)], shown)
         assert [row.place.key for row in found] == ["/a", "/b", SERVER]
         assert [row.open for row in found] == [False, True, False]
-        assert len(places.rows([Path("/a")], "", shown)) == 1
+        assert len(places.rows([Path("/a")], [], shown)) == 1
 
     def test_a_row_says_the_side_the_folder_and_the_state(self) -> None:
         tree = places.Row(Place("/src/app"), open=True)
@@ -560,7 +560,7 @@ class TestWhereThePersonCanGo:
 
 class TestTheNotes:
     def _note(self, signed_in: Callable[[], Any]) -> str:
-        there = held(Client(), remote=SERVER, signed_in=signed_in)
+        there = held(Client(), remote=SERVER, signed_in=lambda _url: signed_in())
         return there.notes(there.rows())[SERVER]
 
     def test_a_folder_that_is_gone_says_so(self, tmp_path: Path) -> None:
@@ -610,7 +610,7 @@ class TestAPlaceOpens:
         client = Client()
         built: list[int] = []
 
-        def build() -> Opened:
+        def build(_url: str) -> Opened:
             built.append(1)
             return Opened(client)
 
@@ -621,7 +621,7 @@ class TestAPlaceOpens:
 
     def test_a_new_login_needs_no_restart(self) -> None:
         old, new = Client(), Client()
-        there = held(old, remote=SERVER, open_server=lambda: Opened(new))
+        there = held(old, remote=SERVER, open_server=lambda _url: Opened(new))
         old.failure = OSError("refused your login. Run: ish remote login")
         assert there.open(Place(SERVER)).session is new
         old.failure = OSError("HTTP 500")
@@ -629,13 +629,13 @@ class TestAPlaceOpens:
             there.open(Place(SERVER))
 
     def test_the_refusal_of_a_first_login_goes_to_the_caller(self) -> None:
-        def build() -> Opened:
+        def build(_url: str) -> Opened:
             raise OSError("Set ISH_MCP_TOKEN, or run: ish remote login")
 
         here = held(Tree(), remote=SERVER, open_server=build)
         with pytest.raises(OSError, match="ish remote login"):
             here.open(Place(SERVER))
-        assert here.server is None
+        assert here.place == Place("/src/app")
 
     def test_a_tree_that_nobody_wants_is_closed(self) -> None:
         here, late = held(Tree("/old")), Tree("/late")
@@ -755,3 +755,81 @@ class TestOneAppAfterAnother:
 
     def test_a_value_that_is_a_tuple_ends_after_one_app(self) -> None:
         assert places.in_turn(held(Tree()), lambda _c: (CHUNK, 0.5)) == (CHUNK, 0.5)
+
+
+LAB = Place("https://lab.example.invalid/mcp", "lab")
+DOCS = Place("https://docs.example.invalid/mcp", "docs")
+
+
+class TestSeveralServers:
+    """One server needs no name. With several, the person names one."""
+
+    def test_the_settings_give_each_server_with_its_name(self) -> None:
+        settings = Settings(
+            remote=SERVER, remotes=(f"lab={LAB.key}", f"docs={DOCS.key}")
+        )
+        found = places.servers_of(settings)
+        assert found == [LAB, DOCS, Place(SERVER)]
+        assert [place.name for place in found[:2]] == ["lab", "docs"]
+
+    def test_a_name_chooses_and_no_name_asks_for_one(self) -> None:
+        both = [LAB, DOCS]
+        assert places.server_among(both, "", "docs") is DOCS
+        assert places.server_among(both, LAB.key) is LAB
+        assert places.server_among([LAB], "") is LAB
+        with pytest.raises(places.NoServer, match="Name one: lab, docs."):
+            places.server_among(both, "")
+        with pytest.raises(places.NoServer, match="No server has the name 'x'"):
+            places.server_among(both, LAB.key, "x")
+        with pytest.raises(places.NoServer, match="No server is set"):
+            places.server_among([], "")
+
+    def test_each_server_has_a_client_of_its_own(self) -> None:
+        built: list[str] = []
+
+        def build(url: str) -> Opened:
+            built.append(url)
+            return Opened(Client(url))
+
+        here = held(Tree(), servers=[LAB, DOCS], open_server=build)
+        assert here.other is None
+        assert here.no_other == "Several servers are set. Name one: lab, docs."
+        assert [row.place.name for row in here.rows()][-2:] == ["lab", "docs"]
+        for place in (LAB, DOCS, LAB):
+            here.arrive(Switch(here.open(place)))
+            assert here.place == place
+        assert built == [LAB.key, DOCS.key]
+
+    def test_the_way_back_goes_to_the_server_that_showed_last(self) -> None:
+        tree = Tree()
+        here = held(
+            tree, servers=[LAB, DOCS], open_server=lambda url: Opened(Client(url))
+        )
+        here.arrive(Switch(here.open(DOCS)))
+        assert here.other == Place(tree.place)
+        assert here.no_other == places.NO_TREE
+        assert here.tree is not None
+        here.arrive(Switch(here.tree))
+        assert here.other == DOCS
+
+    def test_one_server_has_nothing_to_say(self) -> None:
+        assert held(Tree(), remote=SERVER).no_other == ""
+
+    def test_the_token_of_one_server_signs_in_to_no_other(self, monkeypatch) -> None:
+        monkeypatch.setenv("ISH_MCP_TOKEN", "example")
+        monkeypatch.setenv("ISH_MCP_TOKEN_LAB", "example")
+        here = held(Tree(), servers=[LAB, DOCS])
+        notes = here.notes(here.rows())
+        assert (notes[LAB.key], notes[DOCS.key]) == ("", "not signed in")
+
+    @pytest.mark.parametrize(
+        ("text", "command"),
+        [
+            ("Run: ish remote login --url lab", "ish remote login --url lab"),
+            ("Run: ish remote login --url lab.", "ish remote login --url lab"),
+            ("Run: ish remote login", "ish remote login"),
+            ("timeout", "ish remote login"),
+        ],
+    )
+    def test_the_command_to_sign_in_names_the_server(self, text, command) -> None:
+        assert places.login_command(text) == command

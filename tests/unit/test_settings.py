@@ -1621,3 +1621,53 @@ class TestEditorOfTheLine:
         assert not isinstance(from_a_variable.editor, EditorOfTheLine)
         assert isinstance(from_the_line.editor, EditorOfTheLine)
         assert from_the_line.editor == "subl {file}"
+
+
+class TestServersWithNames:
+    """One server needs no name on a line. With several, the line names one."""
+
+    LAB = "https://lab.example.invalid/mcp"
+    DOCS = "https://docs.example.invalid/mcp"
+
+    def _both(self) -> None:
+        _write(
+            user_config_path(),
+            f'[remotes]\nlab = "{self.LAB}"\ndocs = "{self.DOCS}"\n',
+        )
+
+    def test_the_only_server_is_the_one_to_read(self, tmp_path) -> None:
+        _write(user_config_path(), f'[remotes]\nlab = "{self.LAB}"\n')
+        settings = load_settings(start=tmp_path, environ={})
+        assert settings.remotes == (f"lab={self.LAB}",)
+        assert settings.remote == self.LAB
+
+    def test_several_servers_choose_none(self, tmp_path) -> None:
+        self._both()
+        assert load_settings(start=tmp_path, environ={}).remote == ""
+
+    def test_a_name_goes_wherever_the_url_goes(self, tmp_path) -> None:
+        self._both()
+        environ = {"ISH_REMOTE": "docs"}
+        assert load_settings(start=tmp_path, environ=environ).remote == self.DOCS
+        line = load_settings({"remote": "lab"}, start=tmp_path, environ=environ)
+        assert line.remote == self.LAB
+
+    def test_a_token_of_a_named_server_is_no_unknown_option(
+        self, tmp_path, caplog
+    ) -> None:
+        with caplog.at_level("WARNING"):
+            load_settings(start=tmp_path, environ={"ISH_MCP_TOKEN_LAB": "example"})
+        assert caplog.messages == []
+
+    def test_a_file_in_a_tree_names_no_server(self, tmp_path, caplog) -> None:
+        _write(tmp_path / CONFIG_FILENAME, f'[remotes]\nlab = "{self.LAB}"\n')
+        with caplog.at_level("WARNING"):
+            settings = load_settings(start=tmp_path, environ={})
+        assert (settings.remote, settings.remotes) == ("", ())
+        assert caplog.messages[0].startswith("Ignore remotes in")
+
+    def test_an_entry_with_no_url_names_the_file(self, tmp_path) -> None:
+        path = _write(user_config_path(), '[remotes]\nlab = "lab"\n')
+        with pytest.raises(ConfigError, match="has no URL") as refused:
+            load_settings(start=tmp_path, environ={})
+        assert str(path) in str(refused.value)

@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ish.interfaces.places import Opened, Places, Refresh
+from ish.interfaces.places import Opened, Places, Refresh, servers_of
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, load_settings
 
@@ -67,8 +67,8 @@ def open_tree(overrides: Mapping[str, Any], chat: bool, path: Path) -> Opened:
     return Opened(session, narrowing, Refresh(session))
 
 
-def open_server(overrides: Mapping[str, Any], chat: bool) -> Opened:
-    """Return the client of the server that is set, for the picker or for a *chat*.
+def open_server(overrides: Mapping[str, Any], chat: bool, url: str) -> Opened:
+    """Return the client of the server at *url*, for the picker or for a *chat*.
 
     A filter of the configuration of this machine is for a tree of this
     machine, so none goes to the server. Raise what the client says of a
@@ -76,7 +76,7 @@ def open_server(overrides: Mapping[str, Any], chat: bool) -> Opened:
     """
     from ish.interfaces.python.remote import RemoteIsh
 
-    settings = load_settings(overrides, start=Path.cwd())
+    settings = load_settings({**overrides, "remote": url}, start=Path.cwd())
     return Opened(RemoteIsh(for_chat(settings) if chat else settings))
 
 
@@ -85,7 +85,7 @@ def places(
 ) -> Places:
     """Return what a program has open: *shown*, and how each other place opens.
 
-    *settings* names the server. *overrides* are the options of the
+    *settings* names the servers. *overrides* are the options of the
     command line, which hold in each place.
     """
     from ish import bootstrap
@@ -95,5 +95,8 @@ def places(
         open_tree=partial(open_tree, overrides, chat),
         open_server=partial(open_server, overrides, chat),
         remote=settings.remote,
-        signed_in=lambda: bootstrap.build_login(settings).signed_in(),
+        servers=servers_of(settings),
+        signed_in=lambda url: bootstrap.build_login(
+            replace(settings, remote=url)
+        ).signed_in(),
     )

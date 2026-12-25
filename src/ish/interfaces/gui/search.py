@@ -45,9 +45,9 @@ from ish.interfaces.vocabulary import (
     BAR_LABELS,
     SHARED,
     Shared,
+    name_of_server,
     nothing_to_ask,
     sentence,
-    server_name,
     side_words,
 )
 from ish.interfaces.worker import DaemonWorker
@@ -374,10 +374,10 @@ class SearchView:
                 .classes("ish-side-local")
                 .mark("side-local")
             )
-            remote = self.home.session.settings.remote
+            chosen = self.home.server_settings
             self.server_button = (
                 ui.button(
-                    server_name(remote) if remote else sentence(A_SERVER),
+                    name_of_server(chosen) if chosen.remote else sentence(A_SERVER),
                     icon="dns",
                     on_click=lambda: self.home.set_remote(True),
                 )
@@ -390,10 +390,11 @@ class SearchView:
     def show_side(self, host: str | None) -> None:
         """Mark the side the views read: the server *host*, or this machine."""
         on, off = (self.server_button, self.local_button)
+        chosen = self.home.server_settings
+        if chosen.remote:
+            self.server_button.set_text(name_of_server(chosen))
         if host is None:
             on, off = off, on
-        else:
-            self.server_button.set_text(host)
         on.classes(add="ish-on")
         on.props("aria-pressed=true")
         off.classes(remove="ish-on")
@@ -559,7 +560,7 @@ class SearchView:
             return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
-            home.status.set_text(f"The search failed: {exc}")
+            home.show_found(f"The search failed: {exc}")
             if home.remote_on and needs_login(exc):
                 home.ask_sign_in()
             return
@@ -571,29 +572,25 @@ class SearchView:
         if not query:
             self.show_empty()
             if remote is not None:
-                home.status.set_text(
-                    f"Type to search {server_name(home.session.settings.remote)}"
-                )
+                # The place beside this text names the server, and the
+                # preview says to type. A count of a server is not at hand.
+                home.show_found("")
                 return
             counted = f"{total} chunks"
             if home.note:
                 # A tree with no index holds no chunk, and the note says why.
                 counted = f"{counted}. {home.note}" if total else home.note
-            home.status.set_text(counted)
+            home.show_found(counted)
             return
         self._shown_query = query
         self._took, self._total = took, total
         self.show_results(results, kinds, scored=bool(words))
         shown = len(results)
         if remote is not None:
-            home.status.set_text(
-                f"{shown} results from {server_name(home.session.settings.remote)}"
-                if words
-                else f"Type to search {server_name(home.session.settings.remote)}"
-            )
+            home.show_found(f"{shown} results" if words else "")
             return
         counted = f"{shown} results" if words else f"{shown} of {total} chunks"
-        home.status.set_text(f"{counted}. {home.note}" if home.note else counted)
+        home.show_found(f"{counted}. {home.note}" if home.note else counted)
 
     def _find_if_current(
         self, generation: int, text: str, ranked: bool

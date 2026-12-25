@@ -541,7 +541,7 @@ class Framed[R](App[R]):
             return
         self.modes.pending = ""
         found = self.places.rows()
-        no_server = "" if self.places.remote else NO_SERVER
+        no_server = "" if self.places.servers else NO_SERVER
         self.push_screen(
             PlacesScreen(
                 found,

@@ -233,3 +233,24 @@ class TestStatus:
     def test_the_defaults_reach_the_real_modules(self, tmp_path: Path) -> None:
         steps = setup.steps(path=tmp_path / "config.toml")
         assert [s.name for s in steps] == ["embedding", "answers", "server"]
+
+
+class TestSeveralServers:
+    OTHER = "https://other.example.invalid/mcp"
+
+    def test_the_first_server_with_no_login_decides(self) -> None:
+        settings = Settings(remotes=(f"lab={URL}", f"other={self.OTHER}"))
+        server = step(made(Config()), "server")
+        assert server.stand(settings).fix == "Run: ish remote login --url lab"
+        assert server.apply(settings, choice(server, settings, "login"), "") == [
+            "Run: ish remote login --url lab",
+            "Run: ish remote login --url other",
+        ]
+        signed = step(made(Config(), signed=SimpleNamespace(user="me")), "server")
+        assert signed.stand(settings).detail == (
+            "Signed in to lab as me. Signed in to other as me."
+        )
+
+    def test_a_remote_that_is_no_url_still_asks_for_a_login(self) -> None:
+        server = step(made(Config()), "server")
+        assert "word is set" in server.stand(Settings(remote="word")).detail

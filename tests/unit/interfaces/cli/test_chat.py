@@ -25,6 +25,7 @@ from ish.interfaces.places import (
     Carried,
     Known,
     Opened,
+    Place,
     Places,
     Switch,
     in_turn,
@@ -1850,7 +1851,7 @@ class Walk:
         self.places = Places(
             Opened(self.start),
             open_tree=lambda path: self._open(str(path)),
-            open_server=lambda: self._open(remote),
+            open_server=lambda _url: self._open(remote),
             remote=remote,
             known=lambda: self.known,
         )
@@ -1913,6 +1914,20 @@ class TestTheLineChatGoesToAnotherPlace:
         assert "token" not in shown.out + shown.err
         # The tree stays open for the way back.
         assert not walk.start.closed.is_set()
+
+    def test_with_several_servers_the_line_names_one(self, tmp_path, capsys) -> None:
+        walk = Walk(tmp_path)
+        walk.places.remote = ""
+        walk.places.servers = [
+            Place(SERVER, "docs"),
+            Place("https://lab.example.invalid/mcp", "lab"),
+        ]
+        walk.run("/server", "/server nope", "/server docs", "how")
+        told = capsys.readouterr().err
+        assert "Several servers are set. Name one: docs, lab.\n" in told
+        assert "No server has the name 'nope'. Name one of: docs, lab.\n" in told
+        assert "connecting to docs…" in told
+        assert [asked[0] for asked in walk.opened[SERVER].asked] == ["how"]
 
     def test_the_way_back_goes_on_with_the_chat_its_filters_and_its_model(
         self, tmp_path

@@ -77,6 +77,7 @@ from ish.interfaces.places import (
     Carried,
     Kept,
     NoFolder,
+    NoServer,
     Place,
     Places,
     Switch,
@@ -833,7 +834,7 @@ def _change_place(
             _list(plain_line(f"{row.place.name}  {detail}"))
         if places.unread:
             _say(places.unread)
-        if not places.remote:
+        if not places.servers:
             _say(NO_SERVER)
     elif word == "/tree":
         try:
@@ -842,10 +843,13 @@ def _change_place(
             _say(str(exc))
             return None
         return _go(loop, read, place, places)
-    elif not places.remote:
-        _say(NO_SERVER)
     else:
-        return _go(loop, read, Place(places.remote), places)
+        try:
+            place = places.server_at(value)
+        except NoServer as exc:
+            _say(str(exc))
+            return None
+        return _go(loop, read, place, places)
     return None
 
 

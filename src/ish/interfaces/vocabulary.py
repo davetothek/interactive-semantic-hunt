@@ -13,6 +13,9 @@ from enum import StrEnum
 from typing import Protocol
 from urllib.parse import urlparse
 
+from ish.application import named_servers
+from ish.settings import Settings
+
 
 class Index(StrEnum):
     """The state of the index of a tree, with the one text that names it.
@@ -90,6 +93,25 @@ def server_name(url: str) -> str:
     if ":" in host:
         host = f"[{host}]"
     return f"{host}:{port}" if port else host
+
+
+def name_of_server(settings: Settings) -> str:
+    """Return what a person calls the server that ``remote`` chooses.
+
+    It is the name that ``remotes`` gives the server, or else its host.
+    """
+    named = named_servers.name_of(settings.remote, settings.remotes)
+    return named or server_name(settings.remote)
+
+
+def signs_in_at(settings: Settings) -> str:
+    """Return the server that ``remote`` chooses, for a line that asks a password.
+
+    It always shows the host, so a person sees where the password goes.
+    """
+    host = server_name(settings.remote)
+    named = name_of_server(settings)
+    return host if named == host else f"{named} ({host})"
 
 
 def host_of(place: str) -> str | None:

@@ -12,7 +12,7 @@ from ish.interfaces.cli import remote as remote_program
 from ish.interfaces.cli import run
 from ish.interfaces.cli.remote import OPTIONS, build_parser
 from ish.interfaces.python.remote import RemoteIsh
-from ish.settings import CONFIG_FILENAME, REMOTE_ENV_VAR
+from ish.settings import CONFIG_FILENAME, REMOTE_ENV_VAR, user_config_path
 
 # A server nothing listens on. A line that is refused never reaches for it.
 NOWHERE = "http://127.0.0.1:9/mcp"
@@ -780,3 +780,75 @@ class TestControlCharacters:
         assert len(asked) == 3
         assert all(prompt.isprintable() for prompt in asked)
         assert "Signed in to docs[2J as ali[2Jce until" in capsys.readouterr().err
+
+
+class TestTheNameOfAServer:
+    """`ish remote lab search QUERY` reads the server lab."""
+
+    LAB = "https://lab.example.invalid/mcp"
+    DOCS = "https://docs.example.invalid/mcp"
+
+    @pytest.fixture()
+    def read(self, tmp_path, monkeypatch) -> list[str]:
+        """Give two servers a name, and return the URL of each one that a line reads."""
+        path = user_config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'[remotes]\nlab = "{self.LAB}"\ndocs = "{self.DOCS}"\n')
+        monkeypatch.delenv(REMOTE_ENV_VAR, raising=False)
+        monkeypatch.chdir(tmp_path)
+        found: list[str] = []
+
+        def refuse(settings):
+            found.append(settings.remote)
+            raise ChunkSourceError("nobody answers")
+
+        monkeypatch.setattr(bootstrap, "build_chunk_source", refuse)
+        return found
+
+    @pytest.mark.parametrize(
+        "line",
+        [["docs", "search", "watchdog"], ["search", "watchdog", "--url", "docs"]],
+    )
+    def test_the_name_goes_first_or_in_url(self, read, line: list[str]) -> None:
+        assert run(["remote", *line]) == 1
+        assert read == [self.DOCS]
+
+    def test_a_line_with_no_name_reads_no_server(self, read, caplog) -> None:
+        assert run(["remote", "search", "watchdog"]) == 1
+        assert _errors(caplog) == [
+            "Several servers are set. Name one of: lab, docs. "
+            "Use: ish remote NAME COMMAND"
+        ]
+        assert read == []
+
+    def test_remote_names_the_server_of_a_line_with_no_name(
+        self, read, monkeypatch
+    ) -> None:
+        monkeypatch.setenv(REMOTE_ENV_VAR, "lab")
+        assert run(["remote", "search", "watchdog"]) == 1
+        assert read == [self.LAB]
+
+    def test_an_unknown_name_shows_the_known_ones(self, read, caplog) -> None:
+        assert run(["remote", "other", "search", "watchdog"]) == 1
+        (said,) = _errors(caplog)
+        assert said.startswith(
+            "No server has the name 'other'. Name one of: lab, docs."
+        )
+        assert read == []
+
+    def test_a_name_with_no_command_asks_for_one(self, read, caplog) -> None:
+        assert run(["remote", "lab"]) == 1
+        (said,) = _errors(caplog)
+        assert said.startswith("ish remote lab needs a command. Use: ")
+
+    def test_a_server_is_named_once(self, read, capsys) -> None:
+        with pytest.raises(SystemExit):
+            run(["remote", "lab", "search", "watchdog", "--url", "docs"])
+        assert "give the server once: lab or --url" in capsys.readouterr().err
+
+    def test_with_no_names_set_the_error_says_where_to_set_one(
+        self, nowhere, caplog
+    ) -> None:
+        assert run(["remote", "lab", "search", "watchdog"]) == 1
+        (said,) = _errors(caplog)
+        assert said.startswith("No server has the name 'lab'. Give a server a name")

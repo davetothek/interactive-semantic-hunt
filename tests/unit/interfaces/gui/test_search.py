@@ -840,7 +840,8 @@ class TestTheEmptyQuery:
             await ready(window)
             with user:
                 window.set_remote(True)
-            await user.should_see("Type to search docs.example.invalid")
+            await until(lambda: window.status.text == "")
+            await user.should_see("Type to search", marker="preview")
             assert window.search_view.empty_shown
 
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
@@ -980,6 +981,6 @@ class TestTheSwitch:
             await typed(window, "rem", "remote")
             # The facets read the types the server gives.
             await user.should_see("Docs 1", marker="facet-doc")
-            await user.should_see("1 results from docs.example.invalid")
+            await user.should_see("1 results")
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)

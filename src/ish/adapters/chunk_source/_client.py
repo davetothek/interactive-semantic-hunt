@@ -53,13 +53,14 @@ class RemoteClient:
         timeout: float = TIMEOUT_SECONDS,
         *,
         login: bool = False,
+        sign_in: str = "ish remote login",
     ) -> None:
         """Talk to the server at *url*.
 
         *token_variable* is the environment variable a token comes from.
         An error about the token names it, and never shows the token.
         With *login*, the token is the login token of ``ish remote login``,
-        and a refusal says to sign in again.
+        and a refusal says to sign in again, with the command *sign_in*.
         Raise ``ChunkSourceError`` for a URL that is not http or https,
         for a URL that holds a user name or a password, and for an
         empty token.
@@ -79,7 +80,7 @@ class RemoteClient:
         if not token:
             raise ChunkSourceError(
                 f"Set {token_variable} to the token of {shown_url(url)}, or run: "
-                "ish remote login"
+                f"{sign_in}"
             )
         self._url = url
         # What a message calls the server. A query can hold a token.
@@ -88,6 +89,7 @@ class RemoteClient:
         self._token = token
         self._token_variable = token_variable
         self._login = login
+        self._sign_in = sign_in
         self._timeout = timeout
         self._last_id = 0
         self._open = False
@@ -235,7 +237,7 @@ class RemoteClient:
                 ) from exc
             if exc.code == 401 and self._login:
                 raise ChunkSourceError(
-                    f"{self._shown} refused your login. Run: ish remote login"
+                    f"{self._shown} refused your login. Run: {self._sign_in}"
                 ) from exc
             if exc.code == 401:
                 raise ChunkSourceError(

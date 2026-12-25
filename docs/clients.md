@@ -505,6 +505,14 @@ url = "https://git.example.com/fw.git"
 about = "The firmware of the board"
 ```
 
+When your config [names several
+servers](usage.md#give-each-server-a-name), `source` also takes the name of
+each one, and `about` gives each one under its name in `servers`. The
+source `server` reads the one that `remote` chooses. When it chooses none,
+the call gets an error that lists the names, and a call with no source
+reads this tree. `open_source` takes the same names, so pass the source
+that gave the result.
+
 The server over HTTP offers `about` for its own tree, so a client names
 the sentence of the operator. A server from before `about` gets its
 counts from its listings. The instructions of the server tell the agent

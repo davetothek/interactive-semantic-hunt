@@ -61,7 +61,7 @@ that concerns your machine, and not the one tree, is yours too:
 |---|---|
 | `editor`, `claude_command` | the program that ish starts |
 | `forget`, `sweep`, `refresh`, `reindex` | to delete an index, or to embed it again, on a plain query |
-| `remote`, `sources`, `source_include`, `source_exclude`, `source_about` | the server that gets your token or your credentials, and what ish reads from it |
+| `remote`, `remotes`, `sources`, `source_include`, `source_exclude`, `source_about` | the server that gets your token or your credentials, and what ish reads from it |
 | `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
 | `language_model`, `allowed_language_models`, `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model` | the model that gets the text of the tree |
 | `answer_tools` | to let the model read the files of the tree |
@@ -87,7 +87,7 @@ tree:
   this machine. It can turn on what you turned off.
 - `mcp_source` decides whether a tool of `ish mcp` reads the tree or the
   server when a call does not say. The server is the one that you name
-  in `remote`.
+  in `remote`, or the only one of `remotes`.
 - `about` puts a sentence of the tree in what an agent reads.
 - `grepable` puts the `holds` texts of the tree in what an agent and the
   answering model read. It also keeps the paths out of the index.

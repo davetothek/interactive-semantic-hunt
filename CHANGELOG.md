@@ -20,9 +20,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   source.
 - In the window, Read file copies a text as soon as the mouse selects it,
   and a notice says so.
+- You can give several servers a name, with `[remotes]` in the user config
+  file. `ish remote NAME search QUERY` reads one of them, and so do
+  `/server NAME`, the list of `ctrl+r`, the menu of the place in the window,
+  and the `source` of an MCP tool. With one server, no line needs a name.
+  A named server takes its token from `ISH_MCP_TOKEN_NAME`.
 
 ### Changed
 
+- The status line of the window names the server once. It named it three
+  times. The count of Search no longer shows in the other views.
 - The list of sources in the chat of the terminal starts tall at 120
   columns and more. Below that, the short list takes a fifth of the rows of
   the terminal, and at least three.

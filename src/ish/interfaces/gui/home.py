@@ -49,8 +49,10 @@ GONE = {"service": "trees", "health": "trees", "setup": SETTINGS}
 if TYPE_CHECKING:
     # Names for the type checker alone. A window of this machine never
     # loads the client of a server.
+    from ish.interfaces.places import Place
     from ish.interfaces.python.api import Ish
     from ish.interfaces.python.remote import RemoteIsh
+    from ish.settings import Settings
 
 
 class View(Protocol):
@@ -114,6 +116,24 @@ class Home(Protocol):
         """Return the session the views read: the server, or this machine."""
         ...
 
+    @property
+    def server_settings(self) -> "Settings":
+        """Return the settings of this machine, with ``remote`` as the server chosen."""
+        ...
+
+    @property
+    def servers(self) -> "list[Place]":
+        """Return each server that is set."""
+        ...
+
+    def show_found(self, text: str) -> None:
+        """Show *text*, what the search found, in the status line of Search."""
+        ...
+
+    def choose_server(self, url: str) -> None:
+        """Take the server at *url* as the one that the window reads and signs in to."""
+        ...
+
     def filters_row(self, view: str) -> None:
         """Add the type and label filters, which every view shares."""
         ...
@@ -126,8 +146,11 @@ class Home(Protocol):
         """Offer the types and labels the tree holds, and each value chosen."""
         ...
 
-    def set_remote(self, on: bool, *, keep: bool = True) -> None:
-        """Read the server when *on*, or this machine, and search again."""
+    def set_remote(self, on: bool, *, keep: bool = True, server: str = "") -> None:
+        """Read the server when *on*, or this machine, and search again.
+
+        *server* is the URL of the server to read, or "" for the one chosen.
+        """
         ...
 
     async def search_again(self) -> None:

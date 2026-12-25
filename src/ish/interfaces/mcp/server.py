@@ -22,11 +22,13 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
+from ish.application import named_servers
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
@@ -138,6 +140,13 @@ place each claim comes.
 """
 
 
+# What a host gives its model when the config names several servers.
+SERVERS_INSTRUCTIONS = """\
+The config names several servers. A source can also be the name of one: \
+{}. The source "server" is the one that the config chooses, if any.
+"""
+
+
 def agent_instructions(settings: Settings, *, over_http: bool = False) -> str:
     """Return what a host gives its model before the first call.
 
@@ -146,8 +155,12 @@ def agent_instructions(settings: Settings, *, over_http: bool = False) -> str:
     On stdio with a server set, say how to choose between the two.
     """
     text = AGENT_INSTRUCTIONS
-    if settings.remote and not over_http:
+    found = named_servers.servers(settings.remote, settings.remotes)
+    if found and not over_http:
         text = f"{text}\n{SOURCE_INSTRUCTIONS}"
+        if len(found) > 1:
+            names = ", ".join(f'"{server.name}"' for server in found if server.name)
+            text = f"{text}{SERVERS_INSTRUCTIONS.format(names)}"
     entries = listing(parse_grepable(settings.grepable))
     if over_http or not entries:
         return text
@@ -185,6 +198,15 @@ _SOURCE_PROPERTY = {
         "server that the config names, or 'auto', the tree when it has an "
         "index and the server when it has none. Call about to learn what "
         "each holds. Leave it out for the setting mcp_source."
+    ),
+}
+
+# Where the result that ``open_source`` opens comes from.
+_OPEN_SOURCE_PROPERTY = {
+    "type": "string",
+    "enum": ["server"],
+    "description": (
+        "The server that gave the result: 'server', the one that the config chooses."
     ),
 }
 
@@ -319,9 +341,12 @@ class IshTools:
         self._closing = threading.Event()
         # The chats of the host, each by the id its first reply gave.
         self._chats = Chats()
-        # The tools of the server that remote names, built on the first
-        # call that reads it, so a local search loads no client of it.
-        self._remote_tools: Any = None
+        # The servers that the config names, and the tools of each by its
+        # URL, built on the first call that reads it, so a local search
+        # loads no client of a server.
+        self._servers = named_servers.servers(settings.remote, settings.remotes)
+        self._names = tuple(server.name for server in self._servers if server.name)
+        self._remote_tools: dict[str, Any] = {}
         # The host's calls and the watch threads reach these at once,
         # and a tree must get one session and one watch however many ask.
         self._lock = threading.Lock()
@@ -872,17 +897,45 @@ class IshTools:
         if tool.name not in ROUTED:
             return tool
         schema = dict(tool.schema)
-        schema["properties"] = {**schema["properties"], "source": _SOURCE_PROPERTY}
+        schema["properties"] = {
+            **schema["properties"],
+            "source": self._source_property(_SOURCE_PROPERTY),
+        }
         return Tool(
             tool.name, tool.description, schema, self._routed(tool.name, tool.handler)
         )
 
+    def _source_property(self, shared: Mapping[str, Any]) -> dict[str, Any]:
+        """Return *shared*, the schema of ``source``, with the name of each server."""
+        if not self._names:
+            return dict(shared)
+        named = ", ".join(repr(name) for name in self._names)
+        return {
+            **shared,
+            "enum": [*shared["enum"], *self._names],
+            "description": f"{shared['description']} The name of a server reads "
+            f"that server: {named}.",
+        }
+
+    def _open_tool(self) -> Tool:
+        """Return ``open_source``, which takes the name of a server when one has it."""
+        tool = open_tool(self.open_source)
+        if not self._names:
+            return tool
+        schema = dict(tool.schema)
+        schema["properties"] = {
+            **schema["properties"],
+            "source": self._source_property(_OPEN_SOURCE_PROPERTY),
+        }
+        return Tool(tool.name, tool.description, schema, tool.handler)
+
     def about(self, arguments: Mapping[str, Any]) -> str:
         """Say what each place this server reads holds, as JSON.
 
-        Give the tree on this machine, and the server that ``remote``
-        names when one is set, each with the sentence of its owner and
-        what its index counts. An agent reads it to choose where to search.
+        Give the tree on this machine, and the server when one is set,
+        each with the sentence of its owner and what its index counts. With
+        several servers, give each under its name in ``servers``. An agent
+        reads it to choose where to search.
         """
         root = self._resolve(arguments.get("path"))
         reply: dict[str, Any] = {
@@ -890,11 +943,17 @@ class IshTools:
             "answers": answers_here(self._settings),
             "here": {"path": str(root), **self._held_by(root)},
         }
-        if self._settings.remote:
+        told: dict[str, Any] = {}
+        for server in self._servers:
             try:
-                reply["server"] = self._server().about()
+                about = self._server(server.url).about()
             except Exception as exc:
-                reply["server"] = {"error": str(exc)}
+                about = {"error": str(exc)}
+            told[server.name or "server"] = about
+        if len(told) > 1:
+            reply["servers"] = told
+        elif told:
+            (reply["server"],) = told.values()
         return json.dumps(reply, ensure_ascii=False)
 
     def about_here(self, arguments: Mapping[str, Any]) -> str:
@@ -938,18 +997,32 @@ class IshTools:
                 entry.pop("where", None)
         return entries
 
-    def _server(self) -> Any:
-        """Return the tools of the server that remote names, built on first use."""
+    def _server(self, url: str) -> Any:
+        """Return the tools of the server at *url*, built on first use."""
         with self._lock:
-            if self._remote_tools is None:
+            if url not in self._remote_tools:
                 # Import it here, so a local server loads no client of a server.
                 from ish.interfaces.mcp.remote import RemoteTools
 
-                self._remote_tools = RemoteTools(self._settings)
-            return self._remote_tools
+                self._remote_tools[url] = RemoteTools(
+                    replace(self._settings, remote=url)
+                )
+            return self._remote_tools[url]
+
+    def _url_of(self, side: str) -> str:
+        """Return the URL of the server that *side* names: ``server``, or a name.
+
+        Raise ``ValueError`` for ``server`` when the config chooses none.
+        """
+        if side != "server":
+            return next(s.url for s in self._servers if s.name == side)
+        why = named_servers.problem(self._settings.remote, self._settings.remotes)
+        if why:
+            raise ValueError(why if self._servers else NO_SERVER)
+        return self._settings.remote
 
     def side(self, arguments: Mapping[str, Any]) -> str:
-        """Return where a call reads: ``here`` or ``server``.
+        """Return where a call reads: ``here``, ``server``, or the name of a server.
 
         Take the ``source`` of the call, or the setting ``mcp_source``.
         ``auto`` reads the tree when it has an index, and the server when
@@ -957,16 +1030,18 @@ class IshTools:
         source, and for ``server`` when no server is set.
         """
         wanted = str(arguments.get("source") or self._settings.mcp_source)
+        if wanted in self._names:
+            return wanted
         if wanted not in SOURCES:
-            raise ValueError(f"'source' must be one of: {', '.join(SOURCES)}.")
+            sources = ", ".join((*SOURCES, *self._names))
+            raise ValueError(f"'source' must be one of: {sources}.")
         if wanted == "here":
             return "here"
-        if not self._settings.remote:
-            if wanted == "server":
-                raise ValueError(NO_SERVER)
-            return "here"
         if wanted == "server":
+            self._url_of(wanted)
             return "server"
+        if not self._settings.remote:
+            return "here"
         session = self._session_for(self._resolve(arguments.get("path")))
         return "here" if session.held() > 0 else "server"
 
@@ -977,13 +1052,15 @@ class IshTools:
 
         def route(arguments: Mapping[str, Any]) -> str:
             given = {key: value for key, value in arguments.items() if key != "source"}
-            if self.side(arguments) == "here":
+            side = self.side(arguments)
+            if side == "here":
                 return here(given)
-            if arguments.get("source") == "server" and given.get("path"):
+            if arguments.get("source") == side and given.get("path"):
                 raise ValueError(NO_PATH)
             # With auto, the path chose the side, and the server takes none.
             given.pop("path", None)
-            return getattr(self._server(), _REMOTE_HANDLERS[name])(given)
+            server = self._server(self._url_of(side))
+            return getattr(server, _REMOTE_HANDLERS[name])(given)
 
         return route
 
@@ -1253,8 +1330,13 @@ class IshTools:
         )
 
     def open_source(self, arguments: Mapping[str, Any]) -> str:
-        """Return where one result of the server that remote names opens."""
-        return self._server().open_source(arguments)
+        """Return where one result of the server that the call names opens."""
+        given = {key: value for key, value in arguments.items() if key != "source"}
+        side = str(arguments.get("source") or "server")
+        if side != "server" and side not in self._names:
+            servers = ", ".join(("server", *self._names))
+            raise ValueError(f"'source' must be one of: {servers}.")
+        return self._server(self._url_of(side)).open_source(given)
 
     def tools(self) -> list[Tool]:
         """Describe every tool this server offers.
@@ -1295,12 +1377,12 @@ class IshTools:
             # A chat is answers of the model of this machine, as ask is.
             offered.append(chat_tool(self.chat))
             offered.append(chats_tool(self.chats))
-            offered.append(about_tool(self.about, both=bool(self._settings.remote)))
-            if self._settings.remote:
+            offered.append(about_tool(self.about, both=bool(self._servers)))
+            if self._servers:
                 offered = [self._with_source(tool) for tool in offered]
                 # It writes a file on this machine for the person here, so
                 # a server over HTTP never offers it.
-                offered.append(open_tool(self.open_source))
+                offered.append(self._open_tool())
         else:
             offered.append(about_tool(self.about_here, both=False))
         if over_http:
@@ -1720,7 +1802,8 @@ def about_tool(handler: Callable[[Mapping[str, Any]], str], *, both: bool) -> To
     With *both*, the reply names the tree on this machine and the server.
     """
     where = (
-        "the tree on this machine, as 'here', and the server, as 'server'"
+        "the tree on this machine, as 'here', and the server, as 'server', or "
+        "each server by its name in 'servers',"
         if both
         else "the tree of this server"
     )
@@ -2388,7 +2471,7 @@ def _warn_of_a_tree_that_sets_sign_in(root: Path) -> None:
     from ish.settings import tree_files_setting, user_config_path
 
     for path, names in tree_files_setting(root):
-        kept = [name for name in names if name != "remote"]
+        kept = [name for name in names if name not in ("remote", "remotes")]
         if kept:
             log.warning(
                 "Ignore %s in %s. A file in a tree does not set how a server "
