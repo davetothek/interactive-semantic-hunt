@@ -192,6 +192,18 @@ class TestTheList:
         assert places.Row(Place("/s/a")).detail(places.GONE).endswith("Folder is gone")
         assert places.Row(Place(SERVER)).detail("x") == "Team server · x"
 
+    @pytest.mark.parametrize(
+        ("cells", "folder"),
+        [(60, "/deep/in/a/long/path"), (46, "…/a/long/path"), (30, "")],
+    )
+    def test_a_narrow_row_cuts_the_folder_and_never_the_state(
+        self, cells, folder
+    ) -> None:
+        row = places.Row(Place("/deep/in/a/long/path/app"))
+        said = row.detail(places.GONE, cells)
+        parts = ["This machine", folder, "Folder is gone"]
+        assert said == " · ".join(part for part in parts if part)
+
 
 class TestTheTreesOpenedLast:
     def test_a_tree_that_opens_comes_first_and_once(self) -> None:

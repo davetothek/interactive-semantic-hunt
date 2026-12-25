@@ -59,6 +59,9 @@ SCREEN_CSS = """
 # The cells of the title of an option, so the values start in one column.
 TITLE_CELLS = 18
 
+# The width of the list of the places, with its border.
+PLACES_CELLS = 96
+
 # The most cells that the name of a place takes in the list.
 NAME_CELLS = 30
 
@@ -400,8 +403,8 @@ class PlacesScreen(OverScreen):
 
     DEFAULT_CSS = (
         SCREEN_CSS.format(name="PlacesScreen")
+        + f"PlacesScreen > Vertical {{ width: {PLACES_CELLS}; }}"
         + """
-    PlacesScreen > Vertical { width: 96; }
     PlacesScreen OptionList, PlacesScreen OptionList:focus {
         height: auto;
         max-height: 20;
@@ -464,8 +467,11 @@ class PlacesScreen(OverScreen):
         width = min(NAME_CELLS, max(len(one.place.name) for one in self.rows))
         name = cut_left(row.place.name, width)
         color = "$primary" if row.place.host is None else "$secondary"
+        # The border and the padding of the box take four cells.
+        cells = min(PLACES_CELLS, self.app.size.width) - 4 - (width + 4)
         return Content.assemble(
-            (f" {name:<{width}}   ", f"bold {color}"), (row.detail(note), "$text-muted")
+            (f" {name:<{width}}   ", f"bold {color}"),
+            (row.detail(note, cells), "$text-muted"),
         )
 
     async def _show_notes(self) -> None:

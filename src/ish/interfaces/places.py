@@ -28,7 +28,7 @@ from ish.application.filters import Filters
 from ish.application.progress import Progress, ProgressCallback
 from ish.domain.address import shown_url
 from ish.domain.match import Match
-from ish.interfaces.format import cut_left
+from ish.interfaces.format import cell_width, cut_left
 from ish.interfaces.plain import plain_line
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.vocabulary import THIS_MACHINE, host_of, sentence
@@ -214,22 +214,24 @@ class Row:
     place: Place
     open: bool = False
 
-    def detail(self, note: str = "") -> str:
+    def detail(self, note: str = "", cells: int | None = None) -> str:
         """Return what the list says beside the name: the side, where, and the state.
 
         *note* is what ``Places.notes()`` found out about the place, or
-        empty.
+        empty. *cells* is the width that the line has. The folder gives
+        way in a narrow line, because the state says what Enter does.
         """
-        if self.place.host is None:
-            parent = plain_line(short_path(self.place.path.parent))
-            parts = [sentence(THIS_MACHINE), cut_left(parent, PLACE_CELLS)]
-        else:
-            parts = [TEAM_SERVER]
-        if self.open:
-            parts.append("open")
+        state = ["open"] if self.open else []
         if note:
-            parts.append(plain_line(note))
-        return " · ".join(parts)
+            state.append(plain_line(note))
+        if self.place.host is not None:
+            return " · ".join([TEAM_SERVER, *state])
+        side = sentence(THIS_MACHINE)
+        room = PLACE_CELLS
+        if cells is not None:
+            room = min(room, cells - cell_width(" · ".join([side, "", *state])))
+        parent = cut_left(plain_line(short_path(self.place.path.parent)), room)
+        return " · ".join([side, *([parent] if parent else []), *state])
 
 
 def rows(trees: Sequence[Path], remote: str, shown: Place) -> list[Row]:

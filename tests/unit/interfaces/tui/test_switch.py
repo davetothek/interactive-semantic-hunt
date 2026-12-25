@@ -314,6 +314,25 @@ class TestTheListOfThePlaces:
         machine.run(act)
         assert machine.opened == []
 
+    def test_a_long_folder_hides_no_state_at_80_columns(self, tmp_path) -> None:
+        machine = Machine(tmp_path)
+        gone = tmp_path / ("a-long-folder-name/" * 4) / "old"
+        remember(str(gone))
+
+        async def act(app: Any, pilot: Any) -> None:
+            await pilot.press("ctrl+r")
+            await _until(lambda: "gone" in " ".join(rows(app)))
+            row = rows(app)[1]
+            assert row.endswith("· Folder is gone")
+            assert "a-long-folder-name" in row
+            listed = app.screen.query_one(OptionList)
+            assert (
+                max(o.prompt.cell_length for o in listed.options) <= listed.size.width
+            )
+            app.exit()
+
+        machine.run(act, size=(80, 30))
+
     def test_tree_with_no_path_opens_it_in_the_chat(self, tmp_path) -> None:
         machine = Machine(tmp_path)
 
