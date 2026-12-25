@@ -17,6 +17,7 @@ from nicegui import ui
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.interfaces.copies import Opening
+from ish.interfaces.places import short_path as short_path
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
 
@@ -337,20 +338,3 @@ def keys_dialog(keys: Sequence[tuple[Sequence[str], str]], note: str) -> None:
 def reveal(element: Any) -> None:
     """Scroll *element* into view, as far as it needs and no more."""
     element.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(element.id)))
-
-
-def needs_login(exc: BaseException) -> bool:
-    """Return True when *exc* says the person must sign in to the server.
-
-    The client of a server names ``ish remote login`` in each error that
-    a sign-in mends: no token yet, and a login the server refused.
-    """
-    return "ish remote login" in str(exc)
-
-
-def short_path(path: Path) -> str:
-    """Return *path* with the home directory written as ``~``."""
-    home = Path.home()
-    if path == home or path.is_relative_to(home):
-        return "~/" + str(path.relative_to(home)) if path != home else "~"
-    return str(path)

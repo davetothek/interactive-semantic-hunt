@@ -27,12 +27,13 @@ from typing import Any
 from nicegui import background_tasks, ui
 
 from ish.application.progress import DISCOVER, EMBED, READ, READY, Progress
-from ish.interfaces import doctor, heartbeat
+from ish.interfaces import doctor, heartbeat, places
 from ish.interfaces.conversation import model_failed, refresh_failed
 from ish.interfaces.format import cut_left
 from ish.interfaces.gui.health import HealthCard
-from ish.interfaces.gui.home import Home, short_path
+from ish.interfaces.gui.home import Home
 from ish.interfaces.gui.service import ServiceCard
+from ish.interfaces.places import listed, short_path
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.service import ago
 from ish.interfaces.vocabulary import (
@@ -219,18 +220,7 @@ def freshness(
 
 
 # What a pill says of a tree whose folder is gone.
-GONE = Fresh(doctor.FAIL, "Folder is gone", "No folder is at this path now.", gone=True)
-
-
-def listed(
-    recent: Sequence[str], served: Sequence[Path], live: Sequence[Path]
-) -> list[Path]:
-    """Return the trees of this machine once each: the recent, the kept, the served."""
-    trees: list[Path] = []
-    for tree in [*(Path(t) for t in recent), *served, *live]:
-        if tree not in trees:
-            trees.append(tree)
-    return trees
+GONE = Fresh(doctor.FAIL, places.GONE, "No folder is at this path now.", gone=True)
 
 
 def signature(status: heartbeat.Status | None) -> tuple | None:

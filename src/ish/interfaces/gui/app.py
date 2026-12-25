@@ -33,7 +33,7 @@ from pygments.util import ClassNotFound
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
-from ish.interfaces import clipboard, doctor, editor, launcher, updates
+from ish.interfaces import clipboard, doctor, editor, launcher, places, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -48,16 +48,20 @@ from ish.interfaces.gui.home import (
     SETTINGS,
     SETUP,
     View,
-    needs_login,
-    short_path,
 )
 from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
 from ish.interfaces.gui.search import RECENT_QUERIES, SearchView
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.source_view import SourceView
-from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView, listed
+from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView
 from ish.interfaces.icons import ICON
+from ish.interfaces.places import (
+    PLACE_CELLS,
+    RECENT_TREES,
+    needs_login,
+    short_path,
+)
 from ish.interfaces.python.session import Session
 from ish.interfaces.results import whole_marks
 from ish.interfaces.vocabulary import (
@@ -91,9 +95,6 @@ NAMES = tuple(name for name, _icon, _label in VIEWS)
 # The views the window opens on: a place of the rail, or Settings.
 PLACES = (*NAMES, SETTINGS)
 
-# The cells of the path of the open tree in the status line.
-PLACE_CELLS = 40
-
 
 def place_of(name: str) -> str | None:
     """Return the view the window opens for *name*, or None when there is none."""
@@ -103,9 +104,6 @@ def place_of(name: str) -> str | None:
 
 # The label of each filter field.
 FILTER_LABELS = {"types": "Type", "labels": "Label"}
-
-# How many trees the Trees view offers to open again.
-RECENT_TREES = 8
 
 # The name of the task that reads a source and opens it.
 OPEN_TASK = "ish-gui-open"
@@ -317,12 +315,13 @@ class Window:
         # its own. A folder with none, such as a home directory that holds
         # indexed trees, shows while it is open and stays out of the state.
         # An entry that the state holds stays, so a person can remove it.
-        self.trees = list(self.state.trees)
+        # The terminal offers the same trees, so a file of their own holds
+        # them. The state of the window fills that file while it is absent.
+        self._trees_path = self._state_path.with_name(places.FILENAME)
+        self.trees = list(self.state.trees)[:RECENT_TREES]
+        self._change_trees(places.adopt, self.trees, self.trees)
         if session.has_own_index():
-            self.trees = [str(session.path)] + [
-                t for t in self.trees if t != str(session.path)
-            ]
-        del self.trees[RECENT_TREES:]
+            self._put_first(session.path)
         # What the status line says while a switch opens a tree, and what
         # it said before.
         self._switch_text = self._text_before_switch = ""
@@ -1040,8 +1039,7 @@ class Window:
         await self.trees_view.stop_refresh()
         old, self.session = self.session, session
         await self.indexer.submit(loop, old.close)
-        self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]
-        del self.trees[RECENT_TREES:]
+        self._put_first(tree)
         self.remember()
         self._show_remote()
         ui.page_title(f"ish — {tree.name}")
@@ -1170,34 +1168,30 @@ class Window:
         settings = self.session.settings
         kept = [Path(t).expanduser() for t in settings.serve_trees]
         actions = []
-        for path in listed(self.trees, kept, []):
-            place = [
-                sentence(side_words(None)),
-                cut_left(short_path(path.parent), PLACE_CELLS),
-            ]
-            if not self.remote_on and path == self.session.path:
-                place.append("open")
-            actions.append(
-                Action(
-                    TREES,
-                    path.name or str(path),
-                    lambda p=path: self.open_tree(p),
-                    "folder_open",
-                    detail=" · ".join(place),
+        shown = places.Place(settings.remote if self.remote_on else self.session.place)
+        trees = places.listed(self.trees, kept, [])
+        for row in places.rows(trees, settings.remote, shown):
+            place = row.place
+            if place.host is not None:
+                actions.append(
+                    Action(
+                        TREES,
+                        place.name,
+                        lambda: self.set_remote(True),
+                        "dns",
+                        detail=row.detail(),
+                        words="remote",
+                        server=True,
+                    )
                 )
-            )
-        remote = settings.remote
-        if remote:
-            host = server_name(remote)
+                continue
             actions.append(
                 Action(
                     TREES,
-                    host,
-                    lambda: self.set_remote(True),
-                    "dns",
-                    detail="Team server · open" if self.remote_on else "Team server",
-                    words="remote",
-                    server=True,
+                    place.name,
+                    lambda p=place.path: self.open_tree(p),
+                    "folder_open",
+                    detail=row.detail(),
                 )
             )
         return actions
@@ -1467,14 +1461,33 @@ class Window:
         """
         if str(tree) in self.trees:
             return
-        self.trees = [str(tree), *[t for t in self.trees if t != str(tree)]]
-        del self.trees[RECENT_TREES:]
+        self._put_first(tree)
         self.remember()
         self._show_places()
 
+    def _put_first(self, tree: Path) -> None:
+        """Put *tree* first in the trees opened last."""
+        first = [str(tree), *[t for t in self.trees if t != str(tree)]]
+        self._change_trees(places.remember, tree, first[:RECENT_TREES])
+
+    def _change_trees(
+        self, change: Callable[..., list[str]], what: Any, otherwise: list[str]
+    ) -> None:
+        """Take the trees that *change* gives for *what*, or else *otherwise*.
+
+        A state directory that takes no file is a log line here, because
+        ``remember()`` tells the person.
+        """
+        try:
+            self.trees = change(what, self._trees_path)
+        except OSError as exc:
+            log.debug("Cannot write the trees opened last: %s", exc)
+            self.trees = otherwise
+
     def forget_tree(self, tree: Path) -> None:
         """Drop *tree* from the trees opened last, and remember it."""
-        self.trees = [t for t in self.trees if t != str(tree)]
+        others = [t for t in self.trees if t != str(tree)]
+        self._change_trees(places.forget, tree, others)
         self.remember()
         self._show_places()
 

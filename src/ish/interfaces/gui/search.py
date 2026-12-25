@@ -33,12 +33,10 @@ from ish.interfaces.gui.home import (
     Home,
     dialog_open,
     keys_dialog,
-    needs_login,
-    short_path,
 )
 from ish.interfaces.gui.palette import OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
-from ish.interfaces.gui.trees import listed
+from ish.interfaces.places import find, listed, needs_login, short_path
 from ish.interfaces.results import asks_about, group_by_file, kind_label, lines_of
 from ish.interfaces.vocabulary import (
     A_SERVER,
@@ -612,19 +610,11 @@ class SearchView:
         if not text:
             # An empty query lists nothing. It names the stored count.
             return [], 0 if remote is not None else home.session.held(), []
-        if remote is not None:
-            # The server lists nothing without words to search for.
-            found = remote.find(text, home.limit) if ranked else []
-            total = len(found)
-        elif ranked:
-            # Read what is stored. The window refreshes the tree on a
-            # thread of its own, so no search waits for the refresh.
-            found = list(home.session.search(text, home.limit, stored=True))
-            total = len(found)
-        else:
-            chunks = home.session.chunks(text, stored=True)
-            found = [Match(c, 0.0) for c in chunks[: home.limit]]
-            total = len(chunks)
+        # Read what is stored. The window refreshes the tree on a thread
+        # of its own, so no search waits for the refresh.
+        found, total = find(
+            source, text, home.limit, server=remote is not None, ranked=ranked
+        )
         return found, total, [source.kind_of(chunk) for chunk, _score in found]
 
     def complete(self) -> None:

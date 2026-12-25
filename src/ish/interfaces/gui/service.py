@@ -17,7 +17,8 @@ from nicegui import ui
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
 from ish.interfaces.format import cut_left
-from ish.interfaces.gui.home import Home, short_path
+from ish.interfaces.gui.home import Home
+from ish.interfaces.places import short_path
 from ish.settings import ConfigError
 
 # The buttons of the dialog, in the order they show.
