@@ -528,9 +528,10 @@ columns. From the top, it shows:
   one line says what it took.
 - The Sources box: the sources of each reply under its question, each with
   its number, its name, its path and lines, and what it holds, such as
-  `code` or `doc`. The list shows three rows. A new reply marks its first
-  source. `ctrl+s` makes the list taller and shows the text of the marked
-  source below it. `ctrl+s` again makes it short. A kept chat lists the
+  `code` or `doc`. The short list takes a fifth of the rows of the
+  terminal, and at least three. A new reply marks its first source.
+  `ctrl+s` makes the list taller and shows the text of the marked source
+  below it. `ctrl+s` again makes it short. A kept chat lists the
   sources each answer cited, and shows their lines read again, as the
   Chat view of the window does.
 - The Ask box: the question field. Its border names the filters of the
@@ -538,7 +539,14 @@ columns. From the top, it shows:
 - A key bar.
 
 At 120 columns and more, the sources stand beside the chat, at half the
-width, and the text of the marked source always shows below the list.
+width. The list starts tall, and the text of the marked source always
+shows below it.
+
+Click a source to show its text, and double click it to open it. Click a
+citation `[n]` of a reply to go to that source of that reply. The mouse
+wheel scrolls each box. To resize the boxes, drag the border between two
+of them, or use alt and an arrow. A size that you set stays when you go to
+another tree or to the server with `ctrl+r`.
 
 A reply lists no sources of its own, at any width. The Sources box lists
 them, for a new reply and for a reply of a kept chat.
@@ -555,11 +563,13 @@ them, for a new reply and for a reply of a kept chat.
 | ctrl+f | show the Type and Label filters, or hide them |
 | ctrl+l | list the chats kept of this tree, the pinned ones first. In the list, Enter opens the marked chat, `p` pins a chat or unpins it, and `d` deletes it after `y` confirms. The arrows, or `j` and `k`, mark a chat, and Esc closes the list. With no chat kept, the chat says so, as `/chats` does |
 | ctrl+r | list the trees and the server, to open another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
-| alt+left, alt+right | narrow or widen the sources beside the chat, at 120 columns and more |
-| alt+up, alt+down | make the tall list of sources shorter or taller |
+| alt+left, alt+right | give the sources less or more room, beside the chat or below it |
+| alt+up, alt+down | make the list of sources shorter or taller |
+| drag a border | resize the boxes on each side of it |
+| click, double click | show a source of the list, or open it. A click on `[n]` in a reply shows that source |
 | ctrl+n | start the chat again |
 | ctrl+t | the next theme, as in the picker |
-| alt+j, alt+k | move the view of the marked source down or up |
+| alt+j, alt+k, wheel | move the view of the marked source down or up |
 | drag, ctrl+c | select a part of the marked source with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
 | F1, ctrl+/ | list the keys |
 | F2 | the settings, as in the picker. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
@@ -1124,7 +1134,10 @@ groups the results by file. A resize lays the picker out again.
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
 | `ctrl+t` | step to the next theme |
-| `alt+j`, `alt+k` | move the view of the preview down or up |
+| `alt+left`, `alt+right` | give the preview less or more room |
+| `alt+up`, `alt+down` | make the list shorter or taller, below 120 columns |
+| drag the border | resize the list and the preview |
+| `alt+j`, `alt+k`, wheel | move the view of the preview down or up |
 | drag, `ctrl+c` | select a part of the preview with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
 | `F1`, `ctrl+/` | list the keys. `ctrl+/` works where the terminal keeps F1, such as GNOME Terminal and the terminal of VS Code |
 | `F2` | the settings. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
@@ -1188,7 +1201,8 @@ the chat, then press `ctrl+c`. The copy is the text of the file, without
 the line numbers, and a tab stays a tab. When the selection reaches the
 `…` of a cut line, the copy holds the rest of that line. A double click
 selects the whole text of the preview, and a click ends the selection.
-The selection stays on its text while `alt+j` and `alt+k` move the view.
+The selection stays on its text while `alt+j`, `alt+k`, and the mouse
+wheel move the view.
 
 The copy goes to the terminal as an OSC 52 sequence. See
 [Act on an answer](#act-on-an-answer) for the terminals that accept it.
@@ -1529,10 +1543,11 @@ A second click on the marked result, the Read file button, and `v` open
 the source view over the window. It shows the whole file in the code
 colors, with line numbers, and starts at the first line of the result.
 The lines of the result keep their bold numbers, and the hits keep the
-accent color. You can select the text, and a copy holds no line number. A
-file of a tree on a server shows the text that the server gives, as Open
-reads it. A file of more than 2,000 lines shows 2,000 lines around the
-result, and the view says so. A document that is not text, such as a PDF,
+accent color. Select a part of the text with the mouse, and the view
+copies it and says so. The copy holds no line number. A file of a tree
+on a server shows the text that the server gives, as Open in editor reads
+it. A file of more than 2,000 lines shows 2,000 lines around the result,
+and the view says so. A document that is not text, such as a PDF,
 shows the text of the result, and the button Open the document opens it in
 its own program. A file that does not read shows the lines of the result
 and the reason. The view starts three lines above the first marked line,
@@ -1618,8 +1633,8 @@ The panel at the right lists the sources of one answer: the cited ones
 first, with their numbers, then the ones the model read and did not
 cite. A source that no earlier answer of the chat read is marked new.
 A click on a source shows its text, Read file shows the whole file in the
-source view, and Open opens it in the editor. A
-link in an answer shows as text, so no click leads the window away.
+source view, and Open in editor opens it. A link in an answer shows as
+text, so no click leads the window away.
 
 The buttons at the two ends of the head of the chat hide or show the
 kept chats and the sources, so the chat alone can take the width.

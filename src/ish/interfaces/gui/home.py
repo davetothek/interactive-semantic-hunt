@@ -26,6 +26,9 @@ from ish.interfaces.worker import DaemonWorker
 SETTINGS = "settings"
 SETUP = "setup"
 
+# What each button says that opens a source in the editor.
+OPEN_IN_EDITOR = "Open in editor"
+
 # Bring an element into view in the box that scrolls it, and scroll no more
 # than it needs.
 REVEAL_SCRIPT = """

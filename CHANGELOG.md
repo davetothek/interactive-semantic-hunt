@@ -8,6 +8,35 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The boxes of the picker and of the chat of the terminal change size with
+  the mouse. Drag the border between two boxes. `alt+left` and `alt+right`
+  work in the picker too, and below 120 columns in both. `alt+up` and
+  `alt+down` make the list of the picker shorter or taller.
+- The mouse wheel scrolls the preview of the picker and of the chat.
+- In the chat of the terminal, a click on a source shows its text, and a
+  double click opens it. A click on a citation `[n]` of a reply goes to that
+  source.
+- In the window, Read file copies a text as soon as the mouse selects it,
+  and a notice says so.
+
+### Changed
+
+- The list of sources in the chat of the terminal starts tall at 120
+  columns and more. Below that, the short list takes a fifth of the rows of
+  the terminal, and at least three.
+- The key bar of the chat names `ctrl+s` as "more sources" or "fewer
+  sources", in the normal mode of vim too, and names the keys that resize.
+- The button Open of a source in the Chat view of the window says Open in
+  editor, as in Search.
+
+### Fixed
+
+- `alt+up` and `alt+down` in the chat of the terminal change the list that
+  shows. While the list was short, they changed the size of the tall list
+  alone, so nothing moved.
+
 ## 0.26.0 - 2026-12-25
 
 ### Changed

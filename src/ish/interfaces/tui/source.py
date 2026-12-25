@@ -10,14 +10,17 @@ file without the numbers.
 """
 
 from collections.abc import Collection
+from copy import copy
 from dataclasses import replace
 
 from rich.style import Style as RichStyle
 from rich.syntax import Syntax, SyntaxTheme
 from rich.text import Span
+from textual import events
 from textual.content import Content
 from textual.css.styles import RulesMap
 from textual.geometry import Offset
+from textual.message import Message
 from textual.selection import Selection
 from textual.strip import Strip
 from textual.style import Style
@@ -29,6 +32,9 @@ from ish.domain.text import split_lines
 
 # The cells of a tab in the preview.
 TAB_SIZE = 4
+
+# The lines that one step of the mouse wheel moves the view.
+WHEEL_LINES = 3
 
 
 def _foreground(style: str | RichStyle) -> RichStyle:
@@ -95,8 +101,20 @@ class Source(Visual):
         lines = text.split("\n", allow_blank=True)[: len(split_lines(code)) or 1]
         self._lines = [Content.from_rich_text(line) for line in lines]
         self._gutter = len(str(first + len(self._lines) - 1))
-        # The last line stays in view, however far the view goes down.
-        self.top = max(0, min(top, len(self._lines) - 1))
+        self.top = self._within(top)
+
+    def _within(self, top: int) -> int:
+        """Return *top*, or the nearest line that keeps the last line in view."""
+        return max(0, min(top, len(self._lines) - 1))
+
+    def at(self, top: int) -> "Source":
+        """Return the same source with its view *top* lines down.
+
+        The copy keeps the colors, so a step of the wheel highlights nothing.
+        """
+        moved = copy(self)
+        moved.top = self._within(top)
+        return moved
 
     @property
     def count(self) -> int:
@@ -205,7 +223,24 @@ class SourcePane(Static):
 
     A drag that starts in the pane selects in the pane alone, wherever the
     pointer goes. The mouse belongs to the pane until the button is up.
+    The wheel asks the window to move the view, because the window keeps
+    how far down the view starts.
     """
+
+    class Wheel(Message):
+        """The wheel turned over the pane, to move the view by *lines*."""
+
+        def __init__(self, lines: int) -> None:
+            super().__init__()
+            self.lines = lines
+
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        event.stop()
+        self.post_message(self.Wheel(WHEEL_LINES))
+
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        event.stop()
+        self.post_message(self.Wheel(-WHEEL_LINES))
 
     def on_mouse_down(self) -> None:
         self.capture_mouse()

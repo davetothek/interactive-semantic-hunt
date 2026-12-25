@@ -565,19 +565,20 @@ class TestSources:
                 listed_rows = app.query_one("#sources", OptionList)
                 preview = app.query_one("#preview", Static)
                 await pilot.pause()
-                assert listed_rows.styles.max_height.value == 3
+                assert listed_rows.styles.max_height.value == 6
                 assert preview.display is False
-                assert "^s sources" in str(app.query_one("#keys", Static).content)
+                assert "^s more sources" in str(app.query_one("#keys", Static).content)
                 await pilot.press("ctrl+s")
                 await pilot.pause()
                 assert app.grown
-                assert listed_rows.styles.max_height.value == 12
+                # Two thirds of the 25 rows, less the rows of the preview.
+                assert listed_rows.styles.max_height.value == 9
                 assert preview.display is True
                 assert preview.region.height > 3
-                assert "^s fewer" in str(app.query_one("#keys", Static).content)
+                assert "^s fewer sources" in str(app.query_one("#keys", Static).content)
                 await pilot.press("ctrl+s")
                 await pilot.pause()
-                assert listed_rows.styles.max_height.value == 3
+                assert listed_rows.styles.max_height.value == 6
                 assert preview.display is False
 
         run(body)
@@ -587,7 +588,8 @@ class TestSources:
     ) -> None:
         async def body() -> None:
             app = ChatApp(Session())
-            async with app.run_test(size=(80, 30)) as pilot:
+            # A terminal of 19 rows gives the short list three rows.
+            async with app.run_test(size=(80, 19)) as pilot:
                 await ask(app, pilot, "why?", 1)
                 await ask(app, pilot, "and then?", 2)
                 await pilot.pause()
@@ -1231,7 +1233,7 @@ class TestTheLayout:
                 assert app.query_one("#ask-box").border_subtitle == "↵ send"
                 bar = str(app.query_one("#keys", Static).content)
                 assert bar.startswith(
-                    "^o open  ^y copy  enter ask  f1 ^/ keys  ^s sources"
+                    "^o open  ^y copy  enter ask  f1 ^/ keys  ^s more sources"
                 )
                 assert lines(app, ".who") == ["you", "ish"]
 
@@ -1528,8 +1530,8 @@ class TestTheWindowWhileAnAnswerGathers:
                 assert app.answering
                 # The app handles a resize and a key while the answer gathers.
                 await pilot.resize_terminal(80, 24)
-                await pilot.press("alt+right")
-                assert app.side_percent == 55
+                await pilot.press("alt+down")
+                assert app.short_lines == 7
                 field.value = "and then?"
                 await pilot.press("enter")
                 assert field.value == "and then?"

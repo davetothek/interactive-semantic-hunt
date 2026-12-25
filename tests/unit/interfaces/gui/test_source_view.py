@@ -566,6 +566,22 @@ class TestCopyLines:
 
         simulate(session, test, tmp_path, native=True)
 
+    def test_a_text_that_the_mouse_selected_is_copied_and_the_view_says_so(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        system = self._copying(monkeypatch)
+        session = reading(SMALL)
+
+        async def test(user: User, window: app.Window) -> None:
+            await read_beta(user, window, session)
+            # The page gives the selected text once the button is up.
+            code = user.find(marker="view-code")
+            code.trigger("mousedown", "x = 1\x1b[2J\n    y")
+            await user.should_see(source_view.COPIED_SELECTION)
+            assert system == ["x = 1[2J\n    y"]
+
+        simulate(session, test, tmp_path, native=True)
+
     def test_the_button_waits_for_the_text(self, tmp_path: Path) -> None:
         hold = threading.Event()
         session = FakeSession()

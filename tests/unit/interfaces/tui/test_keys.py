@@ -486,7 +486,7 @@ class TestTheVimKeysOfTheChat:
                 assert prompt_of(app) == "❮"
                 assert "-- NORMAL --" in app.query_one("#status").render().plain
                 assert keys_text(app).startswith(
-                    "o open  ^y copy  enter ask  ? keys  j/k scroll  J/K sources"
+                    "o open  ^y copy  enter ask  ? keys  ^s more sources"
                 )
                 await pilot.press("x", "w")
                 assert app.query_one("#question", Input).value == ""
@@ -1472,9 +1472,11 @@ class TestTheSharedKeys:
                 return insert, keys_text(app)
 
         insert, _ = run(body(ChatApp(Session())))
-        assert insert.startswith("^o open  ^y copy  enter ask  f1 ^/ keys  ^s sources")
+        size = "^s fewer sources  alt+arrows resize"
+        assert insert.startswith(f"^o open  ^y copy  enter ask  f1 ^/ keys  {size}")
         _, normal = run(body(ChatApp(vim_session())))
-        assert normal.startswith("o open  ^y copy  enter ask  ? keys  j/k scroll")
+        shared = "o open  ^y copy  enter ask  ? keys"
+        assert normal.startswith(f"{shared}  {size}  j/k scroll  J/K sources")
 
 
 class TestAskFromTheSearch:

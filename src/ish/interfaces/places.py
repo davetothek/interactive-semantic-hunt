@@ -694,9 +694,11 @@ class Carried:
     theme: str = ""
     normal: bool = False
     notice: str = ""
-    side_percent: int | None = None
+    side_percent: float | None = None
+    stack_percent: float | None = None
     list_lines: int | None = None
-    grown: bool = False
+    short_lines: int | None = None
+    grown: bool | None = None
     grouped: bool | None = None
     preview: bool | None = None
 

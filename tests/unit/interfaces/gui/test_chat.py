@@ -511,6 +511,8 @@ class TestASourceOfAKeptChatIsReadAgain:
             assert ">alpha</span>" in view.source_preview.content
             # The code fills the card, as it fills the preview of Search.
             assert theme.CODE_PANE in view.source_preview.classes
+            (button,) = user.find(marker="open-source").elements
+            assert button.text == "Open in editor"
             user.find(marker="open-source").click()
             # A source of a tree here opens its file, at its first line.
             await opened_all()

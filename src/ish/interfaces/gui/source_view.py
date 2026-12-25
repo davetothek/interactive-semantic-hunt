@@ -9,8 +9,8 @@ shows what Open would open. A file of a tree on a server reads from the
 server, which can take seconds, so the read runs off the loop of the
 window and the view says that it reads. The text starts at the first
 line of the result. The numbers of the lines of the result stay bold, and
-those of the hits keep the accent color. The text is selectable, and a
-copy of a selection holds no line number.
+those of the hits keep the accent color. The view copies a text as soon
+as the mouse selects it, and says so. The copy holds no line number.
 
 A long file shows a bounded part around the result, and the view says
 so. A document that is not text, such as a PDF, shows the text of the
@@ -31,7 +31,7 @@ from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.domain.text import lines_of, split_lines
 from ish.interfaces.format import display_path, symbol_of
-from ish.interfaces.gui.home import Home
+from ish.interfaces.gui.home import OPEN_IN_EDITOR, Home
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.plain import plain
 from ish.interfaces.results import lines_of as lines_label
@@ -71,6 +71,25 @@ LINES_ABOVE = 3
 
 # What the notice says after Copy lines.
 COPIED = "Copied the lines."
+
+# What the notice says after the mouse selected a text of the file.
+COPIED_SELECTION = "Copied the selection."
+
+# Give the text that a drag or a double click selects to the window. The
+# drag starts in the box of the code, and the button can go up outside it.
+# The delay lets the page end the selection first, so a click that clears
+# one gives no text. A press on a scroll bar selects nothing.
+SELECT_SCRIPT = """(event) => {
+  const box = event.currentTarget;
+  if (event.button !== 0) return;
+  if (event.target === box &&
+      (event.offsetX >= box.clientWidth || event.offsetY >= box.clientHeight)) return;
+  document.addEventListener("mouseup", () => setTimeout(() => {
+    const chosen = window.getSelection();
+    const text = chosen ? chosen.toString() : "";
+    if (text.trim() && box.contains(chosen.anchorNode)) emit(text);
+  }), {once: true, capture: true});
+}"""
 
 # Scroll the first marked line to the top of the box that holds the code,
 # with ``LINES_ABOVE`` lines of the file above it when the file has them.
@@ -189,7 +208,7 @@ class SourceView:
                         ui.label(f"lines {lines_label(chunk)}").classes(
                             "ish-muted text-xs"
                         ).mark("view-lines")
-                button = ui.button("Open in editor", on_click=edit).props(
+                button = ui.button(OPEN_IN_EDITOR, on_click=edit).props(
                     "outline no-caps"
                 )
                 button.mark("view-edit")
@@ -207,6 +226,12 @@ class SourceView:
                 note = ui.label(READING).classes("ish-muted text-xs").mark("view-note")
             code = ui.html("").classes(f"w-full grow ish-view-code {CODE_PANE}")
             code.mark("view-code")
+            # A paste can end in a terminal, so clean the text.
+            code.on(
+                "mousedown",
+                lambda event: home.copy(plain(str(event.args)), COPIED_SELECTION),
+                js_handler=SELECT_SCRIPT,
+            )
         dialog.on("hide", dialog.delete)
         self.dialog = dialog
         dialog.open()
