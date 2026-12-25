@@ -584,6 +584,11 @@ def colors_in(text: str) -> list[str]:
 
 
 class TestComponents:
+    def test_a_field_that_names_its_list_keeps_the_text_cursor(self) -> None:
+        # Quasar draws each element with aria-controls as a button.
+        selector = "input[aria-controls], textarea[aria-controls]"
+        assert (selector, " cursor: text; ") in rules(theme.css())
+
     def test_labels_keep_their_case_and_nothing_ripples(self) -> None:
         sheet = theme.css()
         assert ".q-btn { text-transform: none;" in sheet
