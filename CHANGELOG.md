@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.27.0 - 2026-12-25
+
 ### Added
 
 - The boxes of the picker and of the chat of the terminal change size with
