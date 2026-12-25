@@ -8,9 +8,9 @@
 
 import { escapeHtml } from "./chat";
 import { isFilterWord, KEYS, lastWord, takeCandidate } from "./completion";
-import { RULER_COLORS } from "./mark";
 import { linesOf } from "./pick";
 import type { Result } from "./results";
+import { ACCENT_CSS } from "./style";
 
 /** The short tag of each kind, as `TEXT_TAGS` of `ish.interfaces.results` gives it. */
 export const TEXT_TAGS: Record<string, string> = {
@@ -319,11 +319,6 @@ export function optionsHtml(
     .join("");
 }
 
-/** The accent of each side in a theme of *kind*, as CSS variables. */
-function accents(kind: "light" | "dark"): string {
-  return `--ish-local: ${RULER_COLORS.local[kind]}; --ish-server: ${RULER_COLORS.remote[kind]};`;
-}
-
 /**
  * The page of the view. Its script holds no search: it shows the HTML
  * the extension sends, moves the highlight, and reports a query and a
@@ -343,14 +338,13 @@ export function searchPage(nonce: string): string {
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
-  body { ${accents("dark")} --ish-accent: var(--ish-local); --ish-mono: var(--vscode-editor-font-family);
+  ${ACCENT_CSS}
+  body { --ish-mono: var(--vscode-editor-font-family);
     --ish-muted: var(--vscode-descriptionForeground);
     --ish-line: var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, rgba(128,128,128,.3)));
     --ish-chip: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
     padding: 0; margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
     color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
-  body.vscode-light, body.vscode-high-contrast-light { ${accents("light")} }
-  body.remote { --ish-accent: var(--ish-server); }
   [hidden] { display: none !important; }
   button { font: inherit; font-size: 12px; color: inherit; cursor: pointer; }
   button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }

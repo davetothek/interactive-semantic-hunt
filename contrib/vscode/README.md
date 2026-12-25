@@ -204,6 +204,12 @@ turn says that you stopped it, and `/retry` asks it again. The answers
 before it stay in the chat. A model that `/model` chose is chosen again
 on the server that starts next.
 
+The view looks like the Search view. The title of the chat heads it,
+with the side it reads. The citations, the field, the send button, and
+the source you opened last take the accent of that side: orange for
+this machine, teal for the server. The keys show below the field, and
+`F1` lists them all.
+
 Each citation of a reply is a numbered chip. Point at a chip, or move
 the focus to it, and a card shows the name of the source, its file and
 line, the start of its text, and Open. A click on a chip, or on Open,

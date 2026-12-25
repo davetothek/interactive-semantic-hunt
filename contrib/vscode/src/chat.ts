@@ -6,6 +6,7 @@
 // window to test.
 
 import { lineSpan } from "./results";
+import { ACCENT_CSS } from "./style";
 import { KEYS, isFilterWord, lastWord, takeCandidate } from "./completion";
 import type { ChatCommand } from "./server";
 import { nextSideName, THE_SERVER, THIS_MACHINE } from "./side";
@@ -792,6 +793,17 @@ export function slashCommands(
   );
 }
 
+/** Every key of the view, as F1 lists them. */
+export const CHAT_KEYS: ReadonlyArray<[string, string]> = [
+  ["Enter", "ask the question, or stop the answer"],
+  ["Shift+Enter", "start a new line"],
+  ["/", "list the commands"],
+  ["Tab", "finish a command or a filter word"],
+  ["↑ ↓", "choose in a list"],
+  ["Esc", "close a list, or cancel an edit"],
+  ["F1", "show these keys"],
+];
+
 // The page runs the functions below as they are, through their text, so
 // each one uses nothing but its arguments and `escapeHtml`. The three
 // of `completion.ts` that it runs use `WORDS`, which the page defines.
@@ -992,7 +1004,8 @@ function sourcesHtml(turn: Turn, index: number): string {
       : '<span class="chip blank"></span>';
     return (
       `<a class="row${source.cited ? "" : " read"}" href="#" data-turn="${index}" ` +
-      `data-source="${at}">${chip}<span class="row-name">${escapeHtml(nameOf(source))}</span>` +
+      `data-source="${at}">${chip}<span class="row-name${source.type === "doc" ? " prose" : ""}">` +
+      `${escapeHtml(nameOf(source))}</span>` +
       `<span class="dim row-where">${escapeHtml(sourceLabel(source))}</span>` +
       `<span class="spacer"></span><span class="dim row-type">${escapeHtml(source.type)}</span></a>`
     );
@@ -1131,9 +1144,15 @@ export function page(nonce: string): string {
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
+  ${ACCENT_CSS}
   body { padding: 0; margin: 0; display: flex; flex-direction: column; height: 100vh;
     box-sizing: border-box; color: var(--vscode-foreground); font-family: var(--vscode-font-family);
-    font-size: var(--vscode-font-size); }
+    font-size: var(--vscode-font-size);
+    --ish-line: var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, rgba(128,128,128,.3)));
+    --ish-edge: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--ish-line)));
+    --ish-chip: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+    --ish-tint: color-mix(in srgb, var(--ish-accent) 14%, transparent); }
+  [hidden] { display: none !important; }
   .icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5;
     stroke-linecap: round; stroke-linejoin: round; }
   .icon .solid { fill: currentColor; stroke: none; }
@@ -1142,10 +1161,18 @@ export function page(nonce: string): string {
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
   .dim { color: var(--vscode-descriptionForeground); }
   .spacer { flex: 1; }
+  #head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px;
+    border-bottom: 1px solid var(--ish-line); }
+  #title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  #pill { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    color: var(--ish-accent); background: var(--ish-tint);
+    border: 1px solid var(--vscode-contrastBorder, transparent); }
   #turns { flex: 1; overflow-y: auto; padding: 12px 14px; position: relative; }
   .question { align-self: flex-end; margin: 14px 0 8px auto; max-width: 88%; width: fit-content;
-    padding: 6px 10px; border-radius: 10px 10px 2px 10px; line-height: 1.5; white-space: pre-wrap;
-    background: var(--vscode-chat-requestBackground, var(--vscode-editor-inactiveSelectionBackground)); }
+    padding: 6px 12px; border-radius: 12px 12px 3px 12px; line-height: 1.5; white-space: pre-wrap;
+    background: var(--vscode-chat-requestBackground, var(--ish-chip));
+    border: 1px solid var(--vscode-contrastBorder, transparent); }
   .waiting, .steps { display: flex; gap: 6px; align-items: center; font-size: 0.92em;
     color: var(--vscode-descriptionForeground); margin: 4px 0 8px; }
   .steps .icon { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
@@ -1154,18 +1181,18 @@ export function page(nonce: string): string {
   .answer th, .answer td { border: 1px solid var(--vscode-panel-border); padding: 2px 6px; }
   .answer pre { overflow-x: auto; }
   .answer code { font-family: var(--vscode-editor-font-family); }
+  .answer :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--ish-chip); }
   .searched, .empty { color: var(--vscode-descriptionForeground); }
   .searched { font-size: 0.9em; margin-bottom: 4px; }
   .error { color: var(--vscode-errorForeground); margin-bottom: 6px; }
   .stopped { color: var(--vscode-descriptionForeground); }
-  .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 17px;
-    height: 17px; padding: 0 4px; border-radius: 4px; box-sizing: border-box; font-size: 11px;
-    font-weight: 600; vertical-align: 1px; text-decoration: none;
-    background: var(--vscode-chat-slashCommandBackground, var(--vscode-badge-background));
-    color: var(--vscode-chat-slashCommandForeground, var(--vscode-badge-foreground)); }
-  .chip:hover, .chip:focus, .chip.on { background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground); outline: none; }
-  .chip.blank { background: transparent; }
+  .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 18px;
+    height: 18px; padding: 0 4px; border-radius: 5px; box-sizing: border-box; font-size: 11px;
+    font-weight: 700; vertical-align: 1px; text-decoration: none; border: 1px solid var(--vscode-contrastBorder, transparent);
+    background: var(--ish-tint); color: var(--ish-accent); }
+  .chip:hover, .chip:focus, .chip.on { background: var(--ish-accent); color: var(--ish-on); }
+  .chip:hover, .chip:focus { outline: 1px solid var(--vscode-contrastActiveBorder, transparent); }
+  .chip.blank { background: transparent; border-color: transparent; }
   #hover { position: absolute; left: 14px; right: 14px; z-index: 2; padding: 8px 10px;
     border-radius: 6px; background: var(--vscode-editorHoverWidget-background);
     color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
@@ -1177,31 +1204,48 @@ export function page(nonce: string): string {
   .card-text { margin: 6px 0 0; max-height: 14em; overflow: auto; white-space: pre-wrap;
     font-family: var(--vscode-editor-font-family); font-size: 0.92em; line-height: 1.55; }
   a.open { color: var(--vscode-textLink-foreground); text-decoration: none; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; font-size: 12px; }
-  .action { padding: 2px 8px; border-radius: 4px; cursor: pointer; font: inherit;
-    color: var(--vscode-foreground); background: var(--vscode-editor-background);
-    border: 1px solid var(--vscode-panel-border); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; font-size: 12px; }
+  .action { padding: 4px 12px; border-radius: 7px; cursor: pointer; font: inherit; font-weight: 500;
+    color: var(--vscode-foreground); background: transparent; border: 1px solid var(--ish-edge); }
   .action:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .action:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
   .footer { color: var(--vscode-descriptionForeground); }
-  .sources { border-top: 1px solid var(--vscode-panel-border); padding-top: 10px; margin-bottom: 8px; }
-  .sources-head, .read-list summary { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase;
-    color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
+  .sources { border-top: 1px solid var(--ish-line); padding-top: 10px; margin-bottom: 8px; }
+  .sources-head, .read-list summary { font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+    text-transform: uppercase; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
   .read-list summary { cursor: pointer; margin: 6px 0 4px; }
-  .row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px;
-    color: inherit; text-decoration: none; font-size: 12px; }
-  .row:hover, .row:focus { background: var(--vscode-list-hoverBackground); outline: none; }
+  .row { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px 0 6px;
+    border: 1px solid transparent; border-radius: 7px; color: inherit; text-decoration: none; font-size: 12px; }
+  .row:hover { background: var(--vscode-list-hoverBackground); }
+  .row:focus-visible { outline: 1px solid var(--ish-accent); }
+  .row.on { background: var(--ish-tint); border-color: color-mix(in srgb, var(--ish-accent) 50%, transparent); }
+  body.vscode-high-contrast .row.on, body.vscode-high-contrast-light .row.on {
+    background: transparent; border: 2px solid var(--vscode-contrastActiveBorder); }
+  .row .chip { flex: none; min-width: 26px; }
   .row.read { opacity: 0.85; }
-  .row-where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .row-type { font-size: 11px; }
-  #bottom { flex: none; position: relative; padding: 10px 12px 12px; border-top: 1px solid var(--vscode-panel-border); }
-  #slash { position: absolute; left: 12px; right: 12px; bottom: 100%; margin-bottom: -6px; padding: 4px;
+  .row-name { font-weight: 500; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis;
+    flex: none; }
+  .row-name.prose { font-family: var(--vscode-font-family); }
+  /* The place is cut from the left, so its file and line stay in view. The
+     marks keep the path in reading order inside the right-to-left box. */
+  .row-where { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0;
+    direction: rtl; text-align: left; font-family: var(--vscode-editor-font-family); font-size: 11.5px; }
+  .row-where::before, .row-where::after { content: "\\200E"; }
+  .row .spacer { display: none; }
+  .row-type { flex: none; font-size: 11px; }
+  #bottom { flex: none; position: relative; padding: 10px 12px 8px; border-top: 1px solid var(--ish-line); }
+  #slash, #help { position: absolute; left: 12px; right: 12px; bottom: 100%; margin: 0 0 -6px; padding: 4px;
     border-radius: 6px; z-index: 3; background: var(--vscode-editorSuggestWidget-background);
     border: 1px solid var(--vscode-editorSuggestWidget-border);
     box-shadow: 0 6px 18px var(--vscode-widget-shadow); }
+  #help { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; padding: 10px 12px; }
+  #help dt { font-family: var(--vscode-editor-font-family); font-weight: 700; color: var(--ish-accent); }
+  #help dd { margin: 0; color: var(--vscode-descriptionForeground); }
   .slash-row { display: flex; gap: 10px; padding: 4px 8px; border-radius: 4px; cursor: pointer;
     color: var(--vscode-editorSuggestWidget-foreground); }
   .slash-row.selected { background: var(--vscode-editorSuggestWidget-selectedBackground);
-    color: var(--vscode-editorSuggestWidget-selectedForeground, inherit); }
+    color: var(--vscode-editorSuggestWidget-selectedForeground, inherit);
+    outline: 1px solid var(--vscode-contrastActiveBorder, transparent); }
   .slash-cmd { font-family: var(--vscode-editor-font-family); min-width: 64px; flex: none;
     white-space: nowrap; }
   .slash-what { color: var(--vscode-descriptionForeground); }
@@ -1209,35 +1253,48 @@ export function page(nonce: string): string {
   #notice { font-size: 12px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
   #notice:empty { display: none; }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 11px; }
-  .fchip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 6px; border-radius: 3px;
-    font-family: var(--vscode-editor-font-family); background: var(--vscode-badge-background);
-    color: var(--vscode-badge-foreground); }
+  .fchip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 6px;
+    font-family: var(--vscode-editor-font-family); background: var(--ish-chip);
+    border: 1px solid var(--vscode-contrastBorder, transparent); }
   .fchip .x { display: inline-flex; color: inherit; border-radius: 3px; }
   .fchip .x:hover { background: var(--vscode-toolbar-hoverBackground); }
-  .side { padding: 1px 6px; border-radius: 3px; text-decoration: none; color: var(--vscode-descriptionForeground);
-    border: 1px solid var(--vscode-panel-border); }
+  .side { padding: 1px 8px; border-radius: 999px; text-decoration: none; color: var(--vscode-descriptionForeground);
+    border: 1px solid var(--ish-edge); }
   .side:hover { color: var(--vscode-foreground); }
-  #ask { display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 10px; border-radius: 6px;
-    background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
-  #ask:focus-within { border-color: var(--vscode-focusBorder); }
+  #ask { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 8px;
+    background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--ish-edge)); }
+  #ask:focus-within { border-color: var(--ish-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ish-accent) 18%, transparent); }
+  .prompt { align-self: flex-start; line-height: 28px; font-weight: 700; font-size: 15px; color: var(--ish-accent);
+    font-family: var(--vscode-editor-font-family); }
   #question { flex: 1; min-height: 36px; resize: none; font: inherit; line-height: 1.5; border: none; outline: none;
-    padding: 0; color: var(--vscode-input-foreground); background: transparent; }
-  #send { width: 28px; height: 28px; flex: none; display: flex; align-items: center; justify-content: center;
-    border: none; border-radius: 4px; cursor: pointer; color: var(--vscode-button-foreground);
-    background: var(--vscode-button-background); }
-  #send:hover { background: var(--vscode-button-hoverBackground); }
+    padding: 4px 0 0; color: var(--vscode-input-foreground); background: transparent; }
+  #send { width: 30px; height: 30px; flex: none; display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: 7px; cursor: pointer;
+    color: var(--ish-on); background: var(--ish-accent); }
+  #send:hover { filter: brightness(1.1); }
+  #send:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  #keys { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 4px 0; font-size: 12px;
+    color: var(--vscode-descriptionForeground); }
+  #keys b { font-family: var(--vscode-editor-font-family); color: var(--ish-accent); margin-right: 5px; }
 </style>
 </head>
 <body>
+<div id="head" hidden><span id="title"></span><span id="pill"></span></div>
 <div id="turns"><div id="list"></div><div id="hover" hidden></div></div>
 <div id="bottom">
   <div id="slash" role="listbox" aria-label="Commands" hidden></div>
+  <dl id="help" aria-label="Keys" hidden>${CHAT_KEYS.map(
+    ([key, label]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(label)}</dd>`,
+  ).join("")}</dl>
   <div id="notice" role="status"></div>
   <div id="chips"></div>
   <form id="ask">
+    <span class="prompt" aria-hidden="true">❯</span>
     <textarea id="question" rows="2" placeholder="Ask about this tree, or type / for a command" aria-label="Question"></textarea>
     <button id="send" type="submit" title="Ask" aria-label="Ask">${ICON_SEND}</button>
   </form>
+  <div id="keys"><span><b>↵</b>ask</span><span><b>/</b>commands</span><span><b>tab</b>complete</span><span><b>f1</b>keys</span></div>
 </div>
 <script nonce="${nonce}">
   ${escapeHtml.toString()}
@@ -1257,6 +1314,14 @@ export function page(nonce: string): string {
   const question = document.getElementById("question");
   const send = document.getElementById("send");
   const slash = document.getElementById("slash");
+  const help = document.getElementById("help");
+  let helping = false;
+  function showHelp(on) {
+    helping = on;
+    help.hidden = !on;
+  }
+  // The source opened last, as its turn and its number or its place in the sources.
+  let opened = null;
   let busy = false;
   let editing = false;
   let commands = [];
@@ -1324,6 +1389,19 @@ export function page(nonce: string): string {
   });
   question.addEventListener("input", () => { offered = null; selected = 0; showSlash(); });
   question.addEventListener("keydown", (event) => {
+    // F1 stops here, so VS Code does not open its command palette.
+    if (event.key === "F1") {
+      event.preventDefault();
+      event.stopPropagation();
+      showHelp(!helping);
+      return;
+    }
+    if (event.key === "Escape" && helping) {
+      event.preventDefault();
+      showHelp(false);
+      return;
+    }
+    if (helping) { showHelp(false); }
     if (offered !== null && !slash.hidden) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -1433,6 +1511,18 @@ export function page(nonce: string): string {
   hover.addEventListener("mouseover", () => clearTimeout(hideTimer));
   hover.addEventListener("mouseout", hideCard);
 
+  // Mark the row of the source opened last: the row clicked, or the row of
+  // the number of a chip.
+  function markOpened() {
+    if (opened === null) { return; }
+    for (const row of list.querySelectorAll(".row")) {
+      const chip = row.firstElementChild;
+      const same = row.dataset.turn === opened.turn && (opened.source !== undefined
+        ? row.dataset.source === opened.source
+        : chip !== null && chip.textContent === opened.n);
+      row.classList.toggle("on", same);
+    }
+  }
   turns.addEventListener("click", (event) => {
     const target = event.target.closest("[data-cite], [data-source], [data-action]");
     if (target === null) { return; }
@@ -1443,6 +1533,8 @@ export function page(nonce: string): string {
     if (answer !== null) {
       if (target.matches("a.chip[data-cite]")) {
         vscode.postMessage({ type: "open", turn: Number(answer.dataset.turn || 0), n: Number(target.dataset.cite) });
+        opened = { turn: answer.dataset.turn || "0", n: target.dataset.cite };
+        markOpened();
       }
       return;
     }
@@ -1452,8 +1544,12 @@ export function page(nonce: string): string {
       vscode.postMessage({ type: target.dataset.action, turn });
     } else if (target.dataset.source !== undefined) {
       vscode.postMessage({ type: "open", turn, source: Number(target.dataset.source) });
+      opened = { turn: String(turn), source: target.dataset.source };
+      markOpened();
     } else {
       vscode.postMessage({ type: "open", turn, n: Number(target.dataset.cite) });
+      opened = { turn: String(turn), n: target.dataset.cite };
+      markOpened();
     }
   });
   document.getElementById("chips").addEventListener("click", (event) => {
@@ -1507,7 +1603,14 @@ export function page(nonce: string): string {
     if (data.type !== "turns") { return; }
     const follow = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
     list.innerHTML = data.html;
+    markOpened();
     hover.hidden = true;
+    // Another chat starts with no source opened.
+    if (data.title !== document.getElementById("title").textContent) { opened = null; }
+    document.getElementById("title").textContent = data.title ?? "";
+    document.getElementById("pill").textContent = data.side ?? "";
+    document.getElementById("head").hidden = !data.title;
+    if (document.body) { document.body.classList.toggle("remote", data.server === true); }
     document.getElementById("chips").innerHTML = data.chips ?? "";
     document.getElementById("notice").textContent = data.notice ?? "";
     commands = data.commands ?? [];
