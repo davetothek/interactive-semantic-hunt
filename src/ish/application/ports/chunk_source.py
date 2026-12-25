@@ -32,6 +32,10 @@ READ_TOOLS = (
 # search grows with the length of the query.
 MAX_QUERY_CHARS = 32_000
 
+# What a message says after the name of a source whose reply is valid JSON
+# in the wrong shape.
+NOT_UNDERSTOOD = "sent a reply that ish does not understand."
+
 
 class ChunkSourceError(Exception):
     """Report a source that cannot be reached, refuses a call, or answers badly."""

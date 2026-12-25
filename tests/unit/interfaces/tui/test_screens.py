@@ -12,6 +12,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Input, OptionList, Static
 
+from ish.interfaces.places import Place
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import (
@@ -20,7 +21,7 @@ from ish.interfaces.tui.frame import (
     fitting,
     key_bar,
     mode_part,
-    side_of,
+    side_part,
 )
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.screens import Choice, SettingsScreen
@@ -310,9 +311,11 @@ class TestTheSettingsScreen:
 
 class TestTheFrame:
     def test_the_side_of_a_place(self) -> None:
-        assert side_of("/home/me/tree") == "this machine"
-        assert side_of("https://ish.example.com/mcp") == "ish.example.com"
-        assert side_of("file:///tree") == "file:///tree"
+        here = ("this machine", "$primary")
+        assert side_part(Place("/home/me/tree")) == here
+        server = ("ish.example.com", "$secondary")
+        assert side_part(Place("https://ish.example.com/mcp")) == server
+        assert side_part(Place("file:///tree")) == ("file:///tree", "$secondary")
 
     def test_a_window_with_no_shared_key_gives_none(self) -> None:
         from pathlib import Path

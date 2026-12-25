@@ -470,6 +470,40 @@ class TestRead:
         monkeypatch.setattr(server, "read", lambda tool, arguments: reply)
         assert RemoteIsh(_settings(under="src")).entries("types") == entries
 
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "junk",
+            "[" * 200_000,
+            "[]",
+            "{}",
+            '{"entries": "junk"}',
+            '{"entries": ["junk"]}',
+            '{"entries": [{"chunks": 3}]}',
+            '{"entries": [{"name": "doc", "chunks": "3"}]}',
+        ],
+    )
+    def test_a_listing_in_the_wrong_shape_says_so(
+        self, server: Server, monkeypatch, reply: str
+    ) -> None:
+        """Such a listing gave the words of an error of Python."""
+        monkeypatch.setattr(server, "read", lambda tool, arguments: reply)
+        remote = RemoteIsh(_settings())
+        with pytest.raises(ChunkSourceError) as failure:
+            remote.entries("types")
+        assert str(failure.value) == (
+            f"{remote.host} sent a reply that ish does not understand."
+        )
+
+    def test_what_a_server_holds_is_a_json_object(
+        self, server: Server, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(server, "read", lambda tool, arguments: '{"about": "x"}')
+        assert RemoteIsh(_settings()).about() == {"about": "x"}
+        monkeypatch.setattr(server, "read", lambda tool, arguments: '"junk"')
+        with pytest.raises(ChunkSourceError, match="ish does not understand"):
+            RemoteIsh(_settings()).about()
+
 
 class TestAChatReading:
     """A chat reads the server through the same reading as a local chat."""

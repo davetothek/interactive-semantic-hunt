@@ -1194,11 +1194,11 @@ class TestTheLayout:
         async def body() -> None:
             app = ChatApp(with_model(Session()))
             async with app.run_test(size=(80, 30)) as pilot:
-                assert status_of(app).startswith("ish chat  a new chat")
+                assert status_of(app).startswith("ish chat  tree  a new chat")
                 await ask(app, pilot, "what resets the board?", 1)
                 await pilot.pause()
                 status = status_of(app)
-                assert status.startswith("ish chat  what resets the board?")
+                assert status.startswith("ish chat  tree  what resets the board?")
                 assert status.endswith("this machine · sonnet")
                 chat = app.query_one("#messages").region
                 sources = app.query_one("#sources-box").region

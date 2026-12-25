@@ -230,10 +230,12 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/main.py` | The search program: search, ask, pick, list |
 | Interface | `src/ish/interfaces/cli/remote.py` | The remote program: search a server, or answer from it |
 | Interface | `src/ish/interfaces/cli/chat.py` | The loop of `ish chat` and `ish remote chat` |
+| Interface | `src/ish/interfaces/cli/opening.py` | How the programs of the terminal open a tree or the server: the settings of its own config files, with the options of the line over them |
 | Interface | `src/ish/interfaces/cli/actions.py` | Act on an answer of `ish ask`: `--copy` through OSC 52, and the keys of `ask_actions` read in raw mode |
 | Interface | `src/ish/interfaces/cli/complete.py` | `ish-complete` entry point |
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`): the picker, its layout, and its keys |
+| Interface | `src/ish/interfaces/places.py` | The places a front end can read, the trees and the server: the rows of the list, the trees opened last, a search of either side, `Refresh` of an open tree, and `Places` with `in_turn()`, which show one app of the terminal after another in one process |
 | Interface | `src/ish/interfaces/vocabulary.py` | The words that the picker, the chat of the terminal, and the window share: the state of an index, the side a search reads, and the shared keys in one order with one label each |
 | Interface | `src/ish/interfaces/results.py` | The results as the picker, the chat, and the window lay them out: grouped by file, the tag or label of a kind, where a chunk starts, the lines that hold a word of the query, and `marks_of()`, the bar and the tint of a result in a preview |
 | Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, F1 and F2, and the open of a source in this terminal |
@@ -262,7 +264,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/install.py` | `ish install` and `ish uninstall` entry point |
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
-| Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI |
+| Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI, and `join()`, the wait for its last call |
 | Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the refresh of the index on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
 | Interface | `src/ish/interfaces/gui/guard.py` | `OwnWindowOnly`, which refuses each request and each socket that the window did not send, by its `Host`, its `Origin`, and its `Sec-Fetch-Site` |

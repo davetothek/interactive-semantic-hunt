@@ -36,6 +36,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The list of the Neovim client has `ctrl-y`, which copies `path:line` of
   the row, and `alt-enter`, which takes the query to `:Ish ask`. The header
   names the side and these keys.
+- The chat of the terminal and the picker go to another tree or to the
+  server with no restart. `ctrl+r` lists the trees and the server, Enter
+  opens the marked one, and `ctrl+r` in the list goes to the other side.
+  In a chat, `/tree PATH` and `/server` do the same, in the line mode too.
+  The old place stays in use until the new one opens, Esc stops the wait,
+  and a place that does not open changes nothing. The text you typed goes
+  with you, and each place keeps its chat and its filters until you quit.
+  The list keeps the 8 trees you opened last. With a mistake in a config
+  file, the list shows the other places and says what it could not read.
+  A path that names no folder gets a line that says why. The chat asks
+  before you leave a chat that ish could not keep.
 - The window opens a source of Search or Chat in a view of its own. A second
   click on the marked result of Search, the Read file button, and `v` show
   the whole file with line numbers, at the first line of the result. The
@@ -124,6 +135,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file of this machine, and only a document goes to the system opener. A
   client of an ish server keeps a link that is a web address and drops any
   other.
+- Open in the Trees view of the window says why it cannot open a typed path
+  such as `~nobody/x`, or a folder with no permission. Before, the click did
+  nothing.
+- A server that sends a reply in the wrong shape gets a line that says so.
+  Before, ish showed an error of Python, such as `'str' object has no
+  attribute 'get'`.
+- A message that names an ish server shows its URL with no query, because a
+  query can hold a token.
 - A git server with no Git LFS no longer gets a failing request for each
   fetch. After one batch request that the server answers with 404, 422, or
   501, the source asks no more. It logs one warning for each run that names

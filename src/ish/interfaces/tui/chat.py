@@ -32,6 +32,12 @@ of this machine, the index refreshes on a thread, as the picker does, and
 the status line shows each step of the refresh. A question asked before
 the refresh ends reads the index as it was, and its reply says so.
 
+``ctrl+r`` and ``/tree`` list the trees of this machine and the server,
+``/tree PATH`` opens one tree, and ``/server`` reads the server. The
+window stays in use until the new place is open. It then ends with a
+``Switch``, and its caller shows a new chat there. The chat of each place
+waits for the person until the program ends.
+
 ``ish chat`` shows this when its input and its output are a terminal. A
 pipe gets the line mode of ``cli/chat.py``.
 """
@@ -41,6 +47,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -119,6 +126,23 @@ from ish.interfaces.format import (
     preview_title,
     symbol_of,
 )
+from ish.interfaces.places import (
+    NO_SERVER,
+    NOTHING,
+    ONE_PLACE,
+    Carried,
+    Joinable,
+    Kept,
+    NoFolder,
+    Opened,
+    Place,
+    Places,
+    Switch,
+    arrival,
+    needs_login,
+    of,
+    tree_at,
+)
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.results import whole_marks
@@ -133,10 +157,10 @@ from ish.interfaces.tui.frame import (
     Run,
     StatusLine,
     mode_part,
-    side_of,
+    side_part,
 )
 from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
-from ish.interfaces.tui.screens import ChatsScreen
+from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
     Index,
@@ -148,6 +172,7 @@ from ish.interfaces.vocabulary import (
 from ish.interfaces.worker import DaemonWorker
 
 if TYPE_CHECKING:
+    from ish.interfaces.places import Refresh
     from ish.interfaces.python.session import Reach
     from ish.interfaces.refresher import Refresher
 
@@ -169,8 +194,13 @@ COMMANDS = (
     "/resume",
     "/fork",
     "/export",
+    "/tree",
+    "/server",
     "/quit",
 )
+
+# The commands that change the place.
+PLACES = ("/tree", "/server")
 
 # The commands that the list over the question field offers.
 OFFERED = chat_commands(COMMANDS)
@@ -254,7 +284,7 @@ def failed_text(exc: Exception) -> str:
     if isinstance(exc, LookupError):
         return failure
     text = f"The question failed: {failure}"
-    if "ish remote login" in failure:
+    if needs_login(failure):
         text += "\n\nSign in with: `ish remote login`"
     return text
 
@@ -328,7 +358,7 @@ def verbatim(text: str, classes: str) -> Static:
     return Static(plain(text), classes=classes, markup=False)
 
 
-class ChatApp(Framed[None]):
+class ChatApp(Framed[Switch | None]):
     """A chat about the files of one session, with its sources below it."""
 
     CSS = (
@@ -450,8 +480,10 @@ class ChatApp(Framed[None]):
         saved: set[str] | None = None,
         tree: Path | None = None,
         config: str | Path | None = None,
-        refresher: "Refresher | None" = None,
+        refresher: "Refresher | Refresh | None" = None,
         question: str = "",
+        places: Places | None = None,
+        carried: Carried = NOTHING,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Chat about the files of *session*.
@@ -464,8 +496,10 @@ class ChatApp(Framed[None]):
         its theme and writes an option against them. A chat of a server
         has no tree here, and reads the configuration of the working
         directory. *refresher* refreshes the index of a tree here on a
-        thread, from the first frame. *clock* times the notice of the key
-        that quits.
+        thread, from the first frame. *places* is what the program has
+        open, and *carried* what the window before this one gives it. A
+        place that showed before goes on with its chat. *clock* times the notice of
+        the key that quits.
         """
         environ = os.environ if environ is None else environ
         super().__init__(
@@ -477,12 +511,17 @@ class ChatApp(Framed[None]):
             run=run,
             leave=leave,
             open_default=open_default,
+            places=places,
+            carried=carried,
         )
+        kept = Kept() if places is None else places.kept
+        if places is None:
+            self.place = of(session)
         # The kept chats that /chats listed last, which /resume numbers.
         self._listed: list[StoredChat] = []
         # The kept chat that the window goes on with when it opens, and
         # what the window says when it opens.
-        self._resumed = resumed
+        self._resumed = resumed or kept.chat
         self._question = question
         # The line of the handed-over question and its note, while it waits.
         self._waiting: tuple[Horizontal, Static] | None = None
@@ -498,7 +537,8 @@ class ChatApp(Framed[None]):
             brief=brief,
             narrowing=self._narrowing,
             saved=set() if saved is None else saved,
-            filters=filters,
+            filters=filters if kept.filters is None else kept.filters,
+            model=kept.model,
             on_title=self._title_landed,
         )
         # True while the field holds the last question for /edit.
@@ -528,10 +568,10 @@ class ChatApp(Framed[None]):
         # True while a reply runs: the chat takes no new turn until it ends.
         self.answering = False
         # The size of the panes, which the person changes with keys.
-        self.side_percent = SIDE_PERCENT
-        self.list_lines = LIST_LINES
+        self.side_percent = carried.side_percent or SIDE_PERCENT
+        self.list_lines = carried.list_lines or LIST_LINES
         # Whether ctrl+s grew the list of sources, and shows the marked one.
-        self.grown = False
+        self.grown = carried.grown
         # Whether the terminal is wide enough for the panes side by side.
         self._wide = False
         # The first question of the chat, which names it, and the Markdown
@@ -604,7 +644,11 @@ class ChatApp(Framed[None]):
         self.query_one("#ask-box").border_title = "Ask"
         self.query_one("#slash").border_title = "Commands"
         self.query_one("#filters-box").display = False
-        self.query_one("#question", Input).focus()
+        field = self.query_one("#question", Input)
+        field.value = self.carried.text
+        field.cursor_position = len(field.value)
+        field.focus()
+        self.show_side()
         # Keep the end of the chat in view as a reply grows. A scroll of the
         # person lets go of it, and a scroll back to the end takes it again.
         messages.anchor()
@@ -629,6 +673,8 @@ class ChatApp(Framed[None]):
             await self._show_waiting()
         if self._notice:
             self.notify(self._notice, markup=False)
+        if self.carried.notice:
+            self.notify(self.carried.notice, markup=False)
 
     def on_unmount(self) -> None:
         """Let the threads go. They are daemons, so quitting never waits."""
@@ -665,16 +711,20 @@ class ChatApp(Framed[None]):
         model = (
             chat.model or settings.answer_model or settings.language_model or "no model"
         )
+        tree = plain_line(self.place.name) if self.place.host is None else ""
         left = Content.assemble(
             ("ish chat", "bold $accent"),
             "  ",
+            (f"{tree}  " if tree else "", "$foreground"),
             (
                 plain_line(self._title) or "a new chat",
                 "$foreground" if self._title else "$text-muted",
             ),
         )
         refreshing: list[tuple[str, str]] = []
-        if self._refreshing:
+        if self.opening is not None:
+            refreshing = [(self.opening_words(), "$warning")]
+        elif self._refreshing:
             refreshing = [(f"{plain_line(self._refreshing)}…", "$warning")]
         elif self._index is not None:
             level = "$success" if self._index is Index.UP_TO_DATE else "$warning"
@@ -685,7 +735,7 @@ class ChatApp(Framed[None]):
             "  ",
             *mode_part(self.modes),
             *refreshing,
-            (plain_line(side_of(self.session.place)), "$accent"),
+            side_part(self.place),
             (plain_line(f" · {model}"), "$text-muted"),
         )
         self.query_one(StatusLine).show(left, right)
@@ -721,6 +771,8 @@ class ChatApp(Framed[None]):
     def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
         self._from_thread(self.refreshed, state_of(reach))
+        if self.arrived and reach.missing is not None:
+            self._from_thread(self.show_missing, reach.missing)
 
     def _refresh_failed(self, error: Exception) -> None:
         """Say that the refresh failed, from its thread."""
@@ -733,6 +785,10 @@ class ChatApp(Framed[None]):
     def show_model_failed(self, text: str) -> None:
         """Say *text*, why the embedding model did not load, in a notice."""
         self.notify(text, severity="warning", markup=False)
+
+    def show_missing(self, text: str) -> None:
+        """Say *text*, that the tree that opened has no index, in a notice."""
+        self.notify(plain(text), severity="warning", markup=False)
 
     def show_refresh(self, step: str) -> None:
         """Show *step*, what the refresh of the index does now, on the status line."""
@@ -804,6 +860,8 @@ class ChatApp(Framed[None]):
     def show_keys(self) -> None:
         """Write the key bar: each key the chat answers in its mode."""
         shared = shared_bar(self.shared_keys(normal=self.modes.normal))
+        if self.places is not None:
+            shared = [*shared, ("^r", "tree")]
         if self.modes.normal:
             keys = [
                 *shared,
@@ -1063,8 +1121,11 @@ class ChatApp(Framed[None]):
         sources or the filters gives the focus back to the question, in
         the normal mode under vim. Under vim, Esc of the insert mode goes
         to the normal mode. When Esc has nothing else to do, a notice
-        names the key that quits.
+        names the key that quits. While another place opens, Esc stops
+        that wait and does nothing else.
         """
+        if self.settle():
+            return
         edited = self.editing
         if edited:
             self.action_cancel_edit()
@@ -1115,6 +1176,12 @@ class ChatApp(Framed[None]):
             # Keep the line, so the person can send it after the reply.
             self.notify(WAIT)
             return
+        if command_of(line)[0] in PLACES:
+            # A line that the chat refuses stays, so the person can change it.
+            if self.change_place(*command_of(line)):
+                event.input.value = ""
+                self.editing = False
+            return
         event.input.value = ""
         editing, self.editing = self.editing, False
         conversation = self.conversation
@@ -1158,6 +1225,73 @@ class ChatApp(Framed[None]):
             self._start_reply(
                 line, lambda write, step: conversation.reply(line, write, step)
             )
+
+    def change_place(self, word: str, value: str) -> bool:
+        """Run ``/tree`` or ``/server``. Return False when the chat refuses it."""
+        if self.places is None:
+            self.notify(ONE_PLACE)
+        elif word == "/tree" and not value:
+            self.action_places()
+        elif word == "/tree":
+            try:
+                place = tree_at(value)
+            except NoFolder as exc:
+                self.notify(str(exc), severity="warning", markup=False)
+                return False
+            return self.go(place)
+        elif not self.places.remote:
+            self.notify(NO_SERVER, severity="warning", markup=False)
+        else:
+            return self.go(Place(self.places.remote))
+        return True
+
+    def stays(self) -> str:
+        """Return why the chat cannot leave its place: a reply that runs."""
+        return WAIT if self.answering else ""
+
+    def before_going(self, go: Callable[[], None]) -> None:
+        """Run *go*, after a question when the chat holds turns that no store keeps."""
+        if not chat_log.is_unkept(self.session, self.conversation.chat):
+            go()
+            return
+
+        def answered(leave: bool | None) -> None:
+            if leave:
+                go()
+
+        # The list of the places is still on the screen, and closes first.
+        self.call_later(
+            self.push_screen,
+            ConfirmScreen("Leave the chat", chat_log.LEAVE_UNKEPT),
+            answered,
+        )
+
+    def kept(self) -> Kept:
+        """Return the chat and what steers it, for the way back to this place."""
+        chat = self.conversation.chat
+        stored = chat_log.for_return(self.session, chat)
+        return Kept(stored, chat.filters, chat.model)
+
+    def carry(self, opened: Opened) -> Carried:
+        """Return what the next chat gets: the line, the panes, and a notice."""
+        chat = self.conversation.chat
+        told = arrival(
+            opened.place,
+            self.place,
+            kept=chat_log.for_return(self.session, chat) is not None,
+            list_with="ctrl+l",
+        )
+        return replace(
+            super().carry(opened),
+            notice=told,
+            side_percent=self.side_percent,
+            list_lines=self.list_lines,
+            grown=self.grown,
+        )
+
+    def readers(self) -> tuple[Joinable, ...]:
+        """Return the threads that ask the model and list the filters."""
+        return self._asker, self._lister
 
     def begin_edit(self, field: Input) -> None:
         """Put the last question in *field*, for the person to change and send."""
@@ -1229,6 +1363,9 @@ class ChatApp(Framed[None]):
 
         *turn* says how the reply stands to the last turn of the chat.
         """
+        if self.settle():
+            stays = f"The chat stays on {plain_line(self.place.name)}."
+            self.notify(stays, markup=False)
         self.answering = True
         if not self._title and not asked.startswith("/"):
             self._title = asked

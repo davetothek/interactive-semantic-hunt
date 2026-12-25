@@ -90,3 +90,30 @@ class TestInThread:
 
         with pytest.raises(ValueError, match="no"):
             asyncio.run(go())
+
+
+class TestJoin:
+    def test_the_join_waits_for_the_call_that_runs(self) -> None:
+        worker = DaemonWorker("ish-test")
+        inside, go_on = threading.Event(), threading.Event()
+        done: list[str] = []
+
+        def call() -> None:
+            inside.set()
+            go_on.wait()
+            done.append("call")
+
+        async def go() -> None:
+            loop = asyncio.get_running_loop()
+            waiting = asyncio.ensure_future(worker.submit(loop, call))
+            await asyncio.to_thread(inside.wait)
+            worker.stop()
+            joining = asyncio.ensure_future(asyncio.to_thread(worker.join))
+            await asyncio.sleep(0)
+            assert not joining.done()
+            go_on.set()
+            await joining
+            assert done == ["call"]
+            await waiting
+
+        asyncio.run(go())

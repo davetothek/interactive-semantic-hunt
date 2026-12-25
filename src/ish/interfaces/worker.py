@@ -32,6 +32,14 @@ class DaemonWorker:
         """Ask the thread to finish. It is a daemon, so exit need not wait."""
         self._queue.put(None)
 
+    def join(self) -> None:
+        """Wait for the last call to end, once ``stop()`` asked for the end.
+
+        Call it before you close what the calls use, and never on the
+        loop of a window. A call can wait for a server or an embedder.
+        """
+        self._thread.join()
+
     def _serve(self) -> None:
         while True:
             item = self._queue.get()

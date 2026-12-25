@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -375,6 +376,11 @@ class TestTheTitleRunsOffTheTurn:
         assert ran == [True]
 
 
+def a_same(chat: Chat) -> Chat:
+    """Return a chat with the id of *chat* and no turn of its own yet."""
+    return Chat(lambda *_: answer(), conversation=chat.id)
+
+
 def a_chat(*questions: str) -> Chat:
     def ask(asked: str, reading, brief: bool):
         return answer()
@@ -383,6 +389,61 @@ def a_chat(*questions: str) -> Chat:
     for question in questions:
         chat.ask(question)
     return chat
+
+
+class TestAChatThatAFrontEndLeaves:
+    """A chat whose save failed was still called kept."""
+
+    def _kept(self, store: ChatFolder, chat: Chat, turns: int) -> StoredChat:
+        chat_log.recorder(Session(store))(chat.id, chat.turns[:turns])
+        return store.load(chat.id)
+
+    def test_a_store_with_each_turn_gives_the_chat(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path)
+        chat = a_chat("one", "two")
+        kept = self._kept(store, chat, 2)
+        assert chat_log.for_return(Session(store), chat) == kept
+        assert not chat_log.is_unkept(Session(store), chat)
+
+    def test_a_chat_that_went_on_is_kept_with_the_turns_before_it(
+        self, tmp_path: Path
+    ) -> None:
+        store = ChatFolder(tmp_path)
+        chat = a_chat("three")
+        store.save(StoredChat(chat.id, "/tree", 1.0, time.time(), stored("x").turns))
+        assert len(chat_log.for_return(Session(store), a_same(chat)).turns) == 2
+        assert chat_log.is_unkept(Session(store), chat)
+        kept = self._kept(store, chat, 1)
+        assert len(kept.turns) == 3
+        assert chat_log.for_return(Session(store), chat) == kept
+
+    @pytest.mark.parametrize("held", [0, 1])
+    def test_a_turn_that_the_store_lacks_makes_it_unkept(
+        self, tmp_path: Path, held: int
+    ) -> None:
+        store = ChatFolder(tmp_path)
+        chat = a_chat("one", "two")
+        if held:
+            self._kept(store, chat, held)
+        assert chat_log.for_return(Session(store), chat) is None
+        assert chat_log.is_unkept(Session(store), chat)
+
+    @pytest.mark.parametrize("failure", [OSError("denied"), RuntimeError("no home")])
+    def test_a_store_that_cannot_be_read_holds_nothing(
+        self, monkeypatch, caplog, failure
+    ) -> None:
+        def broken() -> None:
+            raise failure
+
+        session = Session(None)
+        monkeypatch.setattr(session, "chat_store", broken)
+        assert chat_log.is_unkept(session, a_chat("one"))
+        assert f"Cannot read the kept chat: {failure}" in caplog.text
+
+    def test_a_chat_with_no_turn_has_nothing_to_lose(self, tmp_path: Path) -> None:
+        for store in (None, ChatFolder(tmp_path)):
+            assert chat_log.for_return(Session(store), a_chat()) is None
+            assert not chat_log.is_unkept(Session(store), a_chat())
 
 
 class TestCurrent:

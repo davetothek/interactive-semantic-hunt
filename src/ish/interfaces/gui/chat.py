@@ -101,12 +101,12 @@ from ish.interfaces.gui.home import (
     dialog_open,
     key_script,
     keys_dialog,
-    needs_login,
     reveal,
 )
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import OPEN_KEY, Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
+from ish.interfaces.places import needs_login
 from ish.interfaces.results import lines_of
 from ish.interfaces.vocabulary import (
     BAR_LABELS,

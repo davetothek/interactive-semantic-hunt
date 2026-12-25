@@ -31,10 +31,30 @@ from ish import programs
 from ish.domain.chunk import Chunk
 from ish.interfaces.copies import OPENING, Opening
 from ish.interfaces.editor import EditorError, Started, launch, start
+from ish.interfaces.places import (
+    NO_SERVER,
+    NOTHING,
+    Carried,
+    Joinable,
+    Kept,
+    NoFolder,
+    Opened,
+    Place,
+    Places,
+    Switch,
+    folder_at,
+    why_not,
+)
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.rows import spread
-from ish.interfaces.tui.screens import ENDS, Choice, KeysScreen, SettingsScreen
+from ish.interfaces.tui.screens import (
+    ENDS,
+    Choice,
+    KeysScreen,
+    PlacesScreen,
+    SettingsScreen,
+)
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import OPTION as THEME_OPTION
 from ish.interfaces.tui.theme import (
@@ -43,7 +63,7 @@ from ish.interfaces.tui.theme import (
     register_themes,
     syntax_theme,
 )
-from ish.interfaces.vocabulary import Shared, host_of, shared_help, side_words
+from ish.interfaces.vocabulary import Shared, shared_help, side_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import Settings, set_above_the_user
 
@@ -92,6 +112,14 @@ Screen:ansi > .screen--selection {
     width: 2;
     color: $accent;
     text-style: bold;
+}
+/* The box of the field on a server takes the color of that side. */
+.field.server {
+    border: round $secondary;
+    border-title-color: $secondary;
+}
+.field.server #prompt {
+    color: $secondary;
 }
 .field Input, .field Input:focus {
     width: 1fr;
@@ -262,9 +290,10 @@ def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
     return [(label, "bold $warning" if modes.normal else "$text-muted"), "  "]
 
 
-def side_of(place: str) -> str:
-    """Return the side a chat of *place* reads: this machine, or the server."""
-    return side_words(host_of(place))
+def side_part(place: Place) -> tuple[str, str]:
+    """Return the side of *place* for the status line, in the color of that side."""
+    color = "$primary" if place.host is None else "$secondary"
+    return plain_line(side_words(place.host)), color
 
 
 # The keys that pass the normal mode on to the bindings of the window.
@@ -279,7 +308,7 @@ PASSING = frozenset(
         "enter",
         "tab",
         "shift+tab",
-        *(f"ctrl+{letter}" for letter in "cfgjklnopqst"),
+        *(f"ctrl+{letter}" for letter in "cfgjklnopqrst"),
         "ctrl+underscore",
         "ctrl+slash",
     }
@@ -300,7 +329,14 @@ class ModalInput(Input):
     command: the field runs its action and types nothing. A key of
     ``PASSING``, such as an arrow or Enter, goes on to the bindings of
     the window, and the field drops every other key.
+
+    The field selects no text when it takes the focus. The next key
+    after a list closes adds to the typed text and does not replace it.
     """
+
+    def on_mount(self) -> None:
+        """Keep the typed text apart from a selection at each focus."""
+        self.select_on_focus = False
 
     def _normal(self) -> "Framed | None":
         """Return the window while it is in the normal mode, or None."""
@@ -343,6 +379,7 @@ class Framed[R](App[R]):
         ("ctrl+underscore", "keys", "Keys"),
         ("ctrl+slash", "keys", "Keys"),
         ("f2", "settings", "Settings"),
+        ("ctrl+r", "places", "Open a tree"),
         # Priority, so the key copies in every mode and from every pane.
         # A terminal sends ctrl+y as one byte, which a field leaves alone.
         Binding("ctrl+y", "copy_place", "Copy the place", priority=True),
@@ -372,17 +409,22 @@ class Framed[R](App[R]):
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
         open_default: Callable[[list[str] | None, Path], Started | None] = start,
+        places: Places | None = None,
+        carried: Carried = NOTHING,
     ) -> None:
         """Frame a window for *settings*.
 
         *run*, *leave*, and *open_default* are how the window opens a
         source: it runs an editor, gives the terminal away, and starts
-        a program that opens a document apart.
+        a program that opens a document apart. *places* is what the
+        program has open, and without it the window shows one place
+        alone. *carried* is what the window before this one gives it.
         """
         super().__init__()
         register_themes(self)
         self._settings = settings
         self.modes = Modes(settings.tui_keymap)
+        self.modes.normal = carried.normal and self.modes.vim
         self.kind_style = settings.tui_kind_style
         # The two options of the start. The window reads them as it
         # starts, and F2 writes them for the next start.
@@ -400,7 +442,7 @@ class Framed[R](App[R]):
         self._opening: set[Chunk] = set()
         # Take the theme at mount, not here. The app has no screen yet,
         # and a name nobody registered must reach the user.
-        self._wanted_theme = theme
+        self._wanted_theme = carried.theme or theme
         self._themes = ThemeKeeper(self, tree, named=config, environ=environ)
         # Why the theme could not be kept, for the caller to show after
         # the window has left the screen.
@@ -408,6 +450,159 @@ class Framed[R](App[R]):
         # The chunk the preview shows, and how far down its view starts.
         self._previewed: Any = None
         self._preview_top = 0
+        self.places = places
+        self.carried = carried
+        # True for a window that a switch of the place started.
+        self.arrived = carried != NOTHING
+        # The place that the window shows.
+        self.place = Place(str(tree)) if places is None else places.place
+        # The place that opens behind the window, and the number of the
+        # choice. A place that opened for an older choice is not wanted.
+        self.opening: Place | None = None
+        self._choice = 0
+
+    # ------------------------------------------------------------------
+    # Another place
+    # ------------------------------------------------------------------
+
+    def action_places(self) -> None:
+        """Show the trees of this machine and the server, to open one."""
+        if self.places is None:
+            return
+        self.modes.pending = ""
+        found = self.places.rows()
+        no_server = "" if self.places.remote else NO_SERVER
+        self.push_screen(
+            PlacesScreen(
+                found,
+                notes=self.places.notes,
+                opened=self.go,
+                other=self.go_across,
+                last="\n".join(filter(None, (self.places.unread, no_server))),
+                vim=self.modes.vim,
+            )
+        )
+
+    def go_across(self) -> bool:
+        """Go to the other side. Return False when there is none, and say so."""
+        assert self.places is not None
+        other = self.places.other
+        if other is None:
+            self.notify(self.places.no_other, severity="warning", markup=False)
+            return False
+        return self.go(other)
+
+    def go(self, place: Place) -> bool:
+        """Open *place* behind the window, which then ends to show it.
+
+        Return False when the window refuses, and say why. The window
+        stays in full use until the place is open. A newer choice takes
+        the place of an older one, and the place that shows now ends the
+        wait.
+        """
+        why = self.stays()
+        if not why and place.host is None:
+            try:
+                folder_at(place.key)
+            except NoFolder as exc:
+                why = str(exc)
+        if why:
+            self.notify(why, severity="warning", markup=False)
+            return False
+        self.settle()
+        if place != self.place:
+            self.before_going(lambda: self._start_going(place))
+        return True
+
+    def _start_going(self, place: Place) -> None:
+        """Open *place* on a thread, and say so in the status line."""
+        self.settle()
+        self.opening = place
+        self.show_status()
+        self.run_worker(self._go(place, self._choice), group="places")
+
+    async def _go(self, place: Place, choice: int) -> None:
+        """Wait until *place* is open, then end the window for it."""
+        assert self.places is not None
+        loop = asyncio.get_running_loop()
+        try:
+            opened = await in_thread(
+                loop, self._open_place, place, choice, name="ish-open-place"
+            )
+        except Exception as exc:
+            if choice == self._choice:
+                self.settle()
+                self.notify(
+                    why_not(place, exc), severity="error", markup=False, timeout=15
+                )
+            return
+        if opened is None:
+            return
+        if choice != self._choice:
+            await in_thread(loop, self.places.drop, opened, name="ish-open-place")
+            return
+        self.places.keep(self.kept())
+        # Each window that has places names Switch in the type of its value.
+        switch: Any = Switch(opened, self.carry(opened), self.readers())
+        self.exit(switch)
+
+    def _open_place(self, place: Place, choice: int) -> Opened | None:
+        """Open *place*, on a thread. Close it again when nobody wants it any more.
+
+        The window can end during the wait. Its loop then takes no
+        result, so the thread itself closes the place.
+        """
+        assert self.places is not None
+        opened = self.places.open(place)
+        if choice == self._choice:
+            return opened
+        self.places.drop(opened)
+        return None
+
+    def settle(self) -> bool:
+        """Stop the wait for another place. Return False when there is none."""
+        self._choice += 1
+        waited = self.opening is not None
+        self.opening = None
+        if waited:
+            self.show_status()
+        return waited
+
+    def opening_words(self) -> str:
+        """Return what the status line says of the place that opens, or empty."""
+        return "" if self.opening is None else f"{self.opening.opening} · esc stops"
+
+    def show_side(self) -> None:
+        """Draw the box of the field in the color of the side."""
+        self.query_one(".field").set_class(self.place.host is not None, "server")
+
+    def stays(self) -> str:
+        """Return why the window cannot leave its place now, or empty."""
+        return ""
+
+    def before_going(self, go: Callable[[], None]) -> None:
+        """Run *go*, once the person agrees to what the window then loses."""
+        go()
+
+    def kept(self) -> Kept:
+        """Return what the program keeps for this place while another one shows."""
+        return Kept()
+
+    def carry(self, opened: Opened) -> Carried:
+        """Return what the next window gets from this one. *opened* is its place."""
+        return Carried(
+            text=self.query_one(self.FIELD, Input).value,
+            theme=self.theme,
+            normal=self.modes.normal,
+        )
+
+    def readers(self) -> tuple[Joinable, ...]:
+        """Return the workers that can still read the session once the window ends."""
+        return ()
+
+    # ------------------------------------------------------------------
+    # A source in its program
+    # ------------------------------------------------------------------
 
     def start_opening(
         self, chunk: Chunk, where: Callable[[], Opening], worker: DaemonWorker
@@ -563,6 +758,8 @@ class Framed[R](App[R]):
         ``theme_failure`` then holds why the theme could not be kept.
         """
         self.theme_failure = self._themes.keep()
+        # A place that still opens is not wanted any more.
+        self._choice += 1
         super().exit(result, return_code, message)
 
     def action_cycle_theme(self) -> None:
@@ -858,6 +1055,7 @@ SHARED_KEYS = (
     ("alt+j, alt+k", "move the view of the preview"),
     ("drag, ctrl+c", "select text in the preview, and copy it"),
     ("ctrl+t", "the next theme"),
+    ("ctrl+r", "open another tree, or read the server"),
     ("f1, ctrl+/", "these keys"),
     ("f2", "settings"),
 )

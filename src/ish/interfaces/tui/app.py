@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -21,17 +21,29 @@ from textual.widgets.option_list import Option
 from ish import programs
 from ish.application.filters import parse_query
 from ish.application.ports.language_model import LanguageModelError
-from ish.application.preview import shown_around
+from ish.application.preview import Around, shown_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.text import split_lines
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed, no_model
 from ish.interfaces.editor import Started, start
 from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
+from ish.interfaces.places import (
+    NOTHING,
+    Carried,
+    Joinable,
+    Opened,
+    Places,
+    Refresh,
+    Switch,
+    find,
+    not_searched,
+    short_path,
+)
 from ish.interfaces.plain import plain, plain_line
-from ish.interfaces.python.api import Ish
-from ish.interfaces.python.session import Reach
+from ish.interfaces.python.session import Reach, Session
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.results import (
     asks_about,
@@ -52,6 +64,7 @@ from ish.interfaces.tui.frame import (
     StatusLine,
     mode_part,
     show_source,
+    side_part,
 )
 from ish.interfaces.tui.rows import (
     Row,
@@ -69,7 +82,6 @@ from ish.interfaces.vocabulary import (
     nothing_to_ask,
     sentence,
     shared_bar,
-    side_words,
 )
 from ish.interfaces.worker import DaemonWorker
 
@@ -103,11 +115,12 @@ class AskThis:
     query: str
 
 
-class IshApp(Framed[Match | AskThis | None]):
+class IshApp(Framed[Match | AskThis | Switch | None]):
     """Textual application for interactive semantic search.
 
     The picker ends with the chosen ``Match``, with ``AskThis`` when the
-    person asks about the query, or with nothing.
+    person asks about the query, or with nothing. It ends with a
+    ``Switch`` when the person goes to another tree or to the server.
     """
 
     CSS = (
@@ -187,7 +200,7 @@ class IshApp(Framed[Match | AskThis | None]):
 
     def __init__(
         self,
-        session: Ish,
+        session: Session,
         root_path: Path,
         *,
         limit: int = 50,
@@ -201,6 +214,9 @@ class IshApp(Framed[Match | AskThis | None]):
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
         open_default: Callable[[list[str] | None, Path], Started | None] = start,
+        refresher: Refresher | Refresh | None = None,
+        places: Places | None = None,
+        carried: Carried = NOTHING,
     ) -> None:
         """Pick from the tree at *root_path*, through *session*.
 
@@ -213,7 +229,9 @@ class IshApp(Framed[Match | AskThis | None]):
         With *asks*, ctrl+l and alt+enter end the picker with ``AskThis``, and the
         caller starts the chat. Without it, those keys say why they do
         nothing. *environ*, *run*, *leave*, and *open_default* are as for
-        the chat.
+        the chat. *refresher* refreshes the tree, *places* is what the
+        program has open, and *carried* is what the picker before this
+        one gives it.
         """
         super().__init__(
             session.settings,
@@ -224,6 +242,8 @@ class IshApp(Framed[Match | AskThis | None]):
             run=run,
             leave=leave,
             open_default=open_default,
+            places=places,
+            carried=carried,
         )
         self._opens = opens
         self._asks = asks
@@ -231,8 +251,11 @@ class IshApp(Framed[Match | AskThis | None]):
         # never holds back a search.
         self._opener = DaemonWorker("ish-open")
         # The session resolves filters, opens the index, and answers.
-        # This interface only draws and asks.
-        self.session = session
+        # This interface only draws and asks. A tree also lists its chunks
+        # and finishes a filter word, which the contract does not name.
+        self.session: Any = session
+        # Whether the picker searches a server, which keeps no index here.
+        self._server = self.place.host is not None
         self.root_path = root_path
         self.limit = limit
         self.debounce = debounce_ms / 1000
@@ -244,8 +267,8 @@ class IshApp(Framed[Match | AskThis | None]):
         # Set when the interface closes, so a thread stops talking to it.
         self._leaving = threading.Event()
         # Whether the index is open. Until it is, a query is remembered
-        # rather than answered.
-        self._index_ready = False
+        # rather than answered. A server answers from the start.
+        self._index_ready = self._server
         # Whether what the index already held is on screen. A query is
         # answered from that while the refresh runs behind it.
         self._stored_ready = False
@@ -258,7 +281,9 @@ class IshApp(Framed[Match | AskThis | None]):
         # which is why quitting during an embed appeared to hang.
         self._searcher = DaemonWorker("ish-search")
         # The refresh behind the field, which the interface stops as it closes.
-        self._refresher = Refresher(session)
+        self._refresher = (
+            refresher if refresher is not None else Refresher(self.session)
+        )
         self._current_results: list[Match] = []
         self._all_chunks: list[Chunk] = []
         # Whether the results show a score: a search does, a listing not.
@@ -270,10 +295,12 @@ class IshApp(Framed[Match | AskThis | None]):
         self._wide = False
         # Grouped by file or flat, as the settings or ctrl+g chose. None
         # follows the width: grouped when wide, flat when narrow.
-        self._grouped: bool | None = {"grouped": True, "flat": False}.get(
-            self.start_group
+        self._grouped: bool | None = carried.grouped
+        if self._grouped is None:
+            self._grouped = {"grouped": True, "flat": False}.get(self.start_group)
+        self._preview_shown = (
+            self.start_preview if carried.preview is None else carried.preview
         )
-        self._preview_shown = self.start_preview
         # What the status line says of the index.
         self._state = Content.styled(index_words(Index.OPENING), "$text-muted")
 
@@ -322,12 +349,20 @@ class IshApp(Framed[Match | AskThis | None]):
                 f"tui_kinds takes kind=tag, not {', '.join(self._wrong_kinds)}",
                 severity="warning",
             )
-        self.query_one(Input).focus()
-        # Load numpy on the search thread, so the first frame never waits
-        # for it, and its first search finds it loaded.
-        self._searcher.submit(asyncio.get_running_loop(), cap_blas_threads)
-        self.build_index()
-        if self._find_update is not None:
+        # The query searches again in a place the person went to.
+        field = self.query_one(Input)
+        field.value = self.carried.text
+        field.cursor_position = len(field.value)
+        field.focus()
+        self.show_side()
+        if self._server:
+            self._say(self._type_to_search())
+        else:
+            # Load numpy on the search thread, so the first frame never waits
+            # for it, and its first search finds it loaded.
+            self._searcher.submit(asyncio.get_running_loop(), cap_blas_threads)
+            self.build_index()
+        if self._find_update is not None and not self.arrived:
             threading.Thread(
                 target=self._look_for_update, name="ish-update", daemon=True
             ).start()
@@ -383,6 +418,10 @@ class IshApp(Framed[Match | AskThis | None]):
             on_model_error=self._model_failed,
             before=self._show_stored,
         )
+
+    def _type_to_search(self) -> str:
+        """Return what the preview says while no word asks the server."""
+        return f"Type to search {self.place.name}"
 
     def _show_stored(self) -> None:
         """Show what the index held before this run, on the thread of the index."""
@@ -444,23 +483,30 @@ class IshApp(Framed[Match | AskThis | None]):
             self._say(f"{message}...")
 
     def show_status(self) -> None:
-        """Write the status line: the tree, the state of its index, and the place."""
+        """Write the status line: the tree, the state of its index, and the side.
+
+        While another place opens, say so in place of the state.
+        """
         try:
             line = self.query_one(StatusLine)
         except NoMatches:
             return
-        tree = self.root_path.resolve()
-        name = plain_line(tree.name or str(tree))
-        left = [("ish", "bold $accent"), "  ", (name, "$foreground")]
-        if self._wide:
-            left.append((plain_line(f"   {_home(tree.parent)}"), "$text-muted"))
+        left: list[tuple[str, str] | str] = [("ish", "bold $accent")]
+        state: list[Content | tuple[str, str]] = []
+        if not self._server:
+            tree = self.root_path.resolve()
+            left += ["  ", (plain_line(tree.name or str(tree)), "$foreground")]
+            if self._wide:
+                above = plain_line(f"   {short_path(tree.parent)}")
+                left.append((above, "$text-muted"))
+            state = [self._state]
+        if self.opening is not None:
+            state = [(self.opening_words(), "$warning")]
+        if state:
+            state.append(("  ·  ", "$text-disabled"))
         # Two cells keep the parts apart when the left one is cut.
         right = Content.assemble(
-            "  ",
-            *mode_part(self.modes),
-            self._state,
-            ("  ·  ", "$text-disabled"),
-            (side_words(None), "$accent"),
+            "  ", *mode_part(self.modes), *state, side_part(self.place)
         )
         line.show(Content.assemble(*left), right)
 
@@ -469,6 +515,8 @@ class IshApp(Framed[Match | AskThis | None]):
         results = self.query_one(ResultList)
         results.border_subtitle = "^g flat list" if self.grouped else "^g group by file"
         shared = shared_bar(self.shared_keys(normal=self.modes.normal))
+        if self.places is not None:
+            shared = [*shared, ("^r", "tree")]
         # The shared keys come first, then the keys of the screen, the most
         # useful first, then the way out.
         if self.modes.normal:
@@ -579,6 +627,9 @@ class IshApp(Framed[Match | AskThis | None]):
         self._state = Content.styled(index_words(Index.NO_INDEX), "$warning")
         self.show_status()
         self._say(str(missing))
+        if self.arrived:
+            # A query that came along can hide the text of the preview.
+            self.notify(plain(str(missing)), severity="warning", markup=False)
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
@@ -712,12 +763,7 @@ class IshApp(Framed[Match | AskThis | None]):
             return
 
         chunk, _ = self._current_results[index]
-        # A chunk with a place, such as a slide, has no lines of its file
-        # to show. The session parses the file again for its text.
-        parsed = self.session.text_of(chunk) if chunk.place is not None else None
-        around = shown_around(
-            chunk, parsed, self.session.settings.encodings, self.session.files
-        )
+        around = self._around(chunk)
         _bar, lit = marks_of(
             around.text,
             around.first,
@@ -739,6 +785,25 @@ class IshApp(Framed[Match | AskThis | None]):
             top=self.view_top(chunk),
         )
 
+    def _around(self, chunk: Chunk) -> Around:
+        """Return the text that the preview shows of *chunk*, with its lines.
+
+        A server gave the text of the chunk with the result. Its path names
+        no file of this machine, so read no file for it.
+        """
+        if self._server:
+            text = self.session.preview(chunk)
+            sent = self.session.text_of(chunk) or chunk.text
+            first = chunk.start_line
+            count = len(split_lines(text)) if sent else 0
+            return Around(text, first, range(first, first + count))
+        # A chunk with a place, such as a slide, has no lines of its file
+        # to show. The session parses the file again for its text.
+        parsed = self.session.text_of(chunk) if chunk.place is not None else None
+        return shown_around(
+            chunk, parsed, self.session.settings.encodings, self.session.files
+        )
+
     @work(exclusive=True)
     async def do_search(self, query: str) -> None:
         """Perform semantic search with debounce."""
@@ -755,8 +820,10 @@ class IshApp(Framed[Match | AskThis | None]):
         # Filters may be written into the query, as `lang:cpp under:/src/`.
         # The session strips them before anything reaches the embedder;
         # this interface only needs to know whether words remain.
-        text, _typed = parse_query(query)
-        described = self.session.filters_of(query).describe()
+        text, typed = parse_query(query)
+        # A filter of the settings is for a tree of this machine.
+        used = typed if self._server else self.session.filters_of(query)
+        described = used.describe()
         self._show_filters(described)
 
         if not self._index_ready and not self._stored_ready:
@@ -767,6 +834,14 @@ class IshApp(Framed[Match | AskThis | None]):
 
         self._generation += 1
         mine = self._generation
+        if self._server and not text:
+            # A server lists nothing for filters alone.
+            self._populate_results([], show_scores=False)
+            self._show_count("")
+            self._say(self._type_to_search())
+            return
+        if self._server:
+            self._show_count(f"searching {self.place.name}…")
 
         try:
             if not text:
@@ -781,6 +856,19 @@ class IshApp(Framed[Match | AskThis | None]):
             results = await self._off_loop(self._search_if_current, mine, query)
         except ValueError:
             # A half-typed expression is not an error to report.
+            if self._server:
+                self._show_count("")
+            return
+        except Exception as exc:
+            if not self._server:
+                raise
+            self._show_count("")
+            self.notify(
+                not_searched(self.place, exc),
+                severity="error",
+                markup=False,
+                timeout=15,
+            )
             return
         if results is None:
             return
@@ -802,6 +890,11 @@ class IshApp(Framed[Match | AskThis | None]):
         """
         if generation != self._generation:
             return None
+        if self._server:
+            found, _total = find(
+                self.session, query, self.limit, server=True, ranked=True
+            )
+            return found
         if not self._index_ready:
             # The refresh is still running behind the field. Answer from
             # what is stored, and the refresh asks again when it lands.
@@ -893,8 +986,11 @@ class IshApp(Framed[Match | AskThis | None]):
         """Quit, or under the keymap vim, go from the insert to the normal mode.
 
         Esc on the list, which a click focuses, gives the focus back to
-        the query, and quits nothing.
+        the query, and quits nothing. While another place opens, Esc stops
+        that wait alone.
         """
+        if self.settle():
+            return
         # In the normal mode the query takes Esc itself, and quits.
         if self.modes.vim:
             self.action_normal()
@@ -902,6 +998,23 @@ class IshApp(Framed[Match | AskThis | None]):
             self.query_one(ModalInput).focus()
         else:
             self.exit()
+
+    def action_cancel(self) -> None:
+        """Quit from the normal mode, or stop the wait for another place."""
+        if not self.settle():
+            super().action_cancel()
+
+    def carry(self, opened: Opened) -> Carried:
+        """Return what the next picker gets: the query, the group, the preview."""
+        return replace(
+            super().carry(opened),
+            grouped=self._grouped,
+            preview=self._preview_shown,
+        )
+
+    def readers(self) -> tuple[Joinable, ...]:
+        """Return the threads that search and that read where a source opens."""
+        return self._searcher, self._opener
 
     def action_top(self) -> None:
         """Highlight the first result."""
@@ -1025,14 +1138,20 @@ class IshApp(Framed[Match | AskThis | None]):
         `ty` becomes `type:`, `lang:cp` becomes `lang:cpp`, and a word
         with several answers grows as far as they agree. Show the
         choices when the word is still ambiguous, or pressing the key
-        looks like nothing happened.
+        looks like nothing happened. On the server, the words come from
+        the open tree of this machine.
         """
+        tree = self.session
+        if self._server:
+            if self.places is None or self.places.tree is None:
+                return
+            tree = self.places.tree.session
         field = self.query_one(Input)
-        grown = plain_line(self.session.complete(field.value))
+        grown = plain_line(tree.complete(field.value))
         if grown != field.value:
             field.value = grown
             field.cursor_position = len(grown)
-        choices = self.session.candidates(grown)
+        choices = tree.candidates(grown)
         if choices:
             self.notify("  ".join(choices), title="Complete")
 
@@ -1050,12 +1169,3 @@ class IshApp(Framed[Match | AskThis | None]):
             return
         chunk = match.chunk
         self.start_opening(chunk, lambda: self.session.opening(chunk), self._opener)
-
-
-def _home(path: Path) -> str:
-    """Return *path* with the home directory written as ``~``."""
-    try:
-        inside = path.relative_to(Path.home())
-    except ValueError:
-        return str(path)
-    return "~" if inside == Path() else f"~/{inside}"

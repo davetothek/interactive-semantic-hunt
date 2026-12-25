@@ -3,9 +3,10 @@
 Each line is a question, answered from the chunks a search finds, with a
 citation for each claim. The chat keeps its history in memory while it
 runs, and writes none of it to disk. A line that starts with `/` is a
-command of the chat. A question that fails says why in one line, and the
-chat goes on. Ctrl-C stops the reply that runs, and Ctrl-C or Ctrl-D at
-the prompt ends the chat.
+command of the chat. ``/tree`` and ``/server`` go on in another tree or on
+the server. A question that fails says why in one line, and the chat goes
+on. Ctrl-C stops the reply that runs, and Ctrl-C or Ctrl-D at the prompt
+ends the chat.
 
 The chat of a tree here starts at once. The index refreshes on a thread,
 and its step shows on stderr in the line that a search shows, while no
@@ -25,7 +26,6 @@ import shutil
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -70,12 +70,28 @@ from ish.interfaces.conversation import (
 )
 from ish.interfaces.format import display_path, format_chat
 from ish.interfaces.log import resolve_color
+from ish.interfaces.places import (
+    NO_SERVER,
+    NOTHING,
+    ONE_PLACE,
+    Carried,
+    Kept,
+    NoFolder,
+    Place,
+    Places,
+    Switch,
+    arrival,
+    in_turn,
+    tree_at,
+    why_not,
+)
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
 
 if TYPE_CHECKING:
+    from ish.interfaces.places import Refresh
     from ish.interfaces.python.session import Reach
     from ish.interfaces.refresher import Refresher
 
@@ -430,8 +446,9 @@ def run(
     where: str = "tree",
     tree: Path | None = None,
     config: str | None = None,
-    refresher: "Refresher | None" = None,
+    refresher: "Refresher | Refresh | None" = None,
     question: str = "",
+    places: Places | None = None,
 ) -> int:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
@@ -444,44 +461,77 @@ def run(
     with it later, after the window has left the screen. *refresher*
     refreshes the index of a tree here on a thread, while the chat runs.
     The window asks *question* when it opens. The line loop never does.
+
+    With *places*, whose place that shows is *session*, the person can go
+    on in another tree or on the server. The chat of each place runs in
+    turn. The lines that go on later come after the last one, one for each
+    place that kept a turn.
     """
-    from ish.interfaces.cli.main import hint, report_step
+    from ish.interfaces.cli.main import continue_line, hint, report_step
 
     resumed = chat_log.last(session) if go_on else None
     notice = ""
     if go_on and resumed is None:
         notice = nothing_kept(session, where)
         sys.stderr.write(f"{notice}\n")
-    # The ids of the chats that this chat kept. Another process can keep a
-    # chat of the same place meanwhile, and that is no turn of this chat.
-    saved: set[str] = set()
-    if terminal:
-        ended = in_a_window(
-            session,
-            brief=False,
-            narrowing=narrowing,
-            resumed=resumed,
-            notice=notice,
-            saved=saved,
-            tree=tree,
-            config=config,
-            refresher=refresher,
-            question=question,
-        )
-    else:
-        ended = converse(
-            session,
+    # The ids of the chats that this program kept, for each place. Another
+    # process can keep a chat of the same place meanwhile, and that is no
+    # turn of this program.
+    saved: dict[str, set[str]] = {}
+    start = places.place.key if places is not None else ""
+
+    def one(carried: Carried) -> int | Switch:
+        shown, sent, refresh, root = session, narrowing, refresher, tree
+        # What the line asked for holds in the first chat alone.
+        first = not saved
+        if places is not None and not first:
+            opened = places.shown
+            shown, sent, refresh = opened.session, opened.narrowing, opened.refresh
+            root = places.place.path if places.place.host is None else None
+        key = places.place.key if places is not None else ""
+        ids = saved.setdefault(key, set())
+        if terminal:
+            return in_a_window(
+                shown,
+                brief=False,
+                narrowing=sent,
+                resumed=resumed if first else None,
+                notice=notice if first else "",
+                saved=ids,
+                tree=root,
+                config=config,
+                refresher=refresh,
+                question=question if first else "",
+                places=places,
+                carried=carried,
+            )
+        return converse(
+            shown,
             brief=not full,
-            narrowing=narrowing,
+            narrowing=sent,
             report=report_step,
             color=resolve_color(settings.color, sys.stdout),
             render=sys.stdout.isatty(),
-            resumed=resumed,
-            saved=saved,
-            refresher=refresher,
+            resumed=resumed if first else None,
+            saved=ids,
+            refresher=refresh,
+            places=places,
+            carried=carried,
         )
-    if follow_up and saved:
-        hint(settings, f"Continue later: {follow_up}")
+
+    # With one place alone, no command gives a Switch.
+    ended: Any = one(NOTHING) if places is None else in_turn(places, one)
+    for key, ids in saved.items():
+        if not ids:
+            continue
+        if key == start:
+            line = follow_up
+        elif Place(key).host is not None:
+            line = continue_line(server=True, config=config)
+        else:
+            line = continue_line(path=Path(key), config=config)
+        if line:
+            hint(settings, f"Continue later: {line}")
     return ended
 
 
@@ -502,12 +552,16 @@ def in_a_window(
     saved: set[str] | None = None,
     tree: Path | None = None,
     config: str | None = None,
-    refresher: "Refresher | None" = None,
+    refresher: "Refresher | Refresh | None" = None,
     question: str = "",
-) -> int:
+    places: Places | None = None,
+    carried: Carried = NOTHING,
+) -> int | Switch:
     """Run the chat of the TUI on *session* until the person quits it.
 
-    Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q. A type
+    Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q. Return a
+    ``Switch`` when the person goes on in another of *places*, and start
+    with what the window before *carried* along. A type
     or a label of *narrowing* starts ticked. With *resumed*, the window
     goes on with that kept chat. The window shows
     *notice* when it opens, because it hides what stderr shows. Add the
@@ -531,27 +585,15 @@ def in_a_window(
         config=config,
         refresher=refresher,
         question=question,
+        places=places,
+        carried=carried,
     )
-    app.run()
+    ended = app.run()
     if app.theme_failure:
         from ish.interfaces.cli.main import hint
 
         hint(session.settings, app.theme_failure)
-    return app.return_code or 0
-
-
-def for_chat(settings: Settings) -> Settings:
-    """Return *settings* with the prompt cache and the compaction of a chat.
-
-    A person reads a reply before the next question, which can come
-    more than 5 minutes later. A chat keeps one session until it ends,
-    and claude summarizes it when it grows past ``chat_autocompact``.
-    """
-    return replace(
-        settings,
-        prompt_cache=settings.chat_prompt_cache,
-        autocompact=settings.chat_autocompact,
-    )
+    return ended if isinstance(ended, Switch) else app.return_code or 0
 
 
 def converse(
@@ -566,8 +608,10 @@ def converse(
     terminal: bool | None = None,
     resumed: StoredChat | None = None,
     saved: set[str] | None = None,
-    refresher: "Refresher | None" = None,
-) -> int:
+    refresher: "Refresher | Refresh | None" = None,
+    places: Places | None = None,
+    carried: Carried = NOTHING,
+) -> int | Switch:
     """Run the chat on *session* until the person ends it. Return an exit code.
 
     Build the language model first, so a machine that allows no model
@@ -583,7 +627,10 @@ def converse(
     changes. A filter word in a question still wins over them. With
     *resumed*, go on with that kept chat, as ``/resume`` does. Add the
     id of each chat the store keeps to *saved*. Start *refresher* once
-    the models are built, and show its steps on stderr.
+    the models are built, and show its steps on stderr. Return a
+    ``Switch`` when the person goes on in another of *places*. The chat
+    there starts with the notice of *carried*, and goes on with what the
+    place kept.
     """
     read = read_line or input
     terminal = sys.stdin.isatty() if terminal is None else terminal
@@ -594,6 +641,10 @@ def converse(
         return 1
     ticker: list[Ticker] = []
     filters, rest = taken(narrowing)
+    before = places.kept if places is not None else Kept()
+    if before.filters is not None:
+        filters = before.filters
+    resumed = resumed or before.chat
 
     def ask(asked: str, reading: Reading, short: bool) -> Answer:
         stream = loop.stream
@@ -620,7 +671,7 @@ def converse(
             prepared=True,
             saved=saved,
             filters=now.filters if now else filters,
-            model=now.model if now else "",
+            model=now.model if now else before.model,
             pins=now.pins if now else (),
         )
 
@@ -644,6 +695,11 @@ def converse(
     if terminal:
         _use_readline()
     sys.stderr.write("Ask about the files. /help names the commands.\n")
+    if carried.notice:
+        _say(carried.notice)
+        # The loop takes this text as read, so say it here.
+        if loop.noted:
+            _say(loop.noted)
     refreshing = _Refreshing(loop, typing=terminal)
     if refresher is not None:
         refresher.start(
@@ -654,7 +710,7 @@ def converse(
             name="ish-refresh",
         )
     try:
-        return _talk(loop, read, go_on, resumed, terminal=terminal, color=color)
+        return _talk(loop, read, go_on, resumed, places, terminal=terminal, color=color)
     finally:
         refreshing.ended.set()
         if refresher is not None:
@@ -666,13 +722,15 @@ def _talk(
     read: Callable[[str], str],
     go_on: Callable[[StoredChat], None],
     resumed: StoredChat | None,
+    places: Places | None,
     *,
     terminal: bool,
     color: bool,
-) -> int:
+) -> int | Switch:
     """Read each line of the chat, and answer it or run its command, until the end.
 
     Return 0 for Ctrl-D and ``/quit``, and 130 for Ctrl-C at the prompt.
+    Return a ``Switch`` when ``/tree`` or ``/server`` opened a place.
     """
     session = loop.session
     if resumed is not None:
@@ -746,8 +804,91 @@ def _talk(
             loop.sources()
         elif word == "/open":
             loop.open(words)
+        elif word in ("/tree", "/server"):
+            switch = _change_place(loop, read, word, value, places)
+            if switch is not None:
+                return switch
         else:
             _say(f"{word} is no command of the chat. /help names them.")
+
+
+def _change_place(
+    loop: _Loop,
+    read: Callable[[str], str],
+    word: str,
+    value: str,
+    places: Places | None,
+) -> Switch | None:
+    """Run ``/tree`` or ``/server``. Return the switch once a new place is open.
+
+    ``/tree`` alone lists the places on stdout, one on each line.
+    """
+    if places is None:
+        _say(ONE_PLACE)
+    elif word == "/tree" and not value:
+        found = places.rows()
+        notes = places.notes(found)
+        for row in found:
+            detail = row.detail(notes.get(row.place.key, ""))
+            _list(plain_line(f"{row.place.name}  {detail}"))
+        if places.unread:
+            _say(places.unread)
+        if not places.remote:
+            _say(NO_SERVER)
+    elif word == "/tree":
+        try:
+            place = tree_at(value)
+        except NoFolder as exc:
+            _say(str(exc))
+            return None
+        return _go(loop, read, place, places)
+    elif not places.remote:
+        _say(NO_SERVER)
+    else:
+        return _go(loop, read, Place(places.remote), places)
+    return None
+
+
+def _go(
+    loop: _Loop, read: Callable[[str], str], place: Place, places: Places
+) -> Switch | None:
+    """Open *place*, and return the switch to it. Return None when the chat stays.
+
+    Ask first when no store keeps the turns of the chat. Ctrl-C stops the
+    wait for a place. A place that does not open, or has no model, changes
+    nothing here.
+    """
+    here = places.place
+
+    if place == here:
+        _say(f"Reading {here.name}.")
+        return None
+    if chat_log.is_unkept(loop.session, loop.chat):
+        try:
+            leaves = read(f"{chat_log.LEAVE_UNKEPT} [y/N] ").strip().lower() == "y"
+        except (EOFError, KeyboardInterrupt):
+            sys.stdout.write("\n")
+            leaves = False
+        if not leaves:
+            return None
+    _say(place.opening)
+    opened = None
+    try:
+        opened = places.open(place)
+        # Without a model, the chat there would end the program.
+        opened.session.prepare(loop.chat.brief)
+    except (Exception, KeyboardInterrupt) as exc:
+        if opened is not None:
+            places.drop(opened)
+        if isinstance(exc, KeyboardInterrupt):
+            _say(f"The chat stays on {here.name}.")
+        else:
+            _say(why_not(place, exc))
+        return None
+    kept = chat_log.for_return(loop.session, loop.chat)
+    places.keep(Kept(kept, loop.chat.filters, loop.chat.model))
+    told = arrival(opened.place, here, kept=kept is not None, list_with="/chats")
+    return Switch(opened, Carried(notice=told))
 
 
 def _edit(loop: _Loop, read: Callable[[str], str], *, terminal: bool) -> None:

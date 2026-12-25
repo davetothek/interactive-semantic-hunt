@@ -4,7 +4,9 @@ import io
 import itertools
 import json
 from collections.abc import Iterator
+from email.message import Message
 from functools import partial
+from urllib.error import HTTPError
 
 import pytest
 
@@ -210,6 +212,57 @@ class TestUrlWithAPassword:
         )
 
 
+class TestUrlWithAQuery:
+    """An error named the server with its query, which can hold a token."""
+
+    URL = "https://ish.example.com/mcp?key=EXAMPLE#EXAMPLE"
+
+    def _message(self, monkeypatch, answer) -> str:
+        monkeypatch.setattr(_client_module, "open_without_redirects", answer)
+        with pytest.raises(ChunkSourceError) as failure:
+            RemoteClient(self.URL, TOKEN, MCP_TOKEN_ENV_VAR).call("echo", {})
+        return str(failure.value)
+
+    @pytest.mark.parametrize("code", [302, 401, 500])
+    def test_a_refused_request_shows_no_query(self, monkeypatch, code: int) -> None:
+        def refused(request, timeout):
+            raise HTTPError(request.full_url, code, "no", Message(), None)
+
+        text = self._message(monkeypatch, refused)
+        assert text.startswith("https://ish.example.com/mcp ")
+        assert "EXAMPLE" not in text
+
+    @pytest.mark.parametrize(
+        "body", [b"", b"<html>", b"[]", b'{"error": {}}', b'{"result": {"isError": 1}}']
+    )
+    def test_a_bad_reply_shows_no_query(self, monkeypatch, body: bytes) -> None:
+        text = self._message(monkeypatch, lambda *_: io.BytesIO(body))
+        assert "https://ish.example.com/mcp" in text
+        assert "EXAMPLE" not in text
+
+    def test_a_reply_over_the_bound_shows_no_query(self, monkeypatch) -> None:
+        monkeypatch.setattr(_client_module, "MAX_REPLY_BYTES", 1)
+        text = self._message(monkeypatch, lambda *_: io.BytesIO(b"{}"))
+        assert "EXAMPLE" not in text
+
+    def test_a_server_that_is_not_there_shows_no_query(self, monkeypatch) -> None:
+        def nobody(request, timeout):
+            raise ConnectionRefusedError("refused")
+
+        assert self._message(monkeypatch, nobody) == (
+            "Cannot reach https://ish.example.com/mcp: refused"
+        )
+
+    @pytest.mark.parametrize(
+        ("url", "token"), [(URL, ""), (URL.replace("https", "ftp"), TOKEN)]
+    )
+    def test_a_client_that_is_refused_shows_no_query(self, url, token) -> None:
+        with pytest.raises(ChunkSourceError) as failure:
+            RemoteClient(url, token, MCP_TOKEN_ENV_VAR)
+        assert "ish.example.com/mcp" in str(failure.value)
+        assert "EXAMPLE" not in str(failure.value)
+
+
 class TestBadReplies:
     """A server that breaks the protocol gets a message, not a traceback."""
 
@@ -236,6 +289,54 @@ class TestBadReplies:
         client = self._replying(monkeypatch, body.encode())
         with pytest.raises(ChunkSourceError, match="runs ish an older release,"):
             client.require("echo", "label")
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            [],
+            "junk",
+            {},
+            {"error": "junk"},
+            {"result": "junk"},
+            {"result": ["junk"]},
+            {"result": {"content": "junk"}},
+            {"result": {"content": ["junk"]}},
+            {"result": {"content": None}},
+        ],
+    )
+    def test_a_reply_in_the_wrong_shape_says_so(self, monkeypatch, reply) -> None:
+        """Such a reply gave "'str' object has no attribute 'get'"."""
+        client = self._replying(monkeypatch, json.dumps(reply).encode())
+        with pytest.raises(ChunkSourceError) as failure:
+            client.call("echo", {})
+        assert str(failure.value) == (
+            "https://example.invalid/mcp sent a reply that ish does not understand."
+        )
+
+    @pytest.mark.parametrize(
+        "tools",
+        [
+            "junk",
+            [{"name": "echo", "inputSchema": "junk"}],
+            [{"name": "echo", "inputSchema": {"properties": [["junk"]]}}],
+        ],
+    )
+    def test_a_tool_list_in_the_wrong_shape_says_so(self, monkeypatch, tools) -> None:
+        body = json.dumps({"result": {"tools": tools}}).encode()
+        with pytest.raises(ChunkSourceError, match="ish does not understand"):
+            self._replying(monkeypatch, body).require("echo", "label")
+
+    def test_the_words_of_an_error_stay_on_one_line_with_no_token(
+        self, monkeypatch
+    ) -> None:
+        words = "bad\x1b[2J\nhttps://ish.example.com/mcp?token=EXAMPLE"
+        body = json.dumps({"error": {"message": words}}).encode()
+        with pytest.raises(ChunkSourceError) as failure:
+            self._replying(monkeypatch, body).call("echo", {})
+        assert str(failure.value).endswith(
+            "refused initialize: bad\N{REPLACEMENT CHARACTER}[2J "
+            "https://ish.example.com/mcp"
+        )
 
     def test_a_json_rpc_error(self, monkeypatch) -> None:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"message": "bad"}})
