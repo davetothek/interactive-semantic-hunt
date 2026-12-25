@@ -54,11 +54,14 @@ import {
 import { nextSideName } from "./side";
 import type { ChatCommand, Completion, ToolReply } from "./server";
 import type { Mode } from "./source";
+import type { KeymapName } from "./keymap";
 
 /** What the view asks of the extension. */
 export interface ChatHost {
   /** The tree a new chat is about, or undefined when no folder is open. */
   root(): string | undefined;
+  /** Told when the folder that the view reads may have changed. */
+  moved?(): void;
   /**
    * The side a new chat of *root* reads: true for this machine, false
    * for the server, and undefined when there is nothing to ask.
@@ -192,6 +195,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   private notice: string | undefined;
   /** The text the box takes once the page is ready. */
   private pendingFill: { text: string; editing: boolean; focus: boolean } | undefined;
+  /** The keys of the box. */
+  private keymap: KeymapName = "standard";
   /** Whether the box takes the focus once the page is ready. */
   private focusWanted = false;
   /**
@@ -257,6 +262,7 @@ export class ChatView implements vscode.WebviewViewProvider {
         return;
       case "ready":
         this.ready = true;
+        this.sendKeymap();
         this.show(true);
         this.sendFill();
         this.sendFocus();
@@ -298,6 +304,19 @@ export class ChatView implements vscode.WebviewViewProvider {
   fill(text: string, editing = false, focus = true): void {
     this.pendingFill = { text, editing, focus };
     this.sendFill();
+  }
+
+  /** Give the box the keys of *name*, now and when a page starts. */
+  setKeymap(name: KeymapName): void {
+    this.keymap = name;
+    this.sendKeymap();
+  }
+
+  private sendKeymap(): void {
+    if (this.view === undefined || !this.ready) {
+      return;
+    }
+    void this.view.webview.postMessage({ type: "keymap", keymap: this.keymap });
   }
 
   /** Put the cursor in the box of the view, now or when its page is ready. */
@@ -606,7 +625,13 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.show();
   }
 
+  /** The folder that the view reads: that of the chat in view, else of a new one. */
+  folder(): string | undefined {
+    return this.book.current?.root ?? this.host.root();
+  }
+
   private show(scroll = false): void {
+    this.host.moved?.();
     const chat = this.book.current;
     const folder = path.basename(chat?.root ?? this.host.root() ?? "");
     const mode = this.host.mode();

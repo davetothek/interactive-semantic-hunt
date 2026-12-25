@@ -546,6 +546,7 @@ def mcp(settings: Settings) -> int:
     from ish.interfaces.mcp.server import (
         AGENT_INSTRUCTIONS,
         SERVER_NAME,
+        client_meta,
         installed_version,
     )
     from ish.interfaces.signals import parent_watched, terminated_as_interrupt
@@ -555,7 +556,13 @@ def mcp(settings: Settings) -> int:
     except Exception as exc:
         return _failed(exc)
     log.info("Serving the tree of %s", tools.host)
-    server = Server(SERVER_NAME, installed_version(), tools.tools(), AGENT_INSTRUCTIONS)
+    server = Server(
+        SERVER_NAME,
+        installed_version(),
+        tools.tools(),
+        AGENT_INSTRUCTIONS,
+        client_meta(settings),
+    )
     # On SIGTERM, the answer under way stops the model it runs. The
     # server also ends when its editor goes away.
     with terminated_as_interrupt():

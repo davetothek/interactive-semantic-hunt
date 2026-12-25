@@ -97,7 +97,7 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   };
   const state = () => posted.filter((message) => message.type === "state").at(-1) as unknown as State;
-  return { view, calls, posted, quietly, send, type, state };
+  return { view, calls, posted, quietly, send, type, state, receive: (message: unknown) => receive(message) };
 }
 
 test("a query shows its results, its facets, and the first row highlighted", async () => {
@@ -379,4 +379,39 @@ test("ctrl+y with no result says that there is none", async () => {
   vscode.shown.length = 0;
   await page.send({ type: "copy", index: -1, version: page.state().version });
   assert.deepEqual(vscode.shown, ["ish: no result to copy"]);
+});
+
+test("the keymap reaches the page once it listens, and each change after", () => {
+  const { view, posted, receive } = started(() => ({}));
+  const keymaps = () => posted.filter((message) => message.type === "keymap").map((m) => m.keymap);
+  assert.deepEqual(keymaps(), ["standard"]);
+  view.setKeymap("vim");
+  assert.deepEqual(keymaps(), ["standard", "vim"]);
+  receive({ type: "ready" });
+  assert.deepEqual(keymaps(), ["standard", "vim", "vim"]);
+});
+
+test("J and K scroll the editor in view half its height, within the file", () => {
+  const { receive } = started(() => ({}));
+  const revealed: number[] = [];
+  const editor = (top: number) => ({
+    visibleRanges: [{ start: { line: top }, end: { line: top + 20 } }],
+    document: { lineCount: 100 },
+    revealRange: (range: { start: { line: number } }) => revealed.push(range.start.line),
+  });
+  const window = vscode.window as unknown as { activeTextEditor?: unknown };
+  window.activeTextEditor = undefined;
+  receive({ type: "scroll", step: 1 });
+  window.activeTextEditor = editor(30);
+  receive({ type: "scroll", step: 1 });
+  receive({ type: "scroll", step: -1 });
+  window.activeTextEditor = editor(95);
+  receive({ type: "scroll", step: 1 });
+  window.activeTextEditor = undefined;
+  assert.deepEqual(revealed, [40, 20, 99]);
+});
+
+test("the view reads the folder of its search", () => {
+  const { view } = started(() => ({}));
+  assert.equal(typeof view.folder(), "string");
 });

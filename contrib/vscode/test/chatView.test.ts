@@ -920,3 +920,23 @@ test("the focus of a command reaches the page once it listens", () => {
   view.focus();
   assert.equal(focused(), 2);
 });
+
+test("the keymap reaches the page once it listens, and each change after", () => {
+  const { view, posted, send } = open(new Host());
+  const keymaps = () => posted.filter((message) => message.type === "keymap").map((m) => m.keymap);
+  view.setKeymap("vim");
+  assert.deepEqual(keymaps(), []);
+  send({ type: "ready" });
+  view.setKeymap("standard");
+  assert.deepEqual(keymaps(), ["vim", "standard"]);
+});
+
+test("the view reads the folder of the workspace before a chat, and says when it may move", () => {
+  let moves = 0;
+  const host = new Host();
+  Object.assign(host, { moved: () => (moves += 1) });
+  const view = new ChatView(host);
+  assert.equal(view.folder(), host.root());
+  view.update();
+  assert.equal(moves, 1);
+});

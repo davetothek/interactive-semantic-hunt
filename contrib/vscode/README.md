@@ -87,6 +87,55 @@ of the result and marks its lines in the overview ruler. A preview
 marks nothing in the text or in the gutter. `ish.preview` turns it off.
 A result of a page or a slide has no preview, and opens on `Enter`.
 
+### The keys of Vim
+
+The query field of the Search view and the question field of the Chat
+view have the normal mode of Vim, off by default. Set
+`keymap = "vim"` in the ish config to turn it on in every interface of
+ish. The `ish.keymap` setting of VS Code overrides it for the two views:
+`auto`, the default, as the ish config says, `standard`, or `vim`. A
+change of the setting applies at once.
+
+Under `auto`, each view takes the keymap of the folder that it reads. The
+Chat view reads the folder of its chat, else of the next chat. The Search
+view reads the folder of its results. The ish server that runs in a
+folder reads the config of that folder and gives the keymap. A server of
+another folder does not change the view. A view keeps its keymap until a
+server of its folder gives one. A folder with no local server, searched
+on a server alone, can keep it for that reason. After a change of the
+config, run `ish: Restart the server`. The views take the new value at
+the next search or question. An ish that does not give the keymap changes
+nothing, so the views stay `standard`.
+
+Under `vim`, a field starts in the insert mode. Esc closes an open list
+or the list of keys first, then goes to the normal mode, where a letter
+is a command and types nothing. The prompt changes from `❯` to `❮`,
+`-- NORMAL --` shows, the cursor is a block, and the key bar names the
+keys of the mode. A click on an empty place of the view leaves the keys
+active. The keys that edit the text are
+[those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim).
+A shortcut with Ctrl, Alt, or Cmd keeps its meaning, apart from
+`Ctrl+D` and `Ctrl+U`. The other keys act on the view:
+
+| key | the Search view | the Chat view |
+|---|---|---|
+| `j`, `k` | move the highlight, and preview the result | move a line of the question, and scroll the chat from its first or last line |
+| `gg`, `G` | the first or the last result | the start or the end of the chat |
+| `Ctrl+D`, `Ctrl+U` | move half a page | scroll half a page |
+| `J`, `K` | scroll the preview half its height | select the next or the previous source |
+| `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous answer |
+| `o` | open the result | open the selected source |
+| `yy` | copy `path:line` | copy the last answer |
+| `Enter` | open the result | ask |
+| `?` | list the keys | list the keys |
+
+The list of keys shows the keys of the mode first. In the normal
+mode, `j`, `k`, the arrows, `Ctrl+D`, `Ctrl+U`, Page Up, and Page Down
+scroll it, and `Esc`, `F1`, and `?` close it.
+
+The picker on `Ctrl+Alt+I` and the other boxes of VS Code keep their
+keys.
+
 ### The picker
 
 `Ctrl+Alt+I` opens the same search in a quick pick, over the editor.
@@ -182,7 +231,8 @@ says how to choose a model.
 
 The Chat view is a chat about the tree. It sits in the secondary side
 bar, on the right, beside the other chats of VS Code. The icon in the
-activity bar opens the Search view, not the chat. `ish: Open the chat` shows it, and `ish: Show
+activity bar opens the Search view, not the chat. `ish: Open the chat` shows it, with the cursor
+in the question field, and `ish: Show
 or hide the chat` takes it out of the side bar or puts it back. The
 `ish.chat.show` setting keeps that choice. No key opens it
 until you bind one: in `Preferences: Open Keyboard Shortcuts`, search

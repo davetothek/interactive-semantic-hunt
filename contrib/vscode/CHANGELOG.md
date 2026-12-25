@@ -15,6 +15,11 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   keep the focus in the view, and Enter opens it. When a server is set,
   a switch at the top chooses the side. The picker on `Ctrl+Alt+I`
   works as before.
+- The keys of Vim in the query field of the Search view and the question
+  field of the Chat view. Esc goes to a normal mode that moves and edits
+  as Vim does, moves the results, and selects the sources of an answer.
+  The new `ish.keymap` setting chooses `auto`, the default, as `keymap`
+  of the ish config says, `standard`, or `vim`.
 - `F1` in the text box of the Chat view lists its keys, and a line
   below the box names the main ones.
 - `ish: Open the chat` and `ish: Show or hide the chat` put the cursor in

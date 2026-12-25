@@ -33,6 +33,11 @@ export interface ServerOptions {
    * its own tree, so `ish remote mcp` takes no path and refuses one.
    */
   paths?: boolean;
+  /**
+   * Told the `keymap` that the handshake of each process gives in its
+   * `_meta`, or undefined for an ish that gives none.
+   */
+  onKeymap?: (keymap: unknown) => void;
 }
 
 /** What `index_status` reports, as far as a status bar needs it. */
@@ -179,7 +184,13 @@ export class IshServer {
       capabilities: {},
       clientInfo: { name: "ish-vscode" },
     })
-      .then(() => this.write(notification("notifications/initialized")))
+      .then((result) => {
+        if (this.child === child) {
+          const meta = (result as { _meta?: { keymap?: unknown } } | undefined)?._meta;
+          this.options.onKeymap?.(meta?.keymap);
+          this.write(notification("notifications/initialized"));
+        }
+      })
       .catch(() => undefined);
   }
 

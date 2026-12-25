@@ -11,6 +11,9 @@ import { isFilterWord, KEYS, lastWord, takeCandidate } from "./completion";
 import { linesOf } from "./pick";
 import type { Result } from "./results";
 import { ACCENT_CSS } from "./style";
+import {
+  EDIT_KEYS, editingScript, type Hints, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS, vimBars,
+} from "./vim";
 
 /** The short tag of each kind, as `TEXT_TAGS` of `ish.interfaces.results` gives it. */
 export const TEXT_TAGS: Record<string, string> = {
@@ -229,6 +232,31 @@ export const KEY_HELP: ReadonlyArray<[string, string]> = [
   ["Esc", "close a list"],
 ];
 
+/** The keys of each mode of the keymap `vim`, for the key bar. */
+export const VIM_BAR: { insert: Hints; normal: Hints } = {
+  insert: [["esc", "normal"], ...KEY_BAR],
+  normal: [
+    ["j k", "move"],
+    ["i", "insert"],
+    ["↵ o", "open"],
+    ["yy", "copy"],
+    ["?", "keys"],
+  ],
+};
+
+/** The keys that F1 adds under the keymap `vim`. */
+export const VIM_HELP: Hints = [
+  ...EDIT_KEYS,
+  ["j k", "move the highlight, and preview the result"],
+  ["gg G", "the first or the last result"],
+  ["ctrl+d ctrl+u", "move half a page"],
+  ["J K", "scroll the preview half its height"],
+  ["]f [f", "the first result of the next or the previous file"],
+  ["o", "open the highlighted result"],
+  ["yy", "copy its place, as path:line"],
+  ["?", "show these keys"],
+];
+
 /** What a key of the view does. */
 export type SearchAction =
   | "down"
@@ -328,9 +356,12 @@ export function optionsHtml(
  */
 export function searchPage(nonce: string): string {
   const bar = KEY_BAR.map(([key, label]) => `<span><b>${escapeHtml(key)}</b>${label}</span>`).join("");
-  const help = KEY_HELP.map(
-    ([key, label]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(label)}</dd>`,
-  ).join("");
+  const row = ([key, label]: [string, string], mark: string) =>
+    `<dt${mark}>${escapeHtml(key)}</dt><dd${mark}>${escapeHtml(label)}</dd>`;
+  const help = [
+    ...KEY_HELP.map((entry) => row(entry, "")),
+    ...VIM_HELP.map((entry) => row(entry, ' class="vim"')),
+  ].join("");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -428,11 +459,15 @@ export function searchPage(nonce: string): string {
   #keys { flex: none; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 16px;
     border-top: 1px solid var(--ish-line); font-size: 12px; color: var(--ish-muted); }
   #keys b { font-family: var(--ish-mono); color: var(--ish-accent); margin-right: 5px; }
+  ${VIM_CSS}
+  body.ish-vim #mode { margin-bottom: -6px; }
+  body.ish-vim .vim-bar { flex: none; padding: 8px 16px; border-top: 1px solid var(--ish-line); }
 </style>
 </head>
 <body>
 <div id="top">
   <div id="switch" role="group" aria-label="Where to search"></div>
+  ${MODE_HTML}
   <div id="box">
     <span class="prompt" aria-hidden="true">❯</span>
     <input id="query" type="text" role="combobox" aria-label="Search by meaning" aria-controls="list"
@@ -448,6 +483,11 @@ export function searchPage(nonce: string): string {
   <div id="list" role="listbox" aria-label="Results"></div>
 </div>
 <div id="keys">${bar}</div>
+${vimBars(VIM_BAR.insert, VIM_BAR.normal)}
+<script nonce="${nonce}">
+${editingScript()}
+${PAGE_KEYS_SCRIPT}
+</script>
 <script nonce="${nonce}">
   ${escapeHtml.toString()}
   ${optionsHtml.toString()}
@@ -470,6 +510,14 @@ export function searchPage(nonce: string): string {
   // The candidates of the filter word before the cursor, and the text they are for.
   let offered = null;
   let chosen = 0;
+  // The first row of each file, and whether the query field has the keys of Vim.
+  let files = [];
+  let vim = false;
+  const inNormal = () => vim && document.body.dataset.ishMode === "normal";
+  // Draw the cursor of the normal mode again, after the page wrote the query.
+  function redraw() {
+    if (vim) { ishField.refresh(query); }
+  }
 
   function mark(index, on) {
     const row = byId("r" + index);
@@ -485,12 +533,20 @@ export function searchPage(nonce: string): string {
     if (row !== null) { row.scrollIntoView({ block: "nearest" }); }
     query.setAttribute("aria-activedescendant", row === null ? "" : "r" + index);
   }
+  function go(index) {
+    if (index === undefined) { return; }
+    select(index);
+    vscode.postMessage({ type: "preview", index, version });
+  }
   function move(step) {
-    if (order.length === 0) { return; }
     const at = order.indexOf(selected);
-    const next = order[Math.max(0, Math.min(order.length - 1, at + step))];
-    select(next);
-    vscode.postMessage({ type: "preview", index: next, version });
+    go(order[Math.max(0, Math.min(order.length - 1, at + step))]);
+  }
+  // Highlight the first result of the next file, or of the previous one.
+  function moveFile(step) {
+    const at = order.indexOf(selected);
+    const here = files.filter((index) => order.indexOf(index) <= at).length - 1;
+    go(files[Math.max(0, Math.min(files.length - 1, here + step))]);
   }
   function showOptions() {
     options.hidden = offered === null;
@@ -514,10 +570,12 @@ export function searchPage(nonce: string): string {
     closeOptions();
     query.focus();
     query.setSelectionRange(next.length, next.length);
+    redraw();
     send();
   }
   function before() {
-    const at = query.selectionStart;
+    // The block cursor of the normal mode stands on the last character.
+    const at = inNormal() ? query.selectionEnd : query.selectionStart;
     return typeof at === "number" ? query.value.slice(0, at) : query.value;
   }
   function open(how) {
@@ -544,6 +602,7 @@ export function searchPage(nonce: string): string {
       closeOptions();
     } else if (action === "keys" || action === "closeKeys") {
       help.hidden = action === "closeKeys";
+      if (vim && action === "keys") { byId("main").scrollTop = 0; }
     }
   }
   // A key the view takes stops here, so VS Code runs no command of its own for it.
@@ -551,7 +610,40 @@ export function searchPage(nonce: string): string {
     event.preventDefault();
     event.stopPropagation();
   }
-  document.addEventListener("keydown", (event) => {
+  // The actions of the normal mode, as the picker of the terminal has them.
+  function normalAct(action) {
+    const step = action.includes("-1") ? -1 : 1;
+    if (action.startsWith("move(")) {
+      act(offered !== null ? (step > 0 ? "next" : "previous") : (step > 0 ? "down" : "up"));
+    } else if (action.startsWith("page(")) {
+      // Half the rows in view. A row takes 30 pixels.
+      move(step * Math.max(1, Math.floor(byId("main").clientHeight / 60)));
+    } else if (action === "top" || action === "bottom") {
+      go(order[action === "top" ? 0 : order.length - 1]);
+    } else if (action.startsWith("file(")) {
+      moveFile(step);
+    } else if (action.startsWith("aside(")) {
+      vscode.postMessage({ type: "scroll", step });
+    } else if (action === "open" || action === "copy") {
+      act(action);
+    } else if (action === "keys") {
+      act(help.hidden ? "keys" : "closeKeys");
+    }
+  }
+  // Give a key to the normal mode first. Return true when it used the key,
+  // or changed the mode with it.
+  function vimKey(event) {
+    if (!help.hidden && helpKey(event, inNormal(), byId("main"))) { return true; }
+    const was = inNormal();
+    const used = ishField.key(event, offered !== null || !help.hidden, normalAct);
+    if (!used && was === inNormal()) { return false; }
+    claim(event);
+    if (used && event.key !== "?") { help.hidden = true; }
+    return true;
+  }
+  function onKey(event) {
+    // The rules get a composed key too, because a dead key can be a motion.
+    if (vim && event.target === query && vimKey(event)) { return; }
     const action = searchKey(event, offered !== null, !help.hidden);
     if (action === undefined) { return; }
     const inQuery = event.target === query;
@@ -567,6 +659,17 @@ export function searchPage(nonce: string): string {
     }
     claim(event);
     act(action);
+  }
+  document.addEventListener("keydown", (event) => {
+    // A click on an empty place leaves the focus on the page. The keys of
+    // the normal mode still act there, and go to the query.
+    if (event.target !== query && inNormal() && isFree(event)) {
+      const passed = fieldEvent(event, query);
+      onKey(passed);
+      if (passed.defaultPrevented) { query.focus(); }
+      return;
+    }
+    onKey(event);
   });
   query.addEventListener("input", () => {
     help.hidden = true;
@@ -602,8 +705,15 @@ export function searchPage(nonce: string): string {
   window.addEventListener("focus", () => query.focus());
   window.addEventListener("message", (event) => {
     const data = event.data;
+    if (data.type === "keymap") {
+      vim = data.keymap === "vim";
+      document.body.classList.toggle("ish-vim", vim);
+      if (vim) { ishField.refresh(query); } else { ishField.reset(query); }
+      return;
+    }
     if (data.type === "fill") {
       query.value = data.text;
+      redraw();
       return;
     }
     if (data.type === "completed") {
@@ -616,6 +726,7 @@ export function searchPage(nonce: string): string {
       if (text !== data.text) {
         query.value = text + rest;
         query.setSelectionRange(text.length, text.length);
+        redraw();
         closeOptions();
         send();
         if (candidates.length > 1) { vscode.postMessage({ type: "complete", text }); }
@@ -630,6 +741,7 @@ export function searchPage(nonce: string): string {
     const fresh = data.version !== version;
     version = data.version;
     order = data.order;
+    files = data.files ?? [];
     selected = data.selected;
     document.body.classList.toggle("remote", data.server === true);
     byId("switch").innerHTML = data.switch;

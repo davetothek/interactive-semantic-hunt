@@ -48,6 +48,7 @@ import { changeSide, dropOldChatSide, sideItems, SideWatch, tellEach } from "./s
 import { ChatView } from "./chatView";
 import { SearchView } from "./searchView";
 import { IshServer } from "./server";
+import { Keymap, type KeymapSetting } from "./keymap";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
 
 /** How long after a save to wait for the next one before refreshing.
@@ -247,7 +248,10 @@ class Servers implements vscode.Disposable {
     return answer === build;
   });
 
-  constructor(private readonly output: vscode.OutputChannel) {}
+  constructor(
+    private readonly output: vscode.OutputChannel,
+    private readonly onKeymap: (root: string, keymap: unknown) => void,
+  ) {}
 
   /**
    * The client of the server that `ISH_REMOTE` or the user config names,
@@ -261,6 +265,7 @@ class Servers implements vscode.Disposable {
         args: ["remote", "mcp"],
         cwd: root,
         paths: false,
+        onKeymap: (value) => this.onKeymap(root, value),
         log: (line) => this.output.appendLine(`[server] ${line}`),
         onStopped: (reason) => this.output.appendLine(`[server] ${reason}`),
       });
@@ -299,6 +304,7 @@ class Servers implements vscode.Disposable {
         command: wanted.command,
         args: wanted.args,
         cwd: root,
+        onKeymap: (value) => this.onKeymap(root, value),
         log: (line) => this.output.appendLine(`[${path.basename(root)}] ${line}`),
         onStopped: (reason) => this.output.appendLine(`[${path.basename(root)}] ${reason}`),
       });
@@ -324,6 +330,7 @@ class Servers implements vscode.Disposable {
         cwd: root,
         paths: local,
         timeoutMs: CHAT_TIMEOUT_MS,
+        onKeymap: (value) => this.onKeymap(root, value),
         log,
         onStopped: log,
       });
@@ -1000,7 +1007,9 @@ async function indexMenu(root: string): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("ish");
-  const servers = new Servers(output);
+  // Each server gives the keymap of the ish config. None starts before
+  // `keymap` exists below.
+  const servers = new Servers(output, (root, value) => keymap.tell(root, value));
   const status = new IndexStatus(servers);
   const answers = new Answers();
   marks = new EditorMarks();
@@ -1019,7 +1028,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // The setting is the one place of the side, so a leftover side value
   // in the state of the workspace is deleted and not copied.
   void dropOldChatSide(state);
-  const chatView = new ChatView({
+  const chatView: ChatView = new ChatView({
+    moved: () => keymap.check(),
     root: () => rootFor(vscode.window.activeTextEditor),
     // The chat reads the side through the path of the search. It reads one side.
     side: async (root) => {
@@ -1147,6 +1157,7 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const searchView: SearchView = new SearchView({
+    moved: () => keymap.check(),
     root: (previous) => {
       const editor = vscode.window.activeTextEditor;
       const uri = editor?.document.uri;
@@ -1217,6 +1228,13 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
+  // The keys of the text fields: the setting, else what ish says.
+  const keymap: Keymap = new Keymap(
+    () => vscode.workspace.getConfiguration("ish").get<KeymapSetting>("keymap", "auto"),
+    [chatView, searchView],
+  );
+  keymap.check();
+
   // The side is one setting. When it changes, by a menu, a command, or the
   // settings, each place that shows it reads it again: the status bar item,
   // the Chat view, and the picker. A chat stays with its side, so the next
@@ -1253,8 +1271,14 @@ export function activate(context: vscode.ExtensionContext): void {
       if (event.affectsConfiguration("ish.source")) {
         sideWatch.check();
       }
+      if (event.affectsConfiguration("ish.keymap")) {
+        keymap.check();
+      }
     }),
-    vscode.window.onDidChangeActiveTextEditor(() => chatView.update()),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      chatView.update();
+      keymap.check();
+    }),
   );
 
   // Search from the selected text of *editor*, or from an empty query.

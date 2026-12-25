@@ -399,3 +399,16 @@ test("the commands of a listing are read in order, and an entry that is no comma
   assert.equal(parseCommands("null"), undefined);
   assert.equal(parseCommands("not json"), undefined);
 });
+
+test("the handshake of each process gives the keymap, and an older ish gives none", async () => {
+  for (const [args, keymap] of [[[FAKE, "--vim"], "vim"], [[FAKE], undefined]] as const) {
+    const told: unknown[] = [];
+    const server = fake({ args: [...args], onKeymap: (value) => told.push(value) });
+    try {
+      await server.callTool("echo", {});
+      assert.deepEqual(told, [keymap]);
+    } finally {
+      server.stop();
+    }
+  }
+});

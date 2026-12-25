@@ -37,7 +37,8 @@ lines.on("line", (line) => {
   }
   const id = message.id;
   if (message.method === "initialize") {
-    reply(id, { protocolVersion: "2025-06-18", serverInfo: { name: "fake" } });
+    const keymap = process.argv.includes("--vim") ? { _meta: { keymap: "vim" } } : {};
+    reply(id, { protocolVersion: "2025-06-18", serverInfo: { name: "fake" }, ...keymap });
     return;
   }
   if (message.method !== "tools/call") {

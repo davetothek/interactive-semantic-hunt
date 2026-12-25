@@ -18,6 +18,7 @@ import { counted } from "./pick";
 import {
   type Entry,
   facetsHtml,
+  groupsOf,
   listHtml,
   noticesHtml,
   type Notice,
@@ -26,6 +27,7 @@ import {
   switchHtml,
 } from "./searchPage";
 import type { Completion } from "./server";
+import type { KeymapName } from "./keymap";
 import type { Mode } from "./source";
 
 /** What a search of a tree reads: the sides, or why there is none. */
@@ -38,6 +40,8 @@ export interface SearchHost {
    * *previous*, else what the picker would take.
    */
   root(previous: string | undefined): string | undefined;
+  /** Told when the folder that the view reads may have changed. */
+  moved?(): void;
   limit(): number;
   debounceMs(): number;
   /** The setting `ish.preview`. */
@@ -76,6 +80,7 @@ interface PageMessage {
   how?: string;
   name?: string;
   mode?: string;
+  step?: number;
 }
 
 export class SearchView implements vscode.WebviewViewProvider {
@@ -113,6 +118,8 @@ export class SearchView implements vscode.WebviewViewProvider {
   /** A count of the searches that set the sides, which an older look must not replace. */
   private searches = 0;
   private readonly pause: Pause;
+  /** The keys of the query field. */
+  private keymap: KeymapName = "standard";
 
   constructor(private readonly host: SearchHost) {
     this.pause = new Pause(() => host.debounceMs());
@@ -140,6 +147,23 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (step !== this.refreshing) {
       this.refreshing = step;
       this.post();
+    }
+  }
+
+  /** The folder that the view reads: that of its results, else of a new search. */
+  folder(): string | undefined {
+    return this.root ?? this.host.root(undefined);
+  }
+
+  /** Give the query field the keys of *name*, now and when a page starts. */
+  setKeymap(name: KeymapName): void {
+    this.keymap = name;
+    this.sendKeymap();
+  }
+
+  private sendKeymap(): void {
+    if (this.ready) {
+      void this.view?.webview.postMessage({ type: "keymap", keymap: this.keymap });
     }
   }
 
@@ -195,6 +219,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     switch (message.type) {
       case "ready":
         this.ready = true;
+        this.sendKeymap();
         void this.view?.webview.postMessage({ type: "fill", text: this.typed });
         this.post();
         void this.look();
@@ -214,6 +239,9 @@ export class SearchView implements vscode.WebviewViewProvider {
         return;
       case "ask":
         this.ask(message.text ?? "");
+        return;
+      case "scroll":
+        scrollPreview(message.step === -1 ? -1 : 1);
         return;
       case "complete":
         void this.complete(message.text ?? "");
@@ -244,6 +272,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       return;
     }
     this.root ??= root;
+    this.host.moved?.();
     const current = this.looks.next();
     const searches = this.searches;
     const [serverSet, reads] = await Promise.all([
@@ -281,6 +310,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     this.unchosen = false;
     this.root = this.host.root(this.root);
     const root = this.root;
+    this.host.moved?.();
     if (query === "" || root === undefined) {
       this.busy = false;
       this.fill(text, root, [], root === undefined ? [{ text: NO_FOLDER, level: "warn" }] : []);
@@ -376,6 +406,8 @@ export class SearchView implements vscode.WebviewViewProvider {
       notices: noticesHtml(notices),
       list: listHtml(this.listing, this.facet, this.selected),
       order: orderOf(this.listing, this.facet),
+      // The first row of each file, for the keys `]f` and `[f`.
+      files: groupsOf(this.listing, this.facet).map((group) => group.members[0]),
       selected: this.selected,
     });
     if (this.view !== undefined) {
@@ -458,6 +490,19 @@ export class SearchView implements vscode.WebviewViewProvider {
     }
     void this.view?.webview.postMessage({ type: "completed", text, completion });
   }
+}
+
+/** Scroll the editor in view, the preview, half its height, as `J` and `K` ask. */
+function scrollPreview(step: 1 | -1): void {
+  const editor = vscode.window.activeTextEditor;
+  const seen = editor?.visibleRanges[0];
+  if (editor === undefined || seen === undefined) {
+    return;
+  }
+  const half = Math.max(1, Math.floor((seen.end.line - seen.start.line) / 2));
+  const last = editor.document.lineCount - 1;
+  const line = Math.max(0, Math.min(last, seen.start.line + step * half));
+  editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop);
 }
 
 function reason(error: unknown): string {

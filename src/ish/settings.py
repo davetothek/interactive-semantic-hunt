@@ -759,8 +759,9 @@ class Settings:
         metadata=_opt(
             KEYS,
             "Keys of every interface: the picker, the chat of the terminal, "
-            "and the GUI. standard keeps the field ready for typing. vim adds "
-            "a normal mode on Esc, with the keys of Vim to move and to edit.",
+            "the GUI, and the VS Code extension. standard keeps the field ready "
+            "for typing. vim adds a normal mode on Esc, with the keys of Vim to "
+            "move and to edit.",
             tree=True,
             choices=list(KEYMAPS),
         ),

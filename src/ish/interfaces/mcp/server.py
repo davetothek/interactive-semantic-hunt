@@ -2537,6 +2537,15 @@ def _address(text: str) -> tuple[str, int]:
     return host or "127.0.0.1", int(port)
 
 
+def client_meta(settings: Settings) -> dict[str, Any]:
+    """Return what an editor on this machine reads from the handshake.
+
+    ``keymap`` is the value of the option, which the VS Code extension
+    takes while its own setting is ``auto``.
+    """
+    return {"keymap": settings.keymap}
+
+
 def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
     """Run the MCP server on stdio, or over HTTP with ``--http``.
 
@@ -2573,6 +2582,8 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
         installed_version(),
         tools.tools(),
         agent_instructions(settings, over_http=bool(args.http)),
+        # A client over HTTP is on another machine, with a config of its own.
+        None if args.http else client_meta(settings),
     )
     # A client stops the server with SIGTERM, as the Stop of the Chat view
     # of VS Code does. The answer under way then stops the model it runs,

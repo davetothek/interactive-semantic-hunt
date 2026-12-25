@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import * as vm from "node:vm";
 
+import { pageScript } from "./page_script";
+
 import {
   type Entry,
   FACET_LABELS,
@@ -210,8 +212,7 @@ function element(): Element {
 
 /** The page, started, with the keys, the replies, and what it sends. */
 function started() {
-  const script = /<script nonce="n">([\s\S]*?)<\/script>/.exec(searchPage("n"))?.[1];
-  assert.ok(script !== undefined);
+  const script = pageScript(searchPage("n"), "n");
   const elements = new Map<string, Element>();
   const get = (id: string) => {
     if (!elements.has(id)) {
