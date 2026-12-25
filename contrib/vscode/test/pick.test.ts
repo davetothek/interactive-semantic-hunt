@@ -5,11 +5,10 @@ import {
   chatDraft,
   counted,
   cutLeft,
-  DESCRIPTION_CHARS,
+  fileLabel,
   fileOf,
-  folderLabel,
-  folderOf,
-  groupByFolder,
+  groupByFile,
+  linesOf,
   locator,
   pickerTitle,
   rowOf,
@@ -37,16 +36,15 @@ test("a cut never splits a character of two code units", () => {
   assert.equal(cutLeft("😀😀😀.py", 5), "…😀.py");
 });
 
-test("a path gives its folder and its file, with either separator", () => {
-  assert.equal(folderOf("src/ish/application/ranking.py"), "src/ish/application");
-  assert.equal(folderOf("src\\ish\\ranking.py"), "src/ish");
-  assert.equal(folderOf("CLAUDE.md"), "");
+test("a path gives its file name, with either separator", () => {
   assert.equal(fileOf("src/ish/application/ranking.py"), "ranking.py");
   assert.equal(fileOf("src\\ish\\ranking.py"), "ranking.py");
+  assert.equal(fileOf("CLAUDE.md"), "CLAUDE.md");
 });
 
-test("results group by folder, each folder at the place of its best result", () => {
-  const groups = groupByFolder([
+test("results group by file, each file at the place of its best result", () => {
+  // Two files of one folder are two groups.
+  const groups = groupByFile([
     result("src/app/ranking.py", "fuse"),
     result("src/store/sqlite.py", "query"),
     result("src/app/ranking.py", "rank"),
@@ -54,31 +52,46 @@ test("results group by folder, each folder at the place of its best result", () 
     result("src/app/search.py", "search"),
   ]);
   assert.deepEqual(
-    groups.map((group) => [group.folder, group.results.map((r) => r.symbol)]),
+    groups.map((group) => [group.path, group.results.map((r) => r.symbol)]),
     [
-      ["src/app", ["fuse", "rank", "search"]],
-      ["src/store", ["query"]],
-      ["", ["Intro"]],
+      ["src/app/ranking.py", ["fuse", "rank"]],
+      ["src/store/sqlite.py", ["query"]],
+      ["README.md", ["Intro"]],
+      ["src/app/search.py", ["search"]],
     ],
   );
-  assert.deepEqual(groupByFolder([]), []);
+  assert.deepEqual(groupByFile([]), []);
 });
 
-test("a folder at the top takes the name of the tree, and a server says so", () => {
-  assert.equal(folderLabel("src/app", "tree"), "src/app");
-  assert.equal(folderLabel("", "tree"), "tree");
-  assert.equal(folderLabel("docs", "tree", true), "docs · server");
+test("the separator is the path of the file, and a server says so", () => {
+  assert.equal(fileLabel("src/app/ranking.py"), "src/app/ranking.py");
+  assert.equal(fileLabel("README.md"), "README.md");
+  assert.equal(fileLabel("docs/a.md", true), "docs/a.md · server");
 });
 
-test("a long folder of a separator is cut from the left", () => {
-  const folder = `${"deep/".repeat(20)}leaf`;
-  const label = folderLabel(folder, "tree", true);
+test("a long path of a separator is cut from the left, and keeps its file name", () => {
+  const path = `${"deep/".repeat(20)}leaf.py`;
+  const label = fileLabel(path, true);
   assert.ok(label.startsWith("…/"));
-  assert.ok(label.endsWith("/leaf · server"));
+  assert.ok(label.endsWith("/leaf.py · server"));
   assert.equal(Array.from(label.replace(" · server", "")).length <= SEPARATOR_CHARS, true);
 });
 
-test("a row names the symbol, the file and line, and what the chunk holds", () => {
+test("the lines of a result are a range, or one number for one line", () => {
+  assert.equal(linesOf(result("a.py", "f", { startLine: 41, endLine: 118 })), "41–118");
+  assert.equal(linesOf(result("a.py", "f", { startLine: 7, endLine: 7 })), "7");
+});
+
+test("a result with no lines shows the place the server gives, and invents no line", () => {
+  const page = { path: "a.pdf", kind: "section", symbol: "Intro", score: 0, place: "pages 3–4" };
+  assert.equal(linesOf(page), "pages 3–4");
+  assert.equal(rowOf(page).description, "pages 3–4");
+  assert.equal(linesOf({ path: "a.pdf", kind: "x", symbol: "y", score: 0 }), "");
+  assert.equal(locator(page), "a.pdf");
+  assert.equal(chatDraft(page), "About Intro in a.pdf (pages 3–4): ");
+});
+
+test("a row has the kind, the name, and the lines, and the file stays out", () => {
   const row = rowOf(
     result("src/ish/application/ranking.py", "fuse_rankings", {
       summary: "Merge weighted ranked lists with Reciprocal Rank Fusion.",
@@ -86,14 +99,15 @@ test("a row names the symbol, the file and line, and what the chunk holds", () =
   );
   assert.deepEqual(row, {
     label: "$(symbol-method) fuse_rankings",
-    description: "ranking.py:69",
-    detail: "Merge weighted ranked lists with Reciprocal Rank Fusion.",
+    description: "69–84",
+    detail: "function · Merge weighted ranked lists with Reciprocal Rank Fusion.",
   });
-  // No score anywhere in the row: the order says it.
+  // The separator names the file, and the order says the score.
+  assert.ok(!JSON.stringify(row).includes("ranking.py"));
   assert.ok(!JSON.stringify(row).includes("0.5"));
 });
 
-test("a row with no summary shows the kind", () => {
+test("a row with no summary shows the kind as a word", () => {
   assert.equal(rowOf(result("a.py", "go")).detail, "function");
 });
 
@@ -105,15 +119,7 @@ test("a section shows its last heading, and the path of its headings below", () 
     }),
   );
   assert.equal(row.label, "$(book) The gate");
-  assert.equal(row.detail, "The evidence › Ranking › The gate");
-});
-
-test("a long file name is cut from the left in the description", () => {
-  const name = `${"very_long_name_".repeat(5)}.py`;
-  const row = rowOf(result(`src/${name}`));
-  assert.equal(Array.from(row.description).length, DESCRIPTION_CHARS);
-  assert.ok(row.description.startsWith("…"));
-  assert.ok(row.description.endsWith(".py:69"));
+  assert.equal(row.detail, "section · The evidence › Ranking › The gate");
 });
 
 test("a count reads with separators and the plural it needs", () => {

@@ -111,6 +111,26 @@ test("open to the side takes the key of Quick Open, only in the picker", () => {
   );
 });
 
+test("ctrl+y copies the place and alt+enter asks the chat, only in the picker", () => {
+  const keys = (command: string) =>
+    (manifest.contributes.keybindings ?? [])
+      .filter((binding: { command: string }) => binding.command === command)
+      .map((b: { key: string; when: string }) => [b.key, b.when]);
+  assert.deepEqual(keys("ish.copyPlace"), [["ctrl+y", "inQuickOpen && ish.pickerOpen"]]);
+  assert.deepEqual(keys("ish.askQuery"), [["alt+enter", "inQuickOpen && ish.pickerOpen"]]);
+});
+
+test("the keys of the picker are declared, and the palette hides them", () => {
+  const declared = manifest.contributes.commands.map((c: { command: string }) => c.command);
+  const hidden = manifest.contributes.menus.commandPalette
+    .filter((entry: { when: string }) => entry.when === "false")
+    .map((entry: { command: string }) => entry.command);
+  for (const command of ["ish.copyPlace", "ish.askQuery", "ish.openToSide", "ish.complete"]) {
+    assert.ok(declared.includes(command), command);
+    assert.ok(hidden.includes(command), command);
+  }
+});
+
 test("the extension asks for a VS Code that has the secondary side bar", () => {
   // An extension can put a view there from VS Code 1.106.
   const [, minor] = /^\^1\.(\d+)\./.exec(manifest.engines.vscode) ?? [];

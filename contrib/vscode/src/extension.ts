@@ -26,13 +26,13 @@ import {
   remoteAskArgs,
   run as runAsk,
 } from "./ask";
-import { BuildAnswers, type Choice, choose, type Mode } from "./source";
-import { isFilterWord, takeCandidate } from "./completion";
+import { BuildAnswers, type Choice, choose, chooseQuietly, type Mode } from "./source";
+import { asksAbout, isFilterWord, takeCandidate } from "./completion";
 import { noteOnce, type Result, resultsOf } from "./results";
 import {
   chatDraft,
-  folderLabel,
-  groupByFolder,
+  fileLabel,
+  groupByFile,
   locator,
   pickerTitle,
   rowOf,
@@ -41,13 +41,13 @@ import {
 } from "./pick";
 import { STATUS_COMMAND, type StatusView } from "./status";
 import { StatusPoller } from "./statusPoller";
-import { type Filters, quoteSelection, type Side as ChatSide } from "./chat";
+import { type Filters, quoteSelection } from "./chat";
+import { EditorMarks } from "./markEditors";
+import { changeSide, dropOldChatSide, sideItems, SideWatch } from "./side";
 import { ChatView } from "./chatView";
 import { IshServer } from "./server";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
 
-/** How long the lines of a chunk stay marked after it opens. */
-const MARK_MS = 1500;
 /** How long after a save to wait for the next one before refreshing.
  * A format-on-save writes a file twice within a moment. */
 const SAVE_DEBOUNCE_MS = 1000;
@@ -57,6 +57,8 @@ const ANSWER_SCHEME = "ish-answer";
 /** One list entry. A result opens a file. A candidate finishes a word. */
 interface Item extends vscode.QuickPickItem {
   result?: Result;
+  /** Whether the result is of the server, and not of this machine. */
+  remote?: boolean;
   candidate?: string;
 }
 
@@ -65,6 +67,12 @@ interface Picker {
   pick: vscode.QuickPick<Item>;
   complete: () => Promise<void>;
   openToSide: () => void;
+  /** Copy the place of the active row. */
+  copyPlace: () => void;
+  /** Take the query to the Chat view as a question. */
+  askQuery: () => void;
+  /** Read the side again after the setting changed. */
+  resync: () => Promise<void>;
 }
 let active: Picker | undefined;
 
@@ -205,8 +213,7 @@ function settings(): Settings {
   };
 }
 
-/** The keys of what the workspace keeps for the chat. */
-const CHAT_SIDE = "ish.chat.side";
+/** The key of what the workspace keeps for the chat. */
 const CHAT_FILTERS = "ish.chat.filters";
 
 /** How long one turn of a chat may take. A full answer takes about a minute. */
@@ -434,11 +441,18 @@ function rootFor(editor: vscode.TextEditor | undefined): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
-function locate(root: string, result: Result): { uri: vscode.Uri; range: vscode.Range } {
+/**
+ * The file of *result*, and its lines when it has any. A page or a
+ * slide has none, and the file opens with no selection.
+ */
+function locate(root: string, result: Result): { uri: vscode.Uri; range?: vscode.Range } {
   const uri = vscode.Uri.file(path.resolve(root, result.path));
+  if (result.startLine === undefined) {
+    return { uri };
+  }
   // Select the whole chunk: from the head of its first line to the head
   // of the line after its last. VS Code clamps a line past the end.
-  const range = new vscode.Range(result.startLine - 1, 0, result.endLine, 0);
+  const range = new vscode.Range(result.startLine - 1, 0, result.endLine ?? result.startLine, 0);
   return { uri, range };
 }
 
@@ -449,7 +463,7 @@ const OPEN_TO_SIDE: vscode.QuickInputButton = {
 };
 const COPY_PLACE: vscode.QuickInputButton = {
   iconPath: new vscode.ThemeIcon("copy"),
-  tooltip: "Copy path:line",
+  tooltip: "Copy path:line (Ctrl+Y)",
 };
 const CHAT_ABOUT: vscode.QuickInputButton = {
   iconPath: new vscode.ThemeIcon("comment-discussion"),
@@ -459,16 +473,16 @@ const ROW_BUTTONS = [OPEN_TO_SIDE, COPY_PLACE, CHAT_ABOUT];
 
 /**
  * The rows of the results of one side, under a separator for each
- * folder. A result of the server opens the file of the same path in
- * this tree, which holds it when the server serves the same repository.
+ * file. A result of the server opens the file of the same path in this
+ * tree, which holds it when the server serves the same repository.
  * *onServer* marks the separators of the server, for a list that also
- * holds this tree.
+ * holds this tree. *remote* marks each row as a result of the server.
  */
-function toItems(results: readonly Result[], tree: string, onServer: boolean): Item[] {
+function toItems(results: readonly Result[], onServer: boolean, remote: boolean): Item[] {
   const items: Item[] = [];
-  for (const group of groupByFolder(results)) {
+  for (const group of groupByFile(results)) {
     items.push({
-      label: folderLabel(group.folder, tree, onServer),
+      label: fileLabel(group.path, onServer),
       kind: vscode.QuickPickItemKind.Separator,
     });
     for (const result of group.results) {
@@ -479,6 +493,7 @@ function toItems(results: readonly Result[], tree: string, onServer: boolean): I
         // question rather than a label to match, so every entry stays.
         alwaysShow: true,
         result,
+        remote,
       });
     }
   }
@@ -515,6 +530,9 @@ function toCandidates(candidates: readonly string[], value: string): Item[] {
  */
 async function preview(root: string, result: Result): Promise<void> {
   const { uri, range } = locate(root, result);
+  if (range === undefined) {
+    return;
+  }
   const editor = await vscode.window.showTextDocument(uri, {
     selection: range,
     preview: true,
@@ -563,63 +581,44 @@ async function restore(place: Place | undefined, shown: boolean): Promise<void> 
   });
 }
 
-/**
- * The mark on the lines of a chunk that just opened, in the color of the
- * lines that Go to Line marks, so every theme gives it a color it knows.
- */
-function markType(): vscode.TextEditorDecorationType {
-  return vscode.window.createTextEditorDecorationType({
-    backgroundColor: new vscode.ThemeColor("editor.rangeHighlightBackground"),
-    overviewRulerColor: new vscode.ThemeColor("editorOverviewRuler.rangeHighlightForeground"),
-    overviewRulerLane: vscode.OverviewRulerLane.Center,
-    isWholeLine: true,
-  });
-}
-/** The mark, made when the extension starts. */
-let mark: vscode.TextEditorDecorationType | undefined;
-/** The newest mark of each editor, so an old timer leaves a newer mark alone. */
-const marks = new Map<vscode.TextEditor, number>();
-/** The number of the last mark made. */
-let marked = 0;
+/** The one mark of the window, made when the extension starts. */
+let marks: EditorMarks | undefined;
 
 /**
  * Open the chosen chunk for editing in *column*, with the cursor at its
- * head and its lines in the center. Mark its lines for a moment, so the
- * eye finds the chunk, and leave no selection that a key would replace.
+ * head and its lines in the center. Mark its lines until the next
+ * result opens or the file changes, and leave no selection that a key
+ * would replace. *remote* says that the result is of the server.
  */
 async function open(
   root: string,
   result: Result,
   column: vscode.ViewColumn = vscode.ViewColumn.Active,
+  remote = false,
 ): Promise<void> {
   const { uri, range } = locate(root, result);
+  if (range === undefined || result.startLine === undefined) {
+    // A page or a slide has no lines to mark. The system opens it.
+    await vscode.commands.executeCommand("vscode.open", uri, {
+      preview: false,
+      viewColumn: column,
+    });
+    return;
+  }
   const editor = await vscode.window.showTextDocument(uri, {
     selection: new vscode.Range(range.start, range.start),
     preview: false,
     viewColumn: column,
   });
   editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
-  if (mark === undefined) {
-    return;
-  }
-  // The range ends at the head of the line after the chunk, and a whole
-  // line mark there would take that line too. A file that is shorter
-  // than the index says stops the mark at its last line.
-  const last = Math.min(
-    Math.max(range.start.line, range.end.line - 1),
-    editor.document.lineCount - 1,
-  );
-  const lines = new vscode.Range(range.start, editor.document.lineAt(last).range.end);
-  const decoration = mark;
-  const mine = ++marked;
-  marks.set(editor, mine);
-  editor.setDecorations(decoration, [lines]);
-  setTimeout(() => {
-    if (marks.get(editor) === mine) {
-      marks.delete(editor);
-      editor.setDecorations(decoration, []);
-    }
-  }, MARK_MS);
+  marks?.show(editor, result.startLine, result.endLine ?? result.startLine, !remote);
+}
+
+/** Copy the place of *result*, for the button and for the key. */
+function copyPlace(result: Result): void {
+  void vscode.env.clipboard.writeText(locator(result)).then(() => {
+    vscode.window.setStatusBarMessage(`ish: copied ${locator(result)}`, 2000);
+  });
 }
 
 /**
@@ -656,6 +655,7 @@ async function search(
   status: IndexStatus,
   root: string,
   chatAbout: (draft: string) => void,
+  askAbout: (query: string) => void,
   seed = "",
 ): Promise<void> {
   const wanted = settings();
@@ -663,11 +663,19 @@ async function search(
   if (choice === undefined) {
     return;
   }
-  const local = choice.local ? servers.for(root) : undefined;
-  const remote = choice.remote ? servers.remote(root) : undefined;
+  // The sides this picker reads. A change of the setting reads them again.
+  let local = choice.local ? servers.for(root) : undefined;
+  let remote = choice.remote ? servers.remote(root) : undefined;
   // Finish a filter word against the tree that is searched: this one
   // when it is, else the server.
-  const server = local ?? servers.remote(root);
+  let server = local ?? servers.remote(root);
+  let sideShown = sideName(choice);
+  const reads = (next: Choice): void => {
+    local = next.local ? servers.for(root) : undefined;
+    remote = next.remote ? servers.remote(root) : undefined;
+    server = local ?? servers.remote(root);
+    sideShown = sideName(next);
+  };
   // Look for changes now, once, rather than on every keystroke. The
   // search runs against whatever is already stored and improves as the
   // refresh lands. Only this tree is refreshed: a server keeps its own.
@@ -677,11 +685,11 @@ async function search(
     status.follow(root);
   }
   const tree = path.basename(root);
-  const sideShown = sideName(choice);
   const before = placeOf(vscode.window.activeTextEditor);
   const pick = vscode.window.createQuickPick<Item>();
   pick.title = pickerTitle(tree, sideShown);
-  pick.placeholder = "Search by meaning, or narrow with lang:cpp type:doc under:/src/";
+  pick.placeholder =
+    "Search by meaning, or narrow with lang:cpp type:doc under:/src/. Alt+Enter asks the chat.";
   pick.matchOnDescription = false;
   pick.matchOnDetail = false;
 
@@ -706,7 +714,7 @@ async function search(
       const read = resultsOf(found);
       // The title names a list of the server alone, so its separators need not.
       const marked = onServer && local !== undefined;
-      return { items: toItems(read, tree, marked), count: read.length, note: found.note };
+      return { items: toItems(read, marked, onServer), count: read.length, note: found.note };
     } catch (error) {
       return {
         items: [toNotice(error instanceof Error ? error.message : String(error))],
@@ -827,9 +835,10 @@ async function search(
     pick.hide();
   };
 
-  const openToSide = (result: Result | undefined): void => {
-    if (result !== undefined) {
-      leave(() => open(root, result, vscode.ViewColumn.Beside));
+  const openToSide = (result: Item | undefined): void => {
+    const chosen = result?.result;
+    if (chosen !== undefined) {
+      leave(() => open(root, chosen, vscode.ViewColumn.Beside, result?.remote === true));
     }
   };
 
@@ -839,11 +848,9 @@ async function search(
       return;
     }
     if (button === OPEN_TO_SIDE) {
-      openToSide(result);
+      openToSide(item);
     } else if (button === COPY_PLACE) {
-      void vscode.env.clipboard.writeText(locator(result)).then(() => {
-        vscode.window.setStatusBarMessage(`ish: copied ${locator(result)}`, 2000);
-      });
+      copyPlace(result);
     } else if (button === CHAT_ABOUT) {
       leave(() => chatAbout(chatDraft(result)));
     }
@@ -863,7 +870,7 @@ async function search(
     }
     accepted = true;
     pick.hide();
-    void open(root, chosen.result);
+    void open(root, chosen.result, vscode.ViewColumn.Active, chosen.remote === true);
   });
 
   pick.onDidHide(() => {
@@ -880,10 +887,46 @@ async function search(
     }
   });
 
+  const copyActive = (): void => {
+    const result = pick.activeItems[0]?.result;
+    if (result === undefined) {
+      vscode.window.setStatusBarMessage("ish: no result to copy", 2000);
+      return;
+    }
+    copyPlace(result);
+  };
+
+  // The query goes to the Chat view as a question, as alt+Enter does in
+  // the window. A query of filters alone asks nothing.
+  const askQuery = (): void => {
+    const query = pick.value.trim();
+    if (!asksAbout(query)) {
+      void vscode.window.showInformationMessage(
+        "ish: add words to the query first. Alt+Enter asks about them.",
+      );
+      return;
+    }
+    leave(() => askAbout(query));
+  };
+
+  const resync = async (): Promise<void> => {
+    const next = await pickSource(servers, root);
+    if (next === undefined) {
+      return;
+    }
+    reads(next);
+    pick.title = pickerTitle(tree, sideShown);
+    clearTimeout(timer);
+    await run(pick.value);
+  };
+
   active = {
     pick,
     complete,
-    openToSide: () => openToSide(pick.activeItems[0]?.result),
+    openToSide: () => openToSide(pick.activeItems[0]),
+    copyPlace: copyActive,
+    askQuery,
+    resync,
   };
   setPickerOpen(true);
   pick.show();
@@ -1009,13 +1052,35 @@ async function answer(
 }
 
 /**
- * The menu of the status bar item: refresh the index of *root*, restart
- * a server that stopped, or choose where a search goes. The side is the `ish.source` setting of
- * the workspace, so the menu and the settings never disagree.
+ * The one function that changes the side, which Search and Chat share.
+ * It writes the setting `ish.source`. Everything that follows a change
+ * runs when the setting changes, so a person who edits it in the
+ * settings gets the same result.
  */
-async function indexMenu(servers: Servers, status: IndexStatus, root: string): Promise<void> {
-  const now = settings().source;
-  const sides: Array<vscode.QuickPickItem & { mode?: Mode; command?: string }> = [
+async function setSide(wanted: Mode | undefined): Promise<void> {
+  const target =
+    vscode.workspace.workspaceFolders === undefined
+      ? vscode.ConfigurationTarget.Global
+      : vscode.ConfigurationTarget.Workspace;
+  await changeSide(settings().source, wanted, (mode) =>
+    vscode.workspace.getConfiguration("ish").update("source", mode, target),
+  );
+}
+
+/** Ask where Search and Chat read, and change the side to the answer. */
+async function chooseSide(): Promise<void> {
+  const picked = await vscode.window.showQuickPick(sideItems(settings().source), {
+    placeHolder: "Where a search and a chat read",
+  });
+  await setSide(picked?.mode);
+}
+
+/**
+ * The menu of the status bar item: refresh the index of *root*, restart
+ * a server that stopped, or choose where Search and Chat read.
+ */
+async function indexMenu(root: string): Promise<void> {
+  const rows: Array<vscode.QuickPickItem & { mode?: Mode; command?: string }> = [
     {
       label: "$(sync) Refresh the index",
       detail: "Bring the index of this tree up to date. It builds one when there is none.",
@@ -1026,21 +1091,13 @@ async function indexMenu(servers: Servers, status: IndexStatus, root: string): P
       detail: "Stop every ish server of this window. The next search starts one.",
       command: "ish.restart",
     },
-    { label: "Where a search goes", kind: vscode.QuickPickItemKind.Separator },
-    {
-      label: "$(arrow-swap) Automatic",
-      detail: "This machine when the tree has an index, the server when one is set, or both",
-      mode: "auto",
-    },
-    { label: "$(vm) This machine", detail: "The index of this tree", mode: "local" },
-    { label: "$(cloud) The server", detail: "The server that remote names", mode: "remote" },
+    { label: "Where a search and a chat read", kind: vscode.QuickPickItemKind.Separator },
+    ...sideItems(settings().source),
   ];
-  const picked = await vscode.window.showQuickPick(
-    sides.map((item) =>
-      item.mode === now ? { ...item, description: "current" } : item,
-    ),
-    { title: `ish: ${path.basename(root)}`, placeHolder: "Refresh, or choose the side" },
-  );
+  const picked = await vscode.window.showQuickPick(rows, {
+    title: `ish: ${path.basename(root)}`,
+    placeHolder: "Refresh, or choose the side",
+  });
   if (picked === undefined) {
     return;
   }
@@ -1048,19 +1105,7 @@ async function indexMenu(servers: Servers, status: IndexStatus, root: string): P
     await vscode.commands.executeCommand(picked.command);
     return;
   }
-  if (picked.mode === undefined || picked.mode === now) {
-    return;
-  }
-  const target =
-    vscode.workspace.workspaceFolders === undefined
-      ? vscode.ConfigurationTarget.Global
-      : vscode.ConfigurationTarget.Workspace;
-  await vscode.workspace.getConfiguration("ish").update("source", picked.mode, target);
-  // Choose again with the new setting, so the item names the new side,
-  // or hides when the side has nothing to read.
-  servers.chosen.delete(root);
-  await pickSource(servers, root);
-  status.follow(root);
+  await setSide(picked.mode);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -1068,12 +1113,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const servers = new Servers(output);
   const status = new IndexStatus(servers);
   const answers = new Answers();
-  mark = markType();
+  marks = new EditorMarks();
   context.subscriptions.push(
     output,
     servers,
     status,
-    mark,
+    marks,
     vscode.workspace.registerTextDocumentContentProvider(ANSWER_SCHEME, answers),
   );
   let saveTimer: NodeJS.Timeout | undefined;
@@ -1081,34 +1126,44 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // The side the chat reads and its filters stay with the workspace.
   const state = context.workspaceState;
+  // The setting is the one place of the side, so a leftover side value
+  // in the state of the workspace is deleted and not copied.
+  void dropOldChatSide(state);
   const chatView = new ChatView({
     root: () => rootFor(vscode.window.activeTextEditor),
+    // The chat reads the side through the path of the search. It reads one side.
     side: async (root) => {
       if (!installed()) {
         return undefined;
       }
-      const wanted = state.get<ChatSide>(CHAT_SIDE, "auto");
-      if (wanted === "remote") {
-        if (await servers.remoteUp(root)) {
-          return false;
-        }
-        void vscode.window.showWarningMessage(
-          `ish: ${servers.remote(root).lastError || "no server answers"}`,
-        );
-        return undefined;
-      }
-      if (wanted === "local") {
-        const indexed = await servers.for(root).exists(root).catch(() => false);
-        return indexed || (await servers.builds.agree(root)) ? true : undefined;
-      }
       return (await pickSource(servers, root))?.local;
     },
+    mode: () => settings().source,
+    // The same choice with no question and no message, for the line above the box.
+    preview: async (root) => {
+      if (find(vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp"), machine()) === undefined) {
+        return undefined;
+      }
+      const choice = await choose(settings().source, {
+        hasIndex: () => servers.for(root).exists(root).catch(() => false),
+        serverUp: () => servers.remoteUp(root),
+        agreeToBuild: async () => true,
+      });
+      return choice?.local;
+    },
+    complete: async (root, local, text) => {
+      try {
+        return await (local ? servers.for(root) : servers.remote(root)).complete(text, root);
+      } catch {
+        return undefined;
+      }
+    },
+    mark: (editor, start, end, local) => marks?.show(editor, start, end, local),
     commands: (root, local) => servers.chat(root, local).chatCommands(root),
     call: (root, local, tool, args) =>
       servers.chat(root, local).callToolReply(tool, local ? { ...args, path: root } : args),
     stop: (root, local) => servers.chat(root, local).stop(),
     starts: (root, local) => servers.chat(root, local).starts,
-    wanted: () => state.get<ChatSide>(CHAT_SIDE, "auto"),
     filters: () => state.get<Filters>(CHAT_FILTERS, { types: [], labels: [] }),
     keepFilters: (filters) => state.update(CHAT_FILTERS, filters),
     signIn: () => {
@@ -1158,28 +1213,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("ish.newChat", () => chatView.newChat()),
     vscode.commands.registerCommand("ish.chatHistory", () => chatView.history()),
     vscode.commands.registerCommand("ish.chatFilters", () => chatView.chooseFilters()),
-    vscode.commands.registerCommand("ish.chatSide", async () => {
-      const sides: Array<vscode.QuickPickItem & { side: ChatSide }> = [
-        {
-          label: "Automatic",
-          detail: "This tree when it has an index, else the server",
-          side: "auto",
-        },
-        { label: "This tree", detail: "The index on this machine", side: "local" },
-        { label: "The server", detail: "The server that remote names", side: "remote" },
-      ];
-      const now = state.get<ChatSide>(CHAT_SIDE, "auto");
-      const picked = await vscode.window.showQuickPick(
-        sides.map((item) => ({ ...item, picked: item.side === now })),
-        { placeHolder: "Where a new chat asks" },
-      );
-      if (picked !== undefined && picked.side !== now) {
-        await state.update(CHAT_SIDE, picked.side);
-        // A chat stays with its side, so the next question starts a new
-        // one. The line above the question says where it goes.
-        chatView.newChat(false);
-      }
-    }),
+    vscode.commands.registerCommand("ish.chatSide", () => chooseSide()),
   );
 
   const withRoot = (body: (root: string, editor: vscode.TextEditor | undefined) => void) => {
@@ -1202,10 +1236,53 @@ export function activate(context: vscode.ExtensionContext): void {
     void showChat(true).then(() => chatView.fill(draft));
   };
 
+  // Open the Chat view and ask the query of the picker as a question.
+  const askAbout = (query: string): void => {
+    void showChat(true).then(() => chatView.ask(query));
+  };
+
+  // The side is one setting. When it changes, by a menu, a command, or the
+  // settings, each place that shows it reads it again: the status bar item,
+  // the Chat view, and the picker. A chat stays with its side, so the next
+  // question starts a new chat.
+  const sideWatch = new SideWatch(
+    () => settings().source,
+    () => {
+      void (async () => {
+        const roots = [...servers.chosen.keys()];
+        servers.chosen.clear();
+        for (const root of roots) {
+          // The person changed a setting. Ask no question and show no
+          // warning: the next search asks them.
+          const choice = await chooseQuietly(settings().source, {
+            hasIndex: () => servers.for(root).exists(root).catch(() => false),
+            serverUp: () => servers.remoteUp(root),
+          });
+          if (choice !== undefined) {
+            servers.chosen.set(root, choice);
+          }
+          status.follow(root);
+        }
+        chatView.newChat(false);
+        chatView.refresh();
+        status.update();
+        await active?.resync();
+      })();
+    },
+  );
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("ish.source")) {
+        sideWatch.check();
+      }
+    }),
+    vscode.window.onDidChangeActiveTextEditor(() => chatView.update()),
+  );
+
   // Search from the selected text of *editor*, or from an empty query.
   const searchSelection = (root: string, editor: vscode.TextEditor | undefined): void => {
     const selected = editor === undefined ? "" : editor.document.getText(editor.selection);
-    void search(servers, status, root, chatAbout, selectionSeed(selected));
+    void search(servers, status, root, chatAbout, askAbout, selectionSeed(selected));
   };
 
   context.subscriptions.push(
@@ -1214,9 +1291,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("ish.openToSide", () => {
       active?.openToSide();
     }),
+    vscode.commands.registerCommand("ish.copyPlace", () => {
+      active?.copyPlace();
+    }),
+    vscode.commands.registerCommand("ish.askQuery", () => {
+      active?.askQuery();
+    }),
     vscode.commands.registerCommand(
       "ish.indexMenu",
-      withRoot((root) => void indexMenu(servers, status, root)),
+      withRoot((root) => void indexMenu(root)),
     ),
     vscode.commands.registerCommand(
       "ish.searchHere",
@@ -1227,7 +1310,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const file = editor?.document.uri.fsPath;
         const here = file === undefined ? "" : path.relative(root, path.dirname(file));
         const seed = here === "" ? "" : `under:/${here.split(path.sep).join("/")}/ `;
-        void search(servers, status, root, chatAbout, seed);
+        void search(servers, status, root, chatAbout, askAbout, seed);
       }),
     ),
     vscode.commands.registerCommand(

@@ -6,7 +6,14 @@
 // candidate back into the query.
 
 /** The filters a query may carry. The server reads these same words. */
-export const KEYS = ["lang:", "type:", "label:", "under:"] as const;
+const WORDS = ["lang:", "type:", "label:", "under:"];
+
+// The Chat view runs the functions below as they are, through their
+// text, with `WORDS` defined in its page. Each one uses nothing but its
+// arguments and `WORDS`.
+
+/** The filters a query may carry, as the page of the Chat view gets them. */
+export const KEYS: readonly string[] = WORDS;
 
 /** The last word of *text*, which is what completion works on. */
 export function lastWord(text: string): string {
@@ -26,7 +33,7 @@ export function isFilterWord(text: string): boolean {
   if (word === "") {
     return false;
   }
-  return KEYS.some((key) => key.startsWith(word) || word.startsWith(key));
+  return WORDS.some((key) => key.startsWith(word) || word.startsWith(key));
 }
 
 /**
@@ -41,8 +48,20 @@ export function takeCandidate(text: string, candidate: string): string {
   const word = lastWord(text);
   const head = text.slice(0, text.length - word.length);
   const colon = word.indexOf(":");
-  if (colon >= 0 && KEYS.includes(word.slice(0, colon + 1) as (typeof KEYS)[number])) {
+  if (colon >= 0 && WORDS.includes(word.slice(0, colon + 1))) {
     return `${head}${word.slice(0, colon + 1)}${candidate} `;
   }
   return `${head}${candidate}`;
+}
+
+/**
+ * Whether *query* holds a word to ask about. A query of filters alone,
+ * such as `type:code`, or with a key still to finish, such as `type:`,
+ * has none, and neither has an empty query. This is the rule of
+ * `asks_about` in `ish.interfaces.results`.
+ */
+export function asksAbout(query: string): boolean {
+  return query
+    .split(/\s+/)
+    .some((word) => word !== "" && !KEYS.some((key) => word.startsWith(key)));
 }

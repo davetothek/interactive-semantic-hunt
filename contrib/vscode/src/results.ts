@@ -9,8 +9,11 @@ export interface Result {
   score: number;
   /** The path as printed, relative to the server's tree or absolute. */
   path: string;
-  startLine: number;
-  endLine: number;
+  /** The first and last line, 1-based. A page, a slide, a section, or a block of cells has none. */
+  startLine?: number;
+  endLine?: number;
+  /** Where a result without lines sits, as the server gives it: `page 3`, `slide 2`. */
+  place?: string;
   kind: string;
   symbol: string;
   /** One line that says what the chunk holds. Only an entry of `_meta` has it. */
@@ -49,10 +52,40 @@ export function parseResults(lines: readonly string[]): Result[] {
   return results;
 }
 
+/** The text of a number or a range of numbers: `3`, or `3–5`. */
+function span(start: unknown, end: unknown): string {
+  return start === end || typeof end !== "number" ? String(start) : `${start}–${end}`;
+}
+
+/**
+ * The place of a result that has no lines, as the server gives it, or
+ * undefined for a location that holds nothing to show. The client
+ * invents no line for a page or a slide.
+ */
+export function placeOf(location: Record<string, unknown>): string | undefined {
+  switch (location.kind) {
+    case "page":
+    case "slide":
+      return typeof location.start === "number"
+        ? `${location.kind}${location.end === location.start ? "" : "s"} ${span(location.start, location.end)}`
+        : undefined;
+    case "section":
+      return typeof location.number === "string" && location.number !== ""
+        ? `section ${location.number}`
+        : undefined;
+    case "cells":
+      return typeof location.sheet === "string" && typeof location.cells === "string"
+        ? `${location.sheet}!${location.cells}`
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
 /**
  * Read one entry of `_meta.entries`, or return undefined for an entry
- * that is not a result of lines. A chunk of a slide or a page has no
- * line to open, and the lines of the text leave it out too.
+ * that is not a result. A result of lines has its lines. A page, a
+ * slide, a section, or a block of cells has the place the server gives.
  */
 export function parseEntry(entry: unknown): Result | undefined {
   if (typeof entry !== "object" || entry === null) {
@@ -64,20 +97,30 @@ export function parseEntry(entry: unknown): Result | undefined {
     typeof read.path !== "string" ||
     typeof read.kind !== "string" ||
     typeof read.symbol !== "string" ||
-    location?.kind !== "lines" ||
-    typeof location.start !== "number" ||
-    typeof location.end !== "number"
+    typeof location !== "object" ||
+    location === null
   ) {
     return undefined;
   }
   const result: Result = {
     score: typeof read.score === "number" ? read.score : 0,
     path: read.path,
-    startLine: location.start,
-    endLine: location.end,
     kind: read.kind,
     symbol: read.symbol,
   };
+  if (location.kind === "lines") {
+    if (typeof location.start !== "number" || typeof location.end !== "number") {
+      return undefined;
+    }
+    result.startLine = location.start;
+    result.endLine = location.end;
+  } else {
+    const place = placeOf(location);
+    if (place === undefined) {
+      return undefined;
+    }
+    result.place = place;
+  }
   if (typeof read.summary === "string" && read.summary !== "") {
     result.summary = read.summary;
   }
@@ -99,6 +142,14 @@ export function resultsOf(found: {
   return found.entries
     .map(parseEntry)
     .filter((result): result is Result => result !== undefined);
+}
+
+/**
+ * The lines of a place as a person reads them: `41–118`, or `41` for
+ * one line. The picker and the Chat view both use it.
+ */
+export function lineSpan(start: number, end?: number): string {
+  return end === undefined || end === start ? `${start}` : `${start}–${end}`;
 }
 
 /** The codicon that stands for a chunk kind in the list. */

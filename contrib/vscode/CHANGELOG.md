@@ -7,6 +7,48 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- `Ctrl+Y` in the picker copies the place of the active row, as the
+  copy button does. `Alt+Enter` takes the query to the Chat view as a
+  question, with its filters, as `Alt+Enter` does in the window. A
+  query of filters alone asks nothing. Both keys work only while the
+  picker is open, and the command palette does not list them.
+- Tab finishes a filter word in the text box of the Chat view, as it
+  does in the picker. When several values fit, the view lists them
+  with the commands. Tab, Enter, or a click takes one, and Escape hides
+  the list. The view asks the server that the chat reads.
+- The Chat view says where the next question goes, `this machine` or
+  `the server`, before you send it. A question that would go to a
+  server the view did not name waits until you send it again.
+- A result of a page, a slide, a section, or a block of cells shows in
+  the picker with the place the server gives, such as `pages 3–4`.
+
+### Changed
+
+- The picker groups the results by file, not by folder. The separator
+  is the path of the file, cut from the left, and ends with `· server`
+  for a result of the server in a list of both sides. A row shows the
+  icon of the kind, the name, and the lines of the result, such as
+  `41–118`. The file name leaves the row, and the kind stays below it
+  as a word.
+- The mark of an opened result stays until the next result opens, the
+  file changes, or the file closes. It is a tint of the theme and a
+  bar in the gutter, orange for this machine and teal for the server.
+  Only one mark exists in the window, and a source that the chat opens
+  uses it too. The mark comes back when a tab comes back.
+- The chat follows the setting `ish.source`, as the search does. The
+  side that the chat kept in the workspace is deleted, and it is not
+  copied to the setting. One command, `ish: Choose where a search and
+  a chat read`, the menu of the status bar item, and the chip of the
+  Chat view change the side. The side shows in the picker title, in
+  the Chat view, and in the status bar item, and all three follow an
+  edit of the setting. A change of the side starts a new chat.
+- The menus, the titles, and the lines of the Chat view call the sides
+  `this machine`, `the server`, and `this machine and the server`.
+  The chip of the side no longer shows the name of the server. The
+  name stays in its tooltip.
+
 ## 0.7.0 - 2026-12-20
 
 ### Added

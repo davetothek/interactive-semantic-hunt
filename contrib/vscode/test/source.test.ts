@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { BuildAnswers, type Choice, choose, type Mode } from "../src/source";
+import { BuildAnswers, type Choice, choose, chooseQuietly, type Mode } from "../src/source";
 
 /** A probe whose answers the test sets, and which counts the questions. */
 function probe(hasIndex: boolean, serverUp: boolean, agree: boolean) {
@@ -87,4 +87,17 @@ test("the question comes once for each tree, and the answer stands", async () =>
   answers.clear();
   await answers.agree("/no");
   assert.deepEqual(asked, ["/no", "/yes", "/no"]);
+});
+
+test("a change of the setting chooses a side with no question and no message", async () => {
+  const probe = (index: boolean, server: boolean) => ({
+    hasIndex: async () => index,
+    serverUp: async () => server,
+  });
+  // `local` with no index would ask to build one. Quietly, it gives nothing.
+  assert.equal(await chooseQuietly("local", probe(false, false)), undefined);
+  assert.equal(await chooseQuietly("auto", probe(false, false)), undefined);
+  assert.equal(await chooseQuietly("remote", probe(false, false)), undefined);
+  assert.deepEqual(await chooseQuietly("auto", probe(true, true)), { local: true, remote: true });
+  assert.deepEqual(await chooseQuietly("remote", probe(false, true)), { local: false, remote: true });
 });

@@ -5,7 +5,11 @@
 // builds the page. It knows nothing of the editor, so it needs no
 // window to test.
 
+import { lineSpan } from "./results";
+import { KEYS, isFilterWord, lastWord, takeCandidate } from "./completion";
 import type { ChatCommand } from "./server";
+import { nextSideName, THE_SERVER, THIS_MACHINE } from "./side";
+import type { Mode } from "./source";
 
 /** The first version of ish whose server has the `chat` tool. */
 export const NEEDS_ISH = "0.18.0";
@@ -166,32 +170,25 @@ export function modelHeld(chat: Pick<Conversation, "model" | "modelStarts">, sta
   return chat.model !== undefined && chat.modelStarts === starts;
 }
 
-/** Where a new chat asks: as the search does, this tree, or the server. */
-export type Side = "auto" | "local" | "remote";
-
 /**
  * Say where the next question goes. A chat in view names its own tree
- * or server. With no chat, name what the person chose for a new one, so
- * a change of the side shows before the first question.
+ * or server. With no chat, name the side a new chat reads: *next* when
+ * it is known, else what the setting *mode* says. The line is on the
+ * screen before a question goes, so none goes to a server unseen.
  */
 export function placeLine(
   chat: Pick<Conversation, "local" | "host"> | undefined,
   folder: string,
-  wanted: Side,
+  mode: Mode,
+  next?: boolean,
 ): string {
   if (chat !== undefined) {
     if (chat.local) {
-      return `this tree: ${folder}`;
+      return `${THIS_MACHINE}: ${folder}`;
     }
-    return chat.host === undefined ? "the server" : `the server ${chat.host}`;
+    return chat.host === undefined ? THE_SERVER : `${THE_SERVER} ${chat.host}`;
   }
-  if (wanted === "local") {
-    return "a new chat asks this tree";
-  }
-  if (wanted === "remote") {
-    return "a new chat asks the server";
-  }
-  return "a new chat asks this tree, or the server when the tree has no index";
+  return `the next question goes to ${nextSideName(mode, next)}`;
 }
 
 /** How many chats the view keeps, which is how many the server keeps. */
@@ -431,14 +428,12 @@ export function withoutValue(filters: Filters, word: FilterWord, value: string):
  * The word the chip of the side shows: where the chat in view asks, or
  * where a new chat asks. `placeLine` gives the whole sentence.
  */
-export function sideWord(chat: Pick<Conversation, "local" | "host"> | undefined, wanted: Side): string {
-  if (chat !== undefined) {
-    return chat.local ? "this machine" : chat.host ?? "the server";
-  }
-  if (wanted === "local") {
-    return "this machine";
-  }
-  return wanted === "remote" ? "the server" : "this machine or the server";
+export function sideWord(
+  chat: Pick<Conversation, "local"> | undefined,
+  mode: Mode,
+  next?: boolean,
+): string {
+  return chat === undefined ? nextSideName(mode, next) : nextSideName(mode, chat.local);
 }
 
 /** One value a filter can take, and how many chunks have it. */
@@ -797,8 +792,9 @@ export function slashCommands(
   );
 }
 
-// The page runs the three functions below as they are, through their
-// text, so each one uses nothing but its arguments and `escapeHtml`.
+// The page runs the functions below as they are, through their text, so
+// each one uses nothing but its arguments and `escapeHtml`. The three
+// of `completion.ts` that it runs use `WORDS`, which the page defines.
 
 /** The commands that complete *typed*: a word that starts with a slash, and no space. */
 export function slashMatches(typed: string, commands: readonly SlashCommand[]): SlashCommand[] {
@@ -828,6 +824,22 @@ export function slashHtml(matches: readonly SlashCommand[], selected: number): s
 }
 
 /**
+ * The list of the candidates of a filter word, with the entry
+ * *selected* marked. A label comes from a tree, so each one is escaped.
+ */
+export function candidateHtml(candidates: readonly string[], selected: number): string {
+  return candidates
+    .map((candidate, index) => {
+      const chosen = index === selected ? " selected" : "";
+      return (
+        `<div class="slash-row${chosen}" role="option" data-candidate="${escapeHtml(candidate)}">` +
+        `<span class="slash-cmd">${escapeHtml(candidate)}</span></div>`
+      );
+    })
+    .join("");
+}
+
+/**
  * The reply without the heading that repeats the question. The view
  * shows the question in a line of its own.
  */
@@ -844,10 +856,7 @@ export function sourceLabel(cited: Cited): string {
   if (cited.line === undefined) {
     return cited.path;
   }
-  const lines = cited.end === undefined || cited.end === cited.line
-    ? `${cited.line}`
-    : `${cited.line}-${cited.end}`;
-  return `${cited.path}:${lines}`;
+  return `${cited.path}:${lineSpan(cited.line, cited.end)}`;
 }
 
 /** Whether a search ran for other words than the question itself. */
@@ -1062,7 +1071,8 @@ export function turnsHtml(turns: readonly Turn[], busy = false): string {
 /**
  * The chips above the text box: one for each filter, which a click on
  * its cross clears, a chip of the model `/model` chose, and the chip of
- * the side, which a click changes.
+ * the side, which a click changes. The chip says `asks this machine`
+ * or `asks the server`, so the side shows before a question goes.
  */
 export function chipsHtml(
   filters: Filters,
@@ -1081,7 +1091,7 @@ export function chipsHtml(
     ...(model ? [chip("model", model)] : []),
   ];
   chips.push(
-    `<a class="side" href="#" data-action="side" title="${escapeHtml(sideTitle)}">${escapeHtml(side)}</a>`,
+    `<a class="side" href="#" data-action="side" title="${escapeHtml(sideTitle)}">asks ${escapeHtml(side)}</a>`,
   );
   return chips.join("");
 }
@@ -1233,6 +1243,11 @@ export function page(nonce: string): string {
   ${escapeHtml.toString()}
   ${slashMatches.toString()}
   ${slashHtml.toString()}
+  ${candidateHtml.toString()}
+  const WORDS = ${JSON.stringify(KEYS)};
+  ${lastWord.toString()}
+  ${isFilterWord.toString()}
+  ${takeCandidate.toString()}
   const SEND = ${JSON.stringify(ICON_SEND)};
   const STOP = ${JSON.stringify(ICON_STOP)};
   const vscode = acquireVsCodeApi();
@@ -1248,12 +1263,41 @@ export function page(nonce: string): string {
   let matches = [];
   let selected = 0;
   let hideTimer;
+  // The candidates of the filter word before the cursor, and the text they are for.
+  let offered = null;
 
+  // The text before the cursor, which is what a filter word ends.
+  function before() {
+    const at = question.selectionStart;
+    return typeof at === "number" ? question.value.slice(0, at) : question.value;
+  }
   function showSlash() {
     matches = slashMatches(question.value, commands);
-    selected = Math.min(selected, Math.max(matches.length - 1, 0));
-    slash.innerHTML = slashHtml(matches, selected);
-    slash.hidden = matches.length === 0;
+    if (matches.length > 0) {
+      offered = null;
+      selected = Math.min(selected, matches.length - 1);
+      slash.innerHTML = slashHtml(matches, selected);
+      slash.hidden = false;
+    } else if (offered !== null) {
+      selected = Math.min(selected, offered.candidates.length - 1);
+      slash.innerHTML = candidateHtml(offered.candidates, selected);
+      slash.hidden = false;
+    } else {
+      selected = 0;
+      slash.innerHTML = "";
+      slash.hidden = true;
+    }
+  }
+  function take(index) {
+    const text = offered.text;
+    const rest = question.value.slice(text.length);
+    const next = takeCandidate(text, offered.candidates[index]);
+    question.value = next + rest;
+    offered = null;
+    selected = 0;
+    showSlash();
+    question.focus();
+    question.setSelectionRange(next.length, next.length);
   }
   function accept(index) {
     question.value = matches[index].cmd + " ";
@@ -1271,15 +1315,49 @@ export function page(nonce: string): string {
     vscode.postMessage({ type: "ask", text, editing });
     editing = false;
     question.value = "";
+    offered = null;
     showSlash();
   }
   document.getElementById("ask").addEventListener("submit", (event) => {
     event.preventDefault();
     submit();
   });
-  question.addEventListener("input", () => { selected = 0; showSlash(); });
+  question.addEventListener("input", () => { offered = null; selected = 0; showSlash(); });
   question.addEventListener("keydown", (event) => {
-    if (!slash.hidden) {
+    if (offered !== null && !slash.hidden) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : offered.candidates.length - 1;
+        selected = (selected + step) % offered.candidates.length;
+        slash.innerHTML = candidateHtml(offered.candidates, selected);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        take(selected);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        offered = null;
+        slash.hidden = true;
+        return;
+      }
+    }
+    if (
+      event.key === "Tab" && slash.hidden && !event.shiftKey &&
+      !event.ctrlKey && !event.altKey && !event.metaKey
+    ) {
+      // A word that is no filter word leaves Tab to the browser, so a
+      // keyboard user can move on.
+      const text = before();
+      if (isFilterWord(text)) {
+        event.preventDefault();
+        vscode.postMessage({ type: "complete", text });
+        return;
+      }
+    }
+    if (matches.length > 0 && !slash.hidden) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : matches.length - 1;
@@ -1314,6 +1392,10 @@ export function page(nonce: string): string {
     const row = event.target.closest(".slash-row");
     if (row === null) { return; }
     event.preventDefault();
+    if (row.dataset.candidate !== undefined && offered !== null) {
+      take(offered.candidates.indexOf(row.dataset.candidate));
+      return;
+    }
     accept(matches.findIndex((entry) => entry.cmd === row.dataset.cmd));
   });
 
@@ -1389,11 +1471,37 @@ export function page(nonce: string): string {
     if (data.type === "fill") {
       question.value = data.text;
       editing = data.editing === true;
+      offered = null;
       if (data.focus !== false) {
         question.focus();
         question.setSelectionRange(question.value.length, question.value.length);
       }
       showSlash();
+      return;
+    }
+    if (data.type === "completed") {
+      // Drop a reply for a text that changed since.
+      const answer = data.completion;
+      if (before() !== data.text || answer === undefined || answer === null) { return; }
+      const rest = question.value.slice(data.text.length);
+      const text = typeof answer.text === "string" ? answer.text : data.text;
+      const candidates = Array.isArray(answer.candidates) ? answer.candidates.map(String) : [];
+      if (text !== data.text) {
+        question.value = text + rest;
+        question.setSelectionRange(text.length, text.length);
+        offered = null;
+        selected = 0;
+        showSlash();
+        if (candidates.length > 1) {
+          vscode.postMessage({ type: "complete", text });
+        }
+        return;
+      }
+      if (candidates.length > 1) {
+        offered = { text, candidates };
+        selected = 0;
+        showSlash();
+      }
       return;
     }
     if (data.type !== "turns") { return; }
