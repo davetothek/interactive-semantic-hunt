@@ -8,9 +8,9 @@ The view shows the whole text of the file that the session reads, so it
 shows what Open would open. A file of a tree on a server reads from the
 server, which can take seconds, so the read runs off the loop of the
 window and the view says that it reads. The text starts at the first
-line of the result. The lines of the result stay marked in the gutter and
-with a faint background. The text is selectable, and a copy of a
-selection holds no line number.
+line of the result. The numbers of the lines of the result stay bold, and
+those of the hits keep the accent color. The text is selectable, and a
+copy of a selection holds no line number.
 
 A long file shows a bounded part around the result, and the view says
 so. A document that is not text, such as a PDF, shows the text of the
@@ -168,9 +168,9 @@ class SourceView:
         result, which shows when the file cannot. *edit* opens the source
         in the editor, or in its own program for a document. *source* says
         whether the text of the result is a source or a message in place
-        of one. The lines of the result that hold a word of *query* get the
-        tint. A view that shows already stays as it is, so a second click
-        changes nothing.
+        of one. The number of each line of the result that holds a word of
+        *query* shows in the accent color. A view that shows already stays
+        as it is, so a second click changes nothing.
         """
         if self.dialog is not None and self.dialog.value and not self.dialog.is_deleted:
             return
@@ -312,8 +312,8 @@ def draw(
             for n in range(chunk.start_line, chunk.end_line + 1)
             if part.first <= n <= part.last
         ]
-        bar, tint = marks_of(part.text, 1, marked, query)
-        html = marked_html(part.text, chunk.language, part.first, bar, sorted(tint))
+        lines, lit = marks_of(part.text, 1, marked, query)
+        html = marked_html(part.text, chunk.language, part.first, lines, sorted(lit))
         shown = split_lines(part.text)
         copied = "".join(shown[n - 1] for n in marked)
         return Drawn(html, part_note(part), plain(copied))
@@ -326,6 +326,6 @@ def draw(
     else:
         note = f"{found.reason} Lines {lines_label(chunk)} show."
     # The text of the result is the whole result, so each line carries the mark.
-    bar, tint = whole_marks(said, 1, query)
-    html = marked_html(said, chunk.language, chunk.start_line, bar, sorted(tint))
+    lines, lit = whole_marks(said, 1, query)
+    html = marked_html(said, chunk.language, chunk.start_line, lines, sorted(lit))
     return Drawn(html, note, plain(said), found.document)

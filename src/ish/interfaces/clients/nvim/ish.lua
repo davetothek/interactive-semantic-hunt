@@ -283,9 +283,10 @@ end
 --- and last line. *paint* holds the function of each part: `kind`, `dim`,
 --- `score`, `server`, and `path`. A part with no function stays plain.
 --- *options* may hold `server`, whether the line is one of the server,
---- `query`, the search that gave the line, and `columns`, the columns
---- that the rows of the list share. The side comes from the caller,
---- because a server writes the text of its line.
+--- `query`, the search that gave the line, `words`, the words of it that
+--- mark a hit, and `columns`, the columns that the rows of the list
+--- share. The side comes from the caller, because a server writes the text
+--- of its line.
 --- Return nil for a line that is no result.
 local function row(line, entry, paint, options)
   options = options or {}
@@ -322,6 +323,7 @@ local function row(line, entry, paint, options)
     ended = span ~= nil,
     server = result.server,
     query = options.query,
+    words = options.words,
     name = result.name,
     -- The file of this machine. The path of a server names no file here.
     abs = not result.server and (is_absolute(result.path) and result.path or (base .. '/' .. result.path)) or nil,
@@ -427,12 +429,15 @@ end
 -- The second argument of *done* holds the note of each server that gave
 -- one, in the same order. The third holds the result as data of each
 -- line, in the order of the lines, or false where a server sent none.
--- The fourth holds for each line whether it is one of the server.
+-- The fourth holds for each line whether it is one of the server. The
+-- fifth holds the words of the query that mark a hit.
 local function search_all(server, choice, text, opts, done)
   local wanted = (choice.use_local and 1 or 0) + (choice.use_remote and 1 or 0)
   local found = { here = {}, there = {} }
   local said = {}
   local entries = { here = {}, there = {} }
+  -- Each server reads the same query, so the words of one serve for both.
+  local words = {}
   local function answered()
     wanted = wanted - 1
     if wanted > 0 then
@@ -457,17 +462,19 @@ local function search_all(server, choice, text, opts, done)
         table.insert(notes, said[side])
       end
     end
-    done(lines, notes, listed, far)
+    done(lines, notes, listed, far, words)
   end
   if choice.use_local then
-    server.search(text, opts, function(lines, note, listed)
+    server.search(text, opts, function(lines, note, listed, given)
       found.here, said.here, entries.here = lines, note, listed or {}
+      words = #words > 0 and words or given or {}
       answered()
     end)
   end
   if choice.use_remote then
-    server.remote.search(text, opts, function(lines, note, listed)
+    server.remote.search(text, opts, function(lines, note, listed, given)
       found.there, said.there, entries.there = lines, note, listed or {}
+      words = #words > 0 and words or given or {}
       answered()
     end)
   end
@@ -648,7 +655,7 @@ local function preview_of(place, failed)
     col = 1,
     title = ' ' .. clean(place.path) .. ' ' .. note,
     -- The lines of the result. The previewer of the client marks them.
-    ish_span = { first = source.first, last = source.last },
+    ish_span = { first = source.first, last = source.last, words = place.words },
     do_not_cache = true,
   }
 end
@@ -743,7 +750,7 @@ local function open_places(entries, how)
     local buffer = open_one(place, how, why)
     if buffer then
       local source = file_of(place)
-      mark.place(buffer, source.first, source.last)
+      mark.place(buffer, source.first, source.last, place.words)
     end
   end)
 end
@@ -1058,8 +1065,9 @@ end
 -- The namespace of the match in the preview.
 local PREVIEW_NS = vim.api.nvim_create_namespace('ish.preview')
 
--- Mark the lines of *span*, `{ first, last }`, in the preview *buffer*
--- with the line highlight `IshMatch`, and take any earlier mark away.
+-- Mark the lines of *span*, `{ first, last, words }`, in the preview
+-- *buffer* as an opened result marks them, and take any earlier mark away.
+-- No line gets a background.
 local function draw_match(buffer, span)
   if not buffer or not vim.api.nvim_buf_is_valid(buffer) then
     return
@@ -1068,9 +1076,10 @@ local function draw_match(buffer, span)
   if not span then
     return
   end
-  local count = vim.api.nvim_buf_line_count(buffer)
-  for line = span.first, math.min(span.last, count) do
-    vim.api.nvim_buf_set_extmark(buffer, PREVIEW_NS, line - 1, 0, { line_hl_group = 'IshMatch' })
+  for index, line in ipairs(vim.api.nvim_buf_get_lines(buffer, span.first - 1, span.last, false)) do
+    vim.api.nvim_buf_set_extmark(buffer, PREVIEW_NS, span.first + index - 2, 0, {
+      number_hl_group = mark.group(line, span.words),
+    })
   end
 end
 _internal.draw_match = draw_match
@@ -1121,6 +1130,11 @@ local function list_previewer(builtin)
   function Class:preview_buf_post(entry, min_winopts)
     Class.super.preview_buf_post(self, entry, min_winopts)
     draw_match(self.preview_bufnr, entry.ish_span)
+    -- The number column carries the mark, so the preview shows it.
+    local window = self.win and self.win.preview_winid
+    if window and vim.api.nvim_win_is_valid(window) then
+      vim.wo[window].number = true
+    end
   end
   return Class
 end
@@ -1197,9 +1211,9 @@ function M._pick(server, choice, opts)
     -- arrives. Waiting for it here would stop Neovim redrawing for the
     -- length of a round trip, which is what made typing feel heavy.
     return function(write_line, write)
-      search_all(server, choice, text, opts, function(lines, notes, listed, far)
+      search_all(server, choice, text, opts, function(lines, notes, listed, far, words)
         tell(notes)
-        local rows = rows_of(lines, listed, far, paint, { query = text })
+        local rows = rows_of(lines, listed, far, paint, { query = text, words = words })
         vim.tbl_map(write_line, rows)
         -- With no result, the picker shows why: a tree that reaches no
         -- index, rather than a list that looks like no match.

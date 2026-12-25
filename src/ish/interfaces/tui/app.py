@@ -764,7 +764,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
         chunk, _ = self._current_results[index]
         around = self._around(chunk)
-        _bar, lit = marks_of(
+        _marked, lit = marks_of(
             around.text,
             around.first,
             around.marked,

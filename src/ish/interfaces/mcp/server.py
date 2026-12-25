@@ -58,6 +58,7 @@ from ish.interfaces.mcp.chats import ACTIONS, MAX_CHATS, Chats, Outcome
 from ish.interfaces.mcp.protocol import Reply, Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
+from ish.interfaces.results import query_words
 from ish.interfaces.signals import parent_watched, terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, choices_of, load_settings
@@ -828,7 +829,7 @@ class IshTools:
         # stands for the read of the summary.
         texts = [None if matched else text for text, matched in excerpts]
         entries = result_entries(session, results, root, texts)
-        return found_reply(lines, note, entries=entries)
+        return found_reply(lines, note, entries=entries, words=query_words(query))
 
     def _search_limit(self, asked: Any) -> int:
         """Return how many results a search gives, within a bound over HTTP."""
@@ -2074,6 +2075,7 @@ def found_reply(
     *,
     nothing: str = "",
     entries: list[dict[str, Any]] | None = None,
+    words: list[str] | None = None,
 ) -> Reply:
     """Return the reply of ``search_code``: the text, and the results as data.
 
@@ -2084,11 +2086,15 @@ def found_reply(
     guesses which line is a result. An entry of the text shape spans
     lines, so ``results`` holds entries, not lines. With *entries*,
     ``_meta`` also holds each result as data, in ``entries``, in the
-    order of ``results``.
+    order of ``results``. With *words*, it holds the words of the query
+    that mark a hit, in ``words``, so a client marks the lines that every
+    other front end marks.
     """
     meta: dict[str, Any] = {"results": results}
     if entries is not None:
         meta["entries"] = entries
+    if words is not None:
+        meta["words"] = words
     if note:
         meta["note"] = note
     shown = [*(results or [nothing]), *([note] if note else [])]

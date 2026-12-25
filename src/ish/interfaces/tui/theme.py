@@ -126,7 +126,6 @@ def _theme(name: str, palette: Palette, *, dark: bool) -> Theme:
             "text-disabled": faint,
             "border": p.primary,
             "border-blurred": p.border,
-            "warning-muted": p.highlight,
             "block-cursor-background": p.primary_tint,
             "block-cursor-foreground": p.text,
             "block-cursor-text-style": "bold",

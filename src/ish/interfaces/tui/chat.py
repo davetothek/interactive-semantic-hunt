@@ -1544,13 +1544,9 @@ class ChatApp(Framed[Switch | None]):
         else:
             text = self.text_of(chunk)
         # The chat has no query. The whole text is the source of an answer,
-        # so each of its lines is marked.
-        bar, lit = (
-            whole_marks(text, chunk.start_line)
-            if text and reads
-            else ([], frozenset[int]())
-        )
-        marked = range(bar[0], bar[-1] + 1) if bar else range(0)
+        # so each of its lines is marked and none is a hit.
+        lines = whole_marks(text, chunk.start_line)[0] if text and reads else []
+        marked = range(lines[0], lines[-1] + 1) if lines else range(0)
         frame.show_source(
             self,
             self.query_one("#preview", Static),
@@ -1560,7 +1556,6 @@ class ChatApp(Framed[Switch | None]):
             lexer=lexer_of(chunk),
             first=chunk.start_line,
             marked=marked,
-            lit=lit,
             top=self.view_top(chunk),
         )
 

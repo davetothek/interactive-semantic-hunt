@@ -207,6 +207,14 @@ local function new(argv, paths)
     return vim.tbl_filter(function(entry) return type(entry) == 'table' end, meta.entries)
   end
 
+  -- The words of `_meta`, or an empty list.
+  local function words_of(meta)
+    if type(meta.words) ~= 'table' then
+      return {}
+    end
+    return vim.tbl_filter(function(word) return type(word) == 'string' and word ~= '' end, meta.words)
+  end
+
   -- The arguments of a call, with the path only where the server takes one.
   local function located(arguments, path)
     if server.paths and path then
@@ -223,7 +231,8 @@ local function new(argv, paths)
   --- text that look like a result stand in. Such a server, or
   --- `ish remote mcp`, gives no note for a partial answer. The third
   --- value is the list of `_meta.entries`, each result as data, empty
-  --- when the server sends none.
+  --- when the server sends none. The fourth is the list of `_meta.words`,
+  --- the words of the query that mark a hit, empty for an older server.
   function server.search(query, opts, callback)
     if not server.ensure() then
       return callback({})
@@ -269,7 +278,7 @@ local function new(argv, paths)
           end
         end
       end
-      callback(lines, type(meta.note) == 'string' and meta.note or nil, entries_of(meta))
+      callback(lines, type(meta.note) == 'string' and meta.note or nil, entries_of(meta), words_of(meta))
     end)
   end
 

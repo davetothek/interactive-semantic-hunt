@@ -156,7 +156,7 @@ class TestTheVimKeysOfThePicker:
                 down = pane.content
                 assert isinstance(down, Source)
                 # The view of a pane of 8 rows starts 4 rows down.
-                assert down.plain(40)[0].startswith(f"{1 + half:>3} ▌line_{1 + half} ")
+                assert down.plain(40)[0].startswith(f"{1 + half:>3}  line_{1 + half} ")
                 await pilot.press("K", "K")
                 await pilot.pause()
                 up = pane.content
@@ -1248,7 +1248,7 @@ class TestTheViewOfThePreview:
 
         top, first = run(body())
         assert top > 0
-        assert first.startswith(f"{1 + top:>3} ▌line {1 + top}")
+        assert first.startswith(f"{1 + top:>3}  line {1 + top}")
 
     def test_a_preview_with_no_source_stays(self) -> None:
         app = IshApp(FakeSession([]), Path("."))
@@ -1855,7 +1855,7 @@ class TestAskFromTheSearch:
 
 
 class TestTheMarkOfAResult:
-    """The preview marks each line of the result, and tints the lines of the query."""
+    """A bold number marks a line of the result, and the accent color a hit."""
 
     @staticmethod
     def hit(tmp_path: Path) -> Chunk:
@@ -1879,13 +1879,13 @@ class TestTheMarkOfAResult:
                 await _idle(app)
                 shown = app.query_one("#preview-pane", Static).content
                 assert isinstance(shown, Source)
-                return shown.marked, shown.tinted()
+                return shown.marked, shown.lit_lines()
 
-        marked, tinted = run(body())
+        marked, lit = run(body())
         assert marked == range(2, 6)
-        assert tinted == [4]
+        assert lit == [4]
 
-    def test_a_picker_with_no_query_tints_the_whole_result(
+    def test_a_picker_with_no_query_marks_the_result_with_no_hit(
         self, tmp_path: Path
     ) -> None:
         app = IshApp(FakeSession([self.hit(tmp_path)]), Path("."))
@@ -1896,23 +1896,22 @@ class TestTheMarkOfAResult:
                 await _idle(app)
                 shown = app.query_one("#preview-pane", Static).content
                 assert isinstance(shown, Source)
-                return shown.tinted()
+                return shown.marked, shown.lit_lines()
 
-        assert run(body()) == [2, 3, 4, 5]
+        assert run(body()) == (range(2, 6), [])
 
-    def test_the_chat_marks_and_tints_each_line_of_a_source(self) -> None:
+    def test_the_chat_marks_each_line_of_a_source_with_no_hit(self) -> None:
         async def body():
             app = ChatApp(Session())
             async with app.run_test(size=(140, 30)) as pilot:
                 await ask(app, pilot, "why?", 1)
                 shown = app.query_one("#preview", Static).content
                 assert isinstance(shown, Source)
-                return shown.marked, shown.tinted(), shown.plain(40)[0]
+                return shown.marked, shown.lit_lines(), len(shown.plain(40))
 
-        marked, tinted, first = run(body())
-        assert list(marked) == tinted
-        assert marked
-        assert "▌" in first
+        marked, lit, height = run(body())
+        assert len(marked) == height
+        assert lit == []
 
 
 class TestTheKeyBarFitsItsWidth:
@@ -1992,9 +1991,9 @@ class TestTheKeyBarFitsItsWidth:
 
 
 class TestTheMarkOfAPage:
-    """The text of a page or a slide is the whole result, so it carries both marks."""
+    """The text of a page or a slide is the whole result, so each line is marked."""
 
-    def test_the_picker_marks_each_line_and_tints_the_lines_of_the_query(
+    def test_the_picker_marks_each_line_and_the_query_picks_the_hits(
         self, tmp_path: Path
     ) -> None:
         from ish.domain.location import PageRange
@@ -2013,15 +2012,13 @@ class TestTheMarkOfAPage:
                 await _idle(app)
                 shown = app.query_one("#preview-pane", Static).content
                 assert isinstance(shown, Source)
-                return shown.marked, shown.tinted()
+                return shown.marked, shown.lit_lines()
 
-        marked, tinted = run(body())
+        marked, lit = run(body())
         assert list(marked) == [1, 2, 3, 4]
-        assert tinted == [3]
+        assert lit == [3]
 
-    def test_the_default_theme_marks_a_line_of_the_query_with_a_full_block(
-        self, tmp_path: Path
-    ) -> None:
+    def test_an_ansi_theme_marks_the_result_and_its_hit(self, tmp_path: Path) -> None:
         source = tmp_path / "mod.py"
         source.write_text("a = 1\nneedle = 2\nb = 3\n")
         hit = replace(chunk("needle"), path=source, text="", start_line=1, end_line=3)
@@ -2036,11 +2033,9 @@ class TestTheMarkOfAPage:
                 await _idle(app)
                 shown = app.query_one("#preview-pane", Static).content
                 assert isinstance(shown, Source)
-                return [line[2] for line in shown.plain(30)[:3]], shown.tinted()
+                return shown.marked, shown.lit_lines()
 
-        bars, tinted = run(body())
-        assert bars == ["▌", "█", "▌"]
-        assert tinted == []
+        assert run(body()) == (range(1, 4), [2])
 
 
 class TestTheKeyBarOfANarrowTerminal:
@@ -2095,6 +2090,6 @@ class TestAGoneDocumentInThePicker:
                 await _ready(app, pilot)
                 shown = app.query_one("#preview-pane", Static).content
                 assert isinstance(shown, Source)
-                return shown.marked, shown.tinted()
+                return shown.marked, shown.lit_lines()
 
         assert run(body()) == (range(0), [])

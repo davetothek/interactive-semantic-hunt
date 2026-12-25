@@ -119,23 +119,25 @@ MODE_TITLES = {
 
 
 class _MarkedLines(HtmlFormatter):
-    """Write each line of a bar in a span of ``ish-mark``, and of a tint in ``hll``.
+    """Write a line of the result in a span of ``ish-mark``, and a hit in ``ish-lit``.
 
     The two sets are numbers of lines, and the first line is 1. A line of
-    both sets sits in an ``hll`` span inside the ``ish-mark`` span.
+    both sets sits in an ``ish-lit`` span inside the ``ish-mark`` span.
     """
 
-    def __init__(self, bar: Sequence[int], tint: Sequence[int], **options: Any) -> None:
-        super().__init__(hl_lines=[*bar, *tint], **options)
-        self._bar = frozenset(bar)
-        self._tint = frozenset(tint)
+    def __init__(
+        self, marked: Sequence[int], lit: Sequence[int], **options: Any
+    ) -> None:
+        super().__init__(hl_lines=[*marked, *lit], **options)
+        self._marked = frozenset(marked)
+        self._lit = frozenset(lit)
 
     def _highlight_lines(self, tokensource: Any) -> Any:
         # This stage comes before the wrappers of the page, so each item is a line.
         for number, (_kind, value) in enumerate(tokensource, 1):
-            if number in self._tint:
-                value = f'<span class="hll">{value}</span>'
-            if number in self._bar:
+            if number in self._lit:
+                value = f'<span class="ish-lit">{value}</span>'
+            if number in self._marked:
                 value = f'<span class="ish-mark">{value}</span>'
             yield 1, value
 
@@ -145,16 +147,15 @@ def code_html(
     language: str,
     start_line: int,
     marked: Sequence[int] = (),
-    tinted: Sequence[int] | None = None,
+    lit: Sequence[int] = (),
 ) -> str:
     """Return *code* as highlighted HTML, its lines numbered from *start_line*.
 
     Highlight in the language of the chunk, or as plain text when
     Pygments knows no lexer of that name. The colors come from the CSS
-    of the theme, so the HTML is the same in both modes. Mark each line
-    of *marked* with a bar in the gutter, and tint each line of *tinted*,
-    or of *marked* when *tinted* is None. Both count the first line of
-    *code* as 1.
+    of the theme, so the HTML is the same in both modes. The number of
+    each line of *marked* is bold, and of each line of *lit* in the accent
+    color. Both count the first line of *code* as 1.
     """
     # Pygments counts a line as the lines of the parsers do only when it
     # keeps the blank lines at the start (``stripnl``) and splits at LF
@@ -168,7 +169,7 @@ def code_html(
         lexer = TextLexer(stripnl=False)
     formatter = _MarkedLines(
         list(marked),
-        list(marked if tinted is None else tinted),
+        list(lit),
         linenos="inline",
         linenostart=start_line,
         cssclass=theme.CODE_CLASS,
@@ -181,14 +182,14 @@ def marked_code(
 ) -> str:
     """Return *code*, the lines of one result, as HTML with its marks.
 
-    Each line gets a bar. The lines that hold a word of *query* also get a
-    tint, and each line does when *query* gives none. A *code* that is a
-    message in place of the source gets no mark.
+    The number of each line is bold. The lines that hold a word of *query*
+    have it in the accent color. A *code* that is a message in place of
+    the source gets no mark.
     """
     if not source:
         return code_html(code, language, start_line)
-    bar, tint = whole_marks(code, 1, query)
-    return code_html(code, language, start_line, bar, sorted(tint))
+    marked, lit = whole_marks(code, 1, query)
+    return code_html(code, language, start_line, marked, sorted(lit))
 
 
 class Window:
@@ -648,14 +649,14 @@ class Window:
         language: str,
         first: int,
         marked: Sequence[int],
-        tinted: Sequence[int] | None = None,
+        lit: Sequence[int] = (),
     ) -> str:
         """Return *text* as code HTML from line *first*, with *marked* lines set.
 
-        Each line of *marked* gets a bar, and each line of *tinted* a tint,
-        or each line of *marked* when *tinted* is None.
+        The number of each line of *marked* is bold, and of each line of
+        *lit* in the accent color.
         """
-        return code_html(text, language, first, marked, tinted)
+        return code_html(text, language, first, marked, lit)
 
     async def read(self, where: Callable[[], Any]) -> Any:
         """Run *where* on the thread of the lists, and return what it gives."""
@@ -664,7 +665,8 @@ class Window:
     def read_in_window(self, chunk: Chunk, query: str = "") -> None:
         """Show the whole file of *chunk* in the source view, at its lines.
 
-        The lines of the result that hold a word of *query* get the tint.
+        The number of each line of the result that holds a word of *query*
+        shows in the accent color.
 
         The view shows what the session gives for Open, so a file of a
         server reads from the server. Open in editor stays a button of

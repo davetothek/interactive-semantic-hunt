@@ -2348,7 +2348,7 @@ class TestASourceOfAKeptChatIsReadAgain:
             )
             # A message in place of the source gets no mark.
             assert shown.marked == range(0)
-            assert shown.tinted() == []
+            assert shown.lit_lines() == []
 
         self._shown(Session(), check)
 

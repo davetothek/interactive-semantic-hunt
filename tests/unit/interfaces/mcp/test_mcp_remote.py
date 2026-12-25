@@ -134,6 +134,7 @@ class TestSearch:
             "results": (server.lines,),
             "entries": (entry,),
             "note": "one source",
+            "words": ["exposure"],
         }
 
     def test_an_older_server_gives_no_meta(self, server: Server) -> None:

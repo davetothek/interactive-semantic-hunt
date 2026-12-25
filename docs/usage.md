@@ -1102,14 +1102,11 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - The results, one line each: the kind, the name, the path and the first
   line, and a bar of five cells for the score. A part that does not fit
   ends in `…`.
-- The preview: the result in its file, a few lines on each side. A bar
-  after the number of each line of the result marks it. The lines of the
-  result that hold a word of the query also carry a tint. A query with
-  no word, or with no word on those lines, tints the whole result. A
-  theme with no background colors, such as the default theme of the
-  terminal, shows a full block in the gutter in place of a tint. The
-  preview of the chat, the preview of Search in the window, and the
-  source view of the window draw the same two marks.
+- The preview: the result in its file, a few lines on each side. Each
+  line of the result has a bold number. The number has the accent color
+  when the line holds a word of the query. No line gets a background, in
+  any theme. The preview of the chat, the preview of Search in the
+  window, and the source view of the window draw the same two marks.
 - A key bar.
 
 Below 120 columns the results stand above the preview, and the list is
@@ -1523,16 +1520,16 @@ The results group by file, as the picker groups them. A file shows once,
 at the rank of its best result: its folder in grey, then its name. Each
 result of the file has one row: its kind, its name, its lines, and a
 short bar of its score. The preview names the path of the marked result,
-its name, its kind, and its lines. A bar in the gutter marks each line
-of the result, and a tint marks each line that holds a word of the
-query. With no word of the query, the tint covers the whole result. Open in editor (`o`) opens the result, and Copy path (`y`)
+its name, its kind, and its lines. Each line of the result has a bold
+number. The number has the accent color when the line holds a word of
+the query. Open in editor (`o`) opens the result, and Copy path (`y`)
 copies it as `path:line`.
 
 A second click on the marked result, the Read file button, and `v` open
 the source view over the window. It shows the whole file in the code
 colors, with line numbers, and starts at the first line of the result.
-The lines of the result stay marked with a bar in the gutter and with a
-faint background. You can select the text, and a copy holds no line number. A
+The lines of the result keep their bold numbers, and the hits keep the
+accent color. You can select the text, and a copy holds no line number. A
 file of a tree on a server shows the text that the server gives, as Open
 reads it. A file of more than 2,000 lines shows 2,000 lines around the
 result, and the view says so. A document that is not text, such as a PDF,

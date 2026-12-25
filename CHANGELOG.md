@@ -14,6 +14,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   on a terminal. The `editor` setting, which the window uses, serves there
   only when neither is set. `--editor` on the line of `ish ask` or
   `ish chat` still wins.
+- The mark of a result in its source is its line numbers alone, in the
+  window, the terminal, and Neovim. A bold number says that the line is in
+  the result. The accent color says that the line holds a word of the
+  query. The bar, the sign, and the background color are gone. VS Code
+  cannot style a line number, so its mark shows in the overview ruler
+  alone.
+- In Neovim, `IshHitNumber` colors the number of a line with a hit, and the
+  group `IshMatchSign` is gone.
+- The `_meta` of a `search_code` reply has `words`, the words of the query
+  that mark a hit.
 
 ## 0.25.0 - 2026-12-25
 

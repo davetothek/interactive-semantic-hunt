@@ -36,7 +36,6 @@ class PaperStyle(Style):
 
     name = "ish-paper"
     background_color = "#ffffff"
-    highlight_color = "#fff3cc"
     line_number_color = "#6f6b64"
     styles = {
         Token: "#1d1c1a",
@@ -59,7 +58,6 @@ class InkStyle(Style):
 
     name = "ish-ink"
     background_color = "#1a1a19"
-    highlight_color = "#3a3220"
     line_number_color = "#8a857c"
     styles = {
         Token: "#e6e3dc",
@@ -115,8 +113,6 @@ class Palette:
     negative_tint: str
     warning: str
     warning_tint: str
-    # The background of a highlighted line of code.
-    highlight: str
     # The shadow under a menu, a card, or a dialog, as a CSS color.
     lift: str
     syntax: str | type[Style]
@@ -144,7 +140,6 @@ PAPER = Palette(
     negative_tint="#f8e9e8",
     warning="#956400",
     warning_tint="#f5f0e6",
-    highlight="#fff3cc",
     lift="rgba(29, 28, 26, 0.14)",
     syntax=PaperStyle,
 )
@@ -170,7 +165,6 @@ INK = Palette(
     negative_tint="#432b29",
     warning="#d29922",
     warning_tint="#3b311b",
-    highlight="#3a3220",
     lift="rgba(0, 0, 0, 0.45)",
     syntax=InkStyle,
 )

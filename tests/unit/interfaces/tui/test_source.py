@@ -45,56 +45,66 @@ class TestTheLines:
         assert lines == ["1  a", "2  b"]
 
 
+def number_style(shown: Source, number: int) -> str:
+    """Return the style of the line number of line *number*, as a string."""
+    line = shown._line(number, shown._lines[number - shown.first], 30)
+    return str(line.spans[0].style)
+
+
 class TestTheMarkedLines:
-    """The lines of the result carry a bar, and the lines of the query a tint."""
+    """A bold number is a line of the result, and an accent number is a hit."""
 
-    def test_the_lines_of_the_chunk_are_tinted(self) -> None:
-        assert source(marked=range(11, 13)).tinted() == [11, 12]
+    def test_a_result_with_no_hit_has_bold_numbers_and_no_accent(self) -> None:
+        shown = source(marked=range(11, 13))
+        assert shown.lit_lines() == []
+        styles = [number_style(shown, number) for number in range(10, 15)]
+        assert styles == [
+            "$text-disabled",
+            "bold $text",
+            "bold $text",
+            "$text-disabled",
+            "$text-disabled",
+        ]
 
-    def test_a_marked_line_fills_the_width(self) -> None:
-        """The tint reaches the edge of the pane, not the end of the text."""
-        lines = source(marked=range(11, 12)).plain(30)
-        assert len(lines[1]) == 30
-        assert len(lines[0].rstrip()) < 30
+    def test_a_marked_line_has_no_background(self) -> None:
+        shown = source(marked=range(11, 12))
+        line = shown._line(11, shown._lines[1], 30)
+        assert all("on " not in str(span.style) for span in line.spans)
+        assert len(shown.plain(30)[1]) < 30
 
-    def test_each_line_of_the_result_has_a_bar_in_the_gutter(self) -> None:
-        lines = source(marked=range(11, 13)).plain(30)
-        assert [line[3] for line in lines] == [" ", "▌", "▌", " ", " "]
+    def test_a_mark_adds_no_character(self) -> None:
+        marked = Source(CODE, "python", "gruvbox-dark", 10, range(11, 13), lit={12})
+        assert marked.plain(30) == source(marked=range(0)).plain(30)
 
-    def test_the_bar_marks_the_result_when_the_theme_has_no_tint(self) -> None:
-        shown = Source(
-            CODE, "python", "gruvbox-dark", 10, range(11, 13), tint=False, lit=set()
-        )
-        assert [line[3] for line in shown.plain(30)] == [" ", "▌", "▌", " ", " "]
+    def test_the_numbers_mean_the_same_in_every_theme(self) -> None:
+        shown = Source(CODE, "python", "ansi_dark", 10, range(11, 13), lit={12})
+        assert number_style(shown, 11) == "bold $text"
+        assert number_style(shown, 12) == "bold $accent"
 
-    def test_a_theme_with_no_tint_marks_a_line_of_the_query_with_a_full_block(
+    def test_the_number_of_a_line_that_holds_a_word_is_bold_in_the_accent(self) -> None:
+        shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
+        assert number_style(shown, 12) == "bold $accent"
+
+    def test_the_number_of_another_line_of_the_result_is_bold_in_the_text_color(
         self,
     ) -> None:
-        shown = Source(
-            CODE, "python", "gruvbox-dark", 10, range(11, 13), tint=False, lit={12}
-        )
-        assert [line[3] for line in shown.plain(30)] == [" ", "▌", "█", " ", " "]
-        assert shown.tinted() == []
-
-    def test_only_the_lines_that_hold_a_word_of_the_query_are_tinted(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
-        assert shown.tinted() == [12]
-        lines = shown.plain(30)
-        assert [line[3] for line in lines] == ["▌", "▌", "▌", "▌", " "]
-        assert len(lines[2]) == 30
-        assert len(lines[1].rstrip()) < 30
+        assert number_style(shown, 11) == "bold $text"
 
-    def test_a_line_of_the_query_outside_the_result_is_not_tinted(self) -> None:
+    def test_the_number_of_a_line_outside_the_result_is_faint(self) -> None:
+        shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
+        assert number_style(shown, 14) == "$text-disabled"
+
+    def test_only_the_lines_that_hold_a_word_of_the_query_are_lit(self) -> None:
+        shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
+        assert shown.lit_lines() == [12]
+
+    def test_a_line_of_the_query_outside_the_result_is_not_lit(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 12), lit={10, 11})
-        assert shown.tinted() == [11]
+        assert shown.lit_lines() == [11]
 
-    def test_nothing_is_tinted_for_a_message(self) -> None:
-        assert source(marked=range(0)).tinted() == []
-
-    def test_without_the_tint_a_marked_line_keeps_its_length(self) -> None:
-        shown = Source(CODE, "python", "gruvbox-dark", 10, range(11, 12), tint=False)
-        assert shown.tinted() == []
-        assert shown.plain(30)[1] == "11 █    return 1"
+    def test_nothing_is_lit_for_a_message(self) -> None:
+        assert source(marked=range(0)).lit_lines() == []
 
 
 class TestTheBackgroundOfTheTheme:

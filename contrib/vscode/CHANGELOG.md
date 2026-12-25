@@ -33,10 +33,11 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   `41–118`. The file name leaves the row, and the kind stays below it
   as a word.
 - The mark of an opened result stays until the next result opens, the
-  file changes, or the file closes. It is a tint of the theme and a
-  bar in the gutter, orange for this machine and teal for the server.
-  Only one mark exists in the window, and a source that the chat opens
-  uses it too. The mark comes back when a tab comes back.
+  file changes, or the file closes. It is a mark in the overview ruler
+  alone, orange for this machine and teal for the server. The text and
+  the gutter stay as they are. Only one mark exists in the window, and a
+  source that the chat opens uses it too. The mark comes back when a tab
+  comes back.
 - The chat follows the setting `ish.source`, as the search does. The
   side that the chat kept in the workspace is deleted, and it is not
   copied to the setting. One command, `ish: Choose where a search and

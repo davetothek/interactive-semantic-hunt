@@ -1022,13 +1022,13 @@ def show_source(
     lexer: str,
     first: int,
     marked: range = range(0),
-    lit: Collection[int] | None = None,
+    lit: Collection[int] = (),
     top: int = 0,
 ) -> None:
     """Show *text* in *pane*, from line *first*, with the lines of *marked* marked.
 
-    Each marked line gets a bar. The lines of *lit* get a tint, and the
-    lines of *marked* when *lit* is None.
+    The number of each marked line is bold, and in the accent color when
+    *lit* holds the line too.
 
     The border of the pane names the source. The picker and the chat
     show a source this way, in the colors of the theme. The view starts
@@ -1043,7 +1043,6 @@ def show_source(
             syntax_theme(app),
             first,
             marked,
-            tint=not app.current_theme.ansi,
             top=top,
             lit=lit,
         )
