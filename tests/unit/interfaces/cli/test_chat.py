@@ -1811,8 +1811,8 @@ class Spot(Session):
         self.closed = threading.Event()
         self.store = ChatFolder(folder)
 
-    def chat_store(self) -> ChatFolder:
-        return self.store
+    def chat_store(self) -> ChatFolder | None:
+        return self.store if self.settings.keep_chats else None
 
     def held(self) -> int:
         return 1
@@ -2049,6 +2049,22 @@ class TestTheLineChatAsksBeforeItLeavesAnUnkeptChat:
         walk.start.settings = Settings(keep_chats=False)
         walk.run("why", "/server", "y", "how")
         assert [asked[0] for asked in walk.opened[SERVER].asked] == ["how"]
+
+    def test_a_chat_whose_save_failed_asks_and_is_not_called_kept(
+        self, tmp_path, monkeypatch, capsys
+    ) -> None:
+        """The chat of the next place said that such a chat is kept."""
+        walk = Walk(tmp_path)
+
+        def full(_chat: object) -> None:
+            raise OSError("Read-only file system")
+
+        monkeypatch.setattr(walk.start.store, "save", full)
+        prompts = walk.run("why", "/server", "y")
+        assert f"{chat_log.LEAVE_UNKEPT} [y/N] " in prompts
+        told = capsys.readouterr().err
+        assert f"Reading {HOST}.\n" in told
+        assert "is kept" not in told
 
     def test_a_chat_with_no_turn_leaves_at_once(self, tmp_path) -> None:
         walk = Walk(tmp_path)

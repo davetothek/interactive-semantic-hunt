@@ -328,21 +328,34 @@ LEAVE_UNKEPT = "This chat is not kept. Leave it?"
 
 
 def is_unkept(session: Session, chat: Chat) -> bool:
-    """Return True when *chat* has turns that end with it, as ``keep_chats`` is off."""
-    return bool(chat.turns) and not session.settings.keep_chats
+    """Return True when *chat* has a turn that the store does not hold.
+
+    That turn ends with the chat: ``keep_chats`` is off, or a save failed.
+    """
+    return bool(chat.turns) and for_return(session, chat) is None
 
 
 def for_return(session: Session, chat: Chat) -> StoredChat | None:
-    """Return *chat* for a front end that leaves its place and can come back.
+    """Return *chat* from the store, when the store holds each turn of it.
 
-    Return None for a chat with no turn, and with ``keep_chats`` off.
+    A front end that leaves the place of *chat* goes on with it later, and
+    may say that it is kept. Return None for a chat with no turn, and for
+    one that ``is_unkept()`` names. A store that cannot be read holds
+    nothing, because this question must not end a window.
     """
-    if session.chat_store() is None:
-        return None
     try:
-        return current(session, chat)
-    except LookupError:
+        store = session.chat_store()
+        kept = store.load(chat.id) if store is not None else None
+    except (OSError, RuntimeError) as exc:
+        # RuntimeError: the user has no home directory for the store.
+        log.warning("Cannot read the kept chat: %s", exc)
         return None
+    if kept is None or not kept.turns:
+        return None
+    # The store also holds the turns before a chat that goes on.
+    own = [(turn.question, said(turn.answer)) for turn in chat.turns]
+    last = [(turn.question, turn.said) for turn in kept.turns][-len(own) :]
+    return kept if not own or last == own else None
 
 
 def fork(

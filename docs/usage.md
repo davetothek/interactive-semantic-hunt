@@ -667,9 +667,10 @@ builds no index for it.
 The text you typed, the theme, and the sizes of the boxes go with you.
 Each place keeps its own chat, its Type and Label filters, its `/under`,
 and its `/model` until you quit. A pin does not come back. A chat that
-is not kept, with `keep_chats = false`, ends when you leave its place, so
-the chat asks first. During a reply, the chat stays where it is. Wait for
-the reply to finish.
+is not kept ends when you leave its place, so the chat asks first. That
+is so with `keep_chats = false`, and when ish could not write the chat to
+the disk. During a reply, the chat stays where it is. Wait for the reply
+to finish.
 
 On the server, the host shows in another color, and so does the border
 of the field. The picker searches the server and asks nothing before you

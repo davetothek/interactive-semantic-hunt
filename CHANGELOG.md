@@ -45,7 +45,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with you, and each place keeps its chat and its filters until you quit.
   The list keeps the 8 trees you opened last. With a mistake in a config
   file, the list shows the other places and says what it could not read.
-  A path that names no folder gets a line that says why.
+  A path that names no folder gets a line that says why. The chat asks
+  before you leave a chat that ish could not keep.
 - The window opens a source of Search or Chat in a view of its own. A second
   click on the marked result of Search, the Read file button, and `v` show
   the whole file with line numbers, at the first line of the result. The

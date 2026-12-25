@@ -855,6 +855,30 @@ class TestDuringAReply:
         machine.run(act)
         assert machine.server.requests == []
 
+    def test_a_chat_whose_save_failed_asks_and_is_not_called_kept(
+        self, tmp_path
+    ) -> None:
+        """The next window said that such a chat is kept."""
+        machine = Machine(tmp_path)
+
+        def full(_chat: StoredChat) -> None:
+            raise OSError("Read-only file system")
+
+        machine.trees["app"].store.save = full
+
+        async def first(app: Any, pilot: Any) -> None:
+            await ask(app, pilot, "what resets the board?", 1)
+            await line(app, pilot, "/server")
+            await _until(lambda: isinstance(app.screen, ConfirmScreen))
+            await pilot.press("y")
+            await over(app)
+
+        async def second(app: Any, _pilot: Any) -> None:
+            assert told(app) == [f"Reading {HOST}."]
+            app.exit()
+
+        machine.run(first, second)
+
     def test_only_y_leaves_a_chat_that_is_not_kept(self, tmp_path) -> None:
         machine = Machine(tmp_path, keep=False)
 
