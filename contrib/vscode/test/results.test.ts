@@ -93,6 +93,7 @@ test("an entry of _meta is read as a result with its summary", () => {
     kind: "function",
     symbol: "parse_config",
     summary: "Read the config file.",
+    type: "code",
   });
 });
 

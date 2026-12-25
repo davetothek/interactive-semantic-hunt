@@ -115,7 +115,14 @@
       {
         "command": "ish.refresh",
         "title": "Refresh the index",
-        "category": "ish"
+        "category": "ish",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ish.refreshView",
+        "title": "Refresh the index",
+        "category": "ish",
+        "icon": "$(refresh)"
       },
       {
         "command": "ish.complete",
@@ -139,6 +146,13 @@
       }
     ],
     "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ishSearch",
+          "title": "ish",
+          "icon": "media/ish.svg"
+        }
+      ],
       "secondarySidebar": [
         {
           "id": "ish",
@@ -148,6 +162,13 @@
       ]
     },
     "views": {
+      "ishSearch": [
+        {
+          "type": "webview",
+          "id": "ish.search",
+          "name": "Search"
+        }
+      ],
       "ish": [
         {
           "type": "webview",
@@ -253,6 +274,10 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "ish.refreshView",
+          "when": "false"
+        },
+        {
           "command": "ish.complete",
           "when": "false"
         },
@@ -286,6 +311,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "ish.refreshView",
+          "when": "view == ish.search",
+          "group": "navigation@1"
+        },
         {
           "command": "ish.chatHistory",
           "when": "view == ish.chat",

@@ -18,6 +18,8 @@ export interface Result {
   symbol: string;
   /** One line that says what the chunk holds. Only an entry of `_meta` has it. */
   summary?: string;
+  /** The type of the file, such as `code` or `doc`. Only an entry of `_meta` has it. */
+  type?: string;
 }
 
 // The path is greedy and may hold colons, so the range that follows
@@ -120,6 +122,9 @@ export function parseEntry(entry: unknown): Result | undefined {
       return undefined;
     }
     result.place = place;
+  }
+  if (typeof read.type === "string" && read.type !== "") {
+    result.type = read.type;
   }
   if (typeof read.summary === "string" && read.summary !== "") {
     result.summary = read.summary;

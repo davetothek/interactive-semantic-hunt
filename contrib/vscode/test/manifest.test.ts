@@ -67,13 +67,26 @@ test("a binding on a plain key is scoped to the open picker", () => {
 test("the chat view is in the secondary side bar, with the id the extension registers", () => {
   // The chat sits where the other chats of VS Code sit, and the
   // activity bar gets no icon for it.
-  assert.equal(manifest.contributes.viewsContainers.activitybar, undefined);
   const [container] = manifest.contributes.viewsContainers.secondarySidebar;
   assert.ok(existsSync(join(root, container.icon)), container.icon);
   const [view] = manifest.contributes.views[container.id];
   assert.equal(view.type, "webview");
   const provider = readFileSync(join(root, "src", "chatView.ts"), "utf8");
   assert.match(provider, new RegExp(`static readonly id = "${view.id}"`));
+});
+
+test("the search view is in the activity bar, with the id the extension registers", () => {
+  const [container] = manifest.contributes.viewsContainers.activitybar;
+  assert.ok(existsSync(join(root, container.icon)), container.icon);
+  const [view] = manifest.contributes.views[container.id];
+  assert.equal(view.type, "webview");
+  const provider = readFileSync(join(root, "src", "searchView.ts"), "utf8");
+  assert.match(provider, new RegExp(`static readonly id = "${view.id}"`));
+  const titled = manifest.contributes.menus["view/title"].filter(
+    (entry: { when: string }) => entry.when === `view == ${view.id}`,
+  );
+  // A command of its own, so the Refresh of the view acts on the folder of the view.
+  assert.deepEqual(titled.map((entry: { command: string }) => entry.command), ["ish.refreshView"]);
 });
 
 test("a button of a view title names a declared command", () => {

@@ -116,3 +116,22 @@ export class SideWatch {
     }
   }
 }
+
+/**
+ * Tell each listener of a change of the side. No listener waits for
+ * another, and the failure of one stops no other.
+ */
+export async function tellEach(
+  listeners: ReadonlyArray<() => PromiseLike<void> | undefined>,
+  failed: (error: unknown) => void,
+): Promise<void> {
+  await Promise.all(
+    listeners.map(async (listener) => {
+      try {
+        await listener();
+      } catch (error) {
+        failed(error);
+      }
+    }),
+  );
+}
