@@ -95,8 +95,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   reads the fragment of a file or an http or https link alike: `L` and
   a line, or no fragment, is a text, which opens in a buffer, and any
   other fragment is a document, which goes to `vim.ui.open`. It keeps
-  no list of extensions. Its fzf-lua picker still opens a document with
-  `:edit`: #372.
+  no list of extensions.
 - `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
   `ish-serve` ask a server.
 - A read builds no index and writes no file for a tree with no index.
@@ -458,7 +457,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   Each tool of `ROUTED` takes `source`, and `IshTools.side()` alone
   decides where a call goes. A call to the server goes to the tools of
   `ish remote mcp`, built on the first such call, so a local server
-  imports no client of a server until a call needs one.
+  imports no client of a server until a call needs one. It offers
+  `open_source` too. A server over HTTP never offers it, because it writes
+  a file and names a path of its machine.
 - `about` says what each place holds, from the `about` settings and the
   stored counts. It starts no index and no refresh.
 
@@ -485,7 +486,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `--ask` or `--brief` is the one exception, and it warns.
 - `ish remote mcp` offers every tool that reads the server, with the
   schemas of the local tools: `search_code`, `ask`, `chat`, `list_chunks`,
-  `list`, `index_status`, and `complete_filter`. `refresh_index` changes the
+  `list`, `index_status`, and `complete_filter`. It adds `open_source`,
+  which writes a private copy of one result through `RemoteIsh.open_at()`
+  and `copies.opening()`. `refresh_index` changes the
   server, so it does not travel, and `ChunkSource.read` refuses it. A
   call with a `path` is refused. `ish mcp` takes no option that names a
   server: it reads the one that `remote` names.
@@ -534,6 +537,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 - The picker never waits on the main loop. Return a function to fzf-lua, not
   a table.
+- `open_local()` of `ish_link.lua` alone opens a file for the list and for
+  a link. For a result of a server, it gets the path that `open_source`
+  returned, never a path or a name that the server sent. The client asks
+  for one result at a time, when a person previews or opens it.
+- An answer that arrives late changes nothing: the preview drops it when
+  another row is selected, and an open drops it when the person went on.
 - Both editor clients choose the source the same way: `auto` reads the
   local index when `index_exists` finds one, the server when `ish remote
   mcp` starts, and both when both do. A question runs `ish ask`, and offers

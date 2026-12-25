@@ -74,11 +74,10 @@ local last_list = 0
 local current = nil
 
 -- Start the table of places of a new list. *cwd* is the folder that the
--- paths of this machine are relative to. *tree* is the top of the tree,
--- which the paths of a server are relative to.
-local function new_list(cwd, tree)
+-- paths of this machine are relative to.
+local function new_list(cwd)
   last_list = last_list + 1
-  current = { id = last_list, places = {}, cwd = cwd, tree = tree }
+  current = { id = last_list, places = {}, cwd = cwd }
   LISTS[current.id] = current
   LISTS[current.id - MOST_LISTS] = nil
   return current
@@ -263,9 +262,7 @@ local function row(line, entry, paint, options)
     return (paint[part] or identity)(text)
   end
   local span = type(entry) == 'table' and entry.path == result.path and mark.span(entry) or nil
-  -- A result of a server is relative to the top of the tree, and any
-  -- other result to the folder of the search.
-  local base = (result.server and list.tree or list.cwd) or vim.uv.cwd()
+  local base = list.cwd or vim.uv.cwd()
   local place_line = bounded(result.line)
   local first = bounded(span and span.first or place_line)
   local place = {
@@ -275,7 +272,9 @@ local function row(line, entry, paint, options)
     first = first,
     last = math.max(first, bounded(span and span.last or first)),
     server = result.server,
-    abs = is_absolute(result.path) and result.path or (base .. '/' .. result.path),
+    name = result.name,
+    -- The file of this machine. The path of a server names no file here.
+    abs = not result.server and (is_absolute(result.path) and result.path or (base .. '/' .. result.path)) or nil,
     -- A result of a server stays in the tree of the server.
     refused = result.server and (is_absolute(result.path) or leaves(result.path))
       and 'the path of a server leaves the tree' or nil,
@@ -412,6 +411,17 @@ local function place_of(entry)
   return found and found.places[tonumber(number)] or nil
 end
 
+-- Return the file of this machine that shows *place*, with the line that
+-- it opens at and the lines of the result: the file itself, or for a
+-- result of a server the private copy that ish wrote. Return nil for a
+-- result of a server with no copy yet.
+local function file_of(place)
+  if place.server then
+    return place.copy
+  end
+  return { file = place.abs, line = place.line, first = place.first, last = place.last }
+end
+
 -- Return why this machine cannot read the file of *place*, or nil. The
 -- file must be a regular file of the disk, and never an address.
 local function unreadable(place)
@@ -421,13 +431,85 @@ local function unreadable(place)
   if is_uri(place.path) then
     return 'the name is an address'
   end
-  local stat = vim.uv.fs_stat(place.abs)
+  local source = file_of(place)
+  if not source then
+    return 'the server sent no source'
+  end
+  local stat = vim.uv.fs_stat(source.file)
   if not stat then
-    return place.server and 'the file is on the server, and this machine has no such file' or 'the file is gone'
+    return 'the file is gone'
   end
   if stat.type ~= 'file' then
     return 'the name is no regular file'
   end
+end
+
+-- Return true when *place* needs a call to the server before it shows.
+local function on_server(place)
+  if not place.server or place.refused or is_uri(place.path) then
+    return false
+  end
+  return not place.copy or vim.uv.fs_stat(place.copy.file) == nil
+end
+
+-- The most cells of a reason that a notice shows. A reason can hold the
+-- text of a server.
+local REASON_CELLS = 200
+
+local function reason_of(text)
+  return shorten((clean(text):gsub('%.%s*$', '')), REASON_CELLS)
+end
+
+-- Ask for the source of *place*, a result of a server, and call *done*
+-- with nothing when `place.copy` holds it, or with why when it does not.
+-- ish on this machine reads the server, writes a private copy, and gives
+-- its path. The rule of what the copy holds stays in ish. The client asks
+-- for one result at a time, when a person previews or opens it. A failure
+-- is not kept, so the next look asks again.
+local function resolve(place, done)
+  if not on_server(place) then
+    return done(place.refused)
+  end
+  if place.waiting then
+    table.insert(place.waiting, done)
+    return
+  end
+  place.copy = nil
+  place.waiting = { done }
+  local arguments = { file = place.path, line = place.line }
+  if place.name and place.name ~= '' and place.name ~= '<anonymous>' then
+    arguments.symbol = place.name
+  end
+  require('utils.ish_server').remote.call('open_source', arguments, function(text, why)
+    local ok, reply = pcall(vim.json.decode, text or '')
+    if ok and type(reply) == 'table' and type(reply.file) == 'string' then
+      local first = bounded(reply.first)
+      place.copy = {
+        file = reply.file,
+        line = bounded(reply.line),
+        first = first,
+        last = math.max(first, bounded(reply.last)),
+        note = type(reply.note) == 'string' and reply.note or '',
+      }
+      why = nil
+    elseif why and why:find('Unknown tool', 1, true) then
+      why = 'this ish cannot open a result of a server. Update ish on this machine'
+    else
+      why = why or 'the answer names no file'
+    end
+    local waiting = place.waiting
+    place.waiting = nil
+    for _, callback in ipairs(waiting) do
+      callback(why)
+    end
+  end)
+end
+
+-- The name that gives the filetype of *place*. The text of a document of a
+-- server, such as a PDF, is a copy that ends in `.txt`.
+local function filetype_name(place)
+  local copy = place.server and place.copy
+  return copy and copy.file:match('%.txt$') and copy.file or place.path
 end
 
 -- The most bytes that the preview reads.
@@ -436,104 +518,172 @@ local PREVIEW_BYTES = 1024 * 1024
 -- Return the entry that the preview of fzf-lua shows for *place*, read in
 -- the client: from the disk with a bound, and never through `expand`, a
 -- shell, or an address. A place that cannot be read gives one line of why.
-local function preview_of(place)
+local function preview_of(place, failed)
   local function say(message)
     return { content = { { { message, 'Comment' } } }, do_not_cache = true }
   end
   if not place then
     return say('A note has no preview.')
   end
-  local why = unreadable(place)
+  local why = failed or unreadable(place)
   if why then
-    return say('No preview: ' .. clean(why) .. '.')
+    return say('No preview: ' .. reason_of(why) .. '.')
   end
-  local fd = vim.uv.fs_open(place.abs, 'r', 438)
-  local stat = fd and vim.uv.fs_fstat(fd)
-  if not stat then
-    if fd then
-      vim.uv.fs_close(fd)
-    end
-    return say('No preview: the file cannot be read.')
+  local source = file_of(place)
+  local lines, unread = require('utils.ish_link').read_lines(source.file, PREVIEW_BYTES)
+  if not lines then
+    return say('No preview: ' .. unread .. '.')
   end
-  if stat.size > PREVIEW_BYTES then
-    vim.uv.fs_close(fd)
-    return say(('No preview: the file holds more than %d MB.'):format(PREVIEW_BYTES / (1024 * 1024)))
-  end
-  local data = vim.uv.fs_read(fd, stat.size, 0) or ''
-  vim.uv.fs_close(fd)
-  if data:sub(1, 8000):find('\0', 1, true) then
-    return say('No preview: a binary file.')
-  end
-  data = data:gsub('%z', '')
-  -- A file with CRLF line ends shows no carriage return.
-  local lines = vim.split(data, '\r?\n')
-  if lines[#lines] == '' then
-    table.remove(lines)
-  end
-  local ok, filetype = pcall(vim.filetype.match, { filename = place.path, contents = lines })
+  local note = source.note and source.note ~= '' and ('(%s) '):format(reason_of(source.note)) or ''
+  local ok, filetype = pcall(vim.filetype.match, { filename = filetype_name(place), contents = lines })
   return {
     content = lines,
     filetype = ok and filetype or nil,
-    line = place.first,
+    line = source.first,
     col = 1,
-    title = ' ' .. clean(place.path) .. ' ',
+    title = ' ' .. clean(place.path) .. ' ' .. note,
     -- The lines of the result. The previewer of the client marks them.
-    ish_span = { first = place.first, last = place.last },
+    ish_span = { first = source.first, last = source.last },
     do_not_cache = true,
   }
 end
 _internal.preview_of = preview_of
 
+local function warn(message)
+  vim.notify('ish: ' .. message, vim.log.levels.WARN)
+end
+
 -- Open the file of *place* in this window, or in a new split or tab, and
 -- put the cursor on its line. `open_local` of `ish_link` does it, the one
 -- function that every opener of the client shares. Return the buffer, or
--- nil with a notice of why not.
-local function open_one(place, how)
-  local why = unreadable(place)
+-- nil with a notice of why not. *failed* is why the server gave no source.
+local function open_one(place, how, failed)
+  local why = failed or unreadable(place)
+  local source = file_of(place)
   local buffer
   if not why then
-    buffer, why = require('utils.ish_link').open_local(place.abs, { line = place.line, how = how })
+    buffer, why = require('utils.ish_link').open_local(source.file, {
+      line = source.line,
+      how = how,
+      copy = place.server,
+      name = filetype_name(place),
+    })
   end
   if why then
-    vim.notify('ish: ' .. clean(why) .. ': ' .. tail(clean(place.path), 60), vim.log.levels.WARN)
+    warn(reason_of(why) .. ': ' .. tail(clean(place.path), 60))
+  elseif source.note and source.note ~= '' then
+    vim.notify('ish: ' .. reason_of(source.note))
   end
   return buffer
+end
+
+-- The number of the last action that opens results. A later action ends an
+-- earlier one that still waits for the server.
+local last_action = 0
+-- How long a source of a server takes before the client says that it waits.
+local SLOW_MS = 1000
+
+-- Hand each result of *entries* to *each*, in order, with why when the
+-- server gave no source, and then call *finish*. The source of a result of
+-- a server arrives later, and Neovim takes keys while it waits. A person
+-- who goes on to other work keeps the window and the buffer as they are.
+local function with_sources(entries, each, finish)
+  last_action = last_action + 1
+  local action = last_action
+  local places = {}
+  for _, entry in ipairs(entries) do
+    table.insert(places, place_of(entry))
+  end
+  local function here()
+    return { vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf() }
+  end
+  local start = here()
+  local told = false
+  local function step(index)
+    local place = places[index]
+    if not place then
+      return finish and finish()
+    end
+    local waited, answered = false, false
+    resolve(place, function(why)
+      answered = true
+      if action ~= last_action then
+        return
+      end
+      if waited and (not vim.deep_equal(start, here()) or vim.api.nvim_get_mode().mode:find('^[iR]')) then
+        return warn('the source arrived after you went on. Open the result again')
+      end
+      each(place, why)
+      start = here()
+      step(index + 1)
+    end)
+    waited = true
+    if not answered and not told then
+      vim.defer_fn(function()
+        if not answered and not told and action == last_action then
+          told = true
+          vim.notify('ish: reading the source from the server')
+        end
+      end, SLOW_MS)
+    end
+  end
+  step(1)
 end
 
 -- Open each result of *entries* the way *how* says: `edit`, `split`,
 -- `vsplit`, or `tabedit`. Mark the lines of each result that opened.
 local function open_places(entries, how)
   mark.clear()
-  for _, entry in ipairs(entries) do
-    local place = place_of(entry)
-    local buffer = place and open_one(place, how)
+  with_sources(entries, function(place, why)
+    local buffer = open_one(place, how, why)
     if buffer then
-      mark.place(buffer, place.first, place.last)
+      local source = file_of(place)
+      mark.place(buffer, source.first, source.last)
     end
-  end
+  end)
 end
 
 -- Put each result of *entries* in the quickfix list, or in the location
 -- list of the window when *window* is true. The entry comes from the
--- table, so its text is the kind and the name.
+-- table, so its text is the kind and the name. An entry of a server names
+-- the buffer of its private copy, so no jump reads the file. One notice
+-- counts the results that the server gave no source for.
 local function to_list(entries, window)
-  local items = {}
-  for _, entry in ipairs(entries) do
-    local place = place_of(entry)
-    if place and not unreadable(place) then
-      table.insert(items, { filename = place.abs, lnum = place.line, col = place.column, text = place.text })
+  local items, failed, reason, note = {}, 0, nil, nil
+  with_sources(entries, function(place, why)
+    why = why or unreadable(place)
+    local item = { lnum = place.line, col = place.column, text = place.text }
+    if not why and place.server then
+      local source = place.copy
+      item.bufnr, why = require('utils.ish_link').copy_buffer(source.file, filetype_name(place))
+      item.lnum = source.line
+      note = note or (source.note ~= '' and source.note or nil)
+    elseif not why then
+      item.filename = place.abs
     end
-  end
-  if #items == 0 then
-    return
-  end
-  if window then
-    vim.fn.setloclist(0, {}, ' ', { title = 'ish', items = items })
-    vim.cmd.lopen()
-  else
-    vim.fn.setqflist({}, ' ', { title = 'ish', items = items })
-    vim.cmd.copen()
-  end
+    if not why then
+      table.insert(items, item)
+    elseif place.server then
+      failed, reason = failed + 1, reason or why
+    end
+  end, function()
+    if failed > 0 then
+      warn(('%d of the results of the server did not open. %s'):format(failed, reason_of(reason)))
+    end
+    if note then
+      vim.notify('ish: ' .. reason_of(note))
+    end
+    if #items == 0 then
+      return
+    end
+    if window then
+      vim.fn.setloclist(0, {}, ' ', { title = 'ish', items = items })
+      vim.cmd.lopen()
+    else
+      vim.fn.setqflist({}, ' ', { title = 'ish', items = items })
+      vim.cmd.copen()
+    end
+  end)
 end
 
 -- Copy the place, `path:line`, of each result to the unnamed register,
@@ -821,13 +971,45 @@ end
 _internal.draw_match = draw_match
 _internal.preview_namespace = PREVIEW_NS
 
+-- How long a result of a server stays selected before the preview asks for
+-- its source. A person who runs down the list asks for nothing on the way.
+local REST_MS = 120
+local READING = 'Reading the source from the server...'
+
 -- Return the previewer class of the list, from the module *builtin* of
 -- fzf-lua. It reads nothing through fzf-lua: the entry comes from
--- `preview_of`, from the table of places. fzf-lua only draws it.
+-- `preview_of`, from the table of places. fzf-lua only draws it. The
+-- source of a result of a server arrives later. The preview shows one line
+-- at once, asks when the selection rests, and draws again on the answer.
 local function list_previewer(builtin)
   local Class = builtin.buffer_or_file:extend()
   function Class:parse_entry(entry)
-    return preview_of(place_of(entry))
+    -- Each preview ends the wait of the one before it, so a late answer for
+    -- a row that is no longer selected draws nothing.
+    local turn = {}
+    self.ish_turn = turn
+    local place = place_of(entry)
+    local failed = self.ish_failed
+    self.ish_failed = nil
+    failed = failed and failed.entry == entry and failed.why or nil
+    if not place or failed or not on_server(place) then
+      return preview_of(place, failed)
+    end
+    local function selected()
+      return self.ish_turn == turn and self.last_entry == entry
+    end
+    vim.defer_fn(function()
+      if not selected() then
+        return
+      end
+      resolve(place, function(why)
+        if selected() then
+          self.ish_failed = why and { entry = entry, why = why }
+          self:display_entry(entry)
+        end
+      end)
+    end, REST_MS)
+    return { content = { { { READING, 'Comment' } } }, do_not_cache = true }
   end
   -- fzf-lua draws the lines, and the client then marks the lines of the
   -- result in its own namespace, which fzf-lua never clears.
@@ -893,7 +1075,7 @@ function M._pick(server, choice, opts)
   end
 
   local tell = noter()
-  new_list(opts.cwd, root())
+  new_list(opts.cwd)
   local fzf = require('fzf-lua')
   local paint = painters()
   local header = header_of(choice, paint)
@@ -1054,6 +1236,7 @@ _internal.painters = painters
 _internal.new_list = new_list
 _internal.place_of = place_of
 _internal.unreadable = unreadable
+_internal.resolve = resolve
 _internal.open_one = open_one
 _internal.open_places = open_places
 _internal.to_list = to_list

@@ -1251,6 +1251,10 @@ class IshTools:
             {"text": session.complete(query), "candidates": session.candidates(query)}
         )
 
+    def open_source(self, arguments: Mapping[str, Any]) -> str:
+        """Return where one result of the server that remote names opens."""
+        return self._server().open_source(arguments)
+
     def tools(self) -> list[Tool]:
         """Describe every tool this server offers.
 
@@ -1293,6 +1297,9 @@ class IshTools:
             offered.append(about_tool(self.about, both=bool(self._settings.remote)))
             if self._settings.remote:
                 offered = [self._with_source(tool) for tool in offered]
+                # It writes a file on this machine for the person here, so
+                # a server over HTTP never offers it.
+                offered.append(open_tool(self.open_source))
         else:
             offered.append(about_tool(self.about_here, both=False))
         if over_http:
@@ -1638,6 +1645,46 @@ def file_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 },
             },
             "required": ["file"],
+        },
+        handler=handler,
+    )
+
+
+def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe ``open_source``, which *handler* answers."""
+    return Tool(
+        name="open_source",
+        description=(
+            "Write a private copy of the file of one search result of the "
+            "server on this machine, for an editor that previews or opens "
+            "it. Returns JSON: 'file', the path of the copy, 'line', where "
+            "it opens, 'first' and 'last', the lines of the result in the "
+            "copy, and 'note', why the copy holds the result alone, or an "
+            "empty text. A document, such as a PDF, gives the text of the "
+            "result alone. A result that the server does not hold fails the "
+            "call with the reason."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "The path of the file, as the result gives it.",
+                },
+                "line": {
+                    "type": "integer",
+                    "description": "The first line of the result.",
+                    "minimum": 1,
+                },
+                "symbol": {
+                    "type": "string",
+                    "description": (
+                        "The name of the result. It finds the result in a "
+                        "file that holds many."
+                    ),
+                },
+            },
+            "required": ["file", "line"],
         },
         handler=handler,
     )

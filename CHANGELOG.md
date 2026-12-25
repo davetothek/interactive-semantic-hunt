@@ -11,6 +11,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The list of the Neovim client previews and opens a result of a server.
+  A text file opens whole at the lines of the result, and a document opens
+  as the text of its result, as in the terminal picker and the window. The
+  buffer is read only, and the preview never blocks Neovim while the server
+  answers.
+- `ish remote mcp`, and `ish mcp` on stdio with `remote` set, have the tool
+  `open_source`. It writes a private copy of the source of one result of the
+  server and returns its path and its lines. A server over HTTP does not
+  offer it.
 - The Neovim client has one command, `:Ish`, with subcommands: `search`,
   `here`, `lang`, `type`, `ask`, `index`, `side`, and `clear`. `:Ish` alone
   opens the list. The command line completes the subcommands, the sides,

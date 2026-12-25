@@ -758,6 +758,47 @@ class TestASourceOfAServerOpensItsWholeFile:
         assert found.file.read_text() == self.WHOLE
         assert found.line == 5
 
+    def test_a_result_opens_from_its_path_and_its_first_line(
+        self, server: Server
+    ) -> None:
+        """A result line of the server gives no text and no last line."""
+        server.found["Stage"] = _found(_chunk("docs/gain.md", 1), self.STAGE)
+        asked = self._reading(server, json.dumps({"path": "x", "text": self.WHOLE}))
+        path = Path("docs/gain.md")
+        found = RemoteIsh(_settings()).open_at(path, 5, "Stage")
+        assert asked == [("read_file", {"file": "docs/gain.md"})]
+        assert found.file is not None
+        assert found.file.read_text() == self.WHOLE
+        assert (found.line, found.lines) == (5, (5, 7))
+        assert server.calls == [("Stage", 50, (), "docs/gain.md", ())]
+
+    @pytest.mark.parametrize(
+        ("symbol", "text"), [("two", "Text of two."), ("", "Text of one.")]
+    )
+    def test_a_name_tells_two_results_of_one_line_apart(
+        self, server: Server, symbol: str, text: str
+    ) -> None:
+        both = [
+            Chunk(Path("a.c"), "", "function", "cpp", name, 3, 3)
+            for name in ("one", "two")
+        ]
+        server.found[symbol or "a.c"] = _found(*both)
+        self._reading(server, ChunkSourceError("no file"))
+        found = RemoteIsh(_settings()).open_at(Path("a.c"), 3, symbol)
+        assert found.file is not None
+        assert found.file.read_text() == text
+        assert found.note == "Only lines 3-3 of a.c open. no file"
+
+    def test_a_result_the_server_does_not_hold_opens_nothing(
+        self, server: Server
+    ) -> None:
+        server.found["Stage"] = _found(self.STAGE, _chunk("other.md", 9))
+        asked = self._reading(server, "")
+        found = RemoteIsh(_settings()).open_at(Path("docs/gain.md"), 9, "Stage")
+        assert found.file is None
+        assert found.missing == "The server holds no result at docs/gain.md:9 now."
+        assert asked == []
+
 
 class TestTheWholeFileOfAChunkOfAServer:
     """The window shows the whole text that the server gives, as Open reads it."""

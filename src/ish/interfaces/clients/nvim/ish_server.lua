@@ -257,16 +257,19 @@ end
     end)
   end
 
-  --- Call one tool and hand the reply text to *callback*.
+  --- Call one tool and hand the reply text to *callback*. A call that
+  --- fails gives nil, and why as one text.
   function server.call(name, arguments, callback)
     if not server.ensure() then
-      return callback(nil)
+      return callback(nil, server.last_error ~= '' and server.last_error or 'the server did not start')
     end
     send('tools/call', { name = name, arguments = arguments }, function(result, err)
+      local text = result and result.content and result.content[1] and result.content[1].text or ''
       if err or not result or result.isError then
-        return callback(nil)
+        local why = type(err) == 'table' and err.message or err or text
+        return callback(nil, type(why) == 'string' and why ~= '' and why or 'the server gave no answer')
       end
-      callback(result.content and result.content[1] and result.content[1].text or '')
+      callback(text)
     end)
   end
 

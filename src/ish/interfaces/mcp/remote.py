@@ -5,13 +5,16 @@
 own tree and returns chunks, and the language model of this machine
 writes the answer. ``chat`` is turns of ``ish remote chat``, with the
 history in this process. ``list_chunks``, ``list``, ``index_status``, and
-``complete_filter`` pass the call to the server. An agent or an editor
-gets the tools of a server with the model login of the user. Only ``ish
-remote mcp`` imports this module.
+``complete_filter`` pass the call to the server. ``open_source`` writes a
+private copy of the file of one result, which an editor opens. An agent
+or an editor gets the tools of a server with the model login of the user.
+A server on stdio with ``remote`` set imports this module on the first
+call that reads the server.
 """
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
@@ -36,6 +39,7 @@ from ish.interfaces.mcp.server import (
     listing_tool,
     narrowing_of,
     noted,
+    open_tool,
     required,
     search_tool,
     status_tool,
@@ -175,6 +179,35 @@ class RemoteTools:
         found = opening(chunk, remote=True, documents=documents, text=text)
         return "" if found.file is None else str(found.file)
 
+    def open_source(self, arguments: Mapping[str, Any]) -> str:
+        """Write a private copy of the file of one result. Return where it opens.
+
+        ``copies.opening()`` decides what the copy holds, as it does for
+        the picker and the window. Raise ``ValueError`` with the reason
+        when nothing opens.
+        """
+        _text(arguments, "file")
+        # A file name can start or end with a space, so keep each one.
+        path = str(arguments["file"])
+        line = arguments.get("line")
+        if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+            raise ValueError("The 'line' argument must be a whole number from 1.")
+        symbol = str(arguments.get("symbol") or "")
+        found = self._remote.open_at(Path(path), line, symbol)
+        if found.file is None or found.lines is None:
+            raise ValueError(found.missing)
+        first, last = found.lines
+        return json.dumps(
+            {
+                "file": str(found.file),
+                "line": found.line,
+                "first": first,
+                "last": last,
+                "note": found.note,
+            },
+            ensure_ascii=False,
+        )
+
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""
         _no_path(arguments)
@@ -219,6 +252,7 @@ class RemoteTools:
             status_tool(self.index_status),
             complete_tool(self.complete_filter),
             about_tool(self.about_tool, both=False),
+            open_tool(self.open_source),
         ]
 
 

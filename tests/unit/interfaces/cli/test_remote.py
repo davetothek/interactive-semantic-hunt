@@ -203,7 +203,7 @@ class TestMcp:
         code = run(argv)
         return code, [json.loads(line) for line in stdout.getvalue().splitlines()]
 
-    def test_url_names_the_server_and_two_tools_are_served(
+    def test_url_names_the_server_and_its_tools_are_served(
         self, built: list[str], monkeypatch
     ) -> None:
         code, replies = self._serve(
@@ -222,6 +222,7 @@ class TestMcp:
             "index_status",
             "complete_filter",
             "about",
+            "open_source",
         ]
         assert built == [NOWHERE]
 

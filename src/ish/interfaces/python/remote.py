@@ -14,6 +14,7 @@ same use case and the same model rules as an answer from a local tree.
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
@@ -22,7 +23,7 @@ from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query, under_path
 from ish.application.glossary import Glossary
-from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.ports.chunk_source import ChunkSourceError, ChunkText
 from ish.application.ports.language_model import LanguageModel
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
@@ -316,29 +317,54 @@ class RemoteIsh:
     def reread(self, chunk: Chunk) -> Reread:
         """Ask the server for the lines of *chunk* again, as its index holds them.
 
-        Search the file of the chunk alone, through the ``sources`` tool
-        that an answer reads, and take the chunk with the same path and
-        lines. The filter names the whole path, so another file of the
-        same name takes no place in the result. A path with a character
-        that ``under`` refuses names its deepest directory that it takes.
-        The server says no time of a change, so none is given.
+        Take the chunk with the same path and lines. The server says no
+        time of a change, so none is given.
         """
-        whole = under_path(chunk.path.as_posix())
-        query = chunk.symbol or chunk.path.name
         try:
-            found = self._source.sources(query, REREAD_CHUNKS, under=whole)
+            found = self._in_file(chunk.path, chunk.symbol or "")
         except (ChunkSourceError, OSError) as exc:
             return Reread(None, f"The server did not answer: {exc}", down=True)
-        for entry in found.chunks:
+        for entry in found:
             held = entry.chunk
-            if (held.path, held.start_line, held.end_line) == (
-                chunk.path,
-                chunk.start_line,
-                chunk.end_line,
-            ):
+            if (held.start_line, held.end_line) == (chunk.start_line, chunk.end_line):
                 return Reread(entry.text, language=held.language, path=held.path)
         lines = f"{chunk.start_line}-{chunk.end_line}"
         return Reread(None, f"The server holds no lines {lines} of {chunk.path} now.")
+
+    def open_at(self, path: Path, line: int, symbol: str = "") -> "Opening":
+        """Return where the result of a search at *line* of *path* opens.
+
+        A result line of the server gives a path, a first line, and a
+        name, and no text. Take the chunk that starts there, and the one
+        of the name *symbol* when several do. A result that the server
+        does not hold opens nothing and says so. Raise
+        ``ChunkSourceError`` when the server does not answer.
+        """
+        from ish.interfaces.copies import Opening
+
+        held = [
+            entry
+            for entry in self._in_file(path, symbol)
+            if entry.chunk.start_line == line
+        ]
+        if not held:
+            return Opening(missing=f"The server holds no result at {path}:{line} now.")
+        named = (entry for entry in held if entry.chunk.symbol == symbol)
+        entry = next(named, held[0])
+        return self.opening(entry.chunk, entry.text)
+
+    def _in_file(self, path: Path, symbol: str) -> list[ChunkText]:
+        """Return the chunks of the file *path* that a search for *symbol* finds.
+
+        Ask through the ``sources`` tool that an answer reads. The filter
+        names the whole path, so another file of the same name takes no
+        place in the result. A path with a character that ``under``
+        refuses names its deepest directory that it takes.
+        """
+        found = self._source.sources(
+            symbol or path.name, REREAD_CHUNKS, under=under_path(path.as_posix())
+        )
+        return [entry for entry in found.chunks if entry.chunk.path == path]
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
         """Return where *chunk* opens: a private copy of its file, from the server.

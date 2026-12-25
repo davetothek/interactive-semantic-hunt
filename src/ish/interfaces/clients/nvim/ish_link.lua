@@ -11,8 +11,10 @@
 -- or a server gave. It refuses an address, such as `term://` or `man://`,
 -- which Neovim opens in its own way, a name with a NUL, and a name that
 -- is no regular file. It opens through `bufadd` and `nvim_win_set_buf`,
--- so no character of a name is a command. The suffix decides whether the
--- system opener gets the file: only a document that is not text, such as
+-- so no character of a name is a command. A private copy of a source of a
+-- server is a text, which opens in a buffer that takes no change. For any
+-- other file the suffix decides whether the system opener gets it: only a
+-- document that is not text, such as
 -- a PDF, a deck, or a workbook, goes there. A place in the fragment, such
 -- as `page=4`, never sends another kind of file to the opener.
 --
@@ -255,11 +257,93 @@ local function buffer_name(path)
   return path
 end
 
+-- The most bytes of a private copy that a buffer takes. The copy of a
+-- whole file holds at most 4 MB.
+local COPY_BYTES = 16 * 1024 * 1024
+
+--- Return the text of the regular file at *path* as lines, or nil and a
+--- reason. Read at most *most* bytes, and only through the system, so no
+--- autocommand and no modeline of Neovim sees the file.
+function M.read_lines(path, most)
+  local fd = vim.uv.fs_open(path, "r", 438)
+  local stat = fd and vim.uv.fs_fstat(fd)
+  if not stat then
+    if fd then
+      vim.uv.fs_close(fd)
+    end
+    return nil, "the file cannot be read"
+  end
+  if stat.size > most then
+    vim.uv.fs_close(fd)
+    return nil, ("the file holds more than %d MB"):format(most / (1024 * 1024))
+  end
+  local data = vim.uv.fs_read(fd, stat.size, 0) or ""
+  vim.uv.fs_close(fd)
+  if data:sub(1, 8000):find("\0", 1, true) then
+    return nil, "a binary file"
+  end
+  data = data:gsub("%z", "")
+  -- A file with CRLF line ends shows no carriage return.
+  local lines = vim.split(data, "\r?\n")
+  if lines[#lines] == "" then
+    table.remove(lines)
+  end
+  return lines
+end
+
+--- Return the buffer that shows the private copy at *path*, or nil and a
+--- reason. A server wrote the text, so Neovim never reads the file itself:
+--- no autocommand unpacks it, and no modeline in it sets an option. The
+--- buffer has no file to write and takes no change. *name* is the name of
+--- the source, which gives the filetype.
+function M.copy_buffer(path, name)
+  local lines, reason = M.read_lines(path, COPY_BYTES)
+  if not lines then
+    return nil, reason
+  end
+  local buffer
+  for _, held in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(held) == path then
+      if vim.api.nvim_buf_is_loaded(held) then
+        buffer = held
+      else
+        -- To load it again would read the file.
+        pcall(vim.api.nvim_buf_delete, held, { force = true })
+      end
+    end
+  end
+  if not buffer then
+    buffer = vim.api.nvim_create_buf(true, false)
+    vim.bo[buffer].buftype = "nowrite"
+    vim.bo[buffer].bufhidden = "hide"
+    vim.bo[buffer].swapfile = false
+    vim.bo[buffer].modeline = false
+    vim.api.nvim_buf_set_name(buffer, path)
+  end
+  if not vim.deep_equal(vim.api.nvim_buf_get_lines(buffer, 0, -1, false), lines) then
+    -- Neovim warns about a change of a buffer that is read only.
+    vim.bo[buffer].readonly = false
+    vim.bo[buffer].modifiable = true
+    vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
+  end
+  vim.bo[buffer].modified = false
+  vim.bo[buffer].modifiable = false
+  vim.bo[buffer].readonly = true
+  local ok, filetype = pcall(vim.filetype.match, { filename = name or path, contents = lines })
+  if ok and filetype and vim.bo[buffer].filetype ~= filetype then
+    vim.bo[buffer].filetype = filetype
+  end
+  return buffer
+end
+
 --- Open the regular file at *path* in this window, or in a split or a
 --- tab, and put the cursor on a line. This is the one function that
 --- opens a name that a link, a model, or a server gave, for the links and
 --- for the list. *opts* may hold `line` and `how`: `edit`, `split`,
---- `vsplit`, or `tabedit`. Return the buffer. Return nil and a reason when
+--- `vsplit`, or `tabedit`. With `copy` set, *path* is a private copy that
+--- ish wrote of a source of a server, and `name` is the name of that
+--- source. A copy opens in the buffer of `copy_buffer`, and never in
+--- another program. Return the buffer. Return nil and a reason when
 --- the name is refused or the file cannot be opened, and nil alone when
 --- the system opener got a document.
 function M.open_local(path, opts)
@@ -280,13 +364,21 @@ function M.open_local(path, opts)
   if stat.type ~= "file" then
     return nil, "the name is no regular file"
   end
-  if M.is_document(path) then
+  if not opts.copy and M.is_document(path) then
     vim.ui.open(path)
     return nil
   end
   local how = opts.how or "edit"
   if how == "edit" and vim.bo.modified and not vim.o.hidden then
     return nil, "the buffer has changes. Write it, or set hidden"
+  end
+  local copy
+  if opts.copy then
+    local reason
+    copy, reason = M.copy_buffer(path, opts.name)
+    if not copy then
+      return nil, reason
+    end
   end
   -- The jump list keeps the place that the person leaves.
   vim.cmd.normal({ args = { "m'" }, bang = true })
@@ -299,7 +391,7 @@ function M.open_local(path, opts)
     vim.cmd.tabnew()
     temporary = vim.api.nvim_get_current_buf()
   end
-  local buffer = vim.fn.bufadd(buffer_name(path))
+  local buffer = copy or vim.fn.bufadd(buffer_name(path))
   vim.bo[buffer].buflisted = true
   local ok, err = pcall(vim.api.nvim_win_set_buf, 0, buffer)
   if not ok then

@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.application.ports.chunk_source import Sources
+from ish.application.ports.chunk_source import ChunkSourceError, Sources
+from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp.remote import NO_PATH, RemoteTools
 from ish.interfaces.mcp.server import IshTools
@@ -15,6 +16,7 @@ from ish.settings import Settings
 from tests.unit.interfaces.python.test_remote import (
     EXPOSURE,
     QUESTION,
+    URL,
     Model,
     Server,
     Silent,
@@ -66,6 +68,7 @@ class TestTools:
             "index_status",
             "complete_filter",
             "about",
+            "open_source",
         ]
 
     def test_each_tool_takes_what_the_local_tool_takes(
@@ -75,6 +78,10 @@ class TestTools:
             tool.name: tool
             for tool in IshTools(Settings(no_cache=True, git=False), tmp_path).tools()
         }
+        # A server with no remote set has no result of a server to open.
+        assert "open_source" not in local
+        both = IshTools(Settings(remote=URL, no_cache=True, git=False), tmp_path)
+        local["open_source"] = both.tools()[-1]
         for tool in _tools().tools():
             assert tool.schema == local[tool.name].schema
             assert tool.description == local[tool.name].description
@@ -196,6 +203,86 @@ class TestChat:
         monkeypatch.setattr(tools._remote, "text_of", lambda _chunk: None)
         reply = json.loads(tools.chat({"question": QUESTION}))
         assert "copy" not in reply["cited"][0]
+
+
+class TestOpenSource:
+    """An editor had only the path of a result, which is no file here."""
+
+    GAIN = Chunk(Path("docs/gain.md"), "", "section", "markdown", "Gain", 5, 7)
+    WHOLE = "# Gain\n\nIntro.\n\n## Stage\n\nThe gain runs first.\n"
+
+    @pytest.fixture(autouse=True)
+    def runtime(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+    def _open(self, **call) -> dict:
+        call = {"file": "docs/gain.md", "line": 5, "symbol": "Gain"} | call
+        return json.loads(_tools().open_source(call))
+
+    def test_the_whole_file_opens_with_the_lines_of_the_result(
+        self, server: Server, monkeypatch
+    ) -> None:
+        server.found["Gain"] = _found(self.GAIN)
+        whole = json.dumps({"path": "docs/gain.md", "text": self.WHOLE})
+        monkeypatch.setattr(server, "read", lambda tool, arguments: whole)
+        reply = self._open()
+        copy = Path(reply.pop("file"))
+        assert copy.read_text() == self.WHOLE
+        assert reply == {"line": 5, "first": 5, "last": 7, "note": ""}
+
+    def test_an_older_server_gives_the_lines_of_the_result_and_says_why(
+        self, server: Server, monkeypatch
+    ) -> None:
+        def older(tool, arguments):
+            raise ChunkSourceError("The server has no read_file tool.")
+
+        server.found["Gain"] = _found(self.GAIN)
+        monkeypatch.setattr(server, "read", older)
+        reply = self._open()
+        assert Path(reply["file"]).read_text() == "Text of Gain."
+        assert (reply["line"], reply["first"], reply["last"]) == (1, 1, 1)
+        assert reply["note"] == (
+            "Only lines 5-7 of gain.md open. The server has no read_file tool."
+        )
+
+    def test_a_document_opens_as_the_text_of_its_result(self, server: Server) -> None:
+        page = Chunk(Path("a.pdf"), "", "page", "pdf", "Gain", 40, 60)
+        server.found["Gain"] = _found(page)
+        reply = self._open(file="a.pdf", line=40)
+        assert Path(reply["file"]).suffix == ".txt"
+        assert (reply["first"], reply["last"], reply["note"]) == (1, 1, "")
+        assert server.reads == []
+
+    @pytest.mark.parametrize("path", ["/etc/passwd", "../x", "a|b", "`x`", "term://sh"])
+    def test_a_path_the_server_does_not_give_opens_nothing(
+        self, path: str, server: Server
+    ) -> None:
+        server.found["Gain"] = _found(self.GAIN)
+        with pytest.raises(ValueError, match="The server holds no result at "):
+            self._open(file=path)
+        assert server.reads == []
+
+    @pytest.mark.parametrize("line", [None, "5", True, 0, 1.5])
+    def test_a_line_that_is_no_line_is_refused(self, line, server: Server) -> None:
+        with pytest.raises(ValueError, match="'line' argument"):
+            self._open(line=line)
+        assert server.calls == []
+
+    def test_a_call_needs_a_file_and_takes_no_path(self, server: Server) -> None:
+        with pytest.raises(ValueError, match="'file' argument is required"):
+            self._open(file=" ")
+        with pytest.raises(ValueError, match=NO_PATH):
+            self._open(path="/srv/docs")
+
+    def test_a_server_that_does_not_answer_fails_the_call(
+        self, server: Server, monkeypatch
+    ) -> None:
+        def down(*args, **named):
+            raise ChunkSourceError("Cannot reach docs.example.invalid")
+
+        monkeypatch.setattr(server, "sources", down)
+        with pytest.raises(ChunkSourceError, match="Cannot reach"):
+            self._open()
 
 
 class TestAsk:
