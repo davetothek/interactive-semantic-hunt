@@ -1337,6 +1337,7 @@ The window differs in some keys. See
 Under `vim`, the field is the insert mode. Esc goes to the normal mode,
 where a letter is a command and types nothing. The prompt changes from
 `❯` to `❮`, and the status line shows `-- NORMAL --` or `-- INSERT --`.
+The cursor is a beam in the insert mode and a block in the normal mode.
 Esc of the insert mode never quits. In the chat, Esc of the normal mode
 never quits either. A notice names `q`, the key that quits, so a second
 Esc from habit does not lose the chat. In the picker, Esc of the normal
