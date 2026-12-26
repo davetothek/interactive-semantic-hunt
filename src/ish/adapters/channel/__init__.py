@@ -1,0 +1,7 @@
+"""Channels between the programs of one user and the ish daemon.
+
+``unix.py`` is the channel over a Unix socket. Each channel shares
+``_daemon_lock.py``, the lock that lets one daemon open a doorway,
+``_daemon_file.py``, where a program finds the daemon, and
+``_errors.py``, an error of the system as an error of the port.
+"""

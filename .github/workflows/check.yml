@@ -74,6 +74,12 @@ jobs:
           tests/unit/adapters/login_store/test_file.py
           tests/unit/test_programs.py
           tests/unit/adapters/vector_store/sqlite/test_lock.py
+      # The lock and the record of the daemon hold on each system. The
+      # tests of the Unix socket run on macOS and skip on Windows.
+      - run: >-
+          uv run --python 3.12 pytest --no-cov -q
+          tests/unit/adapters/test_file_lock.py
+          tests/unit/adapters/channel
 
       - name: Run the installed commands
         run: |

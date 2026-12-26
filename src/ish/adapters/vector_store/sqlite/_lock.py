@@ -14,17 +14,12 @@ Only a sweep holds two locks at one time: the lock of the shared store
 first, and then the lock of each index. So no two programs wait for each
 other.
 
-The lock is a file beside the index, and the system frees it when its
-process ends, also when the process is killed. The lock is advisory. A
-reader takes none, and an ish release that knows no lock ignores it.
-
-Never delete the lock file. A process that holds the lock holds the file,
-not its name. After a delete, the next process makes a new file under the
-name and gets a lock of its own at once. Then two programs write.
+The lock is a file beside the index. ``adapters/_file_lock.py`` takes and
+frees it, and says why nothing may delete the file. A reader takes no
+lock, and an ish release that knows no lock ignores it.
 """
 
 import contextlib
-import errno
 import logging
 import os
 import sys
@@ -33,21 +28,14 @@ from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from ish.adapters.vector_store.sqlite._matrix import FILE_MODE
+from ish.adapters._file_lock import LOOK_SECONDS, NO_LOCKS, free, open_lock
+from ish.adapters._file_lock import take as _lock
 from ish.application.ports.vector_store import LockFailed, StoreBusy
 
 log = logging.getLogger(__name__)
 
 LOCK_SUFFIX = ".lock"
 """What the name of the lock file adds to the name of its index file."""
-
-LOOK_SECONDS = 0.1
-"""How long a writer that waits rests between two looks at the lock."""
-
-NO_LOCKS = frozenset(
-    {errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS, errno.EINVAL}
-)
-"""What the lock call gives where the file system has no locks."""
 
 # The files that a warning already named, so a server that refreshes every
 # half minute says it once.
@@ -136,9 +124,7 @@ def _holding(
     can tell.
     """
     try:
-        # Make the file when it is not there. Nothing deletes it after
-        # that: see the text of this module.
-        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, FILE_MODE)
+        descriptor = open_lock(path)
     except OSError as exc:
         raise _failed(what, path, exc) from exc
     try:
@@ -155,7 +141,7 @@ def _holding(
         try:
             yield
         finally:
-            _free(descriptor, platform)
+            free(descriptor, platform)
     finally:
         os.close(descriptor)
 
@@ -174,12 +160,8 @@ def _take(descriptor: int, path: Path, what: str, platform: str) -> bool:
     Return True where the file system has no locks, after a warning. Raise
     ``LockFailed`` for another error.
     """
-    # Windows says that access is denied for a lock that is held.
-    held = PermissionError if platform == "win32" else BlockingIOError
     try:
-        _lock(descriptor, platform)
-    except held:
-        return False
+        return _lock(descriptor, platform)
     except OSError as exc:
         if exc.errno not in NO_LOCKS:
             raise _failed(what, path, exc) from exc
@@ -188,36 +170,6 @@ def _take(descriptor: int, path: Path, what: str, platform: str) -> bool:
             f"Cannot lock {path}: {exc}. Run one ish program at a time on this index.",
         )
     return True
-
-
-def _free(descriptor: int, platform: str) -> None:
-    """Free the lock of an open file, before the file closes.
-
-    Windows can free the lock of a closed file late. Pass over the error
-    of a file system that has no locks.
-    """
-    with contextlib.suppress(OSError):
-        _lock(descriptor, platform, free=True)
-
-
-def _lock(descriptor: int, platform: str, *, free: bool = False) -> None:
-    """Lock an open file, or free its lock, and wait for nothing.
-
-    Use ``flock`` on POSIX. It locks the open file, so two threads that
-    each open it exclude each other. ``lockf`` locks for the process, so
-    it lets both in. ``locking`` of Windows locks for the open file too.
-    It locks the first byte, which need not be there.
-    """
-    if platform == "win32":
-        import msvcrt
-
-        # Only Windows defines them.
-        mode = getattr(msvcrt, "LK_UNLCK" if free else "LK_NBLCK")
-        getattr(msvcrt, "locking")(descriptor, mode, 1)  # noqa: B009
-        return
-    import fcntl
-
-    fcntl.flock(descriptor, fcntl.LOCK_UN if free else fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def warn_once(path: Path, text: str) -> None:

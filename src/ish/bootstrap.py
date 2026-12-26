@@ -10,6 +10,7 @@ lists every parser, ``adapters/embedder`` every embedding backend, and
 recipe for adding one. This module only selects from them.
 """
 
+import hashlib
 import logging
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -78,7 +79,7 @@ from ish.application.select_stores import select_stores
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
 from ish.domain.text import storable
-from ish.paths import config_dir, data_dir
+from ish.paths import config_dir, data_dir, on_windows
 from ish.runtime import runtime_dir
 from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
@@ -92,8 +93,11 @@ from ish.settings import (
 )
 
 if TYPE_CHECKING:
-    # For the type checker alone. A local search loads no authentication code.
+    # For the type checker alone. A local search loads no authentication code
+    # and no channel.
+    from ish.adapters.channel._daemon_lock import DaemonLock
     from ish.application.access import Access
+    from ish.application.ports.channel import Channel, DaemonRecord, Doorway
     from ish.application.ports.login import Login
 
 log = logging.getLogger(__name__)
@@ -799,6 +803,80 @@ def build_login(settings: Settings) -> "Login":
         raise LoginError(why)
 
     return HttpLogin(settings.remote, TokenFile(token_file()))
+
+
+# The files in the data directory of the user that belong to the daemon.
+DAEMON_LOCK = "daemon.lock"
+DAEMON_FILE = "daemon.json"
+
+
+def daemon_socket() -> Path:
+    """Return the socket file of the daemon of this data directory.
+
+    The name holds a digest of the data directory. Two data directories of
+    one user then never share a socket. Only a daemon that starts calls
+    this: a program finds the daemon through ``read_daemon()``.
+    """
+    digest = hashlib.sha256(os.fsencode(data_dir().resolve())).hexdigest()[:12]
+    return runtime_dir().absolute() / f"daemon-{digest}.sock"
+
+
+def build_daemon_lock() -> "DaemonLock":
+    """Construct the lock that a daemon holds for its life. Take nothing."""
+    from ish.adapters.channel._daemon_lock import DaemonLock
+
+    return DaemonLock(data_dir() / DAEMON_LOCK)
+
+
+def build_doorway(lock: "DaemonLock") -> "Doorway":
+    """Open the place where programs reach the daemon that holds *lock*.
+
+    Take the lock when *lock* does not hold it. Raise ``DoorwayTaken`` when
+    another daemon holds it. Raise ``Unreachable`` when the doorway does not
+    open, and on Windows, for which ish has no channel.
+    """
+    path = daemon_socket()
+    _refuse_windows(path)
+    from ish.adapters.channel.unix import open_doorway
+
+    return open_doorway(path, lock)
+
+
+def build_channel(address: str) -> "Channel":
+    """Connect to the daemon at *address*, as ``read_daemon()`` gives it.
+
+    Raise ``Unreachable`` when nobody listens there, and on Windows.
+    """
+    path = Path(address)
+    _refuse_windows(path)
+    from ish.adapters.channel.unix import connect
+
+    return connect(path)
+
+
+def _refuse_windows(path: Path) -> None:
+    """Raise ``Unreachable`` on Windows, for which ish has no channel."""
+    if on_windows():
+        from ish.application.ports.channel import Unreachable
+
+        raise Unreachable("platform", path)
+
+
+def read_daemon() -> "DaemonRecord | None":
+    """Return what the daemon says of itself, or None when none said it.
+
+    The record of a daemon that died stays. The lock says whether one runs.
+    """
+    from ish.adapters.channel._daemon_file import read_record
+
+    return read_record(data_dir() / DAEMON_FILE)
+
+
+def write_daemon(record: "DaemonRecord") -> None:
+    """Say to the other programs where the daemon is. Hold the daemon lock."""
+    from ish.adapters.channel._daemon_file import write_record
+
+    write_record(data_dir() / DAEMON_FILE, record)
 
 
 def build_documents(settings: Settings) -> frozenset[str]:

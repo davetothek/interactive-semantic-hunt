@@ -30,6 +30,11 @@ paths:
   so a local search loads no authentication code. `build_login()` and
   `build_chunk_source()` are the only readers of the token file of the
   client, `token_file()`.
+- `build_doorway()` and `build_channel()` are the one way to the channel
+  between a program and the daemon. They raise `Unreachable` on Windows.
+  They import their adapter inside the function, so a search loads no
+  channel. `daemon_socket()` alone decides the name of the socket file,
+  and a program reads the address through `read_daemon()`.
 - `build_language_model()` builds a backend only when
   `allowed_language_models` names it, and no file in a tree sets that
   option. No default, no fallback. A search

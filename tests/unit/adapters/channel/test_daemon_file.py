@@ -1,0 +1,149 @@
+"""Verify the record that tells a program where the daemon is."""
+
+import errno
+import json
+import os
+import stat
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from ish.adapters.channel._daemon_file import read_record, write_record
+from ish.application.ports.channel import DaemonRecord, Unreachable
+
+RECORD = DaemonRecord(
+    address="/run/user/1000/ish/daemon-0123456789ab.sock",
+    pid=4711,
+    version="0.30.0",
+    prefix="/home/user/.local/share/uv/tools/ish",
+    index=Path("/home/user/.local/share/ish"),
+    started=1000.5,
+    started_by="host",
+)
+
+
+@pytest.fixture()
+def path(tmp_path) -> Path:
+    return tmp_path / "daemon.json"
+
+
+def test_a_program_reads_what_the_daemon_wrote(path) -> None:
+    assert read_record(path) is None
+    write_record(path, RECORD)
+    assert read_record(path) == RECORD
+    again = replace(RECORD, pid=4712, started_by="service")
+    write_record(path, again)
+    assert read_record(path) == again
+    assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no mode bits")
+def test_the_user_alone_reads_the_file(path) -> None:
+    path.write_text("{}")
+    path.chmod(0o644)
+    write_record(path, RECORD)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_part_that_a_dead_daemon_left_stops_no_write(path) -> None:
+    left = path.with_name(f".{path.name}.{os.getpid()}.part")
+    left.write_text("half")
+    write_record(path, RECORD)
+    assert read_record(path) == RECORD
+    assert not left.exists()
+
+
+def test_a_field_of_a_newer_daemon_is_passed_over(path) -> None:
+    write_record(path, RECORD)
+    raw = json.loads(path.read_text())
+    path.write_text(json.dumps(raw | {"more": 1}))
+    assert read_record(path) == RECORD
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[]",
+        "{}",
+        '{"pid": ',
+        json.dumps({"started_by": ["host"]}),
+        json.dumps({"started_by": "nobody"}),
+        json.dumps({"started_by": "host", "address": "a", "pid": "many"}),
+        pytest.param("[" * 200_000, id="deep"),
+    ],
+)
+def test_a_file_of_another_shape_is_no_record(path, caplog, text) -> None:
+    path.write_text(text)
+    assert read_record(path) is None
+    assert _warnings(caplog) == [_warning(path)]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        *((name, None) for name in ("address", "pid", "version", "prefix", "index")),
+        ("started", None),
+        ("address", 7),
+        ("pid", "4711"),
+        ("pid", True),
+        ("pid", 1.5),
+        ("started", "1000.5"),
+        ("started", 10**400),
+        # No file has such a name, so each call with it raises a ValueError.
+        ("address", "/tmp/a\0b/x.sock"),
+        pytest.param(
+            "address",
+            "/tmp/\ud800/x.sock",
+            marks=pytest.mark.skipif(os.name == "nt", reason="Windows has such names"),
+        ),
+        ("index", "/tmp/a\0b"),
+    ],
+)
+def test_a_field_of_another_shape_is_no_record(path, caplog, field, value) -> None:
+    """The text of a null is no address, and a program would connect to it."""
+    write_record(path, RECORD)
+    raw = json.loads(path.read_text())
+    path.write_text(json.dumps(raw | {field: value}))
+    assert read_record(path) is None
+    assert _warnings(caplog) == [_warning(path)]
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records]
+
+
+def _warning(path: Path) -> str:
+    return f"Cannot read the record of the ish daemon in {path}."
+
+
+def test_a_whole_number_is_a_time(path) -> None:
+    write_record(path, replace(RECORD, started=1000))
+    assert read_record(path) == replace(RECORD, started=1000.0)
+
+
+def test_a_write_that_fails_leaves_the_old_record_and_no_part(
+    path, monkeypatch
+) -> None:
+    """The next daemon has another process ID, so it would delete no part."""
+    write_record(path, RECORD)
+
+    def full(*_args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", full)
+    with pytest.raises(Unreachable) as said:
+        write_record(path, replace(RECORD, pid=4712))
+    assert (said.value.kind, said.value.path) == ("failed", path)
+    assert read_record(path) == RECORD
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_a_file_that_does_not_open_is_an_error(path) -> None:
+    path.mkdir()
+    with pytest.raises(Unreachable) as said:
+        read_record(path)
+    assert said.value.path == path
+    with pytest.raises(Unreachable):
+        write_record(path, RECORD)

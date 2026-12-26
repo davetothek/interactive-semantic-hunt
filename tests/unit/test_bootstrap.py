@@ -6,8 +6,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, call
@@ -22,6 +23,7 @@ from ish.application import stored
 from ish.application.files import Confined, Files, Within, includes_within
 from ish.application.filters import Filters
 from ish.application.globs import SourceGlobs
+from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
@@ -3468,3 +3470,83 @@ class TestUnderReadsAPathFromTheTopOfTheTree:
 
     def test_a_relative_path_reads_from_a_slash(self) -> None:
         assert self.kept("src", "src/a.py", "lib/a.py") == ["src/a.py"]
+
+
+@pytest.fixture()
+def short_runtime_dir(monkeypatch) -> Iterator[Path]:
+    """Give a runtime directory with a short path, because a socket needs one."""
+    with tempfile.TemporaryDirectory(prefix="ish-", dir="/tmp") as name:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", name)
+        yield Path(name) / "ish"
+
+
+class TestTheChannelToTheDaemon:
+    """No command uses it, so these tests are its only caller."""
+
+    def _record(self, address: Path) -> DaemonRecord:
+        return DaemonRecord(
+            address=str(address),
+            pid=os.getpid(),
+            version="0.30.0",
+            prefix=sys.prefix,
+            index=bootstrap.index_dir(Settings()),
+            started=1.0,
+            started_by="person",
+        )
+
+    def test_a_program_finds_the_daemon_with_another_runtime_directory(
+        self, short_runtime_dir: Path, monkeypatch
+    ) -> None:
+        """A cron job has no ``XDG_RUNTIME_DIR``."""
+        lock = bootstrap.build_daemon_lock()
+        assert bootstrap.read_daemon() is None
+        doorway = bootstrap.build_doorway(lock)
+        bootstrap.write_daemon(self._record(bootstrap.daemon_socket()))
+        monkeypatch.delenv("XDG_RUNTIME_DIR")
+        found = bootstrap.read_daemon()
+        assert found is not None
+        assert Path(found.address).parent == short_runtime_dir
+        program = bootstrap.build_channel(found.address)
+        daemon = doorway.accept()
+        program.send("status")
+        assert daemon.receive(30) == "status"
+        for each in (program, daemon, doorway):
+            each.close()
+        lock.free()
+
+    def test_the_lock_and_the_record_are_in_the_data_directory(
+        self, short_runtime_dir: Path
+    ) -> None:
+        """A ``cache_dir`` moves the indexes, and one daemon serves the user."""
+        lock = bootstrap.build_daemon_lock()
+        assert lock.take()
+        bootstrap.write_daemon(self._record(bootstrap.daemon_socket()))
+        lock.free()
+        names = {path.name for path in bootstrap.data_dir().iterdir()}
+        assert names == {"daemon.lock", "daemon.json"}
+
+    def test_each_data_directory_has_a_socket_of_its_own(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        first = bootstrap.daemon_socket()
+        assert re.fullmatch(r"daemon-[0-9a-f]{12}\.sock", first.name)
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "other"))
+        assert bootstrap.daemon_socket() != first
+        # One directory under two names is one data directory.
+        (tmp_path / "other").mkdir()
+        (tmp_path / "link").symlink_to(tmp_path / "other")
+        second = bootstrap.daemon_socket()
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "link"))
+        assert bootstrap.daemon_socket() == second
+
+    def test_windows_has_no_channel(self, monkeypatch) -> None:
+        monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
+        lock = bootstrap.build_daemon_lock()
+        for reach in (
+            lambda: bootstrap.build_doorway(lock),
+            lambda: bootstrap.build_channel("a.sock"),
+        ):
+            with pytest.raises(Unreachable) as said:
+                reach()
+            assert said.value.kind == "platform"
+        assert not lock.taken()

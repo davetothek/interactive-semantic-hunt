@@ -194,7 +194,9 @@ class TestWhatACommandImports:
             "ish.interfaces.python.remote",
             "ish.adapters.chunk_source",
             "ish.adapters.authenticator",
+            "ish.adapters.channel",
             "ish.application.ports.authenticator",
+            "ish.application.ports.channel",
             "ish.application.chat",
             "ish.interfaces.cli.chat",
         )
