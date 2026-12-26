@@ -899,6 +899,8 @@ class TestStaleWorkIsDropped:
     class Slow:
         """A use case whose search waits for the test to release it."""
 
+        passed_by = False
+
         def __init__(self, held: bool = False) -> None:
             self.release = threading.Event()
             if not held:
@@ -1030,6 +1032,8 @@ class TestQuittingIsImmediate:
     class Blocking:
         """A use case whose calls do not return in the life of a test."""
 
+        passed_by = False
+
         def __init__(self) -> None:
             self.entered = threading.Event()
             self.settings = Settings()
@@ -1157,6 +1161,8 @@ class TestTypingBeforeTheIndexOpens:
 
     class Slow:
         """A use case whose index takes a while to open."""
+
+        passed_by = False
 
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
@@ -1742,6 +1748,8 @@ class TestPaintBeforeTheScan:
 
     class Stored:
         """A session whose index already holds chunks, and refreshes slowly."""
+
+        passed_by = False
 
         def __init__(self, delay: float = 1.5) -> None:
             self.delay = delay

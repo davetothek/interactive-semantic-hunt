@@ -36,7 +36,8 @@ from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.preview import MAX_WHOLE_BYTES
-from ish.application.progress import Progress
+from ish.application.progress import HELD, Progress
+from ish.application.refresh import next_look
 from ish.domain.chunk import Chunk
 from ish.interfaces import heartbeat
 from ish.interfaces.conversation import turn_usage
@@ -333,6 +334,9 @@ class IshTools:
         self._threads: dict[Path, threading.Thread] = {}
         self._stopped: dict[Path, threading.Thread] = {}
         self._progress: dict[Path, str] = {}
+        # Trees whose last round passed by an index that another program
+        # refreshes. The watch of each one looks again soon.
+        self._passed_by: set[Path] = set()
         # Trees that refresh_index asked to build. A watch of any other
         # tree refreshes the indexes that are stored, and builds none.
         self._builds: set[Path] = set()
@@ -465,6 +469,7 @@ class IshTools:
         self._asked.pop(root, None)
         self._status.pop(root, None)
         self._dozing.discard(root)
+        self._passed_by.discard(root)
         self._builds.discard(root)
 
     def _start_idle(self) -> None:
@@ -544,6 +549,9 @@ class IshTools:
                     self._stopped[root] = watcher
             if self._settings.refresh_seconds:
                 self._dozing.update(stopped)
+            # The next call refreshes what a round passed by, too.
+            self._dozing.update(self._passed_by & stopped.keys())
+            self._passed_by.clear()
             sessions = list(self._by_root.values())
         for session in sessions:
             session.release()
@@ -656,18 +664,22 @@ class IshTools:
         no longer this one: the server closed, or a release stopped it.
         Wait first for the *previous* watch of the tree, which a release
         stopped in the middle of a round, so two rounds never run at once.
+
+        After a round that passed an index by, look again soon, whatever
+        calls come. The request of ``refresh_index`` is then never lost.
         """
         if previous is not None:
             previous.join()
         interval = self._settings.refresh_seconds or None
         seen: int | None = None
+        look: float | None = None
         while self._watching(root, wake):
             with self._lock:
                 idle = interval is not None and self._asked.get(root, 0) == seen
                 if idle:
                     self._dozing.add(root)
             # Wake early when something asks, otherwise on the interval.
-            wake.wait(None if idle else interval)
+            wake.wait(look or (None if idle else interval))
             # Hold the session from the moment the round starts, so no
             # call that ends closes it in the middle of the round.
             with self._lock:
@@ -681,6 +693,8 @@ class IshTools:
                 self._refresh_once(root)
             finally:
                 self._let_go([root])
+            passed = root in self._passed_by
+            look = next_look(look, interval or 0) if passed else None
 
     def _watching(self, root: Path, wake: threading.Event) -> bool:
         """Return True while *wake* belongs to the watch of *root* that runs."""
@@ -691,9 +705,11 @@ class IshTools:
 
         Record what the refresh is doing as it goes. Ask again on each
         round, because a server can start or stop while the watch runs.
+        Pass by an index that another program refreshes, and note it.
         Refresh an index in memory through its session, because a search
         reads no other copy of it.
         """
+        self._passed_by.discard(root)
         session = self._by_root.get(root)
         kept = session.keepers() if session is not None else None
         if kept is not None and not kept.unkept:
@@ -703,6 +719,8 @@ class IshTools:
 
         def note(step: Progress) -> None:
             self._progress[root] = str(step)
+            if step.stage == HELD:
+                self._passed_by.add(root)
 
         try:
             if session is not None and kept is not None and kept.in_memory:
@@ -1241,7 +1259,7 @@ class IshTools:
             for e in entries
         )
 
-        doing = self._progress.get(root) if kept is None else self._step(kept)
+        doing = self._doing(root) if kept is None else self._step(kept)
         keeper = (
             ""
             if kept is None
@@ -1281,6 +1299,14 @@ class IshTools:
         """Return True when a reply over HTTP must not name *path*."""
         return self._served is not None and not self._served(path)
 
+    def _doing(self, root: Path) -> str | None:
+        """Return the step of the watch of *root*, or None when it does nothing.
+
+        A watch that passed an index by waits for the other program.
+        """
+        waiting = str(Progress(HELD)) if root in self._passed_by else None
+        return self._progress.get(root, waiting)
+
     def _step(self, kept: heartbeat.Status) -> str | None:
         """Return the step of the refresh of an ``ish-serve``, as a reply shows it.
 
@@ -1308,10 +1334,10 @@ class IshTools:
 
         Counting by language builds every chunk, which on a root over
         73,000 chunks costs about a second, and a picker asks while it
-        waits. The count of chunks, and the time ``ish-serve`` last
-        finished, tell a change from a repeat.
+        waits. The count of chunks, and the end of the last refresh of
+        ``ish-serve``, tell a change from a repeat.
         """
-        key = (session.held(), None if kept is None else kept.last_finished)
+        key = (session.held(), None if kept is None else kept.last_change)
         cached = self._status.get(root)
         if cached is None or cached[0] != key:
             cached = (key, session.status())

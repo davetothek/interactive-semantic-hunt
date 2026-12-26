@@ -10,10 +10,13 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.application.progress import EMBED, READ, Progress
+from ish.adapters.vector_store.sqlite._lock import lock_file
+from ish.application.progress import EMBED, FAILED, HELD, READ, Progress
 from ish.application.search import WARM_QUERY
 from ish.interfaces import daemon, heartbeat, signals
 from ish.interfaces.daemon import Keeper
+from ish.interfaces.gui.trees import signature
+from ish.interfaces.mcp.server import IshTools
 from ish.settings import Settings
 
 
@@ -236,6 +239,109 @@ class TestTheCycle:
         assert keeper.due()
         assert not keeper.due()
 
+    def test_a_request_that_met_a_held_index_is_kept(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        """With no interval, the refresh that a person asked for was lost."""
+        now = [0.0]
+        held = [True]
+
+        def passes(settings, root, on_progress, **_options):
+            on_progress(Progress(HELD if held[0] else READ))
+            on_progress(Progress(READ))
+            return []
+
+        monkeypatch.setattr(bootstrap, "refresh_indexes", passes)
+        keeper = Keeper(
+            Settings(no_cache=True, git=False, refresh_seconds=0),
+            tree,
+            clock=lambda: now[0],
+        )
+        try:
+            keeper.refresh()
+            # The status names no refresh that did not happen.
+            assert keeper.status().last_finished is None
+            assert not keeper.due()
+            now[0] = 1.0
+            assert keeper.due()
+            keeper.refresh()
+            now[0] = 2.0
+            assert not keeper.due()
+            now[0] = 3.0
+            assert keeper.due()
+            held[0] = False
+            keeper.refresh()
+            assert keeper.status().last_finished is not None
+            now[0] = 1e9
+            assert not keeper.due()
+        finally:
+            keeper.close()
+
+    def test_an_index_that_does_not_lock_is_no_finished_refresh(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        """A client read a new time of a refresh that did nothing."""
+        monkeypatch.delenv("ISH_NO_CACHE")
+        settings = Settings(git=False, refresh_seconds=60)
+        lock = lock_file(bootstrap.catalog(settings).path_for(tree))
+        now = [0.0]
+        keeper = Keeper(settings, tree, clock=lambda: now[0])
+        try:
+            keeper.refresh()
+            finished = keeper.status().last_finished
+            assert finished is not None
+            lock.unlink()
+            # A directory opens for no writer, also for root.
+            lock.mkdir()
+            keeper.refresh()
+            status = keeper.status()
+            assert (status.last_finished, status.refreshing) == (finished, None)
+            # It tries again on its interval, and not after a second.
+            now[0] = 59.0
+            assert not keeper.due()
+            now[0] = 60.0
+            assert keeper.due()
+            lock.rmdir()
+            keeper.refresh()
+            again = keeper.status().last_finished
+            assert again is not None and again > finished
+        finally:
+            keeper.close()
+
+    def test_a_round_that_left_a_tree_out_shows_the_change_of_another(
+        self, tmp_path: Path, tree: Path, monkeypatch
+    ) -> None:
+        """Its clients kept the old counts of each tree that it did refresh."""
+        monkeypatch.delenv("ISH_NO_CACHE")
+        settings = Settings(git=False)
+        top = tmp_path / "top"
+        held, changed = top / "held", top / "changed"
+        for below in (held, changed):
+            below.mkdir(parents=True)
+            (below / "a.py").write_text("def first():\n    pass\n")
+            assert daemon.main(["--once", str(below)]) == 0
+        keeper = Keeper(settings, top)
+        tools = IshTools(settings, changed)
+        try:
+            assert keeper.refresh()
+            before = keeper.status()
+            assert "python" in tools.index_status({})
+            lock = lock_file(bootstrap.catalog(settings).path_for(held))
+            lock.unlink()
+            lock.mkdir()
+            # The count of chunks stays, so only the status shows the change.
+            (changed / "a.py").unlink()
+            (changed / "a.md").write_text("# First\n\nText.\n")
+            assert not keeper.refresh()
+            after = keeper.status()
+            assert after.last_finished == before.last_finished
+            assert signature(after) != signature(before)
+            said = tools.index_status({})
+            assert "markdown" in said and "python" not in said
+        finally:
+            tools.close()
+            keeper.close()
+
     def test_a_stop_ends_the_loop(
         self, keeper: Keeper, tree: Path, monkeypatch
     ) -> None:
@@ -298,6 +404,39 @@ class TestEntryPoint:
         assert daemon.main(["--once"]) == 0
         assert rounds == [1]
         assert not heartbeat.status_for(tree).exists()
+
+    def test_once_waits_for_another_program_and_a_round_does_not(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        """A person asked for that one refresh, and heard of no skip."""
+        waits: list[bool] = []
+        monkeypatch.setattr(
+            bootstrap, "refresh_indexes", lambda *a, **k: waits.append(k["wait"]) or []
+        )
+        assert daemon.main(["--once"]) == 0
+        Keeper(Settings(no_cache=True, git=False), tree).refresh()
+        assert waits == [True, False]
+
+    @pytest.mark.parametrize("ends", ["left out", "failed"])
+    def test_once_fails_when_a_tree_is_not_refreshed(
+        self, tree: Path, tmp_path: Path, monkeypatch, ends: str
+    ) -> None:
+        """A cron job read an exit code of 0, and the other tree still runs."""
+        roots: list[Path] = []
+
+        def refresh(settings, root, on_progress, **_options):
+            roots.append(root)
+            if root != tree:
+                return [root]
+            if ends == "failed":
+                raise RuntimeError("no lock")
+            on_progress(Progress(FAILED))
+            return []
+
+        monkeypatch.setattr(bootstrap, "refresh_indexes", refresh)
+        assert daemon.main(["--once", str(tree), str(tmp_path)]) == 1
+        assert roots == [tree, tmp_path]
+        assert daemon.main(["--once", str(tmp_path)]) == 0
 
     def test_a_tree_may_be_named(self, tree: Path, monkeypatch) -> None:
         monkeypatch.chdir(tree.parent)
@@ -619,7 +758,7 @@ class TestOneServerPerRepository:
 
         monkeypatch.setattr(bootstrap, "refresh_indexes", record)
         keeper.refresh()
-        assert asked == {"checkouts": True, "create": True}
+        assert asked == {"checkouts": True, "create": True, "wait": False}
 
     def test_a_server_stops_when_its_tree_is_gone(
         self, tree: Path, monkeypatch, caplog

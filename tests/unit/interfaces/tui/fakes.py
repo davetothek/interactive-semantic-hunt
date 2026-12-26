@@ -71,6 +71,8 @@ class FakeSession:
     relies on rather than a copy of it.
     """
 
+    passed_by = False
+
     def __init__(
         self,
         chunks: Sequence[Chunk] | None = None,

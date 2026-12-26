@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
+from ish.application.ports.vector_store import LockFailed
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli import actions
@@ -109,9 +110,12 @@ def _refreshed(ish: Ish, line: ProgressLine) -> int:
     """Refresh the stored index behind *line*, and say when the tree has none.
 
     Return 0 to go on with a full answer, ``PARTIAL`` to go on with the
-    sources beside the tree, and 1 to stop. A read builds no index.
+    sources beside the tree, and 1 to stop. A read builds no index. The
+    mark keeps the search after this from a second refresh, when another
+    program refreshes the index now.
     """
-    ish.refresh(on_progress=line.show)
+    with ish.refresh_pending():
+        ish.refresh(on_progress=line.show)
     line.clear()
     return _reached(ish)
 
@@ -745,7 +749,7 @@ def _run_forget(args: CliArgs) -> int:
     """
     try:
         removed = Ish(args.path, settings=args.settings).forget()
-    except LookupError as exc:
+    except (LookupError, LockFailed) as exc:
         log.error("%s", exc)
         return 1
     for tree, files in removed.items():
@@ -759,7 +763,7 @@ def _run_sweep(args: CliArgs) -> int:
     cap_blas_threads()
     try:
         swept = Ish(args.path, settings=args.settings).sweep()
-    except LookupError as exc:
+    except (LookupError, LockFailed) as exc:
         log.error("%s", exc)
         return 1
     print(f"Swept {swept} vector(s) no index references.", file=sys.stderr)

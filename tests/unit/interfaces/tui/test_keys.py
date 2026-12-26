@@ -17,7 +17,7 @@ from textual import events
 from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
-from ish.application.progress import EMBED, Progress
+from ish.application.progress import EMBED, WAIT, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import AskThis, IshApp, ResultList
@@ -1690,6 +1690,25 @@ class TestAskFromTheSearch:
             app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
             async with app.run_test(size=(120, 30)) as pilot:
                 await refresh.call("on_error", RuntimeError("disk full"))
+                await _until(lambda: bool(session.asked))
+                await pilot.pause()
+                return [q for q, _brief in session.asked]
+
+        assert run(body()) == ["what resets?"]
+
+    def test_the_chat_asks_when_another_program_holds_the_index(self) -> None:
+        """The refresh of that program can take hours."""
+        from tests.unit.interfaces.tui.test_chat import Refreshing
+
+        session = Session()
+        refresh = Refreshing()
+
+        async def body():
+            app = ChatApp(session, refresher=refresh, question="what resets?")  # type: ignore[arg-type]
+            async with app.run_test(size=(120, 30)) as pilot:
+                await pilot.pause()
+                for _ in range(2):
+                    await refresh.call("on_step", Progress(WAIT))
                 await _until(lambda: bool(session.asked))
                 await pilot.pause()
                 return [q for q, _brief in session.asked]

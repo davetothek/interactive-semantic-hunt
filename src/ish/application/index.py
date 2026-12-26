@@ -21,6 +21,7 @@ from ish.application.progress import (
     EMBED,
     READ,
     READY,
+    WAIT,
     Progress,
     ProgressCallback,
 )
@@ -280,9 +281,18 @@ class Index:
         self._report: ProgressCallback = lambda _step: None
 
     def refresh(
-        self, root: Path, on_progress: ProgressCallback | None = None
+        self,
+        root: Path,
+        on_progress: ProgressCallback | None = None,
+        *,
+        wait: bool = False,
     ) -> IndexStats:
         """Bring the store in step with *root* and report what changed.
+
+        Be the one writer of the store from the first read of the stamps
+        to the last write. Raise ``StoreBusy``, and change nothing, when
+        another writer holds the store. With *wait*, wait for that writer
+        and report the wait.
 
         Report progress as it goes. A first index of a large tree runs
         for minutes, and an interface with nothing to show cannot be
@@ -306,7 +316,19 @@ class Index:
         A moved file then stays at its old place until its new place is
         ready, and a refresh that stops leaves a stale entry, not a hole.
         """
-        self._report = on_progress or (lambda _step: None)
+        report = on_progress or (lambda _step: None)
+        with self._store.writing(wait=wait, on_wait=lambda: report(Progress(WAIT))):
+            # A refresh of another thread that holds the store reports to
+            # its own caller until it ends.
+            self._report = report
+            return self._refresh(root)
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _refresh(self, root: Path) -> IndexStats:
+        """Do the work of ``refresh()`` while no other writer is in the store."""
         self._store.renew_words()
         every = self._rechunks(root) or self._rebuild
         self._report(Progress(DISCOVER))
@@ -366,10 +388,6 @@ class Index:
                 vectors_embedded=embedded,
             ),
         )
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
 
     def _told(self, root: Path, stats: IndexStats) -> IndexStats:
         """Tell ``after_refresh`` of a refresh that changed the store."""

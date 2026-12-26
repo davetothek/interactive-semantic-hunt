@@ -5,9 +5,11 @@ from pathlib import Path
 from ish.application.progress import (
     DISCOVER,
     EMBED,
+    FAILED,
     READ,
     READY,
     REFRESH,
+    WAIT,
     Progress,
 )
 
@@ -17,6 +19,12 @@ class TestRendering:
 
     def test_discover(self) -> None:
         assert str(Progress(DISCOVER)) == "Looking for source files"
+
+    def test_wait(self) -> None:
+        assert str(Progress(WAIT)) == "Waiting for another ish program"
+
+    def test_failed(self) -> None:
+        assert str(Progress(FAILED)) == "Cannot refresh the index"
 
     def test_read(self) -> None:
         assert str(Progress(READ, done=3, total=9)) == "Reading 3 of 9 files"

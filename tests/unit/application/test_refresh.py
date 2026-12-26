@@ -5,11 +5,18 @@ from pathlib import Path
 
 import pytest
 
+from ish.application import refresh
 from ish.application.files import Files
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
-from ish.application.ports.vector_store import StoreBusy
-from ish.application.progress import REFRESH, Progress
-from ish.application.refresh import plan, refresh_trees
+from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreReplaced
+from ish.application.progress import FAILED, HELD, REFRESH, Progress
+from ish.application.refresh import (
+    LONGEST_LOOK_SECONDS,
+    next_look,
+    plan,
+    refresh_trees,
+)
+from ish.application.search import OPENS
 from tests.unit.application.fake_source import FakeSource
 from tests.unit.application.test_stored import FakeCatalog
 
@@ -210,9 +217,11 @@ class FakeSearch:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.built: list[Path] = []
+        self.waited: list[bool] = []
         self.closed = False
 
-    def build_index(self, root: Path, on_progress=None) -> int:
+    def build_index(self, root: Path, on_progress=None, *, wait=False) -> int:
+        self.waited.append(wait)
         if on_progress is not None:
             on_progress(Progress(REFRESH))
         if self.error is not None:
@@ -242,7 +251,17 @@ class Opener:
         return search
 
 
+def _left_out(steps: list[Progress]) -> list[tuple[Path | None, str]]:
+    """Return each tree that a refresh left as it is, and the stage that says why."""
+    return [(step.tree, step.stage) for step in steps if step.left_out]
+
+
 class TestRefreshTrees:
+    @pytest.fixture(autouse=True)
+    def nothing_warned(self, monkeypatch) -> None:
+        """Forget what an earlier test warned about the same tree."""
+        monkeypatch.setattr(refresh, "_UNLOCKED", {})
+
     def test_each_tree_in_order_with_what_its_index_records(self) -> None:
         opener = Opener()
         trees = [REPO / "a", REPO / "b"]
@@ -265,8 +284,10 @@ class TestRefreshTrees:
     def test_a_place_that_is_not_there_is_skipped(self, tmp_path, caplog) -> None:
         gone = tmp_path / "gone"
         files = Files(places={gone: "gone", tmp_path: "here"})
-        done = refresh_trees([gone, tmp_path], {}, files, Opener())
+        steps: list[Progress] = []
+        done = refresh_trees([gone, tmp_path], {}, files, Opener(), steps.append)
         assert done == [tmp_path]
+        assert _left_out(steps) == [(gone, FAILED)]
         assert f"Cannot refresh {gone}: it is not a directory." in caplog.text
 
     def test_each_step_names_its_tree_and_count(self) -> None:
@@ -282,8 +303,11 @@ class TestRefreshTrees:
     def test_a_server_that_fails_stops_its_tree_alone(self, caplog) -> None:
         files = Files({SPECS: FakeSource(), BASE / "sys": FakeSource()}, base=BASE)
         opener = Opener(specs=StoreBusy("held"), sys=OSError("down"))
-        done = refresh_trees([SPECS, BASE / "sys", REPO], {}, files, opener)
+        steps: list[Progress] = []
+        trees = [SPECS, BASE / "sys", REPO]
+        done = refresh_trees(trees, {}, files, opener, steps.append)
         assert done == [REPO]
+        assert _left_out(steps) == [(SPECS, FAILED), (BASE / "sys", FAILED)]
         assert caplog.text.count("Cannot refresh svn+https://") == 2
         assert opener.searches[BASE / "sys"].closed
 
@@ -291,10 +315,95 @@ class TestRefreshTrees:
         """A MemoryError ended the refresh, so no tree after it came up to date."""
         files = Files({SPECS: FakeSource()}, base=BASE)
         opener = Opener(specs=MemoryError())
-        assert refresh_trees([SPECS, REPO], {}, files, opener) == [REPO]
+        steps: list[Progress] = []
+        done = refresh_trees([SPECS, REPO], {}, files, opener, steps.append)
+        assert done == [REPO]
+        assert _left_out(steps) == [(SPECS, FAILED)]
         assert "Cannot refresh svn+https://" in caplog.text
         assert "out of memory" in caplog.text
         assert opener.searches[SPECS].closed
+
+    def test_a_tree_that_another_program_refreshes_is_passed_by(self, caplog) -> None:
+        """It is no failure, and the trees after it still come up to date."""
+        opened: list[FakeSearch] = []
+
+        def open_search(tree: Path, identity) -> FakeSearch:
+            opened.append(FakeSearch(StoreBusy("held") if tree.name == "a" else None))
+            return opened[-1]
+
+        steps: list[Progress] = []
+        with caplog.at_level(logging.INFO, logger="ish"):
+            done = refresh_trees(
+                [REPO / "a", REPO / "b"], {}, Files(), open_search, steps.append
+            )
+            again = refresh_trees([REPO / "a"], {}, Files(), open_search)
+        assert done == [REPO / "b"]
+        assert again == []
+        assert _left_out(steps) == [(REPO / "a", HELD)]
+        said = [r.levelno for r in caplog.records if r.getMessage() == "held"]
+        assert said == [logging.INFO, logging.INFO]
+        assert all(search.closed for search in opened)
+        assert [search.waited for search in opened] == [[False], [False], [False]]
+
+    def test_a_tree_whose_index_does_not_lock_is_passed_by(self, caplog) -> None:
+        opener = Opener(a=LockFailed("no lock"))
+        steps: list[Progress] = []
+        trees = [REPO / "a", REPO / "b"]
+        done = refresh_trees(trees, {}, Files(), opener, steps.append)
+        assert done == [REPO / "b"]
+        assert _left_out(steps) == [(REPO / "a", FAILED)]
+        assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+            (logging.WARNING, "no lock")
+        ]
+
+    def test_an_index_that_does_not_lock_warns_once_until_it_locks(
+        self, caplog
+    ) -> None:
+        """ish-serve wrote the same warning each half minute."""
+        rounds = ["no lock", "no lock", "no space", None, "no space"]
+        with caplog.at_level(logging.INFO, logger="ish"):
+            for text in rounds:
+                failure = None if text is None else LockFailed(text)
+                refresh_trees([REPO / "a"], {}, Files(), Opener(a=failure))
+        said = [
+            (r.levelno, r.getMessage())
+            for r in caplog.records
+            if r.getMessage() in rounds
+        ]
+        assert said == [
+            (logging.WARNING, "no lock"),
+            (logging.INFO, "no lock"),
+            (logging.WARNING, "no space"),
+            (logging.WARNING, "no space"),
+        ]
+
+    def test_a_caller_that_waits_hears_that_an_index_does_not_lock(self) -> None:
+        opener = Opener(a=LockFailed("no lock"))
+        with pytest.raises(LockFailed):
+            refresh_trees([REPO / "a"], {}, Files(), opener, wait=True)
+        assert opener.searches[REPO / "a"].closed
+
+    def test_an_index_that_went_during_the_wait_is_opened_again(self) -> None:
+        opened: list[FakeSearch] = []
+
+        def open_search(tree: Path, identity) -> FakeSearch:
+            opened.append(FakeSearch(None if opened else StoreReplaced("gone")))
+            return opened[-1]
+
+        assert refresh_trees([REPO], {}, Files(), open_search) == [REPO]
+        assert [search.built for search in opened] == [[], [REPO]]
+        assert all(search.closed for search in opened)
+
+    def test_an_index_that_goes_each_time_ends_the_refresh(self) -> None:
+        opener = Opener(a=StoreReplaced("gone"))
+        with pytest.raises(StoreReplaced):
+            refresh_trees([REPO / "a"], {}, Files(), opener)
+        assert len(opener.asked) == OPENS
+
+    def test_a_caller_that_asks_to_wait_waits_at_each_tree(self) -> None:
+        opener = Opener()
+        refresh_trees([REPO / "a", REPO / "b"], {}, Files(), opener, wait=True)
+        assert [s.waited for s in opener.searches.values()] == [[True], [True]]
 
     @pytest.mark.parametrize(
         "error", [StoreBusy("held"), OSError("disk"), MemoryError()]
@@ -302,3 +411,20 @@ class TestRefreshTrees:
     def test_a_tree_of_this_machine_that_fails_raises(self, error) -> None:
         with pytest.raises(type(error)):
             refresh_trees([REPO / "a"], {}, Files(), Opener(a=error))
+
+
+class TestTheNextLookAtAHeldIndex:
+    def looks(self, interval: float, count: int = 8) -> list[float]:
+        found: list[float] = []
+        for _ in range(count):
+            found.append(next_look(found[-1] if found else None, interval))
+        return found
+
+    def test_each_is_twice_as_far_until_the_interval(self) -> None:
+        assert self.looks(10) == [1, 2, 4, 8, 10, 10, 10, 10]
+
+    def test_a_short_interval_bounds_the_first(self) -> None:
+        assert self.looks(0.5, 2) == [0.5, 0.5]
+
+    def test_no_interval_has_a_bound_of_its_own(self) -> None:
+        assert self.looks(0)[-1] == LONGEST_LOOK_SECONDS

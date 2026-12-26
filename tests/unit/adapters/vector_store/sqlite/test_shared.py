@@ -18,6 +18,8 @@ from ish.adapters.vector_store.sqlite import (
     SCHEMA_VERSION,
     SqliteVectorStore,
 )
+from ish.adapters.vector_store.sqlite._lock import sweeping
+from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
@@ -127,6 +129,29 @@ class TestSharing:
             assert again.missing_vectors({"h1"}) == set()
         finally:
             again.close()
+
+    def test_the_first_writer_after_an_index_joins_waits_for_a_sweep(
+        self, tmp_path: Path, shared: Path
+    ) -> None:
+        """An index that was there before its repository joins the list too."""
+        db_path = tmp_path / "idx" / "one.db"
+        alone = SqliteVectorStore(
+            db_path, model_id=MODEL, root=tmp_path / "one", ranker=rank
+        )
+        with alone.writing():
+            pass
+        alone.close()
+        for _program in range(2):
+            store = index_at(tmp_path, "one", shared)
+            with sweeping(shared, None), pytest.raises(StoreBusy), store.writing():
+                raise AssertionError("a writer beside a sweep")
+            store.close()
+        store = index_at(tmp_path, "one", shared)
+        with store.writing():
+            pass
+        with sweeping(shared, None), store.writing():
+            pass
+        store.close()
 
     def test_the_shared_store_names_its_repository(
         self, tmp_path: Path, shared: Path

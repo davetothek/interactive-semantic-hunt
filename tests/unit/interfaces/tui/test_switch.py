@@ -70,6 +70,8 @@ class Store:
 class Here(Session):
     """A tree of this machine, which records its refresh and its close."""
 
+    passed_by = False
+
     def __init__(self, path: Path, store: Store | None = None) -> None:
         super().__init__()
         self.place = str(path)

@@ -11,12 +11,16 @@ checkout the tree belongs to, when git could name them.
 import hashlib
 import logging
 import os
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
     MATRIX_SUFFIXES,
     SqliteVectorStore,
     shared_name,
+    sweeping,
+    writing,
 )
 from ish.application.ports.index_catalog import IndexEntry
 
@@ -141,8 +145,29 @@ class IndexCatalog:
             )
         return found
 
+    def writing(
+        self,
+        entry: IndexEntry,
+        *,
+        wait: bool = False,
+        on_wait: Callable[[], None] = lambda: None,
+    ) -> AbstractContextManager[None]:
+        """Keep every other writer out of the index of *entry*, and open nothing."""
+        return writing(entry.path, entry.tree, wait=wait, on_wait=on_wait)
+
+    def sweeping(self, repository: Path) -> AbstractContextManager[None]:
+        """Be the one sweep of *repository*, and keep the first write of an index out.
+
+        Wait for another sweep.
+        """
+        return sweeping(self.shared_store_for(repository), repository, wait=True)
+
     def forget(self, entry: IndexEntry) -> list[Path]:
-        """Delete the index file of *entry* and its companions. Return what went."""
+        """Delete the index file of *entry* and its companions. Return what went.
+
+        Leave the lock file. A program that holds it or waits for it would
+        go on beside one that makes a new file.
+        """
         gone: list[Path] = []
         for suffix in ("", "-wal", "-shm", *MATRIX_SUFFIXES):
             companion = entry.path.with_name(entry.path.name + suffix)

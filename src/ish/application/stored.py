@@ -7,6 +7,8 @@ because each entry costs one read of an index file.
 
 import logging
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 
 from ish.application.files import Files
@@ -216,6 +218,8 @@ def forget_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]]:
     commit still needs the vectors of text the main checkout has since
     changed, and a vector costs a second of embedding to make again.
     Sweeping is a separate act, through ``sweep_vectors()``.
+
+    Wait for another program that writes an index before that index goes.
     """
     resolved = path.resolve()
     entries = sorted(
@@ -224,7 +228,7 @@ def forget_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]]:
     )
     if not entries:
         raise LookupError(f"No stored index describes {resolved} or a tree under it.")
-    return _remove(catalog, entries)
+    return _remove(catalog, entries, wait=True)
 
 
 def forget_own_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]]:
@@ -235,22 +239,27 @@ def forget_own_index(catalog: IndexCatalog, path: Path) -> dict[Path, list[Path]
     is not the index of the home directory. Return the files removed,
     by tree. Raise ``LookupError`` when no index describes the tree
     itself. Leave the vectors where they are, as ``forget_index()``
-    does.
+    does. Raise ``StoreBusy``, and remove nothing, when another program
+    writes the index.
     """
     resolved = path.resolve()
     entries = [e for e in catalog.entries() if e.tree == resolved]
     if not entries:
         raise LookupError(f"No stored index describes {resolved} itself.")
-    return _remove(catalog, entries)
+    return _remove(catalog, entries, wait=False)
 
 
 def _remove(
-    catalog: IndexCatalog, entries: Sequence[IndexEntry]
+    catalog: IndexCatalog, entries: Sequence[IndexEntry], *, wait: bool
 ) -> dict[Path, list[Path]]:
-    """Remove the index of each of *entries*. Return the files removed, by tree."""
+    """Remove the index of each of *entries*. Return the files removed, by tree.
+
+    Be the one writer of an index while it goes, and *wait* for another.
+    """
     removed: dict[Path, list[Path]] = {}
     for entry in entries:
-        removed[entry.tree] = catalog.forget(entry)
+        with catalog.writing(entry, wait=wait):
+            removed[entry.tree] = catalog.forget(entry)
         log.info(
             "Removed the index of %s: %d file(s).",
             entry.tree,
@@ -279,23 +288,53 @@ def sweep_vectors(
     on one firmware tree, the vectors no index referenced were what a
     worktree at an older commit reused: sweeping them took its reuse
     from 100 % to 87 %. Hence a sweep happens only when asked for.
+
+    A refresh stores a vector before the chunk that names it. So be the
+    one writer of every one of those indexes, and wait for each other
+    writer. Take the lock of the shared store before the list, so an index
+    that is not in the list writes nothing until the sweep ends. An index
+    outside a repository shares no store, and its own lock is enough.
     """
     resolved = path.resolve()
-    known = catalog.entries()
     repository, _checkout = identity_of(resolved)
+    sharing = partial(_sharing, catalog, resolved, repository)
+    # Make no lock file for a repository that has no index.
+    sharing()
+    with ExitStack() as locks:
+        if repository is not None:
+            locks.enter_context(catalog.sweeping(repository))
+        locked = set()
+        for entry in sharing():
+            locks.enter_context(catalog.writing(entry, wait=True))
+            locked.add(entry.path)
+        # A forget can take an index during the wait, and to open it makes
+        # an empty one. Open an index that no forget can take now.
+        left = sharing()
+        keeper = next((e for e in left if e.path in locked), None)
+        if keeper is None:
+            return 0
+        swept = prune(keeper, [e for e in left if e is not keeper])
+    log.info("Swept %d vector(s) no index references.", swept)
+    return swept
+
+
+def _sharing(
+    catalog: IndexCatalog, resolved: Path, repository: Path | None
+) -> list[IndexEntry]:
+    """Return each index that shares the vectors of the tree at *resolved*.
+
+    Take every index of *repository*, or the one of the tree itself outside
+    a repository. Raise ``LookupError`` when there is none.
+    """
+    known = catalog.entries()
     if repository is None:
         members = [e for e in known if e.tree == resolved]
         if not members:
             raise LookupError(
                 f"No stored index describes {resolved}, and it is in no repository."
             )
-    else:
-        members = [e for e in known if e.repository == repository]
-        if not members:
-            raise LookupError(
-                f"No stored index belongs to the repository of {resolved}."
-            )
-    keeper, *others = members
-    swept = prune(keeper, others)
-    log.info("Swept %d vector(s) no index references.", swept)
-    return swept
+        return members
+    members = [e for e in known if e.repository == repository]
+    if not members:
+        raise LookupError(f"No stored index belongs to the repository of {resolved}.")
+    return members

@@ -1388,6 +1388,7 @@ def refresh_indexes(
     checkouts: bool = False,
     create: bool = False,
     kept: Collection[Path] = (),
+    wait: bool = False,
 ) -> list[Path]:
     """Bring every stored index at or below *root* up to date.
 
@@ -1395,6 +1396,8 @@ def refresh_indexes(
     decides which trees a refresh visits and in what order, and which
     trees of *kept* it leaves out. Build an index only with *create*,
     and visit the other checkouts of the repository with *checkouts*.
+    Wait for another program that refreshes an index only with *wait*.
+    Pass by that index otherwise, and report the step ``HELD`` for it.
 
     Read the configuration beside each tree rather than the one beside
     the parent. An index-scope option decides what belongs in an index,
@@ -1436,7 +1439,7 @@ def refresh_indexes(
         return build_search(per_tree, tree, files=files, create=create)
 
     return refresh.refresh_trees(
-        trees, identities, files, open_search, on_progress, kept
+        trees, identities, files, open_search, on_progress, kept, wait=wait
     )
 
 

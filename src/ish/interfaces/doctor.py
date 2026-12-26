@@ -286,7 +286,8 @@ def check_servers(
 
     Warn for a tree whose last refresh finished with no chunk stored. A
     server that finds nothing to index still reads as alive, so only the
-    count shows that a search of the tree finds nothing.
+    count shows that a search of the tree finds nothing. Say when the last
+    round of a server did not refresh each index, because no client sees that.
     """
     now = clock()
     live = [s for s in found() if s.fresh(now)]
@@ -317,6 +318,18 @@ def check_servers(
                     f"{named} holds no chunk after its last refresh.",
                     f"Run: ish list chunks {status.tree}, to see what a scan "
                     "finds, and read the log of the service.",
+                )
+            )
+            continue
+        if status.incomplete:
+            checks.append(
+                Check(
+                    "Servers",
+                    INFO,
+                    f"{named}, {doing}{last}. "
+                    "Its last round did not refresh each index.",
+                    "Another program writes the index, or the server cannot "
+                    "refresh it. Read the log of the server.",
                 )
             )
             continue

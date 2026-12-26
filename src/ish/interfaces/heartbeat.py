@@ -43,11 +43,13 @@ class Status:
     """What a server last said about the tree it keeps current.
 
     *updated* is the wall clock of the write. *refreshing* names the
-    step a refresh is at, or None between refreshes. *stage*, *done*,
-    *total*, and *step_tree* give the same step as numbers, so a client
-    draws a bar without reading the text: the stage of ``Progress``, its
-    counts, and the tree it reads when the refresh visits several. A
-    status of an older server holds no numbers. *repository* and
+    step a refresh is at, or None between refreshes. *last_finished* is the
+    end of the last refresh that left no index out, or None. *last_round* is
+    the end of the last refresh, also of one that failed or left an index out,
+    or None. *stage*, *done*, *total*, and *step_tree* give the same step as
+    numbers, so a client draws a bar without reading the text: the stage of
+    ``Progress``, its counts, and the tree it reads when the refresh visits
+    several. A status of an older server holds no numbers. *repository* and
     *checkout* are what git says of the tree, so a client can tell
     whether the refresh of the server reaches its own path. *index* is
     the directory of the indexes the server writes, or None for a server
@@ -67,6 +69,22 @@ class Status:
     done: int = 0
     total: int = 0
     step_tree: Path | None = None
+    last_round: float | None = None
+
+    @property
+    def last_change(self) -> float | None:
+        """Return when the server last ended work that can change an index.
+
+        A refresh that leaves one index out still changes the others. A
+        server of an older release gives no *last_round*, so take the end of
+        its last refresh.
+        """
+        return self.last_finished if self.last_round is None else self.last_round
+
+    @property
+    def incomplete(self) -> bool:
+        """Return True when the last refresh failed or left an index out."""
+        return self.last_round is not None and self.last_round != self.last_finished
 
     def fresh(self, now: float | None = None) -> bool:
         """Return True while the server that wrote this counts as alive."""
@@ -132,6 +150,7 @@ def read(path: Path) -> Status | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         refreshing = raw.get("refreshing")
         finished = raw.get("last_finished")
+        ended = raw.get("last_round")
         stage = raw.get("stage")
         return Status(
             tree=Path(raw["tree"]),
@@ -148,6 +167,7 @@ def read(path: Path) -> Status | None:
             done=int(raw.get("done") or 0),
             total=int(raw.get("total") or 0),
             step_tree=_path_or_none(raw.get("step_tree")),
+            last_round=None if ended is None else float(ended),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None

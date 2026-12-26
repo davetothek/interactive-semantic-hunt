@@ -8,6 +8,7 @@ over it needs no special case.
 """
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -83,11 +84,28 @@ class Ranker(Protocol):
 
 
 class StoreBusy(Exception):
-    """Raise when another process holds the index and will not let go.
+    """Raise when another writer holds the index and will not let go.
 
     A store waits a short time for a lock and then says so. A caller
     that waits without a limit cannot tell a slow index run from a
     dead one, and it reports nothing while it waits.
+    """
+
+
+class LockFailed(Exception):
+    """Raise when nobody can tell whether another writer holds the index.
+
+    The lock file does not open, or the system refuses the lock. A writer
+    that goes on can take what another writer needs, so it changes nothing.
+    """
+
+
+class StoreReplaced(Exception):
+    """Raise when the index of an open store is no longer the one in its place.
+
+    Another program deleted the index, or built it again, after this store
+    opened. What this store writes then reaches no reader. Open the index
+    again.
     """
 
 
@@ -167,6 +185,24 @@ class VectorReader(Protocol):
 @runtime_checkable
 class VectorStore(VectorReader, Protocol):
     """Contract for a store a refresh may also write to."""
+
+    def writing(
+        self, *, wait: bool = False, on_wait: Callable[[], None] = lambda: None
+    ) -> AbstractContextManager[None]:
+        """Keep every other writer out of this index until the context ends.
+
+        Hold it for a whole refresh, not for one write. A sweep between
+        two writes of a refresh deletes a vector that the second needs.
+        A reader needs none. Raise ``StoreBusy``, which names the tree,
+        when another writer holds the index, in this process or another.
+        With *wait*, say so once and wait. Call *on_wait* again and again
+        during the wait. An error that it raises ends the wait.
+
+        Raise ``LockFailed`` when nobody can tell who holds the index, and
+        ``StoreReplaced`` when the index went or was built again since
+        this store opened.
+        """
+        ...
 
     def file_stamps(self) -> Mapping[str, FileStamp]:
         """Return the stamp held for every indexed file, by the text of its path.

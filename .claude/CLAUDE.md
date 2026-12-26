@@ -201,6 +201,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/chunk_source/mcp.py` | Chunks from the index of an ish server, over MCP |
 | Adapter | `src/ish/adapters/chunk_source/_client.py` | One tool call to an MCP server over HTTP, and the ways it fails |
 | Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py` |
+| Adapter | `src/ish/adapters/vector_store/sqlite/_lock.py` | `writing()`: the lock file beside an index, which lets one writer in at a time, across processes and threads. `sweeping()`: the lock of the vectors store that indexes share |
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
 | Adapter | `src/ish/adapters/vector_store/_words.py` | The words of a name that the lexical index holds |
@@ -847,6 +848,30 @@ something broke. This is that record, so a rule is never argued from taste.
   and the generation unchanged in 5 of 5. The second refresh, the one
   full pass, cost 445.6 MB and 746 ms either way. Hence a pass that
   records the stamp when it reaches its end.
+- A refresh stores the vectors of a batch, and then the rows that name
+  them. An `ish --sweep` between the two deleted 1 vector of a tree of two
+  files. The new chunk stayed without a vector after one more refresh,
+  because its file was not stale. With one lock for the whole work of a
+  writer, the sweep waits, deletes 0, and each chunk has its vector. A
+  refresh with no change, 2,775 files and 81,355 chunks, a stub embedder,
+  median of 21 in turns, five rounds: 57.7 to 61.5 ms with the lock against
+  58.0 to 60.6. To take and free the lock takes 9 us. Hence
+  `sqlite/_lock.py`.
+- An `ish index` opened its index and then waited for the lock, and an
+  `ish --forget` that also waited got the lock first. SQLite then wrote to
+  the deleted file: in 13 of 20 runs `ish index` exited with 0 and stored
+  nothing. With the inode of the open file compared under the lock, and the
+  index opened again: 0 of 20. Hence `StoreReplaced`.
+- A sweep held the lock of each index that it listed, and the first
+  `ish index` of a new worktree took only the lock of its own new index. It
+  stored a vector before the prune and its row after: the sweep deleted 1
+  vector, and one of 2 chunks had none after one more refresh. With a lock
+  of the shared store that a new index passes once: 0 deleted, and each
+  chunk has its vector. Hence `sweeping()`.
+- The picker passed a held index by once. A file saved after the walk of the
+  other program was then in no answer of the session, while the picker
+  showed a fresh index. Hence `Ish.passed_by`, and a `Refresher` that looks
+  again until the other program ends.
 
 ### Trees on a server
 
