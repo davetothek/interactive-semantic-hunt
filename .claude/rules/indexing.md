@@ -124,10 +124,26 @@ paths:
 - A pass that reads every file again, for a new stamp or `--reindex`,
   never clears the store. Each file keeps its rows until `set_file`
   replaces them. Record the new stamp when the pass reaches its end,
-  so a pass that stops through an exception runs again. A file with no
-  parse result, because nobody could read or decode it or its parser
-  cannot run now, does not hold the stamp back. Such a file whose stored
-  stamp passes `Scan.fresh()` would stay fresh, so
+  so a pass that stops through an exception runs again. Until then the
+  store holds an `unfinished` mark with the new stamp, which matches no
+  settings, so the old settings also read every file again. Record the
+  stamp only while the store holds the mark of this pass, and compare and
+  write in one step, through *expected* of `set_chunking()`.
+- The stamp stands for the whole index, and a refresh of a folder writes
+  the index of the tree above it. Before a pass records a new stamp, it
+  marks each stored file that its walk did not find as stale, with
+  `forget_stamps()`. The walk does not reach a file outside the folder, or
+  one in a directory that nobody can read. A rebuild under the same stamp
+  marks none. Record the stamp after a pass over a folder too. Otherwise
+  each search in a folder reads the whole folder again, until a refresh of
+  the tree.
+- Compare the stamp of the store with the division of the run in the
+  transaction of each `set_file`, and store the file as stale when they
+  differ. Another process can change the division meanwhile, and a run can
+  stop between two writes.
+- A file with no parse result in a full pass does not hold the stamp back.
+  Nobody could read or decode it, or its parser cannot run now. Such a file
+  whose stored stamp passes `Scan.fresh()` would stay fresh, so
   `forget_stamps()` stores `STALE` as its stamp and keeps its chunks. It
   then stays stale on its own and a search still finds it. A waiting file
   that changed is stale already, so it keeps its stamp and its version. A

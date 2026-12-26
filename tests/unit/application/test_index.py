@@ -1,6 +1,7 @@
 """Test the incremental index use case."""
 
 import os
+import re
 import tracemalloc
 from collections.abc import Sequence
 from pathlib import Path
@@ -17,6 +18,7 @@ from ish.application.index import (
     window_texts,
 )
 from ish.application.ports.parser import ParseError, ParserUnavailable
+from ish.application.ports.vector_store import STALE
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
@@ -640,9 +642,9 @@ class RecordingStore(PurePythonVectorStore):
         self.writes.append(f"vectors:{len(vectors)}")
         super().add_vectors(vectors)
 
-    def set_file(self, path, stamp, chunks):
+    def set_file(self, path, stamp, chunks, *rest):
         self.writes.append(f"file:{path.name}")
-        super().set_file(path, stamp, chunks)
+        super().set_file(path, stamp, chunks, *rest)
 
 
 class TestRowsLandAsTheRunGoes:
@@ -895,10 +897,10 @@ class TestWindows:
         written: list[int] = []
         real = store.set_file
 
-        def watch(path, stamp, chunks, windows=None):
+        def watch(path, stamp, chunks, windows=None, *rest):
             held = [d for ds in (windows or {}).values() for d in ds]
             written.append(len(store.missing_vectors(held)))
-            real(path, stamp, chunks, windows)
+            real(path, stamp, chunks, windows, *rest)
 
         store.set_file = watch
         index = self._index(
@@ -978,6 +980,24 @@ class TestChunkingStamp:
         store.set_chunking("kept")
         build(embedder, store).refresh(tmp_path)
         assert store.chunking() == "kept"
+        assert build(embedder, store).refresh(tmp_path).files_parsed == 0
+
+    def test_a_rebuild_under_a_new_stamp_records_the_stamp(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        self._index(embedder, store, "1").refresh(tmp_path)
+        rebuild = Index(
+            scan=Scan(parsers=[LineParser()]),
+            embedder=embedder,
+            vector_store=store,
+            chunking="2",
+            rebuild=True,
+        )
+        assert rebuild.refresh(tmp_path).files_parsed == 1
+        assert store.chunking() == "2"
+        stats = self._index(embedder, store, "2").refresh(tmp_path)
+        assert stats.files_parsed == 0
 
 
 SOURCE_ROOT = Path("/data/ish/sources/specs")
@@ -1078,9 +1098,9 @@ class WatchedStore(PurePythonVectorStore):
         self.seen.append(len(self.chunks()))
         super().add_vectors(vectors)
 
-    def set_file(self, path, stamp, chunks, windows=None):
+    def set_file(self, path, stamp, chunks, *rest):
         self.seen.append(len(self.chunks()))
-        super().set_file(path, stamp, chunks, windows)
+        super().set_file(path, stamp, chunks, *rest)
 
 
 class TestAnIndexStaysWholeWhileItReadsEveryFile:
@@ -1144,7 +1164,7 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
         monkeypatch.setattr(embedder, "embed_documents", down)
         with pytest.raises(ConnectionError):
             self._index(embedder, store, "2", UpperParser()).refresh(tree)
-        assert store.chunking() == "1"
+        assert re.fullmatch("unfinished:[0-9a-f]{8}:2", store.chunking())
         assert len(store.chunks()) == 8
 
         monkeypatch.undo()
@@ -1170,6 +1190,368 @@ class TestAnIndexStaysWholeWhileItReadsEveryFile:
             "alpha0",
             "beta0",
         }
+
+
+class TestNoOldDivisionUnderANewStamp:
+    """Verify the stamp of an index never claims a chunk that another parser made.
+
+    A file is stale on its own stamp alone, so such a chunk stayed for ever.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for n in range(4):
+            (tmp_path / f"f{n}.py").write_text(f"alpha{n}\n")
+        return tmp_path
+
+    def _index(self, store, stamp: str, parser, embedder=None) -> Index:
+        return Index(
+            scan=Scan(parsers=[parser]),
+            embedder=embedder or RecordingEmbedder(),
+            vector_store=store,
+            chunking=stamp,
+        )
+
+    def _overtaken(self, during) -> RecordingEmbedder:
+        """Return an embedder that runs *during* inside its first request."""
+
+        class Overtaken(RecordingEmbedder):
+            def embed_documents(self, texts):
+                if not self.seen:
+                    self.seen.append("")
+                    during()
+                return super().embed_documents(texts)
+
+        return Overtaken()
+
+    def _texts(self, store) -> set[str]:
+        return {chunk.text for chunk in store.chunks()}
+
+    def test_a_pass_that_stops_and_the_old_parser_back(
+        self, store, tree: Path, monkeypatch
+    ) -> None:
+        from ish.application import index as module
+
+        monkeypatch.setattr(module, "EMBED_BATCH", 1)
+        self._index(store, "1", LineParser()).refresh(tree)
+
+        class Down(RecordingEmbedder):
+            def embed_documents(self, texts):
+                if len(self.seen) == 2:
+                    raise ConnectionError("the daemon stopped")
+                return super().embed_documents(texts)
+
+        with pytest.raises(ConnectionError):
+            self._index(store, "2", UpperParser(), Down()).refresh(tree)
+        assert self._texts(store) == {"ALPHA0", "ALPHA1", "alpha2", "alpha3"}
+
+        stats = self._index(store, "1", LineParser()).refresh(tree)
+        assert stats.files_parsed == 4
+        assert self._texts(store) == {f"alpha{n}" for n in range(4)}
+        assert store.chunking() == "1"
+
+    def test_a_run_that_ends_after_a_pass_of_another_parser(
+        self, store, tree: Path
+    ) -> None:
+        """The rows of the old parser are read again, and no other file is."""
+        self._index(store, "1", LineParser()).refresh(tree)
+        (tree / "f0.py").write_text("changed\n")
+        newer = self._index(store, "2", UpperParser())
+        slow = self._overtaken(lambda: newer.refresh(tree))
+
+        self._index(store, "1", LineParser(), slow).refresh(tree)
+        assert store.chunking() == "2"
+        assert self._texts(store) == {"changed", "ALPHA1", "ALPHA2", "ALPHA3"}
+
+        assert newer.refresh(tree).files_parsed == 1
+        assert self._texts(store) == {"CHANGED", "ALPHA1", "ALPHA2", "ALPHA3"}
+        assert newer.refresh(tree).files_parsed == 0
+
+    @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
+    def test_a_run_that_stops_while_it_writes_after_another_pass(
+        self, store, tree: Path, monkeypatch, error: type[BaseException]
+    ) -> None:
+        """The files that it wrote before the stop kept their chunks for ever."""
+        self._index(store, "1", LineParser()).refresh(tree)
+        (tree / "f0.py").write_text("changed\n")
+        (tree / "f1.py").write_text("changed too\n")
+        newer = self._index(store, "2", UpperParser())
+        real = store.set_file
+
+        def second_fails(path, *rest):
+            if path.name == "f1.py":
+                raise error("the write failed")
+            real(path, *rest)
+
+        def during() -> None:
+            newer.refresh(tree)
+            monkeypatch.setattr(store, "set_file", second_fails)
+
+        with pytest.raises(error, match="the write failed"):
+            self._index(store, "1", LineParser(), self._overtaken(during)).refresh(tree)
+        monkeypatch.undo()
+        assert self._texts(store) == {"changed", "CHANGED TOO", "ALPHA2", "ALPHA3"}
+
+        assert newer.refresh(tree).files_parsed == 1
+        assert self._texts(store) == {"CHANGED", "CHANGED TOO", "ALPHA2", "ALPHA3"}
+
+    def test_a_pass_that_another_pass_overtook_records_no_stamp(
+        self, store, tree: Path
+    ) -> None:
+        self._index(store, "0", LineParser()).refresh(tree)
+        newer = self._index(store, "2", LineParser())
+        slow = self._overtaken(lambda: newer.refresh(tree))
+
+        self._index(store, "1", UpperParser(), slow).refresh(tree)
+        assert store.chunking() == "2"
+        assert newer.refresh(tree).files_parsed == 4
+        assert self._texts(store) == {f"alpha{n}" for n in range(4)}
+
+    def test_two_passes_of_one_parser_do_not_hold_each_other_back(
+        self, store, tree: Path
+    ) -> None:
+        """Two programs start a pass at the same time after each edit."""
+        self._index(store, "1", LineParser()).refresh(tree)
+        other = self._index(store, "2", UpperParser())
+        slow = self._overtaken(lambda: other.refresh(tree))
+        one = self._index(store, "2", UpperParser(), slow)
+
+        one.refresh(tree)
+        assert store.chunking() == "2"
+        assert one.refresh(tree).files_parsed == 0
+        assert other.refresh(tree).files_parsed == 0
+
+    def test_a_second_pass_that_stops_does_not_hold_the_first_back(
+        self, store, tree: Path
+    ) -> None:
+        """Both passes make the same chunks, so the first ends for both."""
+        self._index(store, "1", LineParser()).refresh(tree)
+
+        class Down(RecordingEmbedder):
+            def embed_documents(self, texts):
+                raise ConnectionError("the daemon stopped")
+
+        def during() -> None:
+            with pytest.raises(ConnectionError):
+                self._index(store, "2", UpperParser(), Down()).refresh(tree)
+
+        one = self._index(store, "2", UpperParser(), self._overtaken(during))
+        one.refresh(tree)
+        assert store.chunking() == "2"
+        assert one.refresh(tree).files_parsed == 0
+
+    def test_a_later_pass_of_the_same_parser_that_stops_ends_no_other_pass(
+        self, store, tree: Path, monkeypatch
+    ) -> None:
+        """The pass between the two left chunks that the first one does not know."""
+        from ish.application import index as module
+
+        monkeypatch.setattr(module, "EMBED_BATCH", 1)
+        self._index(store, "0", LineParser()).refresh(tree)
+
+        class Down(RecordingEmbedder):
+            def embed_documents(self, texts):
+                raise ConnectionError("the daemon stopped")
+
+        class OvertakenLater(RecordingEmbedder):
+            def embed_documents(inner, texts):
+                if len(inner.seen) == 2:
+                    self._index(store, "1", LineParser()).refresh(tree)
+                    (tree / "f3.py").write_text("new\n")
+                    with pytest.raises(ConnectionError):
+                        self._index(store, "2", UpperParser(), Down()).refresh(tree)
+                return super().embed_documents(texts)
+
+        self._index(store, "2", UpperParser(), OvertakenLater()).refresh(tree)
+        assert re.fullmatch("unfinished:[0-9a-f]{8}:2", store.chunking())
+        assert {"alpha0", "alpha1"} < self._texts(store)
+
+        last = self._index(store, "2", UpperParser())
+        assert last.refresh(tree).files_parsed == 4
+        assert store.chunking() == "2"
+        assert self._texts(store) == {"ALPHA0", "ALPHA1", "ALPHA2", "NEW"}
+
+    def test_a_pass_that_starts_as_another_records_its_stamp(
+        self, store, tree: Path, monkeypatch
+    ) -> None:
+        """The stamp of the first pass stood over the files of the second."""
+        self._index(store, "0", LineParser()).refresh(tree)
+        real = store.set_chunking
+
+        def late(stamp, *rest, **named) -> None:
+            if stamp == "2":
+                monkeypatch.undo()
+                self._index(store, "1", LineParser()).refresh(tree)
+                real("unfinished:00000000:1")
+            real(stamp, *rest, **named)
+
+        monkeypatch.setattr(store, "set_chunking", late)
+        newer = self._index(store, "2", UpperParser())
+        newer.refresh(tree)
+        assert store.chunking() == "unfinished:00000000:1"
+        assert newer.refresh(tree).files_parsed == 4
+        assert self._texts(store) == {f"ALPHA{n}" for n in range(4)}
+
+
+class TestAPassOverAFolderOfTheTree:
+    """Verify a pass under a new stamp leaves no file that it did not read fresh.
+
+    A search in a folder refreshes the folder in the index of the whole tree.
+    The new stamp then stood for every file, so each file outside the folder
+    kept the chunks of the old parser for ever.
+    """
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for folder in ("one", "two"):
+            (tmp_path / folder).mkdir()
+            for n in range(2):
+                (tmp_path / folder / f"f{n}.py").write_text(f"{folder}{n}\n")
+        return tmp_path
+
+    def _index(self, store, stamp: str, parser=None, **options) -> Index:
+        return Index(
+            scan=Scan(parsers=[parser or UpperParser()]),
+            embedder=RecordingEmbedder(),
+            vector_store=store,
+            chunking=stamp,
+            **options,
+        )
+
+    def _texts(self, store) -> set[str]:
+        return {chunk.text for chunk in store.chunks()}
+
+    def _stale(self, store) -> set[str]:
+        return {
+            f"{Path(path).parent.name}/{Path(path).name}"
+            for path, stamp in store.file_stamps().items()
+            if stamp == STALE
+        }
+
+    @pytest.mark.parametrize("after", ["the tree", "the other folder"])
+    def test_the_files_outside_are_read_once_by_the_next_refresh_there(
+        self, store, tree: Path, after: str
+    ) -> None:
+        self._index(store, "1", LineParser()).refresh(tree)
+        assert self._index(store, "2").refresh(tree / "one").files_parsed == 2
+        assert self._texts(store) == {"ONE0", "ONE1", "two0", "two1"}
+        assert self._stale(store) == {"two/f0.py", "two/f1.py"}
+
+        # A person who stays in the folder reads nothing again.
+        assert self._index(store, "2").refresh(tree / "one").files_parsed == 0
+
+        root = tree if after == "the tree" else tree / "two"
+        assert self._index(store, "2").refresh(root).files_parsed == 2
+        assert self._texts(store) == {"ONE0", "ONE1", "TWO0", "TWO1"}
+        assert self._index(store, "2").refresh(tree).files_parsed == 0
+
+    def test_a_folder_that_ends_the_stopped_pass_of_the_tree(
+        self, store, tree: Path
+    ) -> None:
+        """The folder shares the mark of the tree, and records the stamp."""
+        self._index(store, "1", LineParser()).refresh(tree)
+        index = self._index(store, "2")
+        real = store.set_file
+
+        def second_fails(path, *rest):
+            if path.name == "f1.py":
+                raise KeyboardInterrupt
+            real(path, *rest)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(store, "set_file", second_fails)
+            with pytest.raises(KeyboardInterrupt):
+                index.refresh(tree)
+
+        self._index(store, "2").refresh(tree / "one")
+        assert store.chunking() == "2"
+        assert self._index(store, "2").refresh(tree).files_parsed == 2
+        assert self._texts(store) == {"ONE0", "ONE1", "TWO0", "TWO1"}
+
+    def test_a_stop_as_the_stamp_is_recorded_leaves_the_files_outside_stale(
+        self, store, tree: Path, monkeypatch
+    ) -> None:
+        """The stamp covers the whole store, so the stale marks come before it."""
+        self._index(store, "1", LineParser()).refresh(tree)
+        real = store.set_chunking
+
+        def stops_after(stamp, expected=None) -> None:
+            real(stamp, expected)
+            if expected is not None:
+                raise KeyboardInterrupt
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "set_chunking", stops_after)
+            with pytest.raises(KeyboardInterrupt):
+                self._index(store, "2").refresh(tree / "one")
+
+        assert store.chunking() == "2"
+        assert self._index(store, "2").refresh(tree).files_parsed == 2
+        assert self._texts(store) == {"ONE0", "ONE1", "TWO0", "TWO1"}
+
+    def test_a_folder_with_no_file_leaves_the_others_stale(
+        self, store, tree: Path
+    ) -> None:
+        self._index(store, "1", LineParser()).refresh(tree)
+        (tree / "empty").mkdir()
+        assert self._index(store, "2").refresh(tree / "empty").files_parsed == 0
+        assert store.chunking() == "2"
+        assert self._index(store, "2").refresh(tree).files_parsed == 4
+
+    def test_a_folder_nobody_can_read_is_read_after_the_pass(
+        self, store, tree: Path
+    ) -> None:
+        self._index(store, "1", LineParser()).refresh(tree)
+        (tree / "two").chmod(0)
+        try:
+            assert self._index(store, "2").refresh(tree).files_parsed == 2
+            assert self._index(store, "2").refresh(tree).files_parsed == 0
+        finally:
+            (tree / "two").chmod(0o755)
+        assert self._texts(store) == {"ONE0", "ONE1", "two0", "two1"}
+
+        assert self._index(store, "2").refresh(tree).files_parsed == 2
+        assert self._texts(store) == {"ONE0", "ONE1", "TWO0", "TWO1"}
+        assert self._index(store, "2").refresh(tree).files_parsed == 0
+
+    def test_a_file_that_is_gone_still_leaves_the_index(
+        self, store, tree: Path
+    ) -> None:
+        self._index(store, "1", LineParser()).refresh(tree)
+        (tree / "one" / "f0.py").unlink()
+        (tree / "two" / "f0.py").unlink()
+        assert self._index(store, "2").refresh(tree / "one").files_removed == 1
+        assert self._texts(store) == {"ONE1", "two0", "two1"}
+
+        stats = self._index(store, "2").refresh(tree)
+        assert (stats.files_parsed, stats.files_removed) == (1, 1)
+        assert self._texts(store) == {"ONE1", "TWO1"}
+
+    def test_a_rebuild_of_a_folder_marks_no_file_outside_it(
+        self, store, tree: Path
+    ) -> None:
+        """The files outside hold the division of the stamp already."""
+        self._index(store, "1").refresh(tree)
+        rebuild = self._index(store, "1", rebuild=True)
+        assert rebuild.refresh(tree / "one").files_parsed == 2
+        assert self._stale(store) == set()
+        assert rebuild.refresh(tree).files_parsed == 0
+
+    def test_a_refresh_of_the_folder_after_the_pass_writes_nothing(
+        self, tree: Path, tmp_path_factory
+    ) -> None:
+        """The mark is one write for each file outside, not one on each refresh."""
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        db = tmp_path_factory.mktemp("index") / "i.db"
+        with SqliteVectorStore(db, model_id="m", root=tree, ranker=rank) as store:
+            self._index(store, "1", LineParser()).refresh(tree)
+            index = self._index(store, "2")
+            index.refresh(tree / "one")
+            assert self._stale(store) == {"two/f0.py", "two/f1.py"}
+            before = _generation(db)
+            index.refresh(tree / "one")
+            assert _generation(db) == before
 
 
 class TestAMovedFileIsFoundThroughTheRefresh:
@@ -1526,7 +1908,7 @@ class TestAFileNobodyCanReadDoesNotHoldTheStamp:
             tmp_path / "i.db", model_id="m", root=tmp_path, ranker=rank
         )
         try:
-            assert store.chunking() == "1"
+            assert re.fullmatch("unfinished:[0-9a-f]{8}:2", store.chunking())
         finally:
             store.close()
 
@@ -1760,9 +2142,9 @@ class EventStore(PurePythonVectorStore):
         self.events.append(f"vectors:{len(vectors)}")
         super().add_vectors(vectors)
 
-    def set_file(self, path, stamp, chunks):
+    def set_file(self, path, stamp, chunks, *rest):
         self.events.append(f"file:{path.name}")
-        super().set_file(path, stamp, chunks)
+        super().set_file(path, stamp, chunks, *rest)
 
 
 class TestARunWritesWhatItParsedAfterEachBound:
@@ -1882,7 +2264,7 @@ class WeighedStore(EventStore):
         self.held.append(tracemalloc.get_traced_memory()[0])
         return super().missing_vectors(hashes)
 
-    def set_file(self, path, stamp, chunks):
+    def set_file(self, path, stamp, chunks, *rest):
         self.events.append(f"file:{path.name}")
 
 
@@ -1996,9 +2378,9 @@ class TimedStore(EventStore):
         self.events.append(f"missing:{len(hashes)}")
         return super().missing_vectors(hashes)
 
-    def set_file(self, path, stamp, chunks):
+    def set_file(self, path, stamp, chunks, *rest):
         self.events.append(f"at:{self.clock.now:g}")
-        super().set_file(path, stamp, chunks)
+        super().set_file(path, stamp, chunks, *rest)
 
 
 class TestASlowParserDoesNotHoldBackTheFilesBeforeIt:

@@ -1,5 +1,6 @@
 """Test the SQLite vector store adapter."""
 
+import contextlib
 import math
 import sqlite3
 from dataclasses import replace
@@ -208,6 +209,43 @@ class TestChunkingStamp:
 
     def test_starts_empty(self, store: SqliteVectorStore) -> None:
         assert store.chunking() == ""
+
+    def test_a_stamp_that_another_run_replaced_stays(self, store) -> None:
+        store.set_chunking("1")
+        store.set_chunking("2", expected="1")
+        assert store.chunking() == "2"
+        store.set_chunking("3", expected="1")
+        assert store.chunking() == "2"
+
+    def test_an_empty_expected_stamp_stands_for_a_store_with_none(self, store) -> None:
+        store.set_chunking("1", expected="")
+        assert store.chunking() == "1"
+        store.set_chunking("2", expected="")
+        assert store.chunking() == "1"
+        store.set_chunking("")
+        store.set_chunking("2", expected="")
+        assert store.chunking() == "2"
+
+    def test_a_stamp_that_another_process_writes_just_before_stays(
+        self, store, db_path: Path
+    ) -> None:
+        """A check in a step of its own passed, and the write then replaced it."""
+        store.set_chunking("1")
+        wrote: list[str] = []
+
+        def other_first(statement: str) -> None:
+            if wrote or not statement.startswith(("INSERT", "UPDATE")):
+                return
+            wrote.append(statement)
+            with contextlib.closing(sqlite3.connect(db_path, timeout=0)) as other:
+                other.execute("UPDATE meta SET value = 'x' WHERE key = 'chunking'")
+                other.commit()
+
+        store._db.set_trace_callback(other_first)
+        store.set_chunking("2", expected="1")
+        store._db.set_trace_callback(None)
+        assert wrote
+        assert store.chunking() == "x"
 
     def test_round_trips_and_survives_reopening(self, db_path: Path) -> None:
         store = SqliteVectorStore(db_path, model_id="m", ranker=rank)
@@ -1479,6 +1517,48 @@ class TestForgetStamps:
         store.forget_stamps([Path("a.py"), Path("gone.py")])
         assert store.file_stamps() == {str(Path("a.py")): STALE}
         assert [c.symbol for c in store.chunks()] == ["f"]
+
+    def test_a_file_of_another_division_gets_the_stale_stamp(self, store) -> None:
+        from ish.application.ports.vector_store import STALE
+
+        store.set_chunking("2")
+        for name, division in (("old.py", "1"), ("new.py", "2")):
+            store.set_file(Path(name), STAMP, [], None, division.__eq__)
+        stamps = {str(Path("old.py")): STALE, str(Path("new.py")): STAMP}
+        assert store.file_stamps() == stamps
+
+    def test_no_other_process_changes_the_division_during_a_write(
+        self, store, db_path: Path
+    ) -> None:
+        """A stamp that changed after the question left old chunks for ever."""
+        store.set_chunking("1")
+
+        def divides(stamp: str) -> bool:
+            with (
+                contextlib.closing(sqlite3.connect(db_path, timeout=0)) as other,
+                pytest.raises(sqlite3.OperationalError, match="locked"),
+            ):
+                other.execute("UPDATE meta SET value = '2' WHERE key = 'chunking'")
+            return stamp == "1"
+
+        store.set_file(Path("a.py"), STAMP, [], None, divides)
+        assert store.file_stamps() == {str(Path("a.py")): STAMP}
+
+    def test_a_locked_index_keeps_the_stale_stamp_of_the_file_before(
+        self, store, db_path: Path
+    ) -> None:
+        """A mark in a write of its own fails on the lock that stopped the run."""
+        from ish.application.ports.vector_store import STALE
+
+        store.set_chunking("2")
+        store._db.execute("PRAGMA busy_timeout = 0")
+        store.set_file(Path("a.py"), STAMP, [], None, "1".__eq__)
+        with contextlib.closing(sqlite3.connect(db_path)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                store.set_file(Path("b.py"), STAMP, [], None, "1".__eq__)
+            other.rollback()
+        assert store.file_stamps() == {str(Path("a.py")): STALE}
 
     def test_nothing_to_forget_writes_nothing(self, store) -> None:
         store.forget_stamps([])

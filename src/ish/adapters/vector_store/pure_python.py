@@ -12,6 +12,7 @@ from pathlib import Path
 from ish.adapters.vector_store._words import split_identifier
 from ish.application.ports.vector_store import (
     STALE,
+    DivisionTest,
     Ranker,
     ResultFilter,
     file_test,
@@ -96,9 +97,11 @@ class PurePythonVectorStore:
         stamp: FileStamp,
         chunks: Sequence[tuple[Chunk, str]],
         windows: Mapping[str, Sequence[str]] | None = None,
+        divides: DivisionTest | None = None,
     ) -> None:
         """Replace everything held for *path*, the windows of its chunks with it."""
-        self._stamps[path] = stamp
+        refused = divides is not None and not divides(self._chunking)
+        self._stamps[path] = STALE if refused else stamp
         self._chunks[path] = list(chunks)
         self._windows[path] = {
             digest: tuple(held) for digest, held in (windows or {}).items()
@@ -130,9 +133,10 @@ class PurePythonVectorStore:
         """Return the chunking stamp the files were read under, or empty."""
         return self._chunking
 
-    def set_chunking(self, stamp: str) -> None:
-        """Record the chunking stamp the files are read under from now on."""
-        self._chunking = stamp
+    def set_chunking(self, stamp: str, expected: str | None = None) -> None:
+        """Record the chunking stamp, only in place of *expected* when it is given."""
+        if expected is None or self._chunking == expected:
+            self._chunking = stamp
 
     def close(self) -> None:
         """Release nothing. The store lives only in memory."""

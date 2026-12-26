@@ -17,11 +17,18 @@ code nobody chose to run. So ish reads two places alone:
   parser through ``parser()``.
 """
 
+import hashlib
 import importlib.util
 import logging
+import os
+import sys
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from functools import cache, partial
+from contextlib import suppress
+from functools import cache, lru_cache, partial
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import CodeType
 from typing import TYPE_CHECKING
 
 from ish.adapters._extensions import (
@@ -42,6 +49,19 @@ log = logging.getLogger(__name__)
 FACTORY_NAME = "parser"
 GROUP = "ish.parsers"
 
+# The characters of the digest that the chunking stamp carries.
+DIGEST_CHARS = 12
+
+# Held while a module of a parsers directory loads or is forgotten. A
+# server refreshes each tree on a thread of its own, and an import fails
+# when another thread forgets the module that it reads.
+_LOADING = threading.RLock()
+
+# The digest of each module of a directory when this process last loaded it.
+# The first load of a process finds none here, so it also deletes the bytecode
+# that another process left.
+_seen: dict[Path, dict[Path, bytes]] = {}
+
 
 def load_parsers(directory: Path) -> dict[str, Language]:
     """Return every parser found, keyed by the language it reads.
@@ -50,16 +70,84 @@ def load_parsers(directory: Path) -> dict[str, Language]:
     be loaded or does not satisfy the protocol, so one broken parser
     cannot stop the tool.
     """
+    return _joined((parser for _path, parser in _read(directory)), str(directory))
+
+
+def parsers_digest(directory: Path) -> str:
+    """Return a short digest of the modules of *directory*, or "" for none.
+
+    Cover the name and the bytes of each, also of a module that starts with
+    an underscore, because a parser can read it. A module that nobody can
+    read counts with its name alone, so its bytes change the digest later.
+
+    Also cover which parsers fail to load, so the files are read again once
+    a parser works with no edit, such as after the install of a library.
+    Read the bytes before the load, so the digest is never newer than the
+    code.
+    """
+    held = _digests(directory)
+    if not held:
+        return ""
+    whole = hashlib.sha256()
+    for path, digest in held.items():
+        whole.update(os.fsencode(path.name) + b"\0" + digest)
+    for path, parser in _read(directory):
+        if isinstance(parser, NotLoaded):
+            whole.update(b"\0failed\0" + os.fsencode(path.name))
+    return whole.hexdigest()[:DIGEST_CHARS]
+
+
+def _digests(directory: Path) -> dict[Path, bytes]:
+    """Return the digest of each Python file of *directory*, in a fixed order.
+
+    Leave out a name that starts with a dot. An editor keeps the lock of an
+    unsaved file under such a name.
+    """
     if not directory.is_dir():
         return {}
-    return _joined(
-        (
-            _described(partial(_from_module, path), str(path))
-            for path in sorted(directory.glob("*.py"))
+    held: dict[Path, bytes] = {}
+    for path in sorted(directory.glob("*.py")):
+        if path.name.startswith("."):
+            continue
+        try:
+            held[path] = hashlib.sha256(path.read_bytes()).digest()
+        except OSError:
+            held[path] = b""
+    return held
+
+
+def _read(directory: Path) -> list[tuple[Path, tuple[str, Language] | NotLoaded]]:
+    """Return what each module of *directory* gives, or why it gives nothing.
+
+    A module that starts with an underscore is a helper and gives no parser.
+    """
+    with _LOADING:
+        held = _digests(directory)
+        before = _seen.get(directory, {})
+        if held != before:
+            # A helper can import another one, so forget all of them.
+            for path in {**before, **held}:
+                _forget(path)
+            _seen[directory] = held
+        return [
+            (path, _described(partial(_from_module, path), str(path)))
+            for path in held
             if not path.name.startswith("_")
-        ),
-        str(directory),
-    )
+        ]
+
+
+def _forget(path: Path) -> None:
+    """Make the next import of *path* read its source.
+
+    Drop the module that an import made of it, and its bytecode file. Python
+    uses that file while the size of the source and the whole second of its
+    time stay, and an edit can keep both.
+    """
+    made = getattr(sys.modules.get(path.stem), "__file__", None)
+    if made is not None and Path(made).resolve() == path.resolve():
+        sys.modules.pop(path.stem, None)
+    with suppress(OSError):
+        Path(importlib.util.cache_from_source(path)).unlink()
 
 
 @cache
@@ -186,10 +274,38 @@ def _from_entry(entry: "EntryPoint") -> Parser:
     return _built(factory, where)
 
 
+class _FromSource(SourceFileLoader):
+    """Compile a module from its source, and never from a bytecode file.
+
+    Python uses a bytecode file while the size of the source and the whole
+    second of its time stay. An edit can keep both, and the old code would
+    then make chunks under the digest of the new source.
+    """
+
+    def get_code(self, fullname: str) -> CodeType:
+        """Return the code of the source as it is now."""
+        return _compiled(self.get_data(self.path), self.path)
+
+
+@lru_cache(maxsize=64)
+def _compiled(source: bytes, path: str) -> CodeType:
+    """Compile *source* once for the process, which loads it many times."""
+    return compile(source, path, "exec", dont_inherit=True)
+
+
 def _from_module(path: Path) -> Parser:
     """Import one module and take the parser it offers."""
+    with _LOADING:
+        return _imported(path)
+
+
+def _imported(path: Path) -> Parser:
+    """Run the module at *path* and take the parser it offers."""
+    name = f"ish_parser_{path.stem}"
     try:
-        spec = importlib.util.spec_from_file_location(f"ish_parser_{path.stem}", path)
+        spec = importlib.util.spec_from_file_location(
+            name, path, loader=_FromSource(name, str(path))
+        )
         if spec is None or spec.loader is None:
             raise NotLoaded(f"Cannot load a parser from {path}")
         module = importlib.util.module_from_spec(spec)

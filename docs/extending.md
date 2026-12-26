@@ -37,6 +37,30 @@ A parser that belongs to one project rather than to ish goes in
 same table at run time, may declare `aliases` and a `category` of its own, and
 may replace a built-in language.
 
+When a `.py` file of that directory comes, goes, or changes, the next refresh
+of each tree reads every file again. A refresh of a folder reads the files of
+the folder. The next refresh that reaches the other files reads them. A file
+whose name starts with an underscore counts too, because a parser can read it.
+ish skips a file whose name starts with a dot. A chunk that stays the same
+keeps its vector, so only new text is embedded. A parser that failed to load
+and now loads counts as a change, such as after you install a library that it
+imports. ish does not see another change of code that a parser imports from
+another place. Run `ish index --reindex` after such a change.
+
+`ish serve` and the background refresh of `ish mcp` use the new parser from
+their next refresh. Every other program that you keep open keeps the parsers
+it started with: the picker, a chat, the window, and a Python session. `ish mcp`
+also keeps them to read the text of an answer. Start such a program again after
+you change a parser. Otherwise a refresh that you ask it for writes the chunks
+of the old parser. The next refresh by another program then reads again
+every file that it reaches.
+
+Give the same parsers to every program that refreshes one tree. Otherwise each
+refresh reads again every file that it reaches, in turn. This happens when one
+program runs with `--no-plugins`, or cannot import a library that a parser
+needs. It also happens when an `ish serve` or an `ish mcp` from before an
+update still runs.
+
 **A backend** subclasses `PrefixingEmbedder`, implements `_embed(texts)` and
 a `from_option(model)` classmethod, and takes one line in `EMBEDDERS` in
 `src/ish/adapters/embedder/__init__.py`. The `--embedder` choices derive from
@@ -85,9 +109,9 @@ An extension is code, so ish loads only the packages that you name. A
 config file in a tree cannot name one. `ish doctor` lists what each
 package gives, or why it did not load. Start a resident program, such as
 `ish-mcp` or `ish-serve`, again after you install or update a package.
-The next refresh then reads every file again when a package with a parser
-came, went, or has another version. When you change a parser and keep its
-version, run `ish index --reindex`.
+The next refresh that reaches a file then reads it again when a package with
+a parser came, went, or has another version. When you change a parser and
+keep its version, run `ish index --reindex`.
 
 **A parser.** The entry in `ish.parsers` names a callable with no argument
 that returns a parser, such as the class itself. The parser is the same as

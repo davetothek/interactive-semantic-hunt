@@ -16,6 +16,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   an unknown name before `+` is an error of `sources`. Before, only the
   refresh of that tree failed. `ish doctor` lists what each package gives.
 
+### Changed
+
+- When a parser in `~/.config/ish/parsers/` comes, goes, or changes, the next
+  refresh reads every file again and keeps the vectors of unchanged chunks.
+  A refresh of a folder reads the files of that folder. The next refresh that
+  reaches the other files reads them. Before, an unchanged file kept its old
+  chunks until `ish index --reindex`. If you already have a parser there, the
+  first refresh of each tree after this update reads every file again, once.
+  Start every `ish serve` and `ish mcp` that runs again after the update.
+  Otherwise the old and the new release read every file again in turn.
+
 ### Fixed
 
 - An invalid entry of `sources` gives one error line that names the option
@@ -25,6 +36,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   for a kept chat. Before, a click there did nothing. The error of an entry
   such as `fw=~name/dir`, with no such home directory on the machine, now
   names the option too.
+- An index no longer keeps chunks that other settings or another parser made.
+  This happened when a pass over every file stopped and you then set the old
+  settings back. It also happened when a refresh ended after another program
+  had read every file with new settings. It also happened when the first
+  search with new settings was in a folder of the tree, or when ish could not
+  read a folder at that time. The next refresh that reaches these files now
+  reads them again. An index that already holds such chunks from an earlier
+  release keeps them. Run `ish index --reindex` once at the top of the tree
+  to read its files again.
 
 ## 0.28.0 - 2026-12-25
 

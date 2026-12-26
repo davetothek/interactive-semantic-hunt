@@ -233,6 +233,13 @@ The `add-language` skill walks through it.
   and code in a checkout was not chosen. For one language, a package
   replaces the built-in parser, and the directory replaces both. Check a
   parser of either place in `_built()` and `_described()`.
-- `chunking_stamp()` names the version of each package that gives a parser.
-  The next refresh then reads every file again when such a package comes,
-  goes, or changes.
+- `chunking_stamp()` names the version of each package that gives a parser,
+  and a digest of the `*.py` files of the parsers directory with the names of
+  those that fail to load. The next refresh then reads every file again when
+  one of them comes, goes, changes, or starts to load.
+- Take the stamp before you load the parsers, and load the source of a module
+  of the directory, never old bytecode. A stamp older than the code costs one
+  more pass. A newer one keeps the old chunks for ever.
+- Load and forget a module of the directory under `_LOADING`, because a server
+  refreshes each tree on a thread of its own. When one file of the directory
+  changes, forget every module of it, because a helper can import another.

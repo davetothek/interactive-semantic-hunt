@@ -8,6 +8,7 @@ files that no longer exist.
 import hashlib
 import logging
 import os
+import secrets
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -90,6 +91,10 @@ PARSE_SECONDS = 30.0
 # the last file only after its parse.
 BATCH_CHARS = 64 * 1024 * 1024
 
+# Starts the chunking stamp of a store while a pass reads every file again.
+# The store then holds chunks of two divisions, so no settings may match it.
+UNFINISHED = "unfinished"
+
 
 def embed_text(chunk: Chunk) -> str:
     """Render a chunk as the text to embed.
@@ -151,6 +156,11 @@ class IndexStats:
     def changed(self) -> bool:
         """Return True when the refresh altered the store."""
         return bool(self.files_parsed or self.files_removed)
+
+
+def _division(stamp: str) -> str:
+    """Return the chunking stamp that *stamp* names, also for an unfinished pass."""
+    return stamp.split(":", 2)[2] if stamp.startswith(f"{UNFINISHED}:") else stamp
 
 
 class _Batch:
@@ -244,10 +254,13 @@ class Index:
         # Read every file again on the first refresh. Vectors stay, keyed
         # by content, so a rebuild costs parsing rather than embedding.
         self._rebuild = rebuild
-        # How the parsers divide a file today. A store read under another
-        # stamp is read again in full, the same way. Empty means the
-        # caller does not track it.
+        # How the parsers divide a file today. A refresh of a store read
+        # under another stamp reads every file again, the same way. Empty
+        # means the caller does not track it.
         self._chunking = chunking
+        # What the store holds as its stamp while this run reads every file
+        # again under a new one. Empty when it does not.
+        self._pass = ""
         # Which chunks also get a vector for each window of a few lines.
         # A long section of a document stands for its topic, and a window
         # stands for one of its sentences.
@@ -278,10 +291,16 @@ class Index:
         A rebuild, or a new chunking stamp, reads every file again. Each
         file keeps its rows until its new rows are ready, so a search
         during the pass finds every file, in the old division or the
-        new. Record the stamp when the pass reaches its end, so a pass
-        that stops starts again on the next refresh. A file that nobody
+        new. Record the stamp when the pass reaches its end. Until then
+        the store holds a stamp that matches no settings, so a pass that
+        stops starts again on the next refresh. A file that nobody
         could read, decode, or parse here does not stop the pass. It
         stays stale on its own, and the next refresh asks about it alone.
+
+        *root* can be a folder of the tree that the store describes. A
+        pass under a new stamp then reads the files of the folder, and
+        leaves each other stored file stale. The next refresh that
+        reaches such a file reads it.
 
         Drop the files that are gone only after the new rows are written.
         A moved file then stays at its old place until its new place is
@@ -289,7 +308,7 @@ class Index:
         """
         self._report = on_progress or (lambda _step: None)
         self._store.renew_words()
-        every = self._rebuild or self._rechunks(root)
+        every = self._rechunks(root) or self._rebuild
         self._report(Progress(DISCOVER))
         found = self._scanner.stamps(self._scanner.discover(root))
         stored = self._store.file_stamps()
@@ -304,17 +323,23 @@ class Index:
             or not self._scanner.fresh(stamps.get(os.path.normcase(str(path))), stamp)
         ]
 
+        # The stored files that this walk did not find: outside *root*, gone,
+        # or in a directory that nobody can read now. Keep the text, because
+        # the index of a large tree holds many files outside a folder.
+        known = {os.path.normcase(str(path)) for path in found}
+        absent = [text for text in stored if os.path.normcase(text) not in known]
+
         log.info("Index: %d files found, %d stale", len(found), len(stale))
         if not stale:
-            removed = self._prune(found, stored, root)
+            removed = self._prune(absent, root)
             self._report(Progress(READY, total=len(found)))
-            self._finish_pass(every)
+            self._finish_pass(absent)
             return self._told(
                 root, IndexStats(files_seen=len(found), files_removed=removed)
             )
 
         parsed, embedded = self._reindex(stale, found)
-        removed = self._prune(found, stored, root)
+        removed = self._prune(absent, root)
         # A file with no parse result stays stale on its own and is read
         # on a later refresh. It must not hold the stamp back, or every
         # refresh reads every file again.
@@ -330,7 +355,7 @@ class Index:
             if self._scanner.fresh(stamps.get(os.path.normcase(str(p))), found[p])
         ]
         self._store.forget_stamps(held)
-        self._finish_pass(every)
+        self._finish_pass(absent)
         return self._told(
             root,
             IndexStats(
@@ -364,7 +389,13 @@ class Index:
         new chunks on one tree. The pass reuses every vector, so it costs
         parsing, which is seconds, and the embedding of new texts only.
         A store with no stamp holds nothing to read again.
+
+        Mark the store before the first row of the pass. A pass that stops
+        leaves chunks of both divisions, and a refresh under either stamp
+        must then read every file. Keep the mark of another pass under the
+        same stamp, so two such passes do not hold each other back.
         """
+        self._pass = ""
         if not self._chunking:
             return False
         stored = self._store.chunking()
@@ -380,23 +411,39 @@ class Index:
             self._chunking,
             root,
         )
+        if _division(stored) == self._chunking:
+            self._pass = stored
+        else:
+            self._pass = f"{UNFINISHED}:{secrets.token_hex(4)}:{self._chunking}"
+            self._store.set_chunking(self._pass)
         return True
 
-    def _finish_pass(self, done: bool) -> None:
-        """Record that a pass over every file reached its end, when *done*."""
-        if not done:
-            return
-        self._rebuild = False
-        if self._chunking:
-            self._store.set_chunking(self._chunking)
+    def _finish_pass(self, absent: Collection[str]) -> None:
+        """Record that a refresh reached its end, and with it a pass under a new stamp.
 
-    def _prune(
-        self,
-        found: Mapping[Path, FileStamp],
-        stored: Mapping[str, FileStamp],
-        root: Path,
-    ) -> int:
-        """Drop indexed files that are gone or no longer wanted.
+        The stamp stands for the whole store. Mark each file of *absent* as
+        stale first, because it keeps the chunks of the old division and the
+        pass did not read it. A rebuild under the same stamp marks none.
+
+        Record the stamp only while the store holds the mark of this pass. A
+        run with other parsers that began a pass since then replaced it.
+        """
+        self._rebuild = False
+        if self._pass:
+            self._store.forget_stamps([Path(text) for text in absent])
+            self._store.set_chunking(self._chunking, expected=self._pass)
+
+    def _divides(self, stamp: str) -> bool:
+        """Return whether *stamp* names the division of this run.
+
+        Another process can change the stamp while this run embeds. The rows
+        of this run would then hold the old division under the new stamp, so
+        the store leaves each file that it writes after that stale.
+        """
+        return not self._chunking or _division(stamp) == self._chunking
+
+    def _prune(self, absent: Collection[str], root: Path) -> int:
+        """Drop the files of *absent* that are gone or no longer wanted.
 
         Never drop a file merely because this scan did not reach it. An
         unreadable directory, a race, or a narrower root all cause
@@ -406,12 +453,10 @@ class Index:
         Leave entries for other trees alone, so indexing one subdirectory
         never discards another.
         """
-        known = {os.path.normcase(str(path)) for path in found}
         orphans = [
             path
-            for text in stored
-            if os.path.normcase(text) not in known
-            and self._within(path := Path(text), root)
+            for text in absent
+            if self._within(path := Path(text), root)
             and (not self._scanner.present(path) or not self._scanner.accepts(path))
         ]
         if orphans:
@@ -525,10 +570,7 @@ class Index:
                     for _chunk, digest in entries
                     if digest in files.windows
                 }
-                if held:
-                    self._store.set_file(path, found[path], entries, held)
-                else:
-                    self._store.set_file(path, found[path], entries)
+                self._store.set_file(path, found[path], entries, held, self._divides)
             unwritten[:] = still
 
         for path in files.files:
