@@ -613,9 +613,14 @@ ${PAGE_KEYS_SCRIPT}
   }
   // The actions of the normal mode, as the picker of the terminal has them.
   function normalAct(action) {
-    const step = action.includes("-1") ? -1 : 1;
+    const step = action.includes("(") ? ishField.stepOf(action) : 0;
     if (action.startsWith("move(")) {
-      act(offered !== null ? (step > 0 ? "next" : "previous") : (step > 0 ? "down" : "up"));
+      if (offered !== null) {
+        chosen = wrapped(chosen + step, offered.candidates.length);
+        showOptions();
+      } else {
+        move(step);
+      }
     } else if (action.startsWith("page(")) {
       // Half the rows in view. A row takes 30 pixels.
       move(step * Math.max(1, Math.floor(byId("main").clientHeight / 60)));

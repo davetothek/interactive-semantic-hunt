@@ -41,8 +41,9 @@ class Modes:
 
     def __init__(self, keymap: str) -> None:
         self.keymap = keymap
-        self.state = Editing()
-        # The text and the cursor where the pending key was typed.
+        # A field of the terminal holds one line.
+        self.state = Editing(single=True)
+        # The text and the cursor where the last pending key was typed.
         self._held = ("", 0)
 
     @property
@@ -66,7 +67,7 @@ class Modes:
 
     @property
     def pending(self) -> str:
-        """Return the first key of a chord that waits for the next key."""
+        """Return the keys of a command that waits for its next key, such as d2i."""
         return self.state.pending
 
     @pending.setter
@@ -76,7 +77,7 @@ class Modes:
     def use(self, keymap: str) -> None:
         """Change to *keymap*, in the insert mode."""
         self.keymap = keymap
-        self.state = Editing()
+        self.state = Editing(single=True)
 
     def press(
         self,
@@ -97,11 +98,11 @@ class Modes:
         self._held = (step.text, step.cursor)
         return step
 
-    def leave(self, text: str, cursor: int) -> int:
-        """Go to the normal mode on Esc, and return where the cursor stands."""
+    def leave(self, text: str, cursor: int) -> Step:
+        """Go to the normal mode on Esc, and return what the field then holds."""
         step = editing.leave_insert(self.state, text, cursor)
         self.state = step.state
-        return step.cursor
+        return step
 
     def pause(self, text: str) -> None:
         """Go to the normal mode as the field loses the focus."""

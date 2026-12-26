@@ -1342,8 +1342,8 @@ Esc of the insert mode never quits. In the chat, Esc of the normal mode
 never quits either. A notice names `q`, the key that quits, so a second
 Esc from habit does not lose the chat. In the picker, Esc of the normal
 mode quits, as in fzf. Esc on a list or the filters goes to the normal
-mode in the field. Esc after the first key of a chord,
-such as `g`, cancels the chord. Up, down, Enter, Tab, a function key,
+mode in the field. Esc after the first keys of a command, such as `g` or
+`d2`, cancels them. Up, down, Enter, Tab, a function key,
 and the keys of the window with ctrl or alt do what they do in
 `standard`. A key that is no command does nothing, so the normal mode
 never types a character.
@@ -1354,30 +1354,67 @@ the cursor one character back, and the cursor stands on a character.
 | key | what it does |
 |---|---|
 | `h`, `l` | a character back or on |
-| `w`, `b`, `e` | the next word, the word before, the end of the word |
+| `w`, `b`, `e`, `ge` | the next word, the word before, the end of the word, the end of the word before |
+| `W`, `B`, `E`, `gE` | the same, for words that only blanks divide |
 | `0`, `^`, `$` | the start of the line, its first word, its end |
-| `x` | delete the character |
-| `D`, `C` | delete to the end of the line. `C` then types |
-| `dd`, `cc` | delete the line. `cc` then types |
-| `dw`, `db`, `de`, `d$`, `d0` | delete a word, or to an end of the line |
-| `cw`, `cb`, `ce`, `c$`, `c0` | delete the same, then type |
+| `f`, `F`, `t`, `T` and a character | on to the character, or back to it. `t` and `T` stop beside it |
+| `;`, `,` | the last of these again, or the other way |
+| `d`, `c`, `y` and a motion | delete, change, or yank up to there, such as `dw`, `c$`, `y2e`, or `dt.` |
+| `dj`, `dk` | the same for whole lines |
+| `dd`, `cc`, `S`, `Y` | delete, change, or yank the line. `S` is `cc` |
+| `D`, `C` | delete or change to the end of the line |
+| `x`, `X`, `s` | delete the character, delete the one before, or change the character |
+| `r` and a character, `~` | write over the character, or swap its case |
+| `p`, `P` | put the text of the last delete, change, or yank after the cursor or before it |
+| `.` | the last change again, with the text that you typed in it |
 | `i`, `a`, `I`, `A` | type at the cursor, after it, at the first word, at the end |
 | `u` | undo one change. All that one insert mode types is one change |
 
-There are no counts, registers, visual mode, or search. A sent question
-starts the undo again, and so does a text that the program writes: a
-command you take from the list, `/edit`, a quote of an answer, or a new
-chat. A click, a lost focus, or a cursor that moves ends a chord such as
-`d`.
+A text object after `d`, `c`, or `y` names the text around the cursor:
 
-`w`, `b`, `e`, and `d` and `c` with them follow Neovim, over blank lines
-too: an empty line is a word to `w` and `b`. A character and its combining
-marks are one character. The words of Chinese, Japanese, and emoji text
-are not those of Neovim.
+| object | the text |
+|---|---|
+| `iw`, `iW` | the word, or the blanks between two words |
+| `i"`, `i'`, `` i` `` | the text in quotes, on one line |
+| `i(`, `i[`, `i{`, `i<` | the text in brackets, over lines too. The closing bracket names the same |
+| `ib`, `iB` | the same as `i(` and `i{`, for a keyboard that needs AltGr for a bracket |
+| `aw`, `a"`, `a(`, and the rest | the same with the blanks, the quotes, or the brackets |
+
+A count goes before a key, an operator, or a motion: `3w`, `2dd`, `d2w`.
+`2d3w` deletes six words, and `3.` repeats the last change with a count of
+3. A count is 9999 at most. `5j` goes on in the list or the chat when the
+text has fewer lines.
+
+The register holds one text. It stays in the field, and never goes to
+the clipboard. In a field of one line, such as the ones of the terminal,
+`p` of a whole line puts it at the end of the text.
+
+There is no visual mode, named register, mark, macro, or redo. A sent
+question starts the undo again, and so does a text that the program
+writes: a command you take from the list, `/edit`, a quote of an answer,
+or a new chat. The register stays. A click, a lost focus, or a cursor
+that moves ends the keys of a command that waits for more, such as `d2`.
+
+These keys follow Vim with its default options, over blank lines too: an
+empty line is a word to `w` and `b`. The main differences are these:
+
+- `yy` copies the result or the reply, and `Y` yanks the line. `gg` and `G`
+  move in the window, so `dG` and `dgg` do nothing.
+- A text object with fewer words than its count leaves the cursor. `diw`
+  and `daw` on an empty last line change nothing.
+- `u` after a change of whole lines, such as `dd` or `S`, goes back to the
+  column of the cursor. `u` passes a `~` that changed nothing.
+- A delete or a change that takes no text keeps the register.
+- `.` and a count before `i` repeat the text that you added, and no key
+  that moved the cursor or deleted while you typed.
+- A character and its combining marks are one character, but an emoji of
+  several parts is several. The words of Chinese, Japanese, and emoji
+  text are not those of Vim.
 
 A click or Tab that gives the focus to a list, to the replies, or to
 the filters starts the normal mode, as Vim leaves the insert mode when
-you leave the text. The keys of the normal mode that act on the window
+you leave the text. A look at another window of the desktop keeps the
+mode. The keys of the normal mode that act on the window
 act there too. A key that edits the text acts in the field alone. `i`,
 `a`, `I`, `A`, and `/` give the focus back to the field, in the insert
 mode. On a list, a key that is no command goes on to the list. Space,
@@ -1741,12 +1778,15 @@ writes a new line in the insert mode alone. The normal mode changes no
 text by a paste, a drop, a dead key, or an input method. ctrl+x, or cmd+x
 on macOS, cuts a selection that you made. ctrl+z, or cmd+z, undoes as `u`
 does. A shortcut with ctrl, alt, or cmd keeps its meaning, apart from
-these, `ctrl+d`, and `ctrl+u`. An empty line between two lines shows no
+these, `ctrl+d`, and `ctrl+u`. It ends the keys of a command that waits
+for more. A character that Option types on macOS, such as `[` on a Nordic
+keyboard, is a key like the others. An empty line between two lines shows no
 cursor in the normal mode.
 
 The keys that edit the text are those of the picker and the chat of the
 terminal. The arrows, Home, and End move as `h`, `j`, `k`, `l`, `0`, and
-`$` do. The other keys act on the window:
+`$` do. `^`, `~`, and `` ` `` act at once where they are dead keys on a
+Nordic keyboard. The other keys act on the window:
 
 | key | what it does |
 |---|---|

@@ -20,6 +20,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a text of that source: in the terminal, the window, a copy, an export, the
   replies of the MCP tools, and the editor clients. A package of `extensions`
   can give the credit of its sources, and a server gives it to `ish remote`.
+- More keys of Vim with the keymap `vim`, in the picker, the chat of the
+  terminal, and the Chat view of the window: text objects such as `ciw`,
+  `di"`, and `dib`, `f` `F` `t` `T` with `;` and `,`, counts such as `3w` and
+  `d2w`, `W` `B` `E` `ge` `gE`, `r` `s` `S` `X` `~` `Y`, `y` with a motion,
+  `p`, `P`, and `.`. The register stays in the field and never reaches the
+  clipboard. After `d`, `c`, or `y`, each motion works, `j` and `k` too.
+- The list of the keys on F1 in the terminal scrolls with the arrows and
+  with page up and page down, when it is longer than the terminal.
 
 ### Changed
 
@@ -68,6 +76,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   to read its files again.
 - With the keymap `vim`, the insert mode of the picker and the chat of the
   terminal shows a beam as its cursor. Before, both modes showed a block.
+- With the keymap `vim` on macOS, the normal mode of the Chat view of the
+  window reads a character that Option types. On a Nordic keyboard, `]f` and
+  `[f` did nothing before.
+- With the keymap `vim`, the picker and the chat of the terminal keep the
+  insert mode when you go to another window and come back. Before, the field
+  was in the normal mode, and the next letters were commands.
+- Keys that come faster than a screen of the terminal closes, such as the
+  list of the keys on F1, no longer end the window with a Python traceback.
+  They go to the query or the question, as slower keys do. The same is true
+  for the settings on F2, the kept chats, the trees, and the question before
+  a delete. A second Enter there no longer opens a chat or a tree twice.
 - On SIGTERM, the picker and the chat of the terminal quit and give the
   terminal back, with exit code 130. Before, the full-screen view stayed on.
 - `ish --no-cache` finds the chunks of a tree that a live `ish serve` keeps

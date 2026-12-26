@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from textual import events
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
 from ish.application.progress import EMBED, WAIT, Progress
@@ -22,6 +22,7 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import AskThis, IshApp, ResultList
 from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
+from ish.interfaces.tui.frame import VIM_KEYS
 from ish.interfaces.tui.source import Source
 from ish.settings import Settings
 from tests.unit.interfaces.tui.fakes import (
@@ -520,6 +521,23 @@ class TestTheVimKeysOfTheChat:
 
         seen, half = run(body())
         assert seen == [0, 2, 1, 1 + half, 1, True]
+
+    def test_a_count_scrolls_the_chat_that_many_lines(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 20)) as pilot:
+                for n in range(4):
+                    await ask(app, pilot, f"question {n}?", n + 1)
+                messages = app.query_one("#messages", VerticalScroll)
+                await chat_normal(app, pilot)
+                seen = []
+                for keys in ("gg", "4j", "3k"):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(messages.scroll_y)
+                return seen
+
+        assert run(body()) == [0, 4, 1]
 
     def test_shift_j_k_and_the_reply_keys_mark_the_sources(self) -> None:
         async def body():
@@ -1205,6 +1223,62 @@ class TestTheFocusOutOfTheFieldStartsTheNormalMode:
         assert run(body()) == (False, True)
 
 
+class TestATerminalThatLosesTheFocusKeepsTheMode:
+    """A look at another window of the desktop started the normal mode.
+
+    The person came back to a field that took each letter as a command.
+    """
+
+    @staticmethod
+    async def after(app: IshApp | ChatApp, *keys: str) -> list[tuple]:
+        """Leave the terminal after *keys*, come back, and type an x."""
+        seen = []
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press(*keys)
+            field = app.query_one(app.FIELD, Input)
+            for event in (events.AppBlur(), events.AppFocus()):
+                app.post_message(event)
+                await pilot.pause()
+                seen.append((app.modes.normal, field.has_focus, prompt_of(app)))
+            await pilot.press("x")
+            await pilot.pause()
+            seen.append(field.value)
+        return seen
+
+    def test_the_insert_mode_stays(self) -> None:
+        for app in (vim_picker(), ChatApp(vim_session())):
+            assert run(self.after(app, *"ab")) == [
+                (False, False, "❯"),
+                (False, True, "❯"),
+                "abx",
+            ]
+
+    def test_the_normal_mode_stays(self) -> None:
+        for app in (vim_picker(), ChatApp(vim_session())):
+            assert run(self.after(app, *"ab", "escape")) == [
+                (True, False, "❮"),
+                (True, True, "❮"),
+                "a",
+            ]
+
+    def test_tab_after_the_return_still_starts_the_normal_mode(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.post_message(events.AppBlur())
+                await pilot.pause()
+                app.post_message(events.AppFocus())
+                await pilot.pause()
+                kept = app.modes.normal
+                await pilot.press("tab")
+                await pilot.pause()
+                return kept, app.modes.normal
+
+        assert run(body()) == (False, True)
+
+
 class TestTheViewOfThePreview:
     """alt+j and alt+k move the view of the preview in both windows."""
 
@@ -1280,6 +1354,67 @@ class TestTheSecondKeyOfTheKeys:
                 return type(app.screen).__name__, app.query_one(Input).value
 
         assert run(body()) == ("KeysScreen", "")
+
+
+class TestALongListOfKeysScrolls:
+    """The keys of Vim did not show in a terminal of 80 by 24."""
+
+    @staticmethod
+    async def rows(app: IshApp | ChatApp, pilot) -> int:
+        """Return how far the list of the keys is scrolled."""
+        await pilot.pause()
+        return round(app.screen.query_one(Vertical).scroll_y)
+
+    def test_each_key_of_vim_shows_in_80_by_24(self) -> None:
+        async def body(app: IshApp | ChatApp):
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("escape", "question_mark")
+                await pilot.pause()
+                box = app.screen.query_one(Vertical)
+                assert str(box.border_subtitle) == "↑↓ more · any other key closes"
+                seen = [await self.rows(app, pilot)]
+                for key in ("down", "up", "j", "k", "ctrl+d", "ctrl+u"):
+                    await pilot.press(key)
+                    seen.append(await self.rows(app, pilot))
+                await pilot.press("pagedown", "pagedown", "pagedown")
+                end = await self.rows(app, pilot)
+                assert end == box.max_scroll_y
+                # No line of the keys of Vim is wider than the box.
+                lines = str(app.screen.query_one("#key-list", Static).content)
+                vim = lines.splitlines()[-len(VIM_KEYS) - len(app.VIM_HELP) :]
+                assert max(map(len, vim)) <= box.content_size.width
+                await pilot.press("x")
+                await pilot.pause()
+                return seen, type(app.screen).__name__
+
+        for app in (vim_picker(), ChatApp(vim_session())):
+            assert run(body(app)) == ([0, 2, 0, 2, 0, 11, 0], "Screen")
+
+    def test_a_letter_closes_the_list_outside_the_normal_mode(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("f1")
+                await pilot.pause()
+                await pilot.press("j")
+                await pilot.pause()
+                return type(app.screen).__name__
+
+        assert run(body()) == "Screen"
+
+    def test_an_arrow_closes_a_list_that_shows_whole(self) -> None:
+        async def body():
+            app = IshApp(FakeSession(), Path("."))
+            async with app.run_test(size=(100, 60)) as pilot:
+                await _ready(app, pilot)
+                await pilot.press("f1")
+                await pilot.pause()
+                subtitle = str(app.screen.query_one(Vertical).border_subtitle)
+                await pilot.press("down")
+                await pilot.pause()
+                return subtitle, type(app.screen).__name__
+
+        assert run(body()) == ("any key closes", "Screen")
 
 
 class TestTheWindowWaitsUnderAScreen:
@@ -2157,6 +2292,60 @@ class TestTheNormalModeEditsTheText:
             ("ab cd", 0, True),
             ("", 0, True),
         ]
+
+    def test_objects_counts_finds_the_dot_and_the_register(self) -> None:
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                seen = []
+
+                async def after(*keys: str) -> None:
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append((field.value, field.cursor_position, app.modes.normal))
+
+                await after(*"one", "space", *"two", "space", *"six", "escape")
+                await after("0", *"ciw", "x", "escape")
+                await after("w", "full_stop")
+                await after("f", "s")
+                await after("d", "2", "b")
+                await after("p")
+                # A field of the terminal holds one line, and p keeps it so.
+                await after("d", "d", "p")
+                await after("2", "i", "y", "escape")
+                return seen
+
+        assert run(body()) == [
+            ("one two six", 10, True),
+            ("x two six", 0, True),
+            ("x x six", 2, True),
+            ("x x six", 4, True),
+            ("six", 0, True),
+            ("sx x ix", 4, True),
+            ("sx x ix", 0, True),
+            ("yysx x ix", 1, True),
+        ]
+
+    def test_a_count_moves_the_list_from_the_query_and_from_the_list(self) -> None:
+        app = vim_picker(numbered(20))
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await normal(app, pilot)
+                seen = []
+                for keys in ("12j", "5k", "99j"):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    seen.append(highlighted(app))
+                app.query_one(ResultList).focus()
+                await pilot.press(*"4k")
+                await pilot.pause()
+                return [*seen, highlighted(app)]
+
+        assert run(body()) == [12, 7, 19, 15]
 
     def test_a_letter_on_the_list_edits_nothing_and_i_goes_back(self) -> None:
         app = vim_picker()

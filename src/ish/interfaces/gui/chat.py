@@ -199,10 +199,9 @@ COMPOSER_KEYS_SCRIPT = """(event) => {
   const act = (action) => {
     const chat = document.getElementById("CHAT");
     const half = chat.clientHeight / 2;
-    const lines = {
-      "move(1)": 40, "move(-1)": -40, "page(1)": half, "page(-1)": -half,
-    };
-    if (action in lines) chat.scrollBy(0, lines[action]);
+    const by = (size) => chat.scrollBy(0, ishField.stepOf(action) * size);
+    if (action.startsWith("move(")) by(40);
+    else if (action.startsWith("page(")) by(half);
     else if (action === "top") chat.scrollTop = 0;
     else if (action === "bottom") chat.scrollTop = chat.scrollHeight;
     else emit({vim: action});
@@ -260,12 +259,22 @@ VIM_HINTS = {
 VIM_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Esc",), "the normal mode, from the question"),
     (("i", "a", "I", "A"), "type at the cursor, after it, at the start or end"),
-    (("h", "l", "w", "b", "e"), "move by character or word"),
-    (("0", "^", "$"), "the start, the first word, or the end of the line"),
-    (("x", "D", "dd"), "delete a character, to the end, or the line"),
-    (("dw", "db", "de", "d$", "d0"), "delete a word, or to an end of the line"),
-    (("cw", "cb", "ce", "c$", "c0", "C", "cc"), "delete the same, and type"),
-    (("u",), "undo"),
+    (("h", "l", "0", "^", "$"), "move by character, or to an end of the line"),
+    (("w", "b", "e", "ge"), "move by word"),
+    (("W", "B", "E", "gE"), "move by word between blanks"),
+    (("f", "F", "t", "T"), "to a character of the line"),
+    ((";", ","), "to the next one, and back"),
+    (("d", "c", "y"), "delete, change, or yank up to a motion"),
+    (("iw", "aw", "iW", "aW"), "after d, c, or y: the word at the cursor"),
+    (("i(", "i[", "i{", "i<", "ib", "iB"), "after d, c, or y: the text in brackets"),
+    (('i"', "i'", "i`"), "after d, c, or y: the text in quotes"),
+    (("a(", 'a"'), "the same, with the brackets or the quotes"),
+    (("dd", "cc", "S", "Y"), "delete, change, or yank the line"),
+    (("D", "C", "x", "X", "s"), "delete or change the rest, or a character"),
+    (("r", "~"), "write over a character, or swap its case"),
+    (("p", "P"), "put the text of the last d, c, or y"),
+    ((".", "u"), "repeat the last change, or undo it"),
+    (("3w", "2dd", "d2w", "3."), "a count does it that many times"),
     (("j", "k"), "move a line, and scroll the chat from the first or last line"),
     (("gg", "G"), "the start or the end of the chat"),
     (("ctrl+d", "ctrl+u"), "scroll the chat half a page"),

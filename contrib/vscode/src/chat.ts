@@ -1695,10 +1695,10 @@ ${PAGE_KEYS_SCRIPT}
   }
   // The actions of the normal mode. The box keeps the focus.
   function act(action) {
-    const step = action.includes("-1") ? -1 : 1;
+    const step = action.includes("(") ? ishField.stepOf(action) : 0;
     if (action.startsWith("move(")) {
       if (offered !== null && !slash.hidden) {
-        selected = (selected + step + offered.candidates.length) % offered.candidates.length;
+        selected = wrapped(selected + step, offered.candidates.length);
       } else {
         turns.scrollBy(0, step * 40);
       }

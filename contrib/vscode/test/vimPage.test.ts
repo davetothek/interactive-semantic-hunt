@@ -97,6 +97,7 @@ function started(html: string, fieldId: string, tagName: string) {
   const listeners = new Map<string, Listener>();
   const window = new Map<string, Listener>();
   const sent: Array<Record<string, unknown>> = [];
+  const navigator = { platform: "Linux x86_64" };
   vm.runInNewContext(pageScript(html, "n"), {
     acquireVsCodeApi: () => ({
       postMessage: (message: unknown) => sent.push(JSON.parse(JSON.stringify(message))),
@@ -110,6 +111,7 @@ function started(html: string, fieldId: string, tagName: string) {
       addEventListener: (name: string, listener: Listener) => window.set(name, listener),
       getSelection: () => selection.text,
     },
+    navigator,
     CSS: { escape: (value: string) => value },
     Event: class {
       constructor(readonly type: string) {}
@@ -170,7 +172,7 @@ function started(html: string, fieldId: string, tagName: string) {
   const keymap = (name: string) => reply({ type: "keymap", keymap: name });
   return {
     field, byId, body, bodyClasses, press, keys, type, reply, keymap, sent, rows, copies, scrolled,
-    at, pressOn, selection,
+    at, pressOn, selection, navigator,
   };
 }
 
@@ -207,6 +209,20 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
     assert.ok(!palette.defaultPrevented && !palette.stopped);
     const escape = view.press("Escape");
     assert.ok(!escape.stopped);
+  });
+
+  test(`${name}: under vim, a character that Option types on macOS is a key`, () => {
+    const view = open();
+    view.keymap("vim");
+    view.navigator.platform = "MacIntel";
+    view.type("a [b c]");
+    view.press("Escape");
+    view.keys("0", "f");
+    view.press("[", { altKey: true });
+    view.keys("d", "i");
+    const bracket = view.press("[", { altKey: true });
+    assert.ok(bracket.defaultPrevented && bracket.stopped);
+    assert.equal(view.field.value, "a []");
   });
 
   test(`${name}: under standard, Esc and the letters stay with the field`, () => {
@@ -346,6 +362,40 @@ test("the Search view: j and k move the highlight, and Enter opens", () => {
   assert.deepEqual(last(), { type: "open", how: "here", index: 3, version: 4, text: "watchdog" });
 });
 
+test("the Search view: a count moves that many results, and that far round a list", () => {
+  const view = search();
+  view.keymap("vim");
+  view.reply({ type: "state", version: 4, order: [0, 2, 1, 3], files: [0, 1], selected: 0 });
+  view.type("ty");
+  view.press("Escape");
+  view.keys("2", "j");
+  assert.deepEqual(view.sent.at(-1), { type: "preview", index: 1, version: 4 });
+  view.keys("9", "j");
+  assert.deepEqual(view.sent.at(-1), { type: "preview", index: 3, version: 4 });
+  view.keys("3", "k");
+  assert.deepEqual(view.sent.at(-1), { type: "preview", index: 0, version: 4 });
+  view.reply({ type: "completed", text: "ty", completion: { text: "ty", candidates: ["a:", "b:", "c:"] } });
+  view.keys("4", "k");
+  assert.match(view.byId("options").innerHTML, /class="option selected" id="c2"/);
+});
+
+test("the Search view: an object, the dot, and a put edit the query", () => {
+  const view = search();
+  view.keymap("vim");
+  view.type("one two six");
+  view.press("Escape");
+  view.keys("0", "c", "i", "w");
+  view.type("x two six");
+  view.field.setSelectionRange(1, 1);
+  view.press("Escape");
+  view.keys("w", ".");
+  assert.equal(view.field.value, "x x six");
+  // The field holds one line, so a line goes in with no line feed.
+  view.keys("d", "d", "p");
+  assert.equal(view.field.value, "x x six");
+  assert.deepEqual(view.sent.at(-1), { type: "query", text: "x x six" });
+});
+
 test("the Search view: an edit in the normal mode searches again", () => {
   const view = search();
   view.keymap("vim");
@@ -403,6 +453,8 @@ test("the Chat view: j, gg, and ctrl+d scroll the chat, and yy copies the last a
   view.press("d", { ctrlKey: true });
   view.press("u", { ctrlKey: true });
   assert.deepEqual(view.scrolled, [40, 150, -150]);
+  view.keys("1", "2", "j", "3", "k");
+  assert.deepEqual(view.scrolled.splice(3), [480, -120]);
   view.keys("G");
   assert.equal(turns.scrollTop, 900);
   view.keys("g", "g");

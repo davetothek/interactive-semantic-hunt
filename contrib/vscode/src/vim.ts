@@ -24,6 +24,8 @@ export function editingScript(): string {
  * scroll it, and keeps it open under the other keys of the normal mode.
  */
 export const PAGE_KEYS_SCRIPT = `
+// The place *index* of a list of *count* entries, round each end.
+function wrapped(index, count) { return ((index % count) + count) % count; }
 var MODIFIERS = ["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock"];
 function isFree(event) {
   if (event.isComposing || event.key === "Tab" || MODIFIERS.includes(event.key)) { return false; }
@@ -84,12 +86,21 @@ export function vimBars(insert: Hints, normal: Hints): string {
 export const EDIT_KEYS: Hints = [
   ["Esc", "the normal mode, from the field"],
   ["i a I A", "type at the cursor, after it, at the start or end"],
-  ["h l w b e", "move by character or word"],
-  ["0 ^ $", "the start, the first word, or the end of the line"],
-  ["x D dd", "delete a character, to the end, or the line"],
-  ["dw db de d$ d0", "delete a word, or to an end of the line"],
-  ["cw cb ce c$ c0 C cc", "delete the same, and type"],
-  ["u", "undo"],
+  ["h l 0 ^ $", "move by character, or to an end of the line"],
+  ["w b e ge", "move by word"],
+  ["W B E gE", "move by word between blanks"],
+  ["f F t T ; ,", "to a character of the line, and to the next"],
+  ["d c y", "delete, change, or yank up to a motion"],
+  ["iw aw iW aW", "after d, c, or y: the word at the cursor"],
+  ["i( i[ i{ i< ib iB", "after d, c, or y: the text in brackets"],
+  ["i\" i' i`", "after d, c, or y: the text in quotes"],
+  ["a( a\"", "the same, with the brackets or the quotes"],
+  ["dd cc S Y", "delete, change, or yank the line"],
+  ["D C x X s", "delete or change the rest, or a character"],
+  ["r ~", "write over a character, or swap its case"],
+  ["p P", "put the text of the last d, c, or y"],
+  [". u", "repeat the last change, or undo it"],
+  ["3w 2dd d2w 3.", "a count does it that many times"],
 ];
 
 /**
