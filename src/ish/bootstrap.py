@@ -1500,16 +1500,45 @@ def refresh_indexes(
     the parent. An index-scope option decides what belongs in an index,
     so refreshing a tree under the parent's options would prune
     everything those options reject: a tree that git ignores, kept by a
-    ``git = false`` of its own, would lose every chunk it holds. Only
-    *overrides* survive that read.
+    ``git = false`` of its own, would lose every chunk it holds.
+
+    Take each index-scope option from the config files of the tree alone,
+    through ``index_settings()``, and warn of a flag or a variable that
+    has no effect, also for a tree of *kept*. The other options of
+    *overrides* and of the environment survive.
+
+    Visit no tree of a source that the user file does not name. The root
+    of such a source is an empty directory here, so a refresh would read
+    it as a tree with no file and drop every chunk.
+
+    Leave out a tree whose config file nobody can read, *root* too, and
+    refresh the others. The user file alone names the sources, so no file
+    of a tree stops them.
     """
     from dataclasses import replace
 
     from ish.application import refresh
-    from ish.settings import load_settings
+    from ish.settings import (
+        NOT_FROM_A_TREE,
+        ConfigError,
+        index_settings,
+        load_settings,
+        warn_of_unheeded,
+    )
 
     resolved = root.resolve()
-    files = build_files(settings)
+    decided = index_settings(settings, None)
+    # Say so before the sources are built, because they can name a package
+    # of an ``extensions`` that has no effect. An option that a tree may set
+    # is for each tree to name, with the file of that tree.
+    warn_of_unheeded(settings, decided, resolved, overrides, among=NOT_FROM_A_TREE)
+    files = build_files(decided)
+    base = tree_base(decided)
+
+    def unnamed(tree: Path) -> bool:
+        """Return True for the root of a source that the user file does not name."""
+        return (tree == base or base in tree.parents) and not files.virtual(tree)
+
     trees, identities = refresh.plan(
         catalog(settings),
         resolved,
@@ -1518,15 +1547,35 @@ def refresh_indexes(
         lambda tree: any(path.is_file() for path in config_names(tree)),
         checkouts=checkouts,
         create=create,
+        unnamed=unnamed,
     )
+
+    def settings_of(tree: Path) -> Settings:
+        """Return the settings that decide the index of *tree*, and warn of others.
+
+        Raise ``Misconfigured`` for a config file that nobody can read.
+        """
+        try:
+            given = load_settings(overrides or {}, start=tree)
+            of_index = index_settings(given, tree)
+        except ConfigError as exc:
+            raise refresh.Misconfigured(str(exc)) from exc
+        warn_of_unheeded(given, of_index, tree, overrides)
+        return of_index
+
+    for tree in trees:
+        if tree in kept:
+            # No search opens this tree here, so nothing else says it.
+            try:
+                settings_of(tree)
+            except refresh.Misconfigured as exc:
+                refresh.note_left_out(tree, str(exc))
+            else:
+                refresh.note_left_out(tree, None)
 
     def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
         # Each tree writes to its own index, so federation must be off.
-        per_tree = replace(
-            load_settings(overrides or {}, start=tree),
-            federate=False,
-            refresh=False,
-        )
+        per_tree = replace(settings_of(tree), federate=False, refresh=False)
         if files.mount_of(tree) is None:
             return build_search(per_tree, tree, identity=identity, create=create)
         from ish.adapters.vector_store.sqlite import make_directory

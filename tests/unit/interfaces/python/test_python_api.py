@@ -14,6 +14,7 @@ from ish.interfaces import heartbeat
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
+from tests.config_files import of_the_user
 
 
 @pytest.fixture(autouse=True)
@@ -1649,9 +1650,8 @@ class TestASourceIndexedAfterTheFirstSearch:
             "svn",
             lambda u, rev: new if u == url else known(u, rev),
         )
-        world.settings = Settings(
-            git=False, sources=(*world.settings.sources, f"{self.NEW}=svn+{url}=7")
-        )
+        entries = (*world.settings.sources, f"{self.NEW}=svn+{url}=7")
+        world.settings = of_the_user(Settings(git=False, sources=entries))
         return world
 
     @staticmethod

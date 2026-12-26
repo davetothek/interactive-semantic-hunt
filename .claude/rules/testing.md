@@ -13,6 +13,9 @@ paths:
   CLI against a temporary project with nested directories.
 - Coverage is 100 % and the run fails below it. A new line arrives with the
   test that reaches it. Do not add `# pragma: no cover` to reach the number.
+- A refresh of stored indexes reads an option of index scope from the config
+  files. A test that sets one passes its `Settings` through `of_the_user()` of
+  `tests/config_files.py`, which writes the user file.
 - Use fakes when testing application orchestration. Do not couple an
   application test to a real parser or a real backend.
 - A fake embedder declares `model_name`. The port requires it.

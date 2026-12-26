@@ -12,6 +12,7 @@ from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreRepla
 from ish.application.progress import FAILED, HELD, REFRESH, Progress
 from ish.application.refresh import (
     LONGEST_LOOK_SECONDS,
+    Misconfigured,
     next_look,
     plan,
     refresh_trees,
@@ -165,6 +166,22 @@ class TestPlan:
         )
         assert trees == [REPO / "src"]
 
+    @pytest.mark.parametrize("asked", [BASE.parent, BASE, SPECS, SPECS / "docs"])
+    def test_a_source_that_nobody_names_is_not_stored(self, asked: Path) -> None:
+        """A refresh built nothing for a home whose one index is such a source."""
+        trees, identities = plan(
+            FakeCatalog(at(SPECS)),
+            asked,
+            Files(),
+            Asked(),
+            no_config,
+            checkouts=False,
+            create=True,
+            unnamed=lambda tree: tree == BASE or BASE in tree.parents,
+        )
+        assert trees == ([asked] if asked == BASE.parent else [])
+        assert identities == {}
+
     def test_nothing_stored_and_nothing_asked_visits_nothing(self) -> None:
         trees, _ = plan(
             FakeCatalog(),
@@ -244,7 +261,7 @@ class Opener:
     def __call__(self, tree: Path, identity):
         self.asked.append((tree, identity))
         failure = self.failing.get(tree.name)
-        if isinstance(failure, StoreBusy):
+        if isinstance(failure, (StoreBusy, Misconfigured)):
             raise failure
         search = FakeSearch(failure)
         self.searches[tree] = search
@@ -260,7 +277,7 @@ class TestRefreshTrees:
     @pytest.fixture(autouse=True)
     def nothing_warned(self, monkeypatch) -> None:
         """Forget what an earlier test warned about the same tree."""
-        monkeypatch.setattr(refresh, "_UNLOCKED", {})
+        monkeypatch.setattr(refresh, "_LEFT_OUT", {})
 
     def test_each_tree_in_order_with_what_its_index_records(self) -> None:
         opener = Opener()
@@ -354,6 +371,21 @@ class TestRefreshTrees:
         assert _left_out(steps) == [(REPO / "a", FAILED)]
         assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
             (logging.WARNING, "no lock")
+        ]
+
+    def test_a_tree_with_a_config_nobody_can_read_stops_no_other(self, caplog) -> None:
+        """One syntax error in a file kept every other tree out of date."""
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        opener = Opener(a=Misconfigured("line 1"), specs=Misconfigured("line 2"))
+        steps: list[Progress] = []
+        trees = [REPO / "a", SPECS, REPO / "b"]
+        for _round in range(2):
+            done = refresh_trees(trees, {}, files, opener, steps.append, wait=True)
+            assert done == [REPO / "b"]
+        assert _left_out(steps) == [(REPO / "a", FAILED), (SPECS, FAILED)] * 2
+        assert caplog.messages == [
+            f"Cannot refresh {REPO / 'a'}: line 1",
+            f"Cannot refresh {files.url_of(SPECS)}: line 2",
         ]
 
     def test_an_index_that_does_not_lock_warns_once_until_it_locks(

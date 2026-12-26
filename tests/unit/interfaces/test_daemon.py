@@ -17,7 +17,7 @@ from ish.interfaces import daemon, heartbeat, signals
 from ish.interfaces.daemon import Keeper
 from ish.interfaces.gui.trees import signature
 from ish.interfaces.mcp.server import IshTools
-from ish.settings import Settings
+from ish.settings import Settings, load_settings
 
 
 class StubEmbedder:
@@ -378,6 +378,25 @@ class TestTheCycle:
         keeper.refresh()
         assert WARM_QUERY in warmed
 
+    def test_the_model_of_the_index_stays_warm(self, tree: Path, monkeypatch) -> None:
+        """A variable of the shell names no model that an index has."""
+        monkeypatch.delenv("ISH_NO_CACHE")
+        (tree / "ish.toml").write_text('model = "of-the-tree"\n')
+        monkeypatch.setenv("ISH_MODEL", "of-the-shell")
+        built: list[str] = []
+
+        def build(settings: Settings) -> StubEmbedder:
+            built.append(settings.model)
+            return StubEmbedder()
+
+        monkeypatch.setattr(bootstrap, "build_embedder", build)
+        keeper = Keeper(load_settings(start=tree), tree)
+        try:
+            assert keeper.refresh()
+        finally:
+            keeper.close()
+        assert built == ["of-the-tree", "of-the-tree"]
+
     def test_a_backend_that_cannot_warm_is_noted(
         self, keeper: Keeper, tree: Path, monkeypatch, caplog
     ) -> None:
@@ -437,6 +456,24 @@ class TestEntryPoint:
         assert daemon.main(["--once", str(tree), str(tmp_path)]) == 1
         assert roots == [tree, tmp_path]
         assert daemon.main(["--once", str(tmp_path)]) == 0
+
+    def test_a_config_nobody_can_read_stops_no_other_tree(
+        self, tree: Path, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        """The server ended with a traceback, and refreshed no tree at all."""
+        monkeypatch.delenv("ISH_NO_CACHE")
+        (tree / "ish.toml").write_text("max_chunks = = 3\n")
+        (tmp_path / "one.py").write_text("def one():\n    pass\n")
+        other = tmp_path.resolve()
+        catalog = bootstrap.catalog(Settings())
+        assert daemon.main(["--once", str(tree), str(other)]) == 1
+        assert [entry.tree for entry in catalog.entries()] == [other]
+        said = f"Cannot refresh {tree}: Cannot parse {tree / 'ish.toml'}: "
+        assert capsys.readouterr().err.count(said) == 1
+
+        (tree / "ish.toml").write_text("max_chunks = 3\n")
+        assert daemon.main(["--once", str(tree), str(other)]) == 0
+        assert {entry.tree for entry in catalog.entries()} == {tree, other}
 
     def test_a_tree_may_be_named(self, tree: Path, monkeypatch) -> None:
         monkeypatch.chdir(tree.parent)

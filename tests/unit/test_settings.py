@@ -22,14 +22,18 @@ from ish.settings import (
     Settings,
     _opt,
     find_project_config,
+    index_scope_names,
+    index_settings,
     keymap_of,
     load_settings,
     option_names,
     project_configs,
+    query_scope_names,
     refused_from_a_tree,
     set_above_the_user,
     tree_files_naming_a_server,
     user_config_path,
+    warn_of_unheeded,
 )
 
 # The command line carries a few names that are not options: the two
@@ -240,6 +244,17 @@ class TestBadConfig:
             settings = load_settings(start=tmp_path, environ={})
         assert settings.limit == 3
         assert "not_an_option" in caplog.text
+
+    def test_an_unknown_key_is_named_once(self, tmp_path, caplog) -> None:
+        """A refresh reads the files of each tree twice, in each round."""
+        path = _write(tmp_path / CONFIG_FILENAME, "one_typo = 1\n")
+        with caplog.at_level("WARNING"):
+            load_settings(start=tmp_path, environ={})
+            load_settings(start=tmp_path, environ={})
+            _write(path, "one_typo = 1\nanother_typo = 1\n")
+            load_settings(start=tmp_path, environ={})
+        assert caplog.text.count("one_typo") == 1
+        assert caplog.text.count("another_typo") == 1
 
     def test_unknown_env_var_warns(self, tmp_path, caplog) -> None:
         with caplog.at_level("WARNING"):
@@ -1793,3 +1808,221 @@ class TestTheKeymapOfAnInterface:
     def test_the_command_line_wins(self, tmp_path) -> None:
         given = load_settings({"keymap": "vim"}, start=tmp_path, environ={})
         assert keymap_of(given, "gui") == "vim"
+
+
+class TestTheScopeOfAnOption:
+    """An option belongs to the session, to one query, or to a stored index."""
+
+    def test_an_option_that_does_not_say_belongs_to_the_session(self) -> None:
+        assert _opt(SEARCH, "What it does.")["scope"] == "session"
+
+    def test_every_option_has_a_known_scope(self) -> None:
+        scopes = {f.metadata["scope"] for f in fields(Settings)}
+        assert scopes == {"session", "query", "index"}
+
+    @pytest.mark.parametrize("name", ["tui_theme", "keymap", "cache_dir", "path_types"])
+    def test_an_option_that_changes_no_index_is_not_of_an_index(self, name) -> None:
+        assert name not in index_scope_names()
+        assert name not in query_scope_names()
+
+
+class TestTheSettingsOfAnIndex:
+    """Two programs with different variables divided one index in turn.
+
+    Each read every file again after the other. The config files decide,
+    because every program reads the same ones.
+    """
+
+    TREE = 'max_chunks = 7\nexclude = ["/gen/"]\nlimit = 3\n'
+
+    @pytest.mark.parametrize("source", ["variable", "flag", "named", "ISH_CONFIG"])
+    def test_only_the_files_of_the_tree_decide(self, tmp_path, source) -> None:
+        tree = tmp_path / "tree"
+        _write(tree / CONFIG_FILENAME, self.TREE)
+        named = _write(tmp_path / "mine.toml", "max_chunks = 5\nrefresh_seconds = 9\n")
+        overrides, environ = {
+            "variable": ({}, {"ISH_MAX_CHUNKS": "5", "ISH_REFRESH_SECONDS": "9"}),
+            "flag": ({"max_chunks": 5, "refresh_seconds": 9}, {}),
+            "named": ({"config": str(named)}, {}),
+            "ISH_CONFIG": ({}, {CONFIG_ENV_VAR: str(named)}),
+        }[source]
+        given = load_settings(overrides, start=tree, environ=environ)
+        assert given.max_chunks == 5
+        settings = index_settings(given, tree)
+        assert (settings.max_chunks, settings.exclude) == (7, ("/gen/",))
+        # An option of the session keeps the value of the line.
+        assert (settings.refresh_seconds, settings.limit) == (9, given.limit)
+
+    def test_the_environment_of_the_process_does_not_count(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("ISH_MAX_CHUNKS", "5")
+        monkeypatch.setenv(CONFIG_ENV_VAR, str(tmp_path / "absent.toml"))
+        settings = index_settings(Settings(max_chunks=5), tmp_path)
+        assert settings == Settings()
+
+    def test_the_user_file_and_each_file_above_the_tree_count(self, tmp_path) -> None:
+        _write(user_config_path(), 'encodings = ["cp1252"]\nmax_chunks = 1\n')
+        _write(tmp_path / CONFIG_FILENAME, "max_chunks = 2\ndoc_windows = true\n")
+        _write(tmp_path / "docs" / CONFIG_FILENAME, "max_chunks = 3\n")
+        settings = index_settings(Settings(), tmp_path / "docs")
+        assert settings.encodings == ("cp1252",)
+        assert (settings.max_chunks, settings.doc_windows) == (3, True)
+
+    @pytest.mark.parametrize(
+        "body", ["", TREE, 'model = "theirs"\n', 'embedder = "st"\nmodel = "x"\n']
+    )
+    def test_with_no_variable_and_no_flag_nothing_changes(self, tmp_path, body) -> None:
+        """So no index is read again in a setup that sets none."""
+        _write(user_config_path(), 'model = "mine"\nsources = ["a=svn://h/a"]\n')
+        _write(tmp_path / CONFIG_FILENAME, body)
+        given = load_settings(start=tmp_path, environ={})
+        settings = index_settings(given, tmp_path)
+        assert settings == given
+        assert type(settings.model) is type(given.model)
+
+    def test_an_index_in_memory_keeps_every_option(self, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, self.TREE)
+        given = Settings(no_cache=True, max_chunks=5)
+        assert index_settings(given, tmp_path) is given
+
+
+class TestTheModelOfAnIndex:
+    """The model of an index comes from the files, with the mark of who chose it."""
+
+    THEIRS = 'model = "host.example.com/theirs"\n'
+
+    def test_a_model_of_the_tree_is_not_pulled(self, tmp_path) -> None:
+        """The variable named another model, so the pull was on."""
+        _write(tmp_path / CONFIG_FILENAME, self.THEIRS)
+        given = load_settings(start=tmp_path, environ={"ISH_MODEL": "mine"})
+        assert given.ollama_pull is True
+        settings = index_settings(given, tmp_path)
+        assert settings.model == "host.example.com/theirs"
+        assert isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is False
+
+    def test_a_model_of_the_user_is_pulled(self, tmp_path) -> None:
+        _write(user_config_path(), 'model = "of-the-user"\n')
+        given = load_settings(start=tmp_path, environ={"ISH_MODEL": "mine"})
+        settings = index_settings(given, tmp_path)
+        assert (settings.model, settings.ollama_pull) == ("of-the-user", True)
+
+    def test_a_person_who_names_the_model_of_the_tree_lets_ish_pull_it(
+        self, tmp_path
+    ) -> None:
+        """The index has the same model either way, and the person trusts it."""
+        _write(tmp_path / CONFIG_FILENAME, self.THEIRS)
+        environ = {"ISH_MODEL": "host.example.com/theirs"}
+        given = load_settings(start=tmp_path, environ=environ)
+        settings = index_settings(given, tmp_path)
+        assert not isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is True
+
+    def test_a_backend_of_the_tree_marks_the_model_of_the_user(self, tmp_path) -> None:
+        """One name is another model for another backend."""
+        _write(user_config_path(), 'model = "user/name"\n')
+        _write(tmp_path / CONFIG_FILENAME, 'embedder = "st"\n')
+        environ = {"ISH_EMBEDDER": "ollama", "ISH_MODEL": "user/name"}
+        given = load_settings(start=tmp_path, environ=environ)
+        settings = index_settings(given, tmp_path)
+        assert (settings.embedder, settings.model) == ("st", "user/name")
+        assert isinstance(settings.model, ModelOfATree)
+        assert settings.ollama_pull is False
+
+
+class TestAnOptionThatDoesNotCount:
+    """A person learns that an option has no effect, and which file has one."""
+
+    @pytest.fixture()
+    def said(self, tmp_path, caplog):
+        """Return what ish says of a tree under the options of a line."""
+
+        def say(overrides=None, environ=None, tree=tmp_path) -> list[str]:
+            overrides, environ = overrides or {}, environ or {}
+            given = load_settings(overrides, start=tree, environ=environ)
+            decided = index_settings(given, tree)
+            caplog.clear()
+            warn_of_unheeded(given, decided, tree, overrides, environ=environ)
+            return caplog.messages
+
+        return say
+
+    @staticmethod
+    def _text(source: str, name: str, path: Path) -> str:
+        return f"{source} does not change a stored index. Set {name} in {path}."
+
+    def test_a_variable_is_named_with_the_file_of_the_tree(
+        self, said, tmp_path
+    ) -> None:
+        path = tmp_path / CONFIG_DIRNAME / CONFIG_BASENAME
+        assert said(environ={"ISH_MAX_CHUNKS": "5"}) == [
+            self._text("ISH_MAX_CHUNKS", "max_chunks", path)
+        ]
+
+    def test_the_nearest_file_that_is_there_is_named(self, said, tmp_path) -> None:
+        above = _write(tmp_path / CONFIG_FILENAME, "limit = 3\n")
+        (tmp_path / "docs").mkdir()
+        shown = said(environ={"ISH_MAX_CHUNKS": "5"}, tree=tmp_path / "docs")
+        assert shown == [self._text("ISH_MAX_CHUNKS", "max_chunks", above)]
+
+    @pytest.mark.parametrize(
+        ("name", "value", "flag"),
+        [
+            ("max_chunks", 5, "--max-chunks"),
+            ("doc_windows", True, "--doc-windows"),
+            ("git", False, "--no-git"),
+        ],
+    )
+    def test_a_flag_is_named_over_the_variable(
+        self, said, tmp_path, name, value, flag
+    ) -> None:
+        path = tmp_path / CONFIG_DIRNAME / CONFIG_BASENAME
+        environ = {f"ISH_{name.upper()}": "1"}
+        assert said({name: value}, environ) == [self._text(flag, name, path)]
+
+    @pytest.mark.parametrize("by_flag", [True, False])
+    def test_a_named_file_is_named_for_each_option_it_sets(
+        self, said, tmp_path, by_flag
+    ) -> None:
+        named = str(_write(tmp_path / "mine.toml", "limit = 3\nmax_chunks = 5\n"))
+        # The tree sets this one, and the named file stands in its place.
+        path = _write(tmp_path / CONFIG_FILENAME, 'exclude = ["/gen/"]\n')
+        shown = (
+            said({"config": named}) if by_flag else said({}, {CONFIG_ENV_VAR: named})
+        )
+        assert shown == [self._text(f"max_chunks in {named}", "max_chunks", path)]
+
+    def test_an_option_of_the_user_names_the_user_file(self, said) -> None:
+        """No file in a tree may set it. The value can hold a password."""
+        environ = {"ISH_SOURCES": "specs=svn://user:hunter2@svn.example.invalid/hw"}
+        [shown] = said(environ=environ)
+        assert shown == self._text("ISH_SOURCES", "sources", user_config_path())
+
+    def test_an_option_is_named_once(self, said, tmp_path) -> None:
+        assert len(said(environ={"ISH_MAX_CHUNKS": "5"})) == 1
+        assert said(environ={"ISH_MAX_CHUNKS": "5"}) == []
+        assert said({"max_chunks": 6}, tree=tmp_path / "other") == []
+        assert len(said(environ={"ISH_GIT": "false"})) == 1
+
+    def test_the_value_of_the_file_needs_no_word(self, said, tmp_path) -> None:
+        _write(tmp_path / CONFIG_FILENAME, "max_chunks = 5\n")
+        assert said(environ={"ISH_MAX_CHUNKS": "5"}) == []
+
+    def test_an_option_of_the_session_counts(self, said) -> None:
+        assert said({"limit": 3}, {"ISH_CACHE_DIR": "/idx"}) == []
+
+    def test_an_index_in_memory_takes_every_option(self, said) -> None:
+        assert said({"no_cache": True, "max_chunks": 5}) == []
+
+    def test_a_caller_in_python_has_no_flag_to_name(self, tmp_path, caplog) -> None:
+        warn_of_unheeded(Settings(max_chunks=5), Settings(), tmp_path)
+        assert caplog.messages == []
+
+    def test_a_caller_can_ask_for_some_of_the_options(self, tmp_path, caplog) -> None:
+        environ = {"ISH_MAX_CHUNKS": "5", "ISH_PLUGINS": "false"}
+        given = load_settings(start=tmp_path, environ=environ)
+        warn_of_unheeded(
+            given, Settings(), tmp_path, among=NOT_FROM_A_TREE, environ=environ
+        )
+        assert [text.split()[0] for text in caplog.messages] == ["ISH_PLUGINS"]

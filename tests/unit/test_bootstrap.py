@@ -9,8 +9,10 @@ import sys
 import tempfile
 import urllib.error
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -34,9 +36,13 @@ from ish.settings import (
     CONFIG_DIRNAME,
     CONFIG_FILENAME,
     MCP_TOKEN_ENV_VAR,
+    ModelOfATree,
     Settings,
+    index_scope_names,
     load_settings,
+    user_config_path,
 )
+from tests.config_files import of_the_user
 from tests.index_files import below_of, covering_of, listing
 
 
@@ -1632,8 +1638,10 @@ class TestRefreshReadsEachTreeConfig:
         finally:
             search.close()
 
-    def test_a_flag_still_overrides_the_local_file(self, nested: Path, offline) -> None:
-        """A flag beats a config file, for the tree as for the parent."""
+    def test_a_flag_does_not_change_the_stored_index(
+        self, nested: Path, offline
+    ) -> None:
+        """The files decide, so no program empties an index that another fills."""
         self._index_child(nested)
         parent = load_settings(start=nested, environ={})
         bootstrap.refresh_indexes(parent, nested, overrides={"git": True}, create=True)
@@ -1642,9 +1650,335 @@ class TestRefreshReadsEachTreeConfig:
             replace(parent, federate=False), nested / "child", create=True
         )
         try:
-            assert not search.all_chunks()
+            assert search.all_chunks()
         finally:
             search.close()
+
+
+class TestTheOptionsOfAnIndex:
+    """The scope of an option agrees with the code that makes an index."""
+
+    # What these functions read that changes no stored chunk and no vector:
+    # where the index is, whether there is one, and whether ish may get a
+    # model that is not on the machine.
+    OTHERS = frozenset({"cache_dir", "no_cache", "ollama_pull"})
+
+    def test_an_index_reads_the_options_of_index_scope_alone(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A new option that decides an index has to say so in its field."""
+        read: set[str] = set()
+
+        class Recorder:
+            def __getattr__(self, name: str) -> object:
+                read.add(name)
+                return getattr(settings, name)
+
+        settings = Settings(
+            sources=(f"hw={tmp_path}",), source_include=("hw=*.py",), git=False
+        )
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", MagicMock())
+        recorder = cast(Settings, Recorder())
+        bootstrap.chunking_stamp(recorder)
+        bootstrap.build_scan(recorder, tmp_path)
+        bootstrap.windowed(recorder)
+        bootstrap.model_id(recorder, bootstrap.build_embedder(recorder))
+        # The labels and the credits of a source are read for the names of
+        # its files, and no index holds them.
+        assert read - self.OTHERS - {"source_credit"} == set(index_scope_names())
+
+
+class TestARefreshTakesTheIndexFromTheFiles:
+    """Two programs with different variables read every file of one index in turn.
+
+    ``ISH_MAX_CHUNKS`` in one shell gave the index another division, and the
+    next refresh of ``ish serve`` gave it back.
+    """
+
+    @pytest.fixture()
+    def models(self, monkeypatch) -> list[str]:
+        """Return the model of each embedder that a refresh builds."""
+        built: list[str] = []
+
+        def build(settings: Settings) -> _StubEmbedder:
+            built.append(settings.model)
+            return _StubEmbedder()
+
+        monkeypatch.setattr(bootstrap, "build_embedder", build)
+        return built
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        tree = tmp_path / "home" / "tree"
+        (tree / CONFIG_DIRNAME).mkdir(parents=True)
+        (tree / CONFIG_DIRNAME / CONFIG_BASENAME).write_text("max_chunks = 7\n")
+        (tree / "one.py").write_text("def one():\n    pass\n")
+        return tree.resolve()
+
+    @staticmethod
+    def _refresh(tree: Path, overrides=None) -> tuple[list[Path], str]:
+        """Refresh *tree* as a program does, and return the trees and the stamp."""
+        settings = load_settings(overrides, start=tree)
+        done = bootstrap.refresh_indexes(settings, tree, None, overrides, create=True)
+        search = bootstrap.build_search(settings, tree)
+        try:
+            return done, search._index._store.chunking()
+        finally:
+            search.close()
+
+    @pytest.mark.parametrize("source", ["variable", "flag", "ISH_CONFIG"])
+    def test_the_division_stays(
+        self, tree, tmp_path, models, monkeypatch, caplog, source
+    ) -> None:
+        done, stamp = self._refresh(tree)
+        assert stamp == bootstrap.chunking_stamp(Settings(max_chunks=7))
+        overrides = None
+        named = tmp_path / "mine.toml"
+        if source == "variable":
+            monkeypatch.setenv("ISH_MAX_CHUNKS", "5")
+            says = "ISH_MAX_CHUNKS"
+        elif source == "flag":
+            overrides = {"max_chunks": 5}
+            says = "--max-chunks"
+        else:
+            named.write_text("max_chunks = 5\n")
+            monkeypatch.setenv("ISH_CONFIG", str(named))
+            says = f"max_chunks in {named}"
+        assert caplog.messages == []
+        assert self._refresh(tree, overrides) == (done, stamp)
+        assert self._refresh(tree, overrides) == (done, stamp)
+        # The word comes once, however often a server refreshes.
+        assert caplog.messages == [
+            f"{says} does not change a stored index. "
+            f"Set max_chunks in {tree / CONFIG_DIRNAME / CONFIG_BASENAME}."
+        ]
+
+    def test_an_edit_made_under_a_variable_is_found_once_the_file_has_the_model(
+        self, tree, monkeypatch
+    ) -> None:
+        """To do what the message says lost the file from every search."""
+        monkeypatch.setattr(
+            bootstrap,
+            "build_embedder",
+            lambda settings: _StubEmbedder(settings.model or "default"),
+        )
+        monkeypatch.setenv("ISH_MODEL", "big")
+        settings = load_settings(start=tree)
+        with closing(bootstrap.build_search(settings, tree, create=True)) as search:
+            search.build_index(tree)
+        (tree / "one.py").write_text("def changed():\n    pass\n")
+        self._refresh(tree)
+
+        monkeypatch.delenv("ISH_MODEL")
+        config = tree / CONFIG_DIRNAME / CONFIG_BASENAME
+        config.write_text('model = "big"\nmax_chunks = 7\n')
+        self._refresh(tree)
+        with closing(bootstrap.build_search(load_settings(start=tree), tree)) as search:
+            found = [match.chunk.symbol for match in search.search("anything")]
+        assert found == ["changed"]
+
+    def test_a_tree_that_a_server_keeps_is_named_too(
+        self, tree, models, caplog
+    ) -> None:
+        """The flag had no effect at all, and no line said so."""
+        self._refresh(tree)
+        overrides = {"max_chunks": 5}
+        settings = load_settings(overrides, start=tree)
+        done = bootstrap.refresh_indexes(
+            settings, tree, None, overrides, create=True, kept=[tree]
+        )
+        assert done == []
+        assert caplog.messages == [
+            "--max-chunks does not change a stored index. "
+            f"Set max_chunks in {tree / CONFIG_DIRNAME / CONFIG_BASENAME}."
+        ]
+
+    @pytest.mark.parametrize("kept", [True, False])
+    def test_a_config_nobody_can_read_stops_no_other_tree(
+        self, tree, models, caplog, kept
+    ) -> None:
+        """The refresh ended at the first such file, also of a kept tree."""
+        other = tree.parent / "other"
+        other.mkdir()
+        (other / "one.py").write_text("def one():\n    pass\n")
+        for each in (tree, other):
+            self._refresh(each)
+        config = tree / CONFIG_DIRNAME / CONFIG_BASENAME
+        settings = load_settings(start=tree.parent)
+
+        def refresh() -> list[Path]:
+            return bootstrap.refresh_indexes(
+                settings, tree.parent, kept=[tree] if kept else []
+            )
+
+        for text in ("max_chunks = = 7\n", "max_chunks = = 7\n", "", "x = = 7\n"):
+            config.write_text(text)
+            assert refresh() == ([other] if kept or text else [other, tree])
+        head = "" if kept else f"Cannot refresh {tree}: "
+        assert len(caplog.messages) == 2
+        assert all(
+            said.startswith(f"{head}Cannot parse {config}: ")
+            for said in caplog.messages
+        )
+
+    def test_the_config_of_the_root_stops_no_source(
+        self, tree, models, monkeypatch, caplog
+    ) -> None:
+        """The user file alone names a source, so its tree is still current."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"def a():\n    pass\n"})
+        monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: source)
+        given = of_the_user(Settings(sources=("specs=svn://svn.example.invalid/hw",)))
+        (tree / CONFIG_DIRNAME / CONFIG_BASENAME).write_text("max_chunks = = 7\n")
+        done = bootstrap.refresh_indexes(given, tree, create=True)
+        assert done == list(bootstrap.source_roots(given))
+        assert len(caplog.messages) == 1
+
+    def test_an_option_of_the_session_still_counts(
+        self, tree, tmp_path, models, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("ISH_CACHE_DIR", str(tmp_path / "idx"))
+        assert self._refresh(tree)[0] == [tree]
+        assert list((tmp_path / "idx").glob("*.db"))
+
+    def test_the_config_in_the_root_of_a_source_gives_it_a_model(
+        self, tree, models, monkeypatch
+    ) -> None:
+        """A person keeps a specification tree on a model of its own that way."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"def a():\n    pass\n"})
+        monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: source)
+        given = of_the_user(Settings(sources=("specs=svn://svn.example.invalid/hw",)))
+        [root] = bootstrap.source_roots(given)
+        (root / CONFIG_DIRNAME).mkdir(parents=True)
+        config = root / CONFIG_DIRNAME / CONFIG_BASENAME
+        config.write_text('model = "of-the-specs"\n')
+        monkeypatch.setenv("ISH_MODEL", "of-the-shell")
+        assert self._refresh(tree)[0] == [tree, root]
+        # The last one is the search that this test opens to read the stamp.
+        assert models[:2] == ["", "of-the-specs"]
+        assert isinstance(models[1], ModelOfATree)
+
+
+class TestASourceThatTheUserFileDoesNotName:
+    """A refresh leaves the index of such a source as it is.
+
+    The root of a source is an empty directory of this machine. Read as a
+    tree of the disk, it holds no file, and a refresh drops every chunk.
+    """
+
+    ENTRY = "hwe/specs=svn://svn.example.invalid/hw"
+
+    @pytest.fixture()
+    def home(self, tmp_path: Path, monkeypatch) -> Path:
+        """Return a home with an indexed source, whose entry is then a variable."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: _StubEmbedder())
+        source = FakeSource({"a.py": b"def a():\n    pass\n"})
+        monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: source)
+        (tmp_path / "tree").mkdir()
+        (tmp_path / "tree" / "one.py").write_text("def one():\n    pass\n")
+        settings = of_the_user(Settings(sources=(self.ENTRY,)))
+        bootstrap.refresh_indexes(settings, tmp_path / "tree", create=True)
+        of_the_user(Settings())
+        monkeypatch.setenv("ISH_SOURCES", self.ENTRY)
+        assert self._held() == 1
+        return tmp_path.resolve()
+
+    @staticmethod
+    def _root() -> Path:
+        return bootstrap.tree_base(Settings()) / "hwe" / "specs"
+
+    def _held(self) -> int:
+        return bootstrap.count_index(
+            bootstrap.catalog(Settings()).path_for(self._root())
+        )
+
+    @pytest.mark.parametrize("asked", ["home", "folder", "source", "inside"])
+    def test_its_index_stays_as_it_is(self, home, caplog, asked) -> None:
+        root = self._root()
+        path = {
+            "home": home,
+            "folder": root.parent,
+            "source": root,
+            "inside": root / "docs",
+        }[asked]
+        done = bootstrap.refresh_indexes(load_settings(start=home), path, create=True)
+        assert done == ([home / "tree"] if asked == "home" else [])
+        assert self._held() == 1
+        assert [entry.tree for entry in bootstrap.catalog(Settings()).entries()] == [
+            root,
+            home / "tree",
+        ]
+        assert caplog.messages[0] == (
+            "ISH_SOURCES does not change a stored index. "
+            f"Set sources in {user_config_path()}."
+        )
+
+    def test_a_home_with_no_other_index_gets_one_of_its_own(
+        self, home, monkeypatch
+    ) -> None:
+        """The source counted as an index below the home, so nothing was built."""
+        monkeypatch.delenv("ISH_SOURCES")
+        catalog = bootstrap.catalog(Settings())
+        catalog.path_for(home / "tree").unlink()
+        done = bootstrap.refresh_indexes(load_settings(start=home), home, create=True)
+        assert done == [home]
+        assert bootstrap.count_index(catalog.path_for(home)) == 1
+        assert self._held() == 1
+
+    def test_a_program_that_names_no_source_leaves_it_too(
+        self, home, monkeypatch, caplog
+    ) -> None:
+        """``ish serve`` of a home directory has no variable of a shell."""
+        monkeypatch.delenv("ISH_SOURCES")
+        done = bootstrap.refresh_indexes(load_settings(start=home), home, create=True)
+        assert done == [home / "tree"]
+        assert self._held() == 1
+        assert caplog.messages == []
+
+    def test_a_source_of_the_user_file_is_read_at_its_own_revision(
+        self, home, monkeypatch
+    ) -> None:
+        """A variable that names it at another revision stops no refresh of it."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        read: list[tuple[str, str]] = []
+
+        def build(url: str, revision: str) -> FakeSource:
+            read.append((url, revision))
+            return FakeSource(dict.fromkeys(("a.py", "b.py"), b"def a():\n    pass\n"))
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "svn", build)
+        of_the_user(Settings(sources=(f"{self.ENTRY}=7",)))
+        monkeypatch.setenv("ISH_SOURCES", f"{self.ENTRY}=1")
+        done = bootstrap.refresh_indexes(load_settings(start=home), home, create=True)
+        assert done == [home / "tree", self._root()]
+        assert {revision for _url, revision in read} == {"7"}
+        assert self._held() == 2
+
+    def test_a_package_that_does_not_count_is_named_before_the_error(
+        self, home, packages, monkeypatch, caplog
+    ) -> None:
+        """The entry of the user file needs a package that a variable names."""
+        packages.install_wiki()
+        of_the_user(Settings(sources=("specs=wiki+https://h/hw",)))
+        monkeypatch.delenv("ISH_SOURCES")
+        monkeypatch.setenv("ISH_EXTENSIONS", "ish-wiki")
+        with pytest.raises(ValueError, match="'extensions' option"):
+            bootstrap.refresh_indexes(load_settings(start=home), home)
+        assert caplog.messages == [
+            "ISH_EXTENSIONS does not change a stored index. "
+            f"Set extensions in {user_config_path()}."
+        ]
 
 
 class TestConfigLocation:
@@ -2800,12 +3134,12 @@ class TestTreesOnAServer:
         return root
 
     def settings(self) -> Settings:
-        return Settings(
-            git=False, sources=("specs=svn+https://svn.example.invalid/hw=7",)
+        return of_the_user(
+            Settings(git=False, sources=("specs=svn+https://svn.example.invalid/hw=7",))
         )
 
     def root(self) -> Path:
-        return bootstrap.index_dir(self.settings()).resolve() / "trees" / "specs"
+        return bootstrap.tree_base(Settings()) / "specs"
 
     def test_no_option_and_no_store_give_no_tree(self) -> None:
         assert bootstrap.source_roots(Settings()) == {}
@@ -2948,8 +3282,8 @@ class TestTreesOnAServer:
         self, project, offline, packages, url, address
     ) -> None:
         packages.install_wiki()
-        settings = Settings(
-            git=False, extensions=("ish-wiki",), sources=(f"specs={url}=7",)
+        settings = of_the_user(
+            Settings(git=False, extensions=("ish-wiki",), sources=(f"specs={url}=7",))
         )
         assert bootstrap.build_files(settings).url_of(self.root()) == address
         # Only a listing or a read imports the package.
@@ -2979,10 +3313,9 @@ class TestTreesOnAServer:
                 )
             },
         )
-        settings = Settings(
-            git=False,
-            extensions=("ish-wiki",),
-            sources=("bad=wiki://h/bad", "whole=wiki://h/whole"),
+        entries = ("bad=wiki://h/bad", "whole=wiki://h/whole")
+        settings = of_the_user(
+            Settings(git=False, extensions=("ish-wiki",), sources=entries)
         )
         with caplog.at_level("WARNING"):
             refreshed = bootstrap.refresh_indexes(settings, project, create=True)
@@ -3050,13 +3383,11 @@ class TestTreesOnAServer:
             return GitSource(url, revision, request=request)
 
         monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
-        settings = Settings(
-            git=False,
-            sources=(
-                "damaged=git+https://secret@git.example.invalid/damaged.git",
-                "whole=git+https://git.example.invalid/whole.git",
-            ),
+        entries = (
+            "damaged=git+https://secret@git.example.invalid/damaged.git",
+            "whole=git+https://git.example.invalid/whole.git",
         )
+        settings = of_the_user(Settings(git=False, sources=entries))
         with caplog.at_level("WARNING"):
             refreshed = bootstrap.refresh_indexes(settings, project, create=True)
         assert refreshed == [project, self.root().with_name("whole")]
@@ -3086,9 +3417,8 @@ class TestTreesOnAServer:
             return GitSource(url, revision, request=LocalServer(repository))
 
         monkeypatch.setitem(file_source.FILE_SOURCES, "git", build)
-        settings = Settings(
-            git=False, sources=("specs=git+https://git.example.invalid/specs.git",)
-        )
+        entries = ("specs=git+https://git.example.invalid/specs.git",)
+        settings = of_the_user(Settings(git=False, sources=entries))
         refreshed = bootstrap.refresh_indexes(settings, project, create=True)
         assert refreshed == [project, self.root()]
         search = bootstrap.build_search(settings, self.root(), create=True)

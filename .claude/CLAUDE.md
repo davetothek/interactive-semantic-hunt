@@ -881,6 +881,54 @@ something broke. This is that record, so a rule is never argued from taste.
   other program was then in no answer of the session, while the picker
   showed a fresh index. Hence `Ish.passed_by`, and a `Refresher` that looks
   again until the other program ends.
+- An `ISH_*` variable of one shell decided how a stored index is divided. Four
+  indexes of 374 files held `src`, `docs`, and `tests/unit/adapters` of this
+  repository and a directory of `sources`, with a stub embedder. Two programs
+  refreshed them in turn, one with `ISH_MAX_CHUNKS=5`: each of four runs of
+  `ish serve --once` parsed 374 files. With the config files alone
+  to decide: 0 files in each of four runs, and one warning. An index of
+  origin/main with no such variable kept its rows, its stamp, and its
+  generation. Hence `index_settings()`.
+- The root of a source is an empty directory of this machine. A refresh of a
+  home directory, with the source not in the user file, read that root as a
+  tree of the disk and dropped its chunks. A program with `ISH_SOURCES` set
+  knew the root, and one with no variable did not. Hence the test of
+  `tree_base()` in `refresh_indexes()`. With the test after the plan, a home
+  with no other index built nothing and said nothing. Hence `unnamed` of
+  `plan()`.
+- The model is in no stamp. A file edited under `ISH_MODEL` got a vector of
+  the model of the files alone. After the person moved the model to the file,
+  `ish serve`, `ish index`, and `--refresh` each embedded nothing, and no
+  search found the file. With each chunk that lacks a vector read again: 1
+  text embedded, and the file is found. Hence `paths_without_vectors()`. As an
+  EXCEPT of two lists, the question took 25 ms on 70,000 chunks. It took 22 ms
+  on 500 chunks beside 300,000 shared vectors, because it read each of them.
+  With a lookup for each hash in the order of the index: 29 ms and 0.8 ms,
+  median of 7. A refresh with no change of 385 files in three indexes took
+  52.3 ms against 49.8.
+- After a change of the model, `ish serve` filled the shared store for the main
+  checkout, and a search of a worktree in between saved a matrix of 64 of its
+  151 chunks. The worktree needed no write after that, so its generation
+  stayed, and each later search missed the other 87. With a matrix that lacks a
+  row never saved, and read again after a commit to the shared store: all 151.
+  50,000 chunks of 768 dimensions, a random vector each, median of 9. A whole
+  index: a warm query takes 3.4 ms against 3.6, and a cold one 7.6 against
+  6.8. An index that lacks half of its vectors: a warm query takes 2.3 ms
+  against 1.6. The next query after a commit of its own run takes 85 ms against
+  84, and after a commit of another index 86 against 1.5. A cold query during a
+  run takes 176 ms against 214, and with no run 175 against 4.3.
+  Hence `_Kept.whole`.
+- A config file with a syntax error in one tree that `ish serve` kept ended
+  `ish --refresh` of its parent with an error, and the two trees beside it
+  stayed old. `ish serve` with two trees ended with a traceback. With each such
+  tree left out: one warning, and the others are current. Hence
+  `Misconfigured`.
+- `ish --refresh --max-chunks 2 "query"` said that the flag does not change
+  the index. The search of the same line then refreshed the tree with the
+  flag: 9 chunks became 3, and the next `ish serve` read every file again.
+  Hence `Ish.take_as_current()`. `ish -i --refresh` and then ctrl+l gave a chat
+  whose refresh did nothing, so it missed a file that came while the picker was
+  open. Hence `after_a_refresh()`.
 
 ### Trees on a server
 

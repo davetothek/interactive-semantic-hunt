@@ -94,6 +94,17 @@ class PurePythonVectorStore:
         """Return the subset of *hashes* that has no stored vector."""
         return {digest for digest in hashes if digest not in self._vectors}
 
+    def paths_without_vectors(self) -> Collection[str]:
+        """Return each path with a chunk or a window that has no vector."""
+        return {
+            str(path)
+            for path, held in self._chunks.items()
+            if self.missing_vectors(
+                [digest for _chunk, digest in held]
+                + [window for each in self._windows[path].values() for window in each]
+            )
+        }
+
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         """Return the vector of each of *hashes* the store holds."""
         return {d: self._vectors[d] for d in hashes if d in self._vectors}

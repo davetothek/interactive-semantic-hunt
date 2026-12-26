@@ -103,8 +103,14 @@ names in the config file of the user, and else the working directory:
 serve_trees = ["~/src/firmware", "~/src/specs"]
 ```
 
-Each tree keeps a status file of its own, and reads its own config. A
-tree inside another tree of the same server is kept with it. Subtrees
+Each tree keeps a status file of its own, and reads its own config. The
+config files alone decide
+[what its index holds](configuration.md#options-that-decide-what-an-index-holds),
+never a variable of the shell that started the server. When it cannot read
+a config file, the server warns once, leaves that tree as it is, and keeps the
+others current. It tries again at each refresh.
+
+A tree inside another tree of the same server is kept with it. Subtrees
 of one repository are each kept, and the first one also refreshes the
 indexes of the other checkouts of the repository, such as a worktree.
 

@@ -690,8 +690,11 @@ account.
 
 #### From the environment alone
 
-Each option is also an `ISH_*` variable, so a container needs no config
-file. A list is the names with commas:
+Each option of the sign-in is also an `ISH_*` variable, so a container needs
+no config file for it. An option that
+[decides what an index holds](configuration.md#options-that-decide-what-an-index-holds),
+such as `sources` or `model`, needs one: the user config file of the account in
+the container. A list is the names with commas:
 
 ```sh
 docker run \

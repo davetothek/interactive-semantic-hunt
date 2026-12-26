@@ -1,6 +1,8 @@
 """Integration test — run the CLI against a temporary project."""
 
+import contextlib
 import os
+import sqlite3
 import time
 from pathlib import Path
 
@@ -852,3 +854,69 @@ class TestRefreshFromTheCommandLine:
         )
         assert main(["one", str(tmp_path), "--no-git"]) == 0
         assert visited == []
+
+    def test_a_flag_that_does_not_count_is_named_once(
+        self, tmp_path, monkeypatch, capsys
+    ) -> None:
+        """A flag of one line gave a stored index a division of its own."""
+        self._offline(monkeypatch)
+        for name in ("a", "b"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "one.py").write_text("def one():\n    pass\n")
+            assert main(["index", str(tmp_path / name)]) == 0
+        capsys.readouterr()
+        words = ["--refresh", "--max-chunks", "5", "--limit", "3", "one"]
+        assert main([*words, str(tmp_path)]) == 0
+        shown = capsys.readouterr()
+        said = (
+            "--max-chunks does not change a stored index. "
+            f"Set max_chunks in {tmp_path / 'a' / '.ish' / 'config.toml'}."
+        )
+        assert shown.err.count("does not change a stored index") == 1
+        assert said in shown.err
+        assert "one.py" in shown.out
+        # An index in memory takes the flag, and nobody hears of a file.
+        assert main([*words, str(tmp_path), "--no-cache"]) == 0
+        assert "stored index" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize("words", [["one"], ["list", "types"], ["", "-i"]])
+    def test_the_run_after_the_refresh_does_not_divide_the_index_again(
+        self, tmp_path, monkeypatch, capsys, words
+    ) -> None:
+        """The flag that did not count then divided the index in the same line."""
+        from ish.interfaces.cli import main as program
+
+        class Picker:
+            theme_failure = ""
+
+            def __init__(self, session, *_args, **_given) -> None:
+                self.session = session
+
+            def run(self) -> None:
+                # The refresh behind the field of the picker does this.
+                assert self.session.refresh() == 2
+
+        monkeypatch.setattr("ish.interfaces.tui.app.IshApp", Picker)
+        monkeypatch.setattr(program, "_sync_terminal_size", lambda: None)
+        self._offline(monkeypatch)
+        text = "def one():\n    pass\n\n\ndef two():\n    pass\n"
+        (tmp_path / "one.py").write_text(text)
+        assert main(["index", str(tmp_path)]) == 0
+        index = bootstrap.catalog(Settings()).path_for(tmp_path)
+
+        def state() -> list[tuple[str, str]]:
+            with contextlib.closing(sqlite3.connect(index)) as db:
+                return db.execute(
+                    "SELECT key, value FROM meta "
+                    "WHERE key IN ('chunking', 'generation') ORDER BY key"
+                ).fetchall()
+
+        before = state()
+        flags = [str(tmp_path), "--refresh", "--max-chunks", "1"]
+        assert main([*words, *flags]) == 0
+        assert state() == before
+        assert bootstrap.count_index(index) == 2
+        capsys.readouterr()
+        # An index in memory belongs to the run, which fills it itself.
+        assert main(["one", *flags, "--no-cache"]) == 0
+        assert "one.py:1-6  file" in capsys.readouterr().out

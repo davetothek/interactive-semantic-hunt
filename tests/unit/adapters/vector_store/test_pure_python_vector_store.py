@@ -117,6 +117,16 @@ class TestIndexMaintenance:
     def test_missing_vectors_of_nothing(self, store: PurePythonVectorStore) -> None:
         assert store.missing_vectors([]) == set()
 
+    def test_a_file_lacks_the_vector_of_a_chunk_or_of_a_window(
+        self, store: PurePythonVectorStore
+    ) -> None:
+        store.add_vectors({"h1": [1.0], "w1": [1.0]})
+        chunks = [(make_chunk("f"), "h1")]
+        store.set_file(Path("whole.py"), STAMP, chunks, {"h1": ["w1"]})
+        store.set_file(Path("window.py"), STAMP, chunks, {"h1": ["w1", "w2"]})
+        store.set_file(Path("chunk.py"), STAMP, [(make_chunk("g"), "h2")])
+        assert store.paths_without_vectors() == {"window.py", "chunk.py"}
+
     def test_remove_files_drops_chunks(self, store: PurePythonVectorStore) -> None:
         store.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
         store.remove_files([Path("a.py")])

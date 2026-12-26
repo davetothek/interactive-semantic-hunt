@@ -310,6 +310,9 @@ class Ish:
         # True once a caller refreshes this session on a thread of its own,
         # so a question never refreshes on its way.
         self._behind = False
+        # True once a caller refreshed the stored indexes for this session,
+        # so ``refresh()`` reads what they hold.
+        self._current = False
         # Whether the last refresh passed the index by, because another
         # program refreshes it. The session then owes a refresh.
         self._passed_by = False
@@ -677,6 +680,18 @@ class Ish:
         """
         return self._brought_up_to_date(on_progress, create=False, wait=False)
 
+    def take_as_current(self) -> None:
+        """Read the stored indexes as they are, because a refresh just ended.
+
+        ``refresh_all()`` of another session of the same line refreshed
+        them, each with what the config files decide for it. A refresh of
+        this session takes the flags of the line, so it could divide the
+        same index again. ``refresh()`` then changes nothing, and
+        ``index()`` still writes. An index in memory is not stored, so
+        this session still fills it.
+        """
+        self._current = not self.settings.no_cache
+
     @property
     def passed_by(self) -> bool:
         """Return True while the session owes a refresh that it passed by.
@@ -713,7 +728,7 @@ class Ish:
         """
         on_a_server = self.files.virtual(self.path)
         kept = None if on_a_server else self.kept_by()
-        if on_a_server:
+        if on_a_server or (self._current and not create):
             held = self.held()
         elif not create and self.no_index() is not None:
             held = 0
@@ -894,7 +909,8 @@ class Ish:
         none, so refreshing means visiting each tree in turn. Ask each
         ``ish-serve`` that keeps a tree to refresh it, and visit only
         the trees that no server keeps. *overrides* are the options of
-        the command line, which each tree reads over its own config.
+        the command line, which each tree reads over its own config, but
+        for those that decide what an index holds.
         Wait for another program that refreshes one of the trees.
 
         An index in memory reads this tree alone. Bring that index up to

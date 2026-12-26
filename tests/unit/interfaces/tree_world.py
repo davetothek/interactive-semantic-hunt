@@ -12,6 +12,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters import file_source
 from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.unit.application.fake_source import FakeSource
 
 TREE = "specs"
@@ -64,7 +65,7 @@ def make_world(
     entry = f"{TREE}=svn+https://svn.example.invalid/hw/trunk=7"
     if link:
         entry += f"={link}"
-    settings = Settings(git=False, sources=(entry,))
+    settings = of_the_user(Settings(git=False, sources=(entry,)))
     bootstrap.refresh_indexes(settings, project, create=True)
     return World(project, settings, source)
 
@@ -120,7 +121,7 @@ def make_folders(
         (local / "src" / "local.py").write_text(LOCAL)
         (local / "top.py").write_text("def top_watchdog():\n    return 3\n")
         entries += (f"hwe/local={local}",)
-    settings = Settings(git=False, sources=entries)
+    settings = of_the_user(Settings(git=False, sources=entries))
     bootstrap.refresh_indexes(settings, project, create=True)
     return Folders(project, settings, local)
 

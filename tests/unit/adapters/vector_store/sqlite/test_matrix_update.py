@@ -75,7 +75,7 @@ def assert_as_from_blobs(store: SqliteVectorStore, queries, limit: int = 7) -> N
     got = [results(store, query, limit) for query in queries]
     held = store._matrix_cache
     assert held is not None
-    store._matrix_cache = (held[0], expected, held[2])
+    store._matrix_cache = held._replace(matrix=expected)
     try:
         want = [results(store, query, limit) for query in queries]
     finally:
@@ -574,7 +574,9 @@ class TestTheHashesInTheFile:
         ).close()
         reader = open_store(db_path)
         try:
-            mapped = reader._matrix_file.map(WIDTH, reader._stamp())
+            mapped = reader._matrix_file.map(
+                WIDTH, reader._stamp(), reader._count_rows()
+            )
             assert mapped is not None
             assert mapped.key_list() == [b"h1", b"h22"]
             assert os.path.getsize(reader._matrix_file.path) == (

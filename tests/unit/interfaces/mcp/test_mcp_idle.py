@@ -19,7 +19,7 @@ from ish.application.progress import HELD, Progress
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import RELEASE_RETRY_SECONDS, IshTools
 from ish.interfaces.threads import USER_THREAD_VARIABLES
-from ish.settings import Settings
+from ish.settings import Settings, load_settings
 from tests.unit.interfaces.mcp.test_mcp_server import StubEmbedder
 
 
@@ -521,3 +521,56 @@ class TestGate:
             assert not entered.wait(0.05)
         thread.join(5)
         assert entered.is_set()
+
+
+class TestAWatchTakesTheIndexFromTheFiles:
+    """The host of a server gives it an environment, and each host another one."""
+
+    def test_a_variable_does_not_choose_the_model_of_the_index(
+        self, project: Path, monkeypatch, caplog
+    ) -> None:
+        config = project / ".ish" / "config.toml"
+        config.parent.mkdir()
+        config.write_text('model = "of-the-tree"\n')
+        monkeypatch.setenv("ISH_MODEL", "of-the-host")
+        built: list[str] = []
+
+        def build(settings: Settings) -> StubEmbedder:
+            built.append(settings.model)
+            return StubEmbedder()
+
+        monkeypatch.setattr(bootstrap, "build_embedder", build)
+        made = IshTools(load_settings(start=project), project)
+        made._builds.add(project)
+        made._refresh_once(project)
+        made._refresh_once(project)
+        assert built == ["of-the-tree", "of-the-tree"]
+        assert (
+            caplog.messages.count(
+                f"ISH_MODEL does not change a stored index. Set model in {config}."
+            )
+            == 1
+        )
+
+    def test_a_config_nobody_can_read_stops_no_other_tree(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: StubEmbedder())
+        root = tmp_path.resolve() / "parent"
+        for name in ("a", "b", "c"):
+            (root / name).mkdir(parents=True)
+            (root / name / "one.py").write_text("def one():\n    pass\n")
+            bootstrap.refresh_indexes(
+                load_settings(start=root), root / name, create=True
+            )
+            (root / name / "two.py").write_text("def two():\n    pass\n")
+        config = root / "a" / "ish.toml"
+        config.write_text("max_chunks = = 3\n")
+        made = IshTools(load_settings(start=root), root)
+        for _round in range(2):
+            made._refresh_once(root)
+        catalog = bootstrap.catalog(Settings())
+        held = {n: bootstrap.count_index(catalog.path_for(root / n)) for n in "abc"}
+        assert held == {"a": 1, "b": 2, "c": 2}
+        (said,) = caplog.messages
+        assert said.startswith(f"Cannot refresh {root / 'a'}: Cannot parse {config}: ")

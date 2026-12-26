@@ -194,9 +194,9 @@ class OllamaEmbedder(PrefixingEmbedder):
             )
         return (
             "Ollama is not installed. Install it from https://ollama.com, or "
-            "install a backend that needs no daemon and select it: "
-            "'pip install interactive-semantic-hunt[llama]', then "
-            "'--embedder llama.cpp'."
+            "install a backend that needs no daemon: "
+            "'pip install interactive-semantic-hunt[llama]'. Then select it "
+            "in your config file with 'embedder = \"llama.cpp\"'."
         )
 
     def _pull_model(self) -> None:

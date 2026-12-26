@@ -307,6 +307,10 @@ class Index:
         could read, decode, or parse here does not stop the pass. It
         stays stale on its own, and the next refresh asks about it alone.
 
+        Read a file again too when the store has no vector of the model of
+        this run for one of its chunks. A change of the model then embeds
+        each text once, and the vectors of the other model stay.
+
         *root* can be a folder of the tree that the store describes. A
         pass under a new stamp then reads the files of the folder, and
         leaves each other stored file stale. The next refresh that
@@ -338,11 +342,20 @@ class Index:
         # paths, so a root written in another letter case finds its files.
         stamps = _folded(stored)
 
+        # A file whose vectors another model made is unchanged, and yet no
+        # search finds it. Read it again, so this run embeds its text.
+        lacking = {
+            os.path.normcase(text) for text in self._store.paths_without_vectors()
+        }
+        if lacking and not every:
+            log.info("Index: %d files have no vector of the model", len(lacking))
+
         stale = [
             path
             for path, stamp in found.items()
             if every
-            or not self._scanner.fresh(stamps.get(os.path.normcase(str(path))), stamp)
+            or (key := os.path.normcase(str(path))) in lacking
+            or not self._scanner.fresh(stamps.get(key), stamp)
         ]
 
         # The stored files that this walk did not find: outside *root*, gone,
