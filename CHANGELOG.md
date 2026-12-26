@@ -15,10 +15,43 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `--port N` chooses the port of such a tab, so an SSH tunnel can stay the
   same.
 
+### Changed
+
+- The config files alone decide what a refresh puts in a stored index, through
+  options such as `max_chunks`, `exclude`, `model`, and `sources`. An `ISH_*`
+  variable, a flag, and a file that `--config` or `ISH_CONFIG` names do not
+  change these options there. This holds for `--refresh`, `ish serve`, and the
+  refresh of `ish mcp`. Before, two programs with different variables
+  read every file of one index again in turn. ish warns once for each such
+  option and names the file to set it in. Move the option there before you
+  update a server that sets one, such as `ISH_SOURCES` in a container. With
+  `ISH_MODEL` or `ISH_EMBEDDER` left in place, the next refresh embeds the whole
+  index again with the model of the files. `ish index` and a search that
+  refreshes its own tree on the way still take the variable and the flag. An
+  index in memory (`--no-cache`) and a listing of the disk still take every
+  option.
+- A search with `--refresh` reads what that refresh stored, and refreshes
+  nothing itself. A chat that you open from the picker still refreshes the tree.
+- ish names an unknown option of a config file once in a process. Before,
+  `ish serve` named it in each refresh.
+
 ### Fixed
 
 - Ctrl-C ends `ish-gui` with one line and exit 130, as it ends `ish gui`.
   It printed a traceback.
+- A refresh after a change of `model` or `embedder` embeds each stored chunk
+  with the new model. Before, a search by meaning missed each unchanged file
+  until `ish index --reindex`.
+- `--refresh`, `ish serve`, and the refresh of `ish mcp` no longer empty the
+  index of a source that the user config file does not name. Before, a refresh
+  of a directory that holds the index directory, such as the home directory,
+  did so.
+- A search finds each chunk after another checkout of the repository embeds its
+  text. Before, a search during that work saved a matrix file without the
+  chunk, and later searches by meaning missed it.
+- A config file that ish cannot read stops the refresh of its own tree alone.
+  Before, `--refresh`, `ish serve`, and `ish mcp` refreshed no tree after it,
+  and `ish serve` did not start.
 
 ## 0.29.0 - 2026-12-26
 

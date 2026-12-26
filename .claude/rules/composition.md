@@ -62,6 +62,15 @@ paths:
   and reads the configuration beside each tree, not beside the parent.
   `application/refresh.py` decides which trees it visits and in what
   order. `bootstrap` gives it the search of each tree.
+  It takes each option of index scope from `index_settings()`, for the
+  sources and for each tree. It warns for a tree of `kept` too. It visits no
+  tree under `tree_base()` that the user file does not name, because the root
+  of a source is an empty directory, and a refresh of it as a tree of the disk
+  drops every chunk. `plan()` takes such a tree as not stored, so it does not
+  decide whether `create` builds an index.
+  A `ConfigError` of one tree stops that tree alone, with one warning through
+  `note_left_out()`. Take the sources from the user file alone, so the file of
+  the root stops no source.
   It builds no index and visits no tree without one unless the caller
   passes `create=True`. Only `ish-serve`, `--refresh`,
   `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`
@@ -98,10 +107,28 @@ paths:
 - A config file beside a subtree adds to the one above it. Each file settles
   only the keys it names.
 - An unknown key warns and is skipped. A malformed or unreadable file raises
-  `ConfigError` and exits 1. A directory of the config file's name is absent.
-- Every field carries a `scope`. Query scope (`lang`, `under`, `type`,
-  `label`, `limit`, `no_hybrid`, `ask_turns`) may be set per call. Index scope may not. A per-call
-  index option would make the next refresh prune what that call excluded.
+  `ConfigError` and exits 1. A refresh of several trees, and `ish-serve` at its
+  start, leave out the one tree of such a file. A directory of the config file's name is absent.
+- Every field carries a `scope`. Session scope is the default: how a program
+  runs or looks. Query scope (`lang`, `under`, `type`, `label`, `limit`,
+  `no_hybrid`, `ask_turns`) may be set per call, and no other scope may.
+- Give index scope to an option that decides what a stored index holds: which
+  files, their chunks, or their vectors. An option that sorts or labels the
+  results of a search does not. `TestTheOptionsOfAnIndex` compares the index
+  scope with what the scan, the stamp, and the embedder read.
+- `index_settings()` alone gives the settings that decide the index of a tree:
+  the user file, then the files at and above the tree. No variable, no flag,
+  and no named config file changes an option of index scope there. Two
+  programs would otherwise divide one index in turn.
+- `refresh_indexes()` and `ish-serve` use it. `Ish.index()` and the reads
+  take the settings of the session. So a run of the CLI with `--refresh` calls
+  `Ish.take_as_current()`, and its session reads what the refresh stored.
+  A window that opens later on such a line refreshes its tree itself. Give its
+  session the settings of `opening.after_a_refresh()`.
+- `warn_of_unheeded()` alone says that such an option does not count, once in
+  a process for each option. It names the source and the file to use, and never
+  the value.
+- An index in memory and a scan of the disk keep every option.
 
 ## Use cases
 

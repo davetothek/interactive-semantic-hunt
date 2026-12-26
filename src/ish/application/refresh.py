@@ -29,9 +29,30 @@ FIRST_LOOK_SECONDS = 1.0
 LONGEST_LOOK_SECONDS = 30.0
 """How long it waits at most between two looks, with no interval of its own."""
 
-# The error of each index that did not lock at its last refresh. A server
-# that refreshes every half minute warns once, until the index locks again.
-_UNLOCKED: dict[Path, str] = {}
+# Why the last refresh left each of these trees out: an index that did not
+# lock, or a config file that nobody can read. A server that refreshes every
+# half minute warns once, until the tree refreshes again.
+_LEFT_OUT: dict[Path, str] = {}
+
+
+class Misconfigured(Exception):
+    """Say that nobody can read the config of a tree.
+
+    What its index holds is then not known, so a refresh leaves it as it is.
+    """
+
+
+def note_left_out(tree: Path, why: str | None) -> None:
+    """Keep *why* a refresh leaves *tree* out, or None when nothing stops it.
+
+    Warn when the reason is a new one.
+    """
+    if why is None:
+        _LEFT_OUT.pop(tree, None)
+        return
+    known = _LEFT_OUT.get(tree) == why
+    _LEFT_OUT[tree] = why
+    log.log(logging.INFO if known else logging.WARNING, "%s", why)
 
 
 def plan(
@@ -43,6 +64,7 @@ def plan(
     *,
     checkouts: bool,
     create: bool,
+    unnamed: Callable[[Path], bool] = lambda _tree: False,
 ) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
     """Return the trees a refresh of *resolved* visits, and what each index records.
 
@@ -61,10 +83,16 @@ def plan(
     *resolved* itself when nothing below it is stored, or when it has a
     config file of its own: such a tree is a tree, not a folder of
     indexes, so it keeps an index of its own beside those below it.
+
+    *unnamed* tells the tree of a source that the user file does not name.
+    Take such a tree as not stored, so it does not count as an index below
+    *resolved*, and visit none.
     """
+    if unnamed(resolved):
+        return [], {}
     if files.virtual(resolved) and files.mount_of(resolved) is None:
         return files.held_by(resolved), {}
-    known = catalog.entries()
+    known = [entry for entry in catalog.entries() if not unnamed(entry.tree)]
     identity = identity_of(resolved)
     entries = indexes_for(known, resolved, identity)
     if checkouts and identity[0] is not None:
@@ -108,17 +136,17 @@ def refresh_trees(
     second walk beside it would embed the same files again. A server
     that is down, one that sends more than the memory holds, or an index
     another process fills, stops the tree of that server alone, and the
-    other trees still come up to date. A place that is not there and an
-    index that does not lock stop no other tree either. Pass by a tree
-    whose index another program refreshes now. With *wait*, wait for that
-    program and then refresh the tree, and raise the error of a lock that
-    fails.
+    other trees still come up to date. A place that is not there, an index
+    that does not lock, and a tree whose config nobody can read stop no
+    other tree either. Pass by a tree whose index another program refreshes
+    now. With *wait*, wait for that program and then refresh the tree, and
+    raise the error of a lock that fails.
 
     Leave each tree that was not refreshed out of the result, and report
     one step for it, whose ``left_out`` is True: ``HELD`` for an index that
     another program refreshes, and ``FAILED`` for every other reason. The
-    log says why. Warn once of an index that does not lock, and again only
-    after a refresh that did lock it.
+    log says why. Warn once of an index that does not lock and of a config
+    that nobody can read, and again only after a refresh of that tree.
     """
     left = [tree for tree in trees if tree in kept]
     if left:
@@ -167,6 +195,10 @@ def _visited(
     on_a_server = files.mount_of(tree) is not None
     try:
         search = open_search()
+    except Misconfigured as exc:
+        name = files.url_of(tree) if on_a_server else tree
+        note_left_out(tree, f"Cannot refresh {name}: {exc}")
+        return FAILED
     except StoreBusy as exc:
         if not on_a_server:
             raise
@@ -180,9 +212,7 @@ def _visited(
     except LockFailed as exc:
         if wait:
             raise
-        known = _UNLOCKED.get(tree) == str(exc)
-        _UNLOCKED[tree] = str(exc)
-        log.log(logging.INFO if known else logging.WARNING, "%s", exc)
+        note_left_out(tree, str(exc))
         return FAILED
     except OSError as exc:
         if not on_a_server:
@@ -197,7 +227,7 @@ def _visited(
         return FAILED
     finally:
         search.close()
-    _UNLOCKED.pop(tree, None)
+    note_left_out(tree, None)
     return None
 
 

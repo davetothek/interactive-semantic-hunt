@@ -306,7 +306,7 @@ class TestFailures:
         message = str(exc_info.value)
         assert "ollama serve" in message
         assert "not installed" not in message
-        assert "--embedder llama.cpp" not in message
+        assert "llama.cpp" not in message
 
     def test_a_missing_install_names_ollama_and_a_backend_with_no_daemon(
         self, monkeypatch: pytest.MonkeyPatch
@@ -321,7 +321,9 @@ class TestFailures:
         message = str(exc_info.value)
         assert "Ollama is not installed" in message
         assert "https://ollama.com" in message
-        assert "--embedder llama.cpp" in message
+        # A refresh of a stored index takes no backend from a flag.
+        assert "in your config file with 'embedder = \"llama.cpp\"'" in message
+        assert "--embedder" not in message
         assert "ollama serve" not in message
 
     def test_daemon_not_running_names_this_machine(

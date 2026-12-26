@@ -51,6 +51,18 @@ if TYPE_CHECKING:
 log = logging.getLogger("ish.cli")
 
 
+def _session(args: CliArgs, settings: Settings | None = None) -> Ish:
+    """Open the tree of the line, with *settings* in place of those of the line.
+
+    With ``--refresh``, ``main()`` refreshed the stored indexes before
+    this, so the session reads what that refresh stored.
+    """
+    session = Ish(args.path, settings=settings or args.settings)
+    if args.settings.refresh:
+        session.take_as_current()
+    return session
+
+
 def _run_query(args: CliArgs) -> int:
     """Search for the query and print the ranked results.
 
@@ -63,7 +75,7 @@ def _run_query(args: CliArgs) -> int:
     """
     cap_blas_threads()
     line = ProgressLine()
-    with Ish(args.path, settings=args.settings) as ish:
+    with _session(args) as ish:
         state = _refreshed(ish, line)
         if state == 1:
             return 1
@@ -183,7 +195,7 @@ def _run_ask(args: CliArgs) -> int:
     cap_blas_threads()
     line = ProgressLine()
     ticker = Ticker()
-    with Ish(args.path, settings=args.settings) as ish:
+    with _session(args) as ish:
         try:
             state = _refreshed(ish, line)
             if state == 1:
@@ -563,7 +575,7 @@ def _run_tui(args: CliArgs) -> int:
     # A terminal opens the result here. A pipe gets the selection.
     terminal = sys.stdout.isatty()
     theme = tui_theme(args.settings.tui_theme)
-    session = Ish(args.path, settings=args.settings)
+    session = _session(args)
     first = Opened(session, refresh=Refresh(session))
     places = opening.places(first, args.settings, args.overrides, chat=False)
 
@@ -598,7 +610,10 @@ def _run_tui(args: CliArgs) -> int:
             return _print_selection(selected[0], now) if selected else 0
         if here:
             root = _root_of(now, first, args)
-            args = replace(args, path=root, settings=now.session.settings)
+            # A file can change while the picker is open, so the chat
+            # refreshes the tree again.
+            settings = opening.after_a_refresh(now.session.settings, root)
+            args = replace(args, path=root, settings=settings)
         if here and args.settings.no_cache:
             # The index lives in this session alone, so the chat reads it
             # here. A new session would embed the whole tree again. The chat
@@ -708,7 +723,7 @@ def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -
         # The filters of the picker end here, and the chat takes its own.
         session.settings = settings
     else:
-        session = Ish(args.path, settings=settings)
+        session = _session(args, settings)
     shown = Opened(session, narrowing)
     places = opening.places(shown, args.settings, args.overrides, chat=True)
     try:
@@ -762,7 +777,7 @@ def _run_listing(args: CliArgs) -> int:
     such a tree are listed, as a search does.
     """
     cap_blas_threads()
-    with Ish(args.path, settings=args.settings) as ish:
+    with _session(args) as ish:
         state = _refreshed(ish, ProgressLine())
         if state == 1:
             return 1

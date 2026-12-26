@@ -1057,6 +1057,10 @@ builds a language model and sends no text anywhere.
 
 ## Options
 
+A flag that decides what an index holds, such as `--exclude` or `--model`, does
+not change a stored index that `--refresh` visits. Set the option in
+[a config file](configuration.md#options-that-decide-what-an-index-holds).
+
 | Flag | Purpose |
 |---|---|
 | `-i`, `--interactive` | Run the TUI picker |

@@ -75,7 +75,9 @@ that concerns your machine, and not the one tree, is yours too:
 ish ignores such an option, and prints one warning that names the file and
 the options. Set them in the user config file, `~/.config/ish/config.toml`,
 in a file you name with `--config`, in an `ISH_*` variable, or on the
-command line.
+command line. For `sources`, `source_include`, `source_exclude`, `extensions`,
+and `plugins`, use the user config file. They decide
+[what a stored index holds](#options-that-decide-what-an-index-holds).
 
 A tree may set `link_base` only to an `http` or `https` address, because
 you open the links of an answer. ish ignores any other scheme with a
@@ -121,7 +123,8 @@ exclude = [
 
 Three things to know:
 
-- `exclude` is index scope, so it decides what is *in* the index. Narrowing it
+- `exclude` decides what is *in* the index, so
+  [a config file sets it](#options-that-decide-what-an-index-holds). Narrowing it
   later does not remove what a wider run already stored; run `--reindex` for
   that.
 - A pattern is a regular expression searched against the whole path, so
@@ -415,7 +418,8 @@ type = "regmap"
 The rules of a table are options of their own, which the command line
 and the environment also take: `--source-include NAME=GLOB`,
 `--source-exclude NAME=GLOB`, `--path-labels LABEL,LABEL=GLOB`, and
-`--path-types TYPE=GLOB`. A rule of `path_labels` or `path_types` that
+`--path-types TYPE=GLOB`. A refresh of a stored index reads the first two
+from the user file alone. A rule of `path_labels` or `path_types` that
 you write yourself names the source first, as `acme/specs/regs/**`. It
 matches the end of a path, so `**/fixtures` names that directory in any
 tree on the disk too. A file in a tree can set `path_labels` and
@@ -583,9 +587,11 @@ stops the files after it in the same way.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user
-file, in a file named with `--config`, or on the command line, as
-`--sources NAME=URL`, `NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or
-`NAME=PATH`.
+file. A search also takes a tree from a file named with `--config`, from
+`ISH_SOURCES`, or from the command line, as `--sources NAME=URL`,
+`NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or `NAME=PATH`. It then reads the
+index that the tree has. Only a tree that the user file names is
+[refreshed](#options-that-decide-what-an-index-holds).
 
 ## Leave tables out, and let the model grep them
 
@@ -720,7 +726,58 @@ above it rather than replacing it — a subtree can set `git = false` for itself
 and still inherit the `type_patterns` the repository above it set.
 
 Set any option from the environment with the `ISH_` prefix, for example
-`ISH_LIMIT=20` or `ISH_IGNORE=build,dist`.
+`ISH_LIMIT=20` or `ISH_TYPE=code,doc`.
+
+### Options that decide what an index holds
+
+Several programs read and refresh one stored index: a shell, an editor, an
+agent, and `ish serve`. When they divide the files in different ways, each
+reads every file again after the other. So the config files alone decide these
+options for a refresh of a stored index:
+
+| options | what they decide |
+|---|---|
+| `embedder`, `model`, `context_tokens`, `doc_windows` | the vectors of a chunk. `context_tokens` decides its size too |
+| `ignore`, `include`, `exclude`, `git`, `unignore`, `grepable` | which files are in the index |
+| `languages`, `plugins`, `extensions`, `encodings`, `pdf_parser`, `max_chunks` | how a file becomes chunks |
+| `sources`, `source_include`, `source_exclude` | which trees and files come from a source |
+
+`--refresh`, `ish serve`, and the refresh of `ish mcp` read them from the user
+file and from each file at or above the tree. A flag, an `ISH_*` variable, and
+a file that `--config` or `ISH_CONFIG` names do not change them. ish says so
+once for each option, and names the file to use:
+
+```
+ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/config.toml.
+```
+
+- `ish index`, and a search that refreshes its own tree on the way, still take
+  the flag and the variable. The next refresh of `ish serve` then reads
+  the files again. A search with `--refresh` reads what that refresh stored.
+  A chat that you open from the picker of such a line refreshes the tree again,
+  also from the files alone. Set the option in the file, and every program
+  agrees.
+- Each model has vectors of its own. After a change of `model` or `embedder`,
+  the next refresh embeds each chunk once with the new model, and the old
+  vectors stay. With such an option in a variable alone, a refresh embeds the
+  whole index with the model of the files. A search still uses the model of the
+  variable or the flag. It finds only the chunks that have a vector of that
+  model, so it can miss a file that a refresh stored. Set the option in the
+  file, and the next refresh makes the vectors that are not there.
+- An index in memory, `--no-cache`, and a listing of the files on the disk,
+  `ish list`, take every option from every place. Nobody else reads them.
+- A tree on a server can have a file of its own, for a model of its own. Put it
+  in the directory of the tree beside the indexes, such as
+  `~/.local/share/ish/trees/specs/.ish/config.toml`.
+- `--refresh`, `ish serve`, and the refresh of `ish mcp` leave out a source that
+  the user file does not name, whatever a flag, a variable, or a named file
+  says. Its index stays as it is until the user file names the source.
+  `ish --forget` removes the index. Do not run `ish index` or a plain search in
+  the directory that ish keeps for such a source. That directory is empty, so
+  the index loses its chunks.
+- A config file that ish cannot read, such as one with a syntax error, stops the
+  refresh of its own tree. `--refresh`, `ish serve`, and `ish mcp` name the file
+  in one warning and refresh the other trees.
 
 ## Read more of each chunk
 
@@ -834,9 +891,9 @@ trust the tree. The error then gives the command, so you decide:
 ollama pull NAME
 ```
 
-To let ish pull that model, set `model` in your user config file, in
-`ISH_MODEL`, or with `--model`. `ish setup` offers a pull only when
-ish may pull the model.
+To let ish pull that model, set `model` in your user config file. A search
+and `ish index` also take it from `ISH_MODEL` or from `--model`. `ish setup`
+offers a pull only when ish may pull the model.
 
 One name is another model for another backend. So when only a config file
 in the tree chooses the backend, with `embedder`, ish also treats a model
@@ -1209,8 +1266,8 @@ Point ish at a file with `--config PATH`, its short form `-c`, or the
 `ISH_CONFIG` variable:
 
 ```sh
-ish "how is ranking done" --config ~/work/firmware.toml
-ISH_CONFIG=~/work/firmware.toml ish -i core/
+ish "how is ranking done" --config ~/work/answers.toml
+ISH_CONFIG=~/work/answers.toml ish -i core/
 ```
 
 The named file stands in place of the files above the tree, which ish then
@@ -1218,6 +1275,17 @@ does not look for. Your user file still applies below it, so a machine-wide
 preference survives a file chosen for one run. The flag wins over the
 variable. A named file that is not there is an error: a mistyped path would
 otherwise run on the defaults and say nothing about it.
+
+A refresh of a stored index does not read the named file for an option that
+[decides what the index holds](#options-that-decide-what-an-index-holds). It
+reads the files above the tree. Put such an option in the
+`.ish/config.toml` of the tree:
+
+```toml
+# firmware/.ish/config.toml
+max_chunks = 500
+exclude = ["/generated/"]
+```
 
 ## Share a file with other tools
 

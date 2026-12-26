@@ -21,6 +21,7 @@ from ish.interfaces.mcp.remote import RemoteTools
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.integration.cli.conftest import Served
 from tests.integration.cli.test_cli_ask import (
     FakeEmbedder,
@@ -305,8 +306,8 @@ class TestACreditOfAPackage:
                 )
             },
         )
-        made = Settings(
-            git=False, extensions=("ish-wiki",), sources=("hw=wiki://h/hw",)
+        made = of_the_user(
+            Settings(git=False, extensions=("ish-wiki",), sources=("hw=wiki://h/hw",))
         )
         bootstrap.refresh_indexes(made, wiki, create=True)
         forget_packages()

@@ -38,7 +38,7 @@ from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
-from ish.settings import Settings, load_settings
+from ish.settings import ConfigError, Settings, index_settings, load_settings
 
 log = logging.getLogger("ish.serve")
 
@@ -247,12 +247,15 @@ class Keeper:
     def _warm(self) -> None:
         """Keep the model loaded, so the next query of a client pays no load.
 
+        Take the model of the index, as the refresh before this does.
         Report a failure at INFO and leave it. The next query meets the
         same failure and names it to the person waiting.
         """
         try:
             if self._embedder is None:
-                self._embedder = bootstrap.build_embedder(self._settings)
+                self._embedder = bootstrap.build_embedder(
+                    index_settings(self._settings, self._root)
+                )
             self._embedder.embed_query(WARM_QUERY)
         except Exception as exc:  # noqa: BLE001 - a query reports it
             log.info("Cannot warm the backend: %s", exc)
@@ -348,6 +351,19 @@ def _parse(argv: list[str] | None, prog: str) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _settings_of(root: Path) -> Settings:
+    """Return the settings that the server keeps *root* with.
+
+    A file of the tree that nobody can read must not stop the other trees.
+    Leave out the files of the tree then. Each refresh reads them again, and
+    says why it leaves the tree out until they are correct.
+    """
+    try:
+        return load_settings(start=root)
+    except ConfigError:
+        return load_settings(projects=False)
+
+
 def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     """Run the server. Return an exit code.
 
@@ -356,7 +372,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     """
     args = _parse(argv, prog)
     setup_logging(color=False)
-    configured = list(load_settings().serve_trees)
+    configured = list(_settings_of(Path.cwd()).serve_trees)
     if args.service and not configured:
         # A service starts in the home directory, and keeping that would
         # embed every file of the user. It waits for a tree instead.
@@ -372,7 +388,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         print(plain_line(f"ish-serve: {root} is not a directory"), file=sys.stderr)
     if missing:
         return 1
-    first = load_settings(start=roots[0])
+    first = _settings_of(roots[0])
     setup_logging(verbosity=max(first.verbosity, args.verbose), color=False)
     cap_blas_threads()
 
@@ -387,7 +403,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         shared = repository is not None and any(
             k.repository == repository for k in keepers
         )
-        keeper = Keeper(load_settings(start=root), root, checkouts=not shared)
+        keeper = Keeper(_settings_of(root), root, checkouts=not shared)
         other = keeper.other()
         if other is not None:
             log.info(

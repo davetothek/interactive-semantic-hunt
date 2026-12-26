@@ -16,6 +16,7 @@ from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git import _transport as transport
 from ish.application.ports.file_source import FileSourceError
 from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 
 MB = 2**20
@@ -199,6 +200,7 @@ class TestAChunkOfANegativeSize:
                 f"good=git+{hostile.url}/good",
             ),
         )
+        of_the_user(settings)
         done = bootstrap.refresh_indexes(
             settings,
             project,

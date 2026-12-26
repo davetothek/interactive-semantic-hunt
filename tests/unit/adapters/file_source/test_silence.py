@@ -16,6 +16,7 @@ from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSourceError
 from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 
 WAIT_SECONDS = 10
@@ -237,6 +238,7 @@ class TestARefreshOfASilentServer:
                 cache_dir=str(tmp_path / "cache"),
                 sources=(f"specs={server.kind}+{server.url}",),
             )
+            of_the_user(settings)
             kept = {"git": False, "cache_dir": settings.cache_dir}
             bootstrap.refresh_indexes(settings, project, overrides=kept, create=True)
             (root,) = bootstrap.source_roots(settings)

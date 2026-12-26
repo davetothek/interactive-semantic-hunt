@@ -78,12 +78,14 @@ class MatrixFile:
         # The index state the file was last mapped or written under.
         self.saved: tuple[int, int] | None = None
 
-    def map(self, width: int, stamp: tuple[int, int]) -> Matrix | None:
+    def map(self, width: int, stamp: tuple[int, int], count: int) -> Matrix | None:
         """Map the matrix file beside the index, or return None.
 
         Return None for a file that is absent, that describes another
         model, another width, or another state of the index, or that is
-        not the size its header claims. The blobs are read then, and
+        not the size its header claims. Return None too for a file that
+        does not have the *count* of rows that the index has. Such a file
+        lacks a vector that came later. The blobs are read then, and
         the file is written again.
         """
         import numpy
@@ -102,39 +104,37 @@ class MatrixFile:
             "model_id": self.model_id,
             "dim": width,
             "stamp": list(stamp),
+            "rows": count,
         }
-        if {key: header.get(key) for key in expected} != expected:
+        if count < 1 or {key: header.get(key) for key in expected} != expected:
             return None
-        rows = header.get("rows")
         key_bytes = header.get("key_bytes")
-        if not isinstance(rows, int) or rows < 1:
-            return None
         if not isinstance(key_bytes, int) or key_bytes < 1:
             return None
-        if size != MATRIX_HEADER_BYTES + rows * (8 + 4 * width + key_bytes):
+        if size != MATRIX_HEADER_BYTES + count * (8 + 4 * width + key_bytes):
             return None
-        vectors_at = MATRIX_HEADER_BYTES + rows * 8
+        vectors_at = MATRIX_HEADER_BYTES + count * 8
         try:
             identifiers = numpy.memmap(
                 path,
                 dtype=numpy.int64,
                 mode="r",
                 offset=MATRIX_HEADER_BYTES,
-                shape=(rows,),
+                shape=(count,),
             )
             matrix = numpy.memmap(
                 path,
                 dtype=numpy.float32,
                 mode="r",
                 offset=vectors_at,
-                shape=(rows, width),
+                shape=(count, width),
             )
             keys = numpy.memmap(
                 path,
                 dtype=f"S{key_bytes}",
                 mode="r",
-                offset=vectors_at + rows * 4 * width,
-                shape=(rows,),
+                offset=vectors_at + count * 4 * width,
+                shape=(count,),
             )
         except (OSError, ValueError) as exc:
             log.debug("Cannot map the matrix beside %s: %s", path, exc)

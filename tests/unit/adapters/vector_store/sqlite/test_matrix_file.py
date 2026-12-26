@@ -141,7 +141,7 @@ class TestWriting:
 
         reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
-            mapped = reader._matrix_file.map(2, reader._stamp())
+            mapped = reader._matrix_file.map(2, reader._stamp(), reader._count_rows())
             assert mapped is not None
             identifiers = mapped.identifiers
             assert len(identifiers) == 3
@@ -190,7 +190,7 @@ class TestAnIndexRunLeavesTheMatrixFile:
         filled(db_path).close()
         reader = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         try:
-            mapped = reader._matrix_file.map(2, reader._stamp())
+            mapped = reader._matrix_file.map(2, reader._stamp(), reader._count_rows())
             assert mapped is not None
             assert best(reader, TOWARD_G) == "g"
         finally:

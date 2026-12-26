@@ -166,6 +166,45 @@ class TestAQuestionFromTheLastPlace:
         assert session.place == str(trees / "docs")
         assert given["question"] == "what is it?"
 
+    @pytest.mark.parametrize("name", ["app", "docs"])
+    def test_the_chat_refreshes_its_tree_after_a_refresh_of_the_line(
+        self, trees: Path, windows, chats, name: str
+    ) -> None:
+        """A file can come while the picker is open, on the tree of the line too."""
+        for tree in ("app", "docs"):
+            assert main(["index", str(trees / tree)]) == 0
+        goes = [] if name == "app" else [to_tree(trees / name)]
+        windows.acts = [*goes, lambda _window: AskThis("what is it?")]
+        assert main(["", str(trees / "app"), "-i", "--refresh"]) == 0
+        ((session, _given),) = chats
+        held = session.held()
+        (trees / name / "new.md").write_text("# One more title\n\nText.\n")
+        assert session.refresh() == held + 1
+
+    @pytest.mark.parametrize("name", ["app", "docs"])
+    def test_no_flag_divides_the_index_that_the_chat_refreshes(
+        self, trees: Path, windows, chats, name: str
+    ) -> None:
+        """The line says that the flag does not change a stored index."""
+        for tree in ("app", "docs"):
+            titles = "".join(f"# Title {n}\n\nText.\n\n" for n in range(3))
+            (trees / tree / "many.md").write_text(titles)
+            assert main(["index", str(trees / tree)]) == 0
+        picked_in: list[Any] = []
+
+        def ask(window: Window) -> AskThis:
+            # The picker refreshes its tree on a thread. Do it here.
+            window.session.refresh()
+            picked_in.append(window.session.held())
+            return AskThis("what is it?")
+
+        windows.acts = [*([] if name == "app" else [to_tree(trees / name)]), ask]
+        line = ["", str(trees / "app"), "-i", "--refresh", "--max-chunks", "2"]
+        assert main(line) == 0
+        ((session, _given),) = chats
+        assert picked_in == [4]
+        assert session.refresh() == 4
+
     def test_the_server_answers_it(
         self, trees: Path, served: Served, windows, chats
     ) -> None:

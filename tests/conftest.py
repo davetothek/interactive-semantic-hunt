@@ -69,6 +69,12 @@ def isolated_config(tmp_path_factory, monkeypatch):
     for key in list(os.environ):
         if key.startswith("ISH_"):
             monkeypatch.delenv(key, raising=False)
+    # Each of these warnings shows once in a process. A test must not
+    # depend on what an earlier test made ish say.
+    from ish import settings
+
+    monkeypatch.setattr(settings, "_UNHEEDED", set())
+    monkeypatch.setattr(settings, "_UNKNOWN", set())
 
 
 @pytest.fixture(autouse=True)

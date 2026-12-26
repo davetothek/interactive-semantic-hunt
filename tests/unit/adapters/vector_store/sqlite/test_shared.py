@@ -19,6 +19,7 @@ from ish.adapters.vector_store.sqlite import (
     SqliteVectorStore,
 )
 from ish.adapters.vector_store.sqlite._lock import sweeping
+from ish.adapters.vector_store.sqlite._matrix import MATRIX_SUFFIX
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
@@ -191,8 +192,8 @@ class TestSharing:
     def test_a_siblings_write_keeps_the_matrix(
         self, tmp_path: Path, shared: Path
     ) -> None:
-        """A chunk row is written only after its vector exists, so what a
-        sibling adds to the shared store changes nothing this index reads."""
+        """Each chunk of this index has a vector, so what a sibling adds to
+        the shared store changes nothing that this index reads."""
         first = index_at(tmp_path, "one", shared)
         first.add_vectors({"h1": [1.0, 0.0]})
         first.set_file(Path("a.py"), STAMP, [(make_chunk("f"), "h1")])
@@ -228,6 +229,86 @@ class TestSharing:
             assert first.missing_vectors({"h9"}) == set()
         finally:
             first.close()
+
+
+class TestAMatrixThatLacksARow:
+    """A sibling can store the vector that a chunk of this index waits for.
+
+    This index then changes in nothing. Its matrix hid the chunk from every
+    search, also in a new process, which mapped the matrix from its file.
+    """
+
+    QUERY = (1.0, 1.0)
+    VECTORS = {"h1": [1.0, 0.0], "h2": [0.0, 1.0], "w1": [0.6, 0.8]}
+
+    @pytest.fixture(params=["h2", "w1"])
+    def lacking(self, request, tmp_path: Path, shared: Path) -> str:
+        """Store one vector less than index ``one`` needs, and return its hash."""
+        store = index_at(tmp_path, "one", shared)
+        store.set_file(
+            Path("a.py"),
+            STAMP,
+            [(make_chunk("f"), "h1"), (make_chunk("g", line=5), "h2")],
+            {"h1": ["w1"]},
+        )
+        store.add_vectors({h: v for h, v in self.VECTORS.items() if h != request.param})
+        store.close()
+        return request.param
+
+    def _rows(self, store: SqliteVectorStore) -> int:
+        store.search(self.QUERY, limit=5)
+        return len(store._scored_matrix(2)[0])
+
+    def _file(self, tmp_path: Path) -> Path:
+        return tmp_path / "idx" / f"one.db{MATRIX_SUFFIX}"
+
+    def test_a_search_finds_what_a_sibling_embeds(
+        self, tmp_path: Path, shared: Path, lacking: str
+    ) -> None:
+        with index_at(tmp_path, "one", shared) as open_one:
+            assert self._rows(open_one) == 2
+            with index_at(tmp_path, "two", shared) as sibling:
+                sibling.add_vectors({lacking: self.VECTORS[lacking]})
+            assert self._rows(open_one) == 3
+        with index_at(tmp_path, "one", shared) as later:
+            assert self._rows(later) == 3
+            found = {match.chunk.symbol for match in later.search(self.QUERY, limit=5)}
+        assert found == {"f", "g"}
+
+    def test_it_reaches_the_file_once_it_is_whole(
+        self, tmp_path: Path, shared: Path, lacking: str
+    ) -> None:
+        assert not self._file(tmp_path).exists()
+        with index_at(tmp_path, "one", shared) as store:
+            assert self._rows(store) == 2
+        assert not self._file(tmp_path).exists()
+        with index_at(tmp_path, "one", shared) as store:
+            assert self._rows(store) == 2
+            with index_at(tmp_path, "two", shared) as sibling:
+                sibling.add_vectors({lacking: self.VECTORS[lacking]})
+            assert self._rows(store) == 3
+        assert self._file(tmp_path).exists()
+
+    def test_it_is_kept_while_no_vector_comes(
+        self, tmp_path: Path, shared: Path, lacking: str
+    ) -> None:
+        """Each keystroke of a picker would read every row again."""
+        with index_at(tmp_path, "one", shared) as store:
+            kept = store._scored_matrix(2)[1]
+            assert store._scored_matrix(2)[1] is kept
+
+    def test_a_file_that_lacks_a_row_does_not_count(
+        self, tmp_path: Path, shared: Path, lacking: str
+    ) -> None:
+        """Another release writes such a file under the stamp of the index."""
+        with index_at(tmp_path, "one", shared) as store:
+            store._scored_matrix(2)
+            assert store._matrix_cache is not None
+            store._matrix_file.save(store._stamp(), store._matrix_cache.matrix)
+        with index_at(tmp_path, "two", shared) as sibling:
+            sibling.add_vectors({lacking: self.VECTORS[lacking]})
+        with index_at(tmp_path, "one", shared) as store:
+            assert self._rows(store) == 3
 
 
 class TestMigration:

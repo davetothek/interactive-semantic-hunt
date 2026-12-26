@@ -84,6 +84,22 @@ class TestModelIsolation:
         finally:
             b.close()
 
+    def test_a_file_of_another_model_has_no_vector(self, db_path: Path) -> None:
+        """Name a file for one chunk or one window that lacks a vector."""
+        files = {"whole.py": "h1", "chunk.py": "h2", "window.py": "h3"}
+        with SqliteVectorStore(db_path, model_id="model-a", ranker=rank) as a:
+            a.add_vectors({h: [1.0, 0.0] for h in ("h1", "h2", "h3", "w1", "w3")})
+            for name, digest in files.items():
+                chunks = [(make_chunk("f"), "h1"), (make_chunk("g"), digest)]
+                windows = {"h1": ["w1"], "h3": ["w3"]}
+                a.set_file(Path(name), STAMP, chunks, windows)
+            assert a.paths_without_vectors() == set()
+
+        with SqliteVectorStore(db_path, model_id="model-b", ranker=rank) as b:
+            assert b.paths_without_vectors() == set(files)
+            b.add_vectors({h: [0.0, 1.0] for h in ("h1", "h3", "w1")})
+            assert b.paths_without_vectors() == {"chunk.py", "window.py"}
+
     def test_switching_back_reuses_the_original(self, db_path: Path) -> None:
         a = SqliteVectorStore(db_path, model_id="model-a", ranker=rank)
         a.add_vectors({"h1": [1.0, 0.0]})

@@ -19,6 +19,9 @@ class FakeVectorStore:
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:
         return set(hashes)
 
+    def paths_without_vectors(self) -> Collection[str]:
+        return []
+
     def add_vectors(self, vectors: Mapping[str, Sequence[float]]) -> None:
         return None
 

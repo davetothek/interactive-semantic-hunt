@@ -95,7 +95,8 @@ its own beside it.
 A search maps that file into memory with numpy. The mapped file loads in
 18 ms. Reading the same vectors out of SQLite cost 310 to 460 ms. The file is
 a cache: SQLite stays the source of truth, and a `generation` counter tells
-when the file is out of date.
+when the file is out of date. ish writes the file only when each chunk has a
+vector, so it hides no chunk that gets its vector later.
 
 The matrix file is not a lookup table. It holds only chunk ids and vectors,
 so a search can score every chunk in one step. After the scoring, SQLite

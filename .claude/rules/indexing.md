@@ -116,6 +116,10 @@ paths:
   `grepable` set, because the first needs the ignored files and the
   second needs each directory that an ignored name could hide.
 - Vectors are keyed by `(content_hash, model_id)`, not by path.
+- A file is stale too when a chunk or a window of it has no vector of the
+  model of the run. The model is in no stamp, so each refresh asks the store
+  through `paths_without_vectors()`. The vectors of another model stay, so
+  two programs with two models do not read a file again in turn.
 - The store records the chunking stamp its files were read under.
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the
   caps. A refresh that finds another stamp reads every file again and
@@ -239,6 +243,11 @@ paths:
   `generation` row in `meta`. The matrix file beside the index is stamped
   with that generation and the chunk count, and a file whose stamp differs
   is read past and written again.
+- A matrix can lack the row of a chunk or a window with no vector yet. Another
+  index of the repository can store that vector, and the generation then
+  stays. Look at the commits to the store of vectors before you trust such a
+  matrix, and never save it. `map()` takes no file with fewer rows than the
+  index has.
 - The matrix file is a cache. SQLite stays the source of truth, and the
   file holds ids, vectors, and the content hash of each row. Write it
   under a temporary name and rename it into place, and never on a miss

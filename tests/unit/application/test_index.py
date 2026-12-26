@@ -1003,6 +1003,64 @@ class TestChunkingStamp:
 SOURCE_ROOT = Path("/data/ish/sources/specs")
 
 
+class TestAChangeOfTheModel:
+    """An unchanged file stayed out of every search after a change of the model.
+
+    Its chunks had a vector of the old model alone, and its stamp was that
+    of the file, so no refresh read it again.
+    """
+
+    def _refresh(
+        self, tmp_path: Path, model: str, root: Path | None = None
+    ) -> tuple[IndexStats, list[str]]:
+        """Refresh as a program of *model*, and return what its search finds."""
+        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+        database = tmp_path / "i.db"
+        with SqliteVectorStore(
+            database, model_id=model, root=tmp_path, ranker=rank
+        ) as store:
+            index = build(RecordingEmbedder(), store)
+            stats = index.refresh(root or tmp_path)
+            found = store.search([1.0], limit=9)
+        return stats, sorted(match.chunk.symbol or "" for match in found)
+
+    def test_the_next_refresh_embeds_each_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a.py").write_text("alpha\n")
+        (tmp_path / "b.py").write_text("beta\n")
+        self._refresh(tmp_path, "old")
+        stats, found = self._refresh(tmp_path, "new")
+        assert (stats.files_parsed, stats.vectors_embedded) == (2, 2)
+        assert found == ["alpha", "beta"]
+
+        # The vectors of both models stay, so neither program reads a file
+        # again after the other one.
+        for model in ("old", "new", "old"):
+            stats, found = self._refresh(tmp_path, model)
+            assert (stats.files_parsed, stats.vectors_embedded) == (0, 0)
+            assert found == ["alpha", "beta"]
+
+    def test_only_the_files_without_a_vector_are_read(self, tmp_path: Path) -> None:
+        for name in ("a", "b"):
+            (tmp_path / f"{name}.py").write_text(f"{name}\n")
+        self._refresh(tmp_path, "old")
+        (tmp_path / "b.py").write_text("edited\n")
+        self._refresh(tmp_path, "new")
+        stats, found = self._refresh(tmp_path, "old")
+        assert (stats.files_parsed, stats.vectors_embedded) == (1, 1)
+        assert found == ["a", "edited"]
+
+    def test_a_file_outside_the_folder_waits_for_its_own_refresh(
+        self, tmp_path: Path
+    ) -> None:
+        for name in ("in", "out"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "a.py").write_text(f"{name}\n")
+        self._refresh(tmp_path, "old")
+        assert self._refresh(tmp_path, "new", tmp_path / "in")[1] == ["in"]
+        assert self._refresh(tmp_path, "new")[1] == ["in", "out"]
+
+
 class TestATreeFromASource:
     """Verify a tree from a source is listed, stamped, and read from the source."""
 

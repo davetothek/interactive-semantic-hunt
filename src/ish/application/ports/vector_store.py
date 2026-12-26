@@ -219,6 +219,15 @@ class VectorStore(VectorReader, Protocol):
         """
         ...
 
+    def paths_without_vectors(self) -> Collection[str]:
+        """Return the text of each path with a chunk or a window that has no vector.
+
+        A vector belongs to the model that made it. A file that a refresh
+        stored under another model has none here, and no search by meaning
+        finds it. Every refresh asks, so answer from the index alone.
+        """
+        ...
+
     def add_vectors(self, vectors: Mapping[str, Sequence[float]]) -> None:
         """Store vectors by content hash.
 

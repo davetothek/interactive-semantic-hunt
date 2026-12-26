@@ -43,7 +43,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ish.adapters.vector_store._words import terms_of
 from ish.adapters.vector_store.sqlite._lock import sweeping, warn_once, writing
@@ -333,6 +333,26 @@ def _make_private(path: Path) -> None:
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, FILE_MODE))
 
 
+class _Kept(NamedTuple):
+    """The matrix that a store keeps between queries, and the state it is of."""
+
+    token: tuple[int, int, int]
+    matrix: Matrix
+    # The state of the store of vectors. While it stays, a hash names the
+    # vector it named.
+    proof: tuple[int, int]
+    # Whether each chunk and each window has a row.
+    whole: bool
+
+    def current(self, token: tuple[int, int, int]) -> bool:
+        """Return True when no write since then can change the matrix.
+
+        A new vector gives a whole matrix no row. So a commit to the store
+        of vectors, the last part of *token*, makes only the other kind old.
+        """
+        return self.token == token or (self.whole and self.token[:2] == token[:2])
+
+
 class SqliteVectorStore:
     """Persist chunks and embeddings in a single SQLite file."""
 
@@ -384,11 +404,7 @@ class SqliteVectorStore:
         # The scored matrix, kept between queries. Reading every vector
         # out of SQLite and joining it cost more than the arithmetic:
         # measured on 23,215 chunks, 118 ms a query against 2 ms.
-        # The proof is the state of the store of vectors the matrix was
-        # read under. While it stays, a hash names the vector it named.
-        self._matrix_cache: tuple[tuple[int, int], Matrix, tuple[int, int]] | None = (
-            None
-        )
+        self._matrix_cache: _Kept | None = None
         # One Path for each file, shared by its chunks. A filtered search
         # builds a chunk for each row it walks, tens of thousands, and
         # parsing a path again for each cost more than the filter itself.
@@ -964,6 +980,27 @@ class SqliteVectorStore:
             present.update(row[0] for row in rows)
         return wanted - present
 
+    def paths_without_vectors(self) -> Collection[str]:
+        """Return each path with a chunk or a window with no vector for this model.
+
+        Look up each hash in the order of the index on the hashes. The cost
+        follows the size of this index, and not that of the shared store.
+        """
+        lacks = (
+            f"NOT EXISTS (SELECT 1 FROM {self._vectors} v "  # noqa: S608
+            "WHERE v.content_hash = h.content_hash AND v.model_id = ?)"
+        )
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT path FROM main.chunks WHERE content_hash IN "  # noqa: S608
+                f"(SELECT content_hash FROM main.chunks h WHERE {lacks}) "
+                "UNION SELECT c.path FROM main.windows w "
+                "JOIN main.chunks c ON c.id = w.chunk_id WHERE w.content_hash IN "
+                f"(SELECT content_hash FROM main.windows h WHERE {lacks})",
+                (self._model_id, self._model_id),
+            ).fetchall()
+        return {path for (path,) in rows}
+
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         """Return the vector of each of *hashes* this model has stored."""
         found: dict[str, Sequence[float]] = {}
@@ -1484,12 +1521,17 @@ class SqliteVectorStore:
         file beside the index when it describes the index as it is.
         Otherwise bring the kept matrix up to date from the rows that
         changed, or read the blobs out of SQLite.
+
+        A chunk with no vector yet has no row. Another index of the
+        repository can store its vector, and this index then changes in
+        nothing. So bring a matrix that lacks a row up to date after each
+        commit to the store of vectors, and never write it to the file.
         """
         with self._lock:
-            token = (self._writes, self._data_version())
+            token = self._token()
             cache = self._matrix_cache
-            if cache is not None and cache[0] == token:
-                return cache[1].identifiers, cache[1].vectors
+            if cache is not None and cache.current(token):
+                return cache.matrix.identifiers, cache.matrix.vectors
 
             # Read the stamp, the proof, and the rows in one state of the
             # index. Begin inside the try, as ``_lexical`` does.
@@ -1501,7 +1543,8 @@ class SqliteVectorStore:
                     self._db.execute("BEGIN")
                 stamp = self._stamp()
                 proof = self._proof()
-                found = self._matrix_file.map(width, stamp)
+                rows = self._count_rows()
+                found = self._matrix_file.map(width, stamp, rows)
                 if found is None:
                     held = self._updatable(width, proof)
                 if held is not None:
@@ -1513,6 +1556,7 @@ class SqliteVectorStore:
                 if begins:
                     self._db.rollback()
 
+            whole = len(found.identifiers) == rows
             settled = time.monotonic() - self._last_write > SETTLE_SECONDS
             # A matrix read from the blobs is written to the file at once,
             # so the next process maps it. A matrix brought up to date
@@ -1520,9 +1564,9 @@ class SqliteVectorStore:
             # more than the update itself.
             if held is not None:
                 self._brought_up_to_date = True
-            elif read and len(found.identifiers) and (self._writes == 0 or settled):
+            elif read and rows and whole and (self._writes == 0 or settled):
                 self._matrix_file.save(stamp, found)
-            self._matrix_cache = (token, found, proof)
+            self._matrix_cache = _Kept(token, found, proof, whole)
             return found.identifiers, found.vectors
 
     def _updatable(self, width: int | None, proof: tuple[int, int]) -> Matrix | None:
@@ -1533,9 +1577,9 @@ class SqliteVectorStore:
         named.
         """
         cache = self._matrix_cache
-        if cache is None or cache[2] != proof:
+        if cache is None or cache.proof != proof:
             return None
-        held = cache[1]
+        held = cache.matrix
         if width is not None and width != int(held.vectors.shape[1]):
             return None
         return held
@@ -1649,9 +1693,26 @@ class SqliteVectorStore:
         ).fetchone()
         return int(cookie[0]), 0 if row is None else int(row[0])
 
-    def _data_version(self) -> int:
-        """Return SQLite's counter of commits made by other connections."""
-        return int(self._db.execute("PRAGMA data_version").fetchone()[0])
+    def _token(self) -> tuple[int, int, int]:
+        """Return what moves when a write can change the matrix.
+
+        Give the count of the writes of this store, then SQLite's counter of
+        the commits of other connections, to the index and to the store of
+        vectors.
+        """
+        index, vectors = (
+            int(self._db.execute(f"PRAGMA {schema}.data_version").fetchone()[0])
+            for schema in ("main", self._vectors_schema())
+        )
+        return self._writes, index, vectors
+
+    def _count_rows(self) -> int:
+        """Return how many rows a matrix has when no vector is absent."""
+        row = self._db.execute(
+            "SELECT (SELECT COUNT(*) FROM main.chunks) "
+            "+ (SELECT COUNT(*) FROM main.windows)"
+        ).fetchone()
+        return int(row[0])
 
     def _stamp(self) -> tuple[int, int]:
         """Return the index state a matrix file must match to be current.
@@ -1676,7 +1737,7 @@ class SqliteVectorStore:
         the kept one is stale or absent, so the first query of the next
         process maps the file and does not read the blobs. Leave the
         file current as well when a query brought the matrix up to date
-        and the matrix is still current.
+        and the matrix is still current. Write no matrix that lacks a row.
         """
         if not self._writes and not self._brought_up_to_date:
             return
@@ -1688,8 +1749,9 @@ class SqliteVectorStore:
             stamp = self._stamp()
             if stamp == self._matrix_file.saved:
                 return
-            if cache is not None and cache[0] == (self._writes, self._data_version()):
-                found = cache[1]
+            rows = self._count_rows()
+            if cache is not None and cache.current(self._token()):
+                found = cache.matrix
             elif not self._writes:
                 # A store that only read leaves a stale matrix alone.
                 return
@@ -1708,7 +1770,7 @@ class SqliteVectorStore:
         finally:
             if begins:
                 self._db.rollback()
-        if len(found.identifiers):
+        if rows and len(found.identifiers) == rows:
             self._matrix_file.save(stamp, found)
 
     def _details(

@@ -8,6 +8,9 @@ Resolve options in this order, where later sources win::
 
     defaults < user config < project config < environment < command line
 
+An option that decides what a stored index holds comes from the first
+three alone, through ``index_settings()``.
+
 The path to a config file is the one name outside that set. A file
 cannot name where to find itself, so ``--config`` and ``ISH_CONFIG``
 are read here rather than declared as a field. A file named that way
@@ -18,7 +21,7 @@ look for.
 import logging
 import os
 import tomllib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -192,7 +195,7 @@ def _opt(
     help: str,
     *,
     tree: bool | None = None,
-    scope: str = "index",
+    scope: str = "session",
     flag: str | None = None,
     table: tuple[str, ...] = (),
     pairs: bool = False,
@@ -210,9 +213,12 @@ def _opt(
     that runs a program, deletes what is stored, or decides who gets a
     text or a secret of the user says False. An option that does not say
     is refused, and a test fails for it.
-    *scope* says whether an option decides what enters the index or
-    only what a search returns. An index-scope option must never be settable
-    per call, because the next refresh would prune whatever it excluded.
+    *scope* says what the option decides. ``session``, the default, is
+    how a program runs or looks. ``query`` is what one search returns, and
+    a call may set only such an option. ``index`` is what a stored index
+    holds. ``index_settings()`` reads such an option from the config files
+    alone, because each program that writes an index must divide its files
+    in the same way.
 
     A list option with *table* also takes, in a file, a table for each
     item, with those keys. The first key is required. The item is the
@@ -248,7 +254,7 @@ class Settings:
 
     embedder: str = field(
         default=DEFAULT_EMBEDDER,
-        metadata=_opt(EMBEDDING, "Embedding backend to use.", tree=True),
+        metadata=_opt(EMBEDDING, "Embedding backend to use.", tree=True, scope="index"),
     )
     model: str = field(
         default="",
@@ -256,6 +262,7 @@ class Settings:
             EMBEDDING,
             "Override the backend model. Empty uses the backend default.",
             tree=True,
+            scope="index",
         ),
     )
     ollama_pull: bool = field(
@@ -315,7 +322,12 @@ class Settings:
     ignore: tuple[str, ...] = field(
         default=DEFAULT_IGNORE,
         metadata=_opt(
-            INDEXED, "Directory names to skip.", tree=True, nargs="+", metavar="DIR"
+            INDEXED,
+            "Directory names to skip.",
+            tree=True,
+            scope="index",
+            nargs="+",
+            metavar="DIR",
         ),
     )
     include: tuple[str, ...] = field(
@@ -324,6 +336,7 @@ class Settings:
             INDEXED,
             "Index only paths matching these regular expressions.",
             tree=True,
+            scope="index",
             nargs="+",
             metavar="REGEX",
         ),
@@ -334,6 +347,7 @@ class Settings:
             INDEXED,
             "Never index a path matching these regular expressions.",
             tree=True,
+            scope="index",
             nargs="+",
             metavar="REGEX",
         ),
@@ -447,6 +461,7 @@ class Settings:
             INDEXED,
             "Load parsers from the user configuration directory.",
             tree=False,
+            scope="index",
             action="boolean_optional",
         ),
     )
@@ -458,6 +473,7 @@ class Settings:
             "by the name each was installed under. ish runs their code, so a "
             "config file in a tree cannot set it.",
             tree=False,
+            scope="index",
             nargs="+",
             metavar="PACKAGE",
         ),
@@ -468,6 +484,7 @@ class Settings:
             INDEXED,
             "Skip files that git ignores.",
             tree=True,
+            scope="index",
             action="boolean_optional",
         ),
     )
@@ -478,6 +495,7 @@ class Settings:
             "Index paths matching these expressions although git ignores them. "
             "Anchored at the tree root, like include.",
             tree=True,
+            scope="index",
             nargs="+",
             metavar="REGEX",
         ),
@@ -491,6 +509,7 @@ class Settings:
             "them. Judged like exclude. A file takes a [[grepable]] table with "
             "path and holds.",
             tree=True,
+            scope="index",
             table=("path", "holds"),
             split="\n",
             nargs="+",
@@ -519,6 +538,7 @@ class Settings:
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
             tree=False,
+            scope="index",
             table=("name:labels", "url|path", "revision", "link"),
             split="\n",
             nargs="+",
@@ -533,6 +553,7 @@ class Settings:
             "'NAME=glob'. They replace include for that source. A "
             "[[sources]] table takes them as include.",
             tree=False,
+            scope="index",
             nargs="+",
             metavar="NAME=GLOB",
         ),
@@ -572,6 +593,7 @@ class Settings:
             "'NAME=glob'. They add to exclude. A [[sources]] table takes "
             "them as exclude.",
             tree=False,
+            scope="index",
             nargs="+",
             metavar="NAME=GLOB",
         ),
@@ -583,6 +605,7 @@ class Settings:
             "How many tokens the embedding model reads of each chunk. The chunk "
             "cap follows from it. Changing it embeds every chunk again.",
             tree=True,
+            scope="index",
             type=int,
             metavar="N",
         ),
@@ -594,6 +617,7 @@ class Settings:
             "Index a file that yields more chunks than this as one chunk. "
             "A file that yields thousands is generated.",
             tree=True,
+            scope="index",
             type=int,
             metavar="N",
         ),
@@ -607,6 +631,7 @@ class Settings:
             "table, in seconds a page, and needs the pdf extra. Changing it "
             "reads every file again.",
             tree=True,
+            scope="index",
             choices=["text", "docling"],
         ),
     )
@@ -618,6 +643,7 @@ class Settings:
             "one more vector of it, so a search finds one sentence of a long "
             "section. For a tree of specifications. Costs more vectors.",
             tree=True,
+            scope="index",
             action="boolean_optional",
         ),
     )
@@ -627,6 +653,7 @@ class Settings:
             INDEXED,
             "Languages to parse. Empty enables every registered parser.",
             tree=True,
+            scope="index",
             nargs="+",
             metavar="LANG",
         ),
@@ -639,6 +666,7 @@ class Settings:
             "and has no byte order mark, such as cp1252 or shift_jis. Put an "
             "encoding that reads every byte, such as latin-1, last.",
             tree=True,
+            scope="index",
             nargs="+",
             metavar="ENCODING",
         ),
@@ -770,11 +798,6 @@ class Settings:
             metavar="TREE",
         ),
     )
-    # Index scope, although a theme decides nothing about what is
-    # indexed. Scope answers one question: may a call override this?
-    # The answer is no. Only the TUI draws, and it takes the theme once
-    # at startup, so a per-call override would have nothing to apply it
-    # to. The two buckets hold no third answer.
     tui_theme: str = field(
         default="",
         metadata=_opt(
@@ -1024,9 +1047,9 @@ class Settings:
             commands=(),
         ),
     )
-    # Index scope, so that no call can override them. These three decide
-    # where the text of a document may go. Only the operator of a server
-    # sets them, in the config file or on the command line.
+    # Never query scope, so that no call can override them. These three
+    # decide where the text of a document may go. Only the operator of a
+    # server sets them, in the config file or on the command line.
     language_model: str = field(
         default="",
         metadata=_opt(
@@ -1634,11 +1657,20 @@ def choices_of(name: str) -> tuple[str, ...]:
 def query_scope_names() -> tuple[str, ...]:
     """Return the options an interface may accept for a single call.
 
-    These narrow what a search returns. Everything else decides what
-    enters the index, and letting a caller change that per call would
-    make the next refresh prune whatever the call excluded.
+    These narrow what a search returns. Every other option belongs to the
+    program that runs, or decides what a stored index holds.
     """
-    return tuple(f.name for f in fields(Settings) if f.metadata.get("scope") == "query")
+    return _names_of_scope("query")
+
+
+def index_scope_names() -> tuple[str, ...]:
+    """Return the options that decide what a stored index holds."""
+    return _names_of_scope("index")
+
+
+def _names_of_scope(scope: str) -> tuple[str, ...]:
+    """Return the options whose field names *scope*."""
+    return tuple(f.name for f in fields(Settings) if f.metadata["scope"] == scope)
 
 
 def keymap_of(settings: Settings, interface: str) -> str:
@@ -1795,6 +1827,11 @@ def _joined_list(key: str, value: Any) -> str:
     return ",".join(words)
 
 
+# The unknown options already named in a warning, each with its source. A
+# refresh reads each config file again, so a warning names an option once.
+_UNKNOWN: set[tuple[str, str]] = set()
+
+
 def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
     """Keep the known options from *raw*, reporting the rest to stderr."""
     raw = _spread_sources(source, raw)
@@ -1802,7 +1839,9 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
     accepted: dict[str, Any] = {}
     for key, value in raw.items():
         if key not in known:
-            log.warning("Ignore unknown option %r in %s", key, source)
+            if (source, key) not in _UNKNOWN:
+                _UNKNOWN.add((source, key))
+                log.warning("Ignore unknown option %r in %s", key, source)
             continue
         meta = known[key].metadata
         accepted[key] = _coerce(
@@ -2228,6 +2267,7 @@ def load_settings(
     *,
     start: Path | None = None,
     environ: Mapping[str, str] | None = None,
+    projects: bool = True,
 ) -> Settings:
     """Resolve settings from every source and return them.
 
@@ -2237,7 +2277,8 @@ def load_settings(
     A ``config`` key in *overrides*, or ``ISH_CONFIG`` in the
     environment, names one file to read in place of the project files
     at and above *start*. The key wins over the variable, the way a
-    flag wins over the environment everywhere else.
+    flag wins over the environment everywhere else. Without *projects*,
+    read no project file.
 
     Turn ``ollama_pull`` off, whatever sets it, when a file of the tree
     alone names the model or its backend, and give that model as a
@@ -2264,7 +2305,7 @@ def load_settings(
         settings = replace(settings, **_read_named(Path(named).expanduser()))
         trusted.add(settings.model)
         embedder = settings.embedder
-    else:
+    elif projects:
         # Outermost first, so the nearest file wins key by key.
         for project in project_configs(start):
             settings = replace(settings, **_from_a_tree(project))
@@ -2286,6 +2327,118 @@ def load_settings(
     return replace(
         settings, remote=named_servers.chosen(settings.remote, settings.remotes)
     )
+
+
+def index_settings(settings: Settings, tree: Path | None) -> Settings:
+    """Return *settings* with what decides the stored index of *tree* from the files.
+
+    Each option of scope ``index`` takes the value of the user file and of
+    the project files at and above *tree*. A variable, a flag, and a named
+    config file change none of them. Two programs with different variables
+    would otherwise each divide the files of one index in their own way,
+    and each would read every file again after the other.
+
+    With no *tree*, take the user file alone. It decides the sources, which
+    no file of a tree can set.
+
+    An index in memory belongs to one program, so with ``no_cache`` return
+    *settings* as they are.
+
+    A model that only a file of the tree gives is a ``ModelOfATree``, and
+    ish pulls no such model, as ``load_settings()`` says.
+    """
+    if settings.no_cache:
+        return settings
+    decided = load_settings(start=tree, environ={}, projects=tree is not None)
+    changed = {name: getattr(decided, name) for name in _unheeded(settings, decided)}
+    if {"model", "embedder"} & set(changed):
+        # The mark of a model says who chose the model and its backend.
+        changed["model"] = decided.model
+        if isinstance(decided.model, ModelOfATree):
+            changed["ollama_pull"] = False
+    return replace(settings, **changed)
+
+
+def _unheeded(settings: Settings, decided: Settings) -> list[str]:
+    """Return each option of scope ``index`` whose value differs between the two."""
+    return [
+        name
+        for name in index_scope_names()
+        if getattr(settings, name) != getattr(decided, name)
+    ]
+
+
+# The options already named in a warning of ``warn_of_unheeded()``.
+_UNHEEDED: set[str] = set()
+
+
+def warn_of_unheeded(
+    settings: Settings,
+    decided: Settings,
+    tree: Path,
+    overrides: Mapping[str, Any] | None = None,
+    *,
+    among: Collection[str] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    """Say which options of *settings* do not change the stored index of *tree*.
+
+    *decided* is what ``index_settings()`` made of *settings*, and
+    *overrides* are the options of the command line. Name the flag, the
+    variable, or the named config file that set the option, and the file
+    to use in its place. Name each option once in a process, and with
+    *among* only those that it holds. Say nothing of an option that has
+    the same value in the files, or that a caller set in Python. Never
+    show a value, because it can hold a password.
+    """
+    environ = environ if environ is not None else os.environ
+    for name in _unheeded(settings, decided):
+        if name in _UNHEEDED or (among is not None and name not in among):
+            continue
+        source = _source_over_the_files(name, overrides or {}, environ)
+        if source is None:
+            continue
+        _UNHEEDED.add(name)
+        log.warning(
+            "%s does not change a stored index. Set %s in %s.",
+            source,
+            name,
+            _file_for(name, tree),
+        )
+
+
+def _source_over_the_files(
+    name: str, overrides: Mapping[str, Any], environ: Mapping[str, str]
+) -> str | None:
+    """Return what sets option *name* over the config files of a tree, or None.
+
+    Follow the precedence of ``load_settings()``: the flag, the variable,
+    then the named config file.
+    """
+    given = overrides.get(name)
+    if given is not None:
+        return f"--{'no-' if given is False else ''}{name.replace('_', '-')}"
+    variable = ENV_PREFIX + name.upper()
+    if variable in environ:
+        return variable
+    named = overrides.get(CONFIG_OPTION) or environ.get(CONFIG_ENV_VAR)
+    if named:
+        path = Path(named).expanduser()
+        if name in _read_toml(path):
+            return f"{name} in {path}"
+    return None
+
+
+def _file_for(name: str, tree: Path) -> Path:
+    """Return the config file where a person sets option *name* for *tree*.
+
+    Take the user file for an option that no file in a tree may set.
+    Otherwise take the nearest project file, or the place of one at the
+    top of *tree* when there is none.
+    """
+    if name in NOT_FROM_A_TREE:
+        return user_config_path()
+    return find_project_config(tree) or config_names(tree)[0]
 
 
 def set_above_the_user(
