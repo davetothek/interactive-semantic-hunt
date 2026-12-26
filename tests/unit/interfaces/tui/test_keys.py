@@ -1374,6 +1374,8 @@ class TestTheSharedKeys:
         async def body(app: IshApp, *, normal_mode: bool):
             copied: list[str] = []
             app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+            # No result holds a "j". Let no search of it empty the list first.
+            app.debounce = 60.0
             async with app.run_test(size=(80, 24)) as pilot:
                 await _ready(app, pilot)
                 if normal_mode:
