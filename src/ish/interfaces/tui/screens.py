@@ -19,7 +19,7 @@ opens the place, and says no when it cannot leave its own.
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from textual import events
 from textual.app import ComposeResult
@@ -109,7 +109,64 @@ class Choice:
 ENDS = frozenset({"quit", "interrupt"})
 
 
-class OverScreen(ModalScreen[None]):
+class ClosingScreen[R](ModalScreen[R]):
+    """A screen over a window that closes once, and loses no key as it does.
+
+    Keys can come faster than the screen closes, from a held key or from a
+    program that types. They wait at the screen then, behind the key that
+    closes it. So the screen reads each key here, in order. A key after the
+    closing one goes on to what the terminal shows by then, as a slower key
+    does.
+    """
+
+    @property
+    def on_top(self) -> bool:
+        """Return True while no screen is above this one, and it has not closed.
+
+        A window that ends has no screen at all.
+        """
+        return self.app.screen_stack[-1:] == [self]
+
+    async def on_key(self, event: events.Key) -> None:
+        """Read a key, or give it to the window when the screen has closed."""
+        event.stop()
+        if self.on_top:
+            await self.take_key(event)
+        elif self.app.screen_stack:
+            await self.app.on_event(events.Key(event.key, event.character))
+
+    async def take_key(self, event: events.Key) -> None:
+        """Run the binding of a key, if it has one.
+
+        The app does this for a key that goes up to it, a while later.
+        """
+        await self.app._check_bindings(event.key)
+
+    def close(self, result: R | None = None) -> bool:
+        """Close the screen. Return False when it has closed already.
+
+        ``dismiss()`` takes the screen on top away, whichever it is, so only
+        this method calls it.
+        """
+        if not self.on_top:
+            return False
+        self.dismiss(result)
+        return True
+
+
+class ScreenList(ReadableList):
+    """The list of a screen, whose keys the screen reads at once.
+
+    A key that goes up from the list to the screen takes a while, in which
+    the next key can overtake it.
+    """
+
+    async def _on_key(self, event: events.Key) -> None:
+        event.prevent_default()
+        await cast(ClosingScreen, self.screen).on_key(event)
+
+
+class OverScreen(ClosingScreen[None]):
     """A screen over a window, where ctrl+c and ctrl+q end the window too.
 
     A modal screen of Textual hides the bindings of the window, so the
@@ -121,6 +178,37 @@ class OverScreen(ModalScreen[None]):
         Binding("ctrl+c", "app.interrupt", "Quit", show=False, priority=True),
         Binding("ctrl+q", "app.quit", "Quit", show=False, priority=True),
     ]
+
+
+class ListScreen(OverScreen):
+    """A screen with a list, where Enter or a click chooses a row."""
+
+    async def take_key(self, event: events.Key) -> None:
+        # The list tells of a choice in a message, which the next key overtakes.
+        if event.key == "enter":
+            await self.action_choose()
+        else:
+            await super().take_key(event)
+
+    async def on_option_list_option_selected(
+        self, event: OptionList.OptionSelected
+    ) -> None:
+        """Choose the row of a click, but not twice."""
+        event.stop()
+        if self.on_top:
+            await self.action_choose()
+
+    async def action_choose(self) -> None:
+        """Do what the screen does with the marked row."""
+
+    def action_close(self) -> None:
+        self.close()
+
+    def action_cursor(self, step: int) -> None:
+        """Mark the row *step* rows on, as the arrows do."""
+        listed = self.query_one(OptionList)
+        at = (listed.highlighted or 0) + step
+        listed.highlighted = max(0, min(listed.option_count - 1, at))
 
 
 # The keys that scroll the list of the keys, and the share of its height
@@ -171,18 +259,17 @@ class KeysScreen(OverScreen):
         more = "↑↓ more · any other key closes"
         box.border_subtitle = more if box.max_scroll_y else "any key closes"
 
-    def on_key(self, event: events.Key) -> None:
-        event.stop()
+    async def take_key(self, event: events.Key) -> None:
         box = self.query_one(Vertical)
         share = self._scrolls.get(event.key)
         if share is None or not box.max_scroll_y:
-            self.dismiss()
+            self.close()
             return
         rows = round(share * box.size.height)
         box.scroll_relative(y=rows, animate=False, immediate=True)
 
 
-class SettingsScreen(OverScreen):
+class SettingsScreen(ListScreen):
     """The options of the TUI. Enter or the arrows change the marked one.
 
     *write* writes an option and takes it, and returns why it could not,
@@ -227,7 +314,7 @@ class SettingsScreen(OverScreen):
         with Vertical() as box:
             box.border_title = "Settings"
             box.border_subtitle = "enter or ← → change · esc close"
-            yield ReadableList(*(Option(c.line()) for c in self.choices), id="choices")
+            yield ScreenList(*(Option(c.line()) for c in self.choices), id="choices")
             yield Static(f"A change is written to {self.where}", id="where")
 
     def on_mount(self) -> None:
@@ -235,17 +322,7 @@ class SettingsScreen(OverScreen):
         listed.highlighted = 0
         listed.focus()
 
-    def action_close(self) -> None:
-        self.dismiss()
-
-    def action_cursor(self, step: int) -> None:
-        """Mark the option *step* rows on, as the arrows do."""
-        listed = self.query_one(OptionList)
-        at = (listed.highlighted or 0) + step
-        listed.highlighted = max(0, min(listed.option_count - 1, at))
-
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        event.stop()
+    async def action_choose(self) -> None:
         self.action_step(1)
 
     def action_step(self, step: int) -> None:
@@ -268,7 +345,7 @@ class SettingsScreen(OverScreen):
         listed.replace_option_prompt_at_index(index, choice.line())
 
 
-class ConfirmScreen(ModalScreen[bool]):
+class ConfirmScreen(ClosingScreen[bool]):
     """A question that ``y`` answers yes. Any other key answers no."""
 
     DEFAULT_CSS = SCREEN_CSS.format(name="ConfirmScreen")
@@ -284,12 +361,11 @@ class ConfirmScreen(ModalScreen[bool]):
             box.border_subtitle = "y yes · any other key no"
             yield Static(Content(plain(self.text)), id="question-text")
 
-    def on_key(self, event: events.Key) -> None:
-        event.stop()
-        self.dismiss(event.character == "y")
+    async def take_key(self, event: events.Key) -> None:
+        self.close(event.character == "y")
 
 
-class ChatsScreen(OverScreen):
+class ChatsScreen(ListScreen):
     """The chats kept of a tree: open one, pin or unpin it, or delete it.
 
     *listed* reads the chats again, the pinned ones first. *pin* pins a
@@ -350,7 +426,7 @@ class ChatsScreen(OverScreen):
             box.border_subtitle = (
                 f"{move} move · ↵ open · p pin or unpin · d delete · esc close"
             )
-            yield ReadableList(id="kept-chats")
+            yield ScreenList(id="kept-chats")
 
     def on_mount(self) -> None:
         self.show(None)
@@ -360,7 +436,7 @@ class ChatsScreen(OverScreen):
         """Read the chats again, and mark the chat *marked*, else the first."""
         self.chats = self._listed()
         if not self.chats:
-            self.dismiss()
+            self.close()
             return
         listed = self.query_one(OptionList)
         listed.clear_options()
@@ -374,22 +450,10 @@ class ChatsScreen(OverScreen):
         """Return the marked chat."""
         return self.chats[self.query_one(OptionList).highlighted or 0]
 
-    def action_close(self) -> None:
-        self.dismiss()
-
-    def action_cursor(self, step: int) -> None:
-        """Mark the chat *step* rows on, as the arrows do."""
-        listed = self.query_one(OptionList)
-        at = (listed.highlighted or 0) + step
-        listed.highlighted = max(0, min(listed.option_count - 1, at))
-
-    async def on_option_list_option_selected(
-        self, event: OptionList.OptionSelected
-    ) -> None:
-        event.stop()
+    async def action_choose(self) -> None:
         chosen = self.marked()
-        self.dismiss()
-        await self._opened(chosen)
+        if self.close():
+            await self._opened(chosen)
 
     def action_pin(self) -> None:
         """Pin the marked chat, or unpin it, and list the chats again."""
@@ -427,7 +491,7 @@ class ChatsScreen(OverScreen):
         )
 
 
-class PlacesScreen(OverScreen):
+class PlacesScreen(ListScreen):
     """The places a person can open: the trees of this machine, and the server.
 
     *notes* reads the state of each row on a thread, because a folder can
@@ -488,7 +552,7 @@ class PlacesScreen(OverScreen):
         with Vertical() as box:
             box.border_title = "Open a tree"
             box.border_subtitle = f"{move} move · ↵ open · ^r other side · esc close"
-            yield ReadableList(*(Option(self.line(row)) for row in self.rows))
+            yield ScreenList(*(Option(self.line(row)) for row in self.rows))
             if self.last:
                 yield Static(Content(self.last), id="no-server")
 
@@ -523,21 +587,12 @@ class PlacesScreen(OverScreen):
             if note:
                 listed.replace_option_prompt_at_index(at, self.line(row, note))
 
-    def action_close(self) -> None:
-        self.dismiss()
-
-    def action_cursor(self, step: int) -> None:
-        """Mark the place *step* rows on, as the arrows do."""
-        listed = self.query_one(OptionList)
-        at = (listed.highlighted or 0) + step
-        listed.highlighted = max(0, min(listed.option_count - 1, at))
-
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        event.stop()
-        if self._opened(self.rows[event.option_index].place):
-            self.dismiss()
+    async def action_choose(self) -> None:
+        marked = self.query_one(OptionList).highlighted or 0
+        if self._opened(self.rows[marked].place):
+            self.close()
 
     def action_other(self) -> None:
         """Go to the other side, without a look at the list."""
         if self._other():
-            self.dismiss()
+            self.close()

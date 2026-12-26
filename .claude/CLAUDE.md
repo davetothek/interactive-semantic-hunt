@@ -249,7 +249,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/assets/editing_field.js` | The keys of the normal mode in a textarea of a browser: the modes, the block cursor, and the actions of the view, over `editing.js` |
 | Interface | `src/ish/interfaces/tui/keymap.py` | The keymaps `standard` and `vim`, and the mode of the field of a window |
 | Interface | `src/ish/interfaces/tui/cursor.py` | `BeamDriver`, the one writer of the cursor of the terminal: a beam in the insert mode of `vim`, and the shape of the user again at each way out |
-| Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, the settings on F2, which write one option to the config file of the user, and the kept chats on `ctrl+l` of the chat, to open, pin, or delete one |
+| Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, the settings on F2, which write one option to the config file of the user, and the kept chats on `ctrl+l` of the chat, to open, pin, or delete one. `ClosingScreen`, the one place that reads the key that closes a screen, closes it once, and passes on the keys after it |
 | Interface | `src/ish/interfaces/tui/rows.py` | One line of the result list, laid out at the width it gets: kind, name, place, score. One source of a reply in the chat |
 | Interface | `src/ish/interfaces/tui/source.py` | The source in the preview of the picker and the chat, with the lines of a result marked |
 | Interface | `src/ish/interfaces/tui/theme.py` | The Textual themes `ish-paper` and `ish-ink`, the Pygments theme of the preview, and the theme a TUI keeps as it ends |

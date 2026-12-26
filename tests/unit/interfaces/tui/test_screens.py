@@ -6,13 +6,17 @@ that file wins over it, so the screen names the source and writes nothing.
 """
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from textual import events
 from textual.app import App, ComposeResult
+from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 
-from ish.interfaces.places import Place
+from ish.application.ports.chat_store import StoredChat
+from ish.interfaces.places import Place, Row
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import (
@@ -24,7 +28,14 @@ from ish.interfaces.tui.frame import (
     side_part,
 )
 from ish.interfaces.tui.keymap import Modes
-from ish.interfaces.tui.screens import Choice, SettingsScreen
+from ish.interfaces.tui.screens import (
+    ChatsScreen,
+    Choice,
+    ConfirmScreen,
+    KeysScreen,
+    PlacesScreen,
+    SettingsScreen,
+)
 from ish.settings import Settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
     FakeSession,
@@ -367,3 +378,172 @@ class TestTheFrame:
                 return app.query_one(Input).value
 
         assert run(body()) == "jk"
+
+
+class TestKeysThatComeTogether:
+    """Keys that came faster than a screen closed ended the window.
+
+    The second key reached the screen after the first one closed it. The
+    list of the keys then took the screen of the window away, which is a
+    ``ScreenStackError``. The other screens lost the key, or did their work
+    twice.
+    """
+
+    @staticmethod
+    async def burst(app: Framed, *keys: str) -> None:
+        """Send *keys* in one go, as a terminal gives the keys of one read."""
+        for name in keys:
+            character = name if len(name) == 1 else None
+            app.post_message(events.Key(name, character))
+
+    def after(
+        self, screen: Callable[[], ModalScreen], *keys: str
+    ) -> tuple[str, str, bool]:
+        """Return the screen, the question, and the mode after a burst of *keys*."""
+
+        async def body():
+            app = ChatApp(Session(), environ={})
+            app.modes.use("vim")
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                app.push_screen(screen())
+                await pilot.pause()
+                await self.burst(app, *keys)
+                for _ in range(3):
+                    await pilot.pause()
+                value = app.query_one("#question", Input).value
+                return type(app.screen).__name__, value, app.modes.normal
+
+        return run(body())
+
+    @staticmethod
+    def chats(
+        opened: list[str],
+        deleted: list[str] | None = None,
+        kept: tuple[str, ...] = ("one", "two"),
+    ) -> Callable[[], ChatsScreen]:
+        left = [StoredChat(name, "/tree", 0, 0, title=name) for name in kept]
+
+        async def open_chat(chat: StoredChat) -> None:
+            opened.append(chat.id)
+
+        async def delete(chat: StoredChat) -> None:
+            left.remove(chat)
+            assert deleted is not None
+            deleted.append(chat.id)
+
+        return lambda: ChatsScreen(
+            lambda: list(left),
+            line=lambda chat: chat.name,
+            pin=lambda chat: chat,
+            delete=delete,
+            opened=open_chat,
+            warning="",
+        )
+
+    @staticmethod
+    def places(opened: list[str]) -> Callable[[], PlacesScreen]:
+        def go(place: Place) -> bool:
+            opened.append(place.key)
+            return True
+
+        def other() -> bool:
+            opened.append("the other side")
+            return True
+
+        rows = [Row(Place("/one"), open=True), Row(Place("/two"))]
+        return lambda: PlacesScreen(rows, notes=lambda rows: {}, opened=go, other=other)
+
+    def test_the_keys_after_the_one_that_closes_f1_reach_the_question(self) -> None:
+        def keys() -> KeysScreen:
+            return KeysScreen([("a", "b")])
+
+        assert self.after(keys, "x", "a", "b", "c") == ("Screen", "abc", False)
+        # A second Esc leaves the insert mode, as it does without a screen.
+        assert self.after(keys, "escape", "a", "b", "escape") == ("Screen", "ab", True)
+        assert self.after(keys, "x", "f1") == ("KeysScreen", "", False)
+
+    def test_the_keys_after_an_answer_reach_the_question(self) -> None:
+        answers: list[bool | None] = []
+
+        async def body():
+            app = ChatApp(Session(), environ={})
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                app.push_screen(ConfirmScreen("Leave", "Leave it?"), answers.append)
+                await pilot.pause()
+                await self.burst(app, *"yes")
+                await pilot.pause()
+                await pilot.pause()
+                return type(app.screen).__name__, app.query_one("#question", Input)
+
+        name, field = run(body())
+        assert (name, field.value, answers) == ("Screen", "es", [True])
+
+    def test_the_keys_after_the_one_that_closes_the_settings(self) -> None:
+        wrote: list[str] = []
+
+        def settings() -> SettingsScreen:
+            choice = Choice("tui_group", "Group", ("a", "b"), "a")
+            return SettingsScreen([choice], lambda n, v: wrote.append(n) or "", "x")
+
+        # A slower l goes to the question too, and changes no option.
+        assert self.after(settings, "l", "q", "l", "a") == ("Screen", "la", False)
+        assert wrote == ["tui_group"]
+
+    def test_a_second_enter_opens_a_chat_once(self) -> None:
+        opened: list[str] = []
+        shown = self.after(self.chats(opened), "j", "enter", "j", "a")
+        assert (shown, opened) == (("Screen", "ja", False), ["two"])
+        opened.clear()
+        self.after(self.chats(opened), "enter", "enter", "enter")
+        assert opened == ["one"]
+
+    def test_a_second_enter_opens_a_place_once(self) -> None:
+        opened: list[str] = []
+        shown = self.after(self.places(opened), "j", "enter", "o", "k")
+        assert (shown, opened) == (("Screen", "ok", False), ["/two"])
+        opened.clear()
+        self.after(self.places(opened), "ctrl+r", "a")
+        assert opened == ["the other side"]
+
+    def test_a_key_after_the_question_of_a_delete_answers_it(self) -> None:
+        opened: list[str] = []
+        deleted: list[str] = []
+        chats = self.chats(opened, deleted)
+        assert self.after(chats, "d", "y") == ("ChatsScreen", "", False)
+        assert (opened, deleted) == ([], ["one"])
+        # Any other key answers no, and the key after it is for the list.
+        assert self.after(chats, "d", "n", "q", "a") == ("Screen", "a", False)
+        assert deleted == ["one"]
+
+    def test_a_screen_closes_once_and_never_the_window_below(self) -> None:
+        async def body():
+            app = ChatApp(Session(), environ={})
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                keys = KeysScreen([("a", "b")])
+                app.push_screen(keys)
+                await pilot.pause()
+                return keys.close(), keys.close(), type(app.screen).__name__
+
+        assert run(body()) == (True, False, "Screen")
+
+    def test_a_double_click_opens_a_place_once(self) -> None:
+        opened: list[str] = []
+
+        async def body():
+            app = ChatApp(Session(), environ={})
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                app.push_screen(self.places(opened)())
+                await pilot.pause()
+                await pilot.click(OptionList, offset=(3, 1), times=2)
+                await pilot.pause()
+                return type(app.screen).__name__
+
+        assert run(body()) == "Screen"
+        assert opened == ["/two"]
+
+    def test_a_key_after_the_end_of_the_window_does_nothing(self) -> None:
+        assert self.after(self.places([]), "q", "ctrl+q", "a")[0]

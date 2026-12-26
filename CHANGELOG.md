@@ -82,6 +82,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - With the keymap `vim`, the picker and the chat of the terminal keep the
   insert mode when you go to another window and come back. Before, the field
   was in the normal mode, and the next letters were commands.
+- Keys that come faster than a screen of the terminal closes, such as the
+  list of the keys on F1, no longer end the window with a Python traceback.
+  They go to the query or the question, as slower keys do. The same is true
+  for the settings on F2, the kept chats, the trees, and the question before
+  a delete. A second Enter there no longer opens a chat or a tree twice.
 - On SIGTERM, the picker and the chat of the terminal quit and give the
   terminal back, with exit code 130. Before, the full-screen view stayed on.
 - `ish --no-cache` finds the chunks of a tree that a live `ish serve` keeps
