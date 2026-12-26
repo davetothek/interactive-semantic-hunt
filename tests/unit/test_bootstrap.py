@@ -805,6 +805,60 @@ class TestChunkingStamp:
             bootstrap.chunking_stamp(Settings()) + ":pdf=docling"
         )
 
+    def test_a_package_with_a_parser_joins_the_stamp_with_its_version(
+        self, packages
+    ) -> None:
+        packages.install_wiki()
+        packages.install("ish-source", {"ish.file_sources": {"page": "x:y"}})
+        packages.install("ish-broken", {"ish.parsers": {"x": "ish_gone:x"}})
+        plain = bootstrap.chunking_stamp(Settings())
+        named = Settings(extensions=("ish-source", "ish-wiki", "ish-broken"))
+        assert bootstrap.chunking_stamp(named) == f"{plain}:extensions=ish-wiki==1.0"
+        others = Settings(extensions=("ish-source", "ish-broken", "ish-gone"))
+        assert bootstrap.chunking_stamp(others) == plain
+
+    def test_a_list_of_packages_gives_the_stamp_of_the_tuple(self, packages) -> None:
+        """A Python caller can give a list, which no cache takes as a key."""
+        packages.install_wiki()
+        listed = replace(Settings(), extensions=["ish-wiki"])
+        assert bootstrap.chunking_stamp(listed) == bootstrap.chunking_stamp(
+            Settings(extensions=("ish-wiki",))
+        )
+
+    def test_a_package_that_replaces_a_parser_reads_a_stored_file_again(
+        self, tmp_path, monkeypatch, packages
+    ) -> None:
+        """An unchanged file kept the chunks of the built-in parser."""
+        from tests.unit.packages import PARSER
+
+        packages.install(
+            "ish-dialect",
+            {"ish.parsers": {"python": "ish_dialect:WikitextParser"}},
+            {
+                "ish_dialect": PARSER.replace("wikitext", "python")
+                .replace(".wiki", ".py")
+                .replace('"section"', '"dialect"')
+            },
+        )
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: _StubEmbedder()
+        )
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def alpha():\n    pass\n")
+        plain = Settings(git=False, cache_dir=str(tmp_path / "cache"))
+        named = replace(plain, extensions=("ish-dialect",))
+        for settings, kind in (
+            (plain, "function"),
+            (named, "dialect"),
+            (plain, "function"),
+        ):
+            search = bootstrap.build_search(settings, tree, create=True)
+            search.build_index(tree)
+            (found,) = search.search("alpha", limit=5)
+            search.close()
+            assert found.chunk.kind == kind
+
     def test_the_index_is_built_with_the_stamp(self, tmp_path) -> None:
         settings = replace(Settings(), no_cache=True)
         search = bootstrap.build_search(settings, tmp_path, create=True)
@@ -2742,6 +2796,81 @@ class TestTreesOnAServer:
         assert page("specs=https://git.example.invalid/hw", project / "a.py") == (
             f"{(project / 'a.py').as_uri()}#L3-4"
         )
+
+    @pytest.mark.parametrize(
+        ("url", "address"),
+        [
+            ("wiki://wiki.example.invalid/hw", "wiki://wiki.example.invalid/hw"),
+            ("wiki+https://wiki.example.invalid/hw", "https://wiki.example.invalid/hw"),
+        ],
+    )
+    def test_a_tree_of_an_extension_is_refreshed_and_found(
+        self, project, offline, packages, url, address
+    ) -> None:
+        packages.install_wiki()
+        settings = Settings(
+            git=False, extensions=("ish-wiki",), sources=(f"specs={url}=7",)
+        )
+        assert bootstrap.build_files(settings).url_of(self.root()) == address
+        # Only a listing or a read imports the package.
+        assert "ish_wiki_source" not in sys.modules
+
+        refreshed = bootstrap.refresh_indexes(settings, project, create=True)
+        assert refreshed == [project, self.root()]
+        assert sys.modules["ish_wiki_source"].made == [(address, "7")]
+        search = bootstrap.build_search(settings, project)
+        found = {m.chunk.path for m in search.search("watchdog", limit=10)}
+        search.close()
+        assert self.root() / "pages/Watchdog.py" in found
+
+    def test_a_source_of_an_extension_that_breaks_skips_its_tree_alone(
+        self, project, offline, packages, caplog
+    ) -> None:
+        from tests.unit.packages import SOURCE
+
+        packages.install(
+            "ish-wiki",
+            {"ish.file_sources": {"wiki": "ish_wiki_source:WikiSource"}},
+            {
+                "ish_wiki_source": SOURCE.replace(
+                    "def listing(self):",
+                    "def listing(self):\n        if 'bad' in self.url:\n"
+                    "            raise IndexError('no line')",
+                )
+            },
+        )
+        settings = Settings(
+            git=False,
+            extensions=("ish-wiki",),
+            sources=("bad=wiki://h/bad", "whole=wiki://h/whole"),
+        )
+        with caplog.at_level("WARNING"):
+            refreshed = bootstrap.refresh_indexes(settings, project, create=True)
+        assert refreshed == [project, self.root().with_name("whole")]
+        assert "Cannot refresh wiki://h/bad: The 'wiki' source of" in caplog.text
+
+    def test_a_chunk_of_an_extension_links_to_the_link_of_its_entry(
+        self, project, packages
+    ) -> None:
+        from ish.domain.chunk import Chunk
+
+        packages.install_wiki()
+        found = Chunk(self.root() / "a/b.py", "", "function", "python", "f", 3, 4)
+
+        def page(entry: str) -> str:
+            settings = Settings(
+                git=False, extensions=("ish-wiki",), sources=(f"specs={entry}",)
+            )
+            return bootstrap.build_link_resolver(settings, project).link(found)
+
+        assert page("wiki+https://github.com/acme/hw") == ""
+        assert page("wiki://h/hw==https://w/{path}") == "https://w/a/b.py"
+
+    def test_a_prefix_that_no_package_gives_names_the_option(self, project) -> None:
+        settings = Settings(git=False, sources=("specs=wiki+https://h/hw",))
+        for no_cache in (False, True):
+            with pytest.raises(ValueError, match="'extensions' option"):
+                bootstrap.build_files(replace(settings, no_cache=no_cache))
 
     def test_a_server_that_is_down_skips_its_tree(
         self, project, server, offline, caplog

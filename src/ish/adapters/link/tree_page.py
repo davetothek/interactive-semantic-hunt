@@ -23,12 +23,15 @@ _COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 def page_template(url: str, kind: str, revision: str = "") -> str:
     """Return the template of the page of a file of the tree at *url*, or "".
 
-    *kind* is ``svn`` or ``git``. Subversion over HTTP shows a file at
+    *kind* is ``svn``, ``git``, or the kind of an extension, whose pages
+    this function does not know. Subversion over HTTP shows a file at
     its own URL. For git, know GitHub, GitLab, Bitbucket, Gerrit with
     Gitiles, and Gitea or Forgejo, by the name of the host. Return ""
     for a host this function does not know, and for a Gitea or Forgejo
     tree with no revision, whose default branch a URL cannot name.
     """
+    if kind not in ("svn", "git"):
+        return ""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
         return ""

@@ -449,6 +449,18 @@ class Settings:
             action="boolean_optional",
         ),
     )
+    extensions: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Load the parsers and the file sources of these installed packages, "
+            "by the name each was installed under. ish runs their code, so a "
+            "config file in a tree cannot set it.",
+            tree=False,
+            nargs="+",
+            metavar="PACKAGE",
+        ),
+    )
     git: bool = field(
         default=True,
         metadata=_opt(
@@ -493,8 +505,9 @@ class Settings:
             "is NAME=URL, NAME=URL=REVISION, NAME=URL=REVISION=LINK, or "
             "NAME=PATH. A / in NAME puts "
             "the source in a folder, such as hwe/specs. svn:// and svn+ "
-            "URLs name Subversion, and "
-            "other URLs name git. With no revision, follow the newest commit. "
+            "URLs name Subversion, KIND:// and KIND+ URLs name a source of "
+            "extensions, and other URLs name git. "
+            "With no revision, follow the newest commit. "
             "NAME:LABEL,LABEL gives labels for label:. "
             "A file takes a [[sources]] table with name, url or path, "
             "revision, link, labels, include, exclude, and [[sources.paths]] "

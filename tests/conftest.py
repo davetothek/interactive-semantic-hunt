@@ -3,6 +3,7 @@
 import functools
 import logging
 import os
+import sys
 import threading
 
 import pytest
@@ -79,6 +80,22 @@ def offline_pypi(monkeypatch):
     from ish.interfaces import updates
 
     monkeypatch.setattr(updates, "pypi_version", lambda timeout=0: None)
+
+
+@pytest.fixture()
+def packages(tmp_path_factory, monkeypatch):
+    """Give the test a directory of installed packages, and forget them after it."""
+    from tests.unit.packages import Packages, forget_packages
+
+    directory = tmp_path_factory.mktemp("site-packages")
+    monkeypatch.syspath_prepend(str(directory))
+    forget_packages()
+    before = set(sys.modules)
+    yield Packages(directory)
+    forget_packages()
+    for name in set(sys.modules) - before:
+        if str(directory) in str(getattr(sys.modules[name], "__file__", "")):
+            del sys.modules[name]
 
 
 def _record_made(monkeypatch: pytest.MonkeyPatch, cls: type) -> list:

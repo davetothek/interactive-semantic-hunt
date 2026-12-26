@@ -49,7 +49,7 @@ from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
 from ish.application.index import no_index
-from ish.application.named_sources import parse_abouts, parse_sources
+from ish.application.named_sources import parse_abouts
 from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
@@ -1567,7 +1567,7 @@ class Ish:
         named = [self.files.name_of(chunk.path) or "" for chunk in chunks]
         abouts = parse_abouts(self.settings.source_about)
         found: list[dict[str, object]] = []
-        for tree in parse_sources(self.settings.sources):
+        for tree in bootstrap.named_sources(self.settings):
             inside = tree.name + "/"
             found.append(
                 {

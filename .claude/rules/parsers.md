@@ -228,5 +228,11 @@ The `add-language` skill walks through it.
   records the path before the file is renamed into place. `bootstrap`
   gives the store to the parser and a prune to `Index` as
   `after_refresh`, which with `text` drops every document of the tree.
-- `_plugins.py` loads a parser from `~/.config/ish/parsers/`. Only that
-  directory, because a parser is code and code in a checkout was not chosen.
+- `_plugins.py` loads a parser from two places alone: a package that the
+  `extensions` option names, and `~/.config/ish/parsers/`. A parser is code,
+  and code in a checkout was not chosen. For one language, a package
+  replaces the built-in parser, and the directory replaces both. Check a
+  parser of either place in `_built()` and `_described()`.
+- `chunking_stamp()` names the version of each package that gives a parser.
+  The next refresh then reads every file again when such a package comes,
+  goes, or changes.

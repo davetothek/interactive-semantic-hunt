@@ -16,6 +16,13 @@ paths:
   and wires adapters into use cases. It does not hold a registry itself.
 - `build_files()` is the one place that builds a file source. Every
   reader of a file in a session goes through the `Files` it returns.
+- Code of a package comes only from the packages that `extensions` names,
+  through `adapters/_extensions.py`. Never list every installed package. A
+  run that names none does not import `importlib.metadata`.
+- `named_sources()` reads the `sources` option with the kinds of the
+  extensions, and `server_of()` of `application/named_sources.py` alone
+  decides the kind and the address of a URL. An extension never replaces
+  `svn` or `git`. A source of a package runs inside `GuardedSource`.
 - `build_access()` is the one place that reads the values of the
   authentication methods. It imports their registry inside the function,
   so a local search loads no authentication code. `build_login()` and

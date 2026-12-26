@@ -162,6 +162,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
+| Adapter | `src/ish/adapters/_extensions.py` | The entry points of the installed packages that the `extensions` option names, for the parsers and the file sources |
 | Adapter | `src/ish/adapters/_ollama.py` | The daemon host the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
 | Adapter | `src/ish/adapters/parser/python.py` | Python AST parser |
@@ -178,7 +179,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/_tree_sitter.py` | The Tree-sitter walk, for any grammar |
 | Adapter | `src/ish/adapters/parser/_limits.py` | `SizeLimited` and `CountLimited`, the chunk size and count caps, and `Names`, the bound on the names of the chunks of one file |
 | Adapter | `src/ish/adapters/parser/_lines.py` | `Lines`, the text of a run of lines, within a bound on what the chunks of one file repeat |
-| Adapter | `src/ish/adapters/parser/_plugins.py` | Parsers a user wrote |
+| Adapter | `src/ish/adapters/parser/_plugins.py` | Parsers of a package that the user named, and parsers a user wrote |
 | Adapter | `src/ish/adapters/embedder/__init__.py` | `EMBEDDERS` — every backend, and the recipe for adding one |
 | Adapter | `src/ish/adapters/embedder/_prefixes.py` | `PrefixingEmbedder`, task prefixes, query cache |
 | Adapter | `src/ish/adapters/embedder/_turn.py` | The marker a query leaves, and the wait a document batch takes |
@@ -207,6 +208,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/_names.py` | `is_name()`: whether a name that a server gives can name a file in its folder |
 | Adapter | `src/ish/adapters/file_source/_silence.py` | `Silence`: after one timeout, fail each later request to that server at once. `SourceTimeout`, the error that starts one |
+| Adapter | `src/ish/adapters/file_source/_guarded.py` | The file sources of the packages that the user named, by kind, and `GuardedSource`, which holds each to the port |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
 | Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, the limits on what a server sends in `_limits.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |

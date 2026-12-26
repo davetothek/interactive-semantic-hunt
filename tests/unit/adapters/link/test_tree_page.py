@@ -109,6 +109,9 @@ class TestHosts:
     def test_a_subversion_server_without_http_has_no_page(self) -> None:
         assert page_template("svn://svn.example.com/hw", "svn") == ""
 
+    def test_a_kind_of_an_extension_has_no_page(self) -> None:
+        assert page_template("https://github.com/acme/hw", "wiki", "3") == ""
+
 
 class TestTreePage:
     """Verify a chunk of a tree links to its page, and every other chunk as before."""

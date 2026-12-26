@@ -360,6 +360,51 @@ class TestTheGuiStaysOutOfASearch:
         )
         assert done.stdout.splitlines()[-1] == ""
 
+    @pytest.mark.parametrize("named", [(), ("--extensions", "ish-wiki")])
+    def test_only_a_search_with_an_extension_reads_the_packages(
+        self, tmp_path: Path, named: tuple[str, ...]
+    ) -> None:
+        """importlib.metadata takes 22 ms to import, and few people need it."""
+        from tests.unit.packages import PARSER, write_package
+
+        write_package(
+            tmp_path / "site",
+            "ish-wiki",
+            {"ish.parsers": {"wikitext": "ish_wiki_parser:WikitextParser"}},
+            {"ish_wiki_parser": PARSER},
+        )
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "Watchdog.wiki").write_text("The watchdog resets the board.\n")
+        (tree / "one.py").write_text("def one():\n    pass\n")
+        line = ["search", "watchdog", str(tree), "--no-cache", *named]
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                f"sys.path.append({str(tmp_path / 'site')!r})\n"
+                "from ish import bootstrap\n"
+                "from ish.interfaces.cli import run\n"
+                "class Fake:\n"
+                "    model_name = 'fake'\n"
+                "    def embed_documents(self, texts):\n"
+                "        return [[1.0, 0.0] for _ in texts]\n"
+                "    def embed_query(self, text):\n"
+                "        return [1.0, 0.0]\n"
+                "bootstrap.build_embedder = lambda settings: Fake()\n"
+                f"assert run({line!r}) == 0\n"
+                "print('importlib.metadata' in sys.modules)",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        *results, loaded = done.stdout.splitlines()
+        assert loaded == str(bool(named))
+        assert any("one.py" in line for line in results)
+        assert any("Watchdog.wiki" in line for line in results) == bool(named)
+
     def test_gui_runs_the_gui_program(self, monkeypatch) -> None:
         from ish.interfaces.cli import gui
 

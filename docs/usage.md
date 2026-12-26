@@ -1951,7 +1951,8 @@ of a server whose host is gone, and suggests the service when two or
 more servers read one tree that no ish-serve keeps. Linux shows all of
 it, macOS shows no tree, and Windows lists no server. It asks
 the embedding backend one query, and pulls no model. It builds the
-language model and asks it nothing. It exits with 1 when a check fails,
+language model and asks it nothing. It lists what each package of
+`extensions` gives, or why it did not load. It exits with 1 when a check fails,
 so a script can run it. The Health card in Trees of `ish gui` shows
 the same checks. When one command of ish fixes a finding with no prompt,
 Health shows a button that runs it, and then checks again: `ish

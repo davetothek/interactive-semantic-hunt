@@ -27,9 +27,11 @@ alike, and ``tests/unit/adapters/parser/test_registry.py`` checks the
 new entry against the port.
 
 A parser that belongs to one user rather than to ish goes in
-``~/.config/ish/parsers/`` as a module exposing ``parser()``; see
-``_plugins.py``. It joins the same table at run time and may replace a
-built-in entry of the same language. Such a parser may declare
+``~/.config/ish/parsers/`` as a module exposing ``parser()``. A parser
+of a package of its own has an entry point in the group ``ish.parsers``,
+and the user names the package in the ``extensions`` option. See
+``_plugins.py`` for both. Each joins the same table at run time and may
+replace a built-in entry of the same language. Such a parser may declare
 ``aliases`` and a ``category`` of its own, and reads as code otherwise.
 
 Only a language carries a plain name in this package. The machinery
@@ -40,7 +42,7 @@ Keep heavy imports out of module scope. Import a grammar or a library
 inside the method that needs it, so listing the languages costs nothing.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -111,22 +113,29 @@ PARSERS: dict[str, Language] = {
 """Every language ish reads, by the name it is registered under."""
 
 
-def available_parsers(plugins: Path | None = None) -> dict[str, Language]:
-    """Return every language available: built in, and written by the user.
+def available_parsers(
+    plugins: Path | None = None, extensions: Sequence[str] = ()
+) -> dict[str, Language]:
+    """Return every language available: built in, of a package, and of the user.
 
-    Read the parsers of the user from the directory *plugins*, or none
-    when it is None. A user parser replaces a built-in one of the same
-    language, which is how a project teaches ish about its own dialect
-    of a format.
+    Read the parsers of the packages *extensions*, and the parsers of the
+    user from the directory *plugins*, or none when it is None. For one
+    language, a parser of a package replaces the built-in one, and a
+    parser of the user replaces both. That is how a project teaches ish
+    about its own dialect of a format.
     """
-    if plugins is None:
-        return dict(PARSERS)
-
+    found = dict(PARSERS)
     # Import here, so a run that loads no plugin never reads the loader,
     # and so the loader may name Language without an import cycle.
-    from ish.adapters.parser._plugins import load_parsers
+    if extensions:
+        from ish.adapters.parser._plugins import extension_parsers
 
-    return {**PARSERS, **load_parsers(plugins)}
+        found.update(extension_parsers(tuple(extensions)))
+    if plugins is not None:
+        from ish.adapters.parser._plugins import load_parsers
+
+        found.update(load_parsers(plugins))
+    return found
 
 
 def spellings(parsers: Mapping[str, Language]) -> dict[str, str]:

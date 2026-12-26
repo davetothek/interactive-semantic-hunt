@@ -50,7 +50,7 @@ from ish.application.globs import SourceGlobs, glob_rules, path_labels
 from ish.application.grepable import listing, parse_grepable
 from ish.application.index import Index
 from ish.application.languages import LanguageResolver, resolve_with
-from ish.application.named_sources import NamedSource, parse_sources
+from ish.application.named_sources import NamedSource, parse_sources, server_of
 from ish.application.ports.chunk_source import ChunkSource
 from ish.application.ports.embedder import Embedder
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
@@ -99,8 +99,57 @@ def plugin_dir() -> Path:
 
 
 def all_parsers(settings: Settings) -> dict[str, Language]:
-    """Return every language the settings allow: built in, and the user's own."""
-    return available_parsers(plugin_dir() if settings.plugins else None)
+    """Return every language the settings allow.
+
+    A language is built in, of a package of ``extensions``, or the user's own.
+    """
+    return available_parsers(
+        plugin_dir() if settings.plugins else None, settings.extensions
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Extension:
+    """What one package of the ``extensions`` option gives, and what failed."""
+
+    name: str
+    languages: tuple[str, ...] = ()
+    kinds: tuple[str, ...] = ()
+    problems: tuple[str, ...] = ()
+
+
+def describe_extensions(settings: Settings) -> list[Extension]:
+    """Return what each package of ``extensions`` gives, in its order.
+
+    Import the parsers of each package. Import a file source only when an
+    entry of ``sources`` uses its kind, as a refresh does. A language or a
+    kind that an earlier package gives is a problem of the later one.
+    """
+    if not settings.extensions:
+        return []
+    from ish.adapters._extensions import problem_of
+    from ish.adapters.file_source import available_sources
+    from ish.adapters.file_source._guarded import describe_kinds
+    from ish.adapters.parser._plugins import describe_languages
+
+    known = available_sources(settings.extensions)
+    # Check no prefix of a URL. A package that did not load leaves its kind
+    # unknown, and this has to say why it did not.
+    used = {
+        server_of(tree.url, known)[0]
+        for tree in parse_sources(settings.sources)
+        if tree.url
+    }
+    taken_languages: dict[str, str] = {}
+    taken_kinds: dict[str, str] = {}
+    found = []
+    for name in dict.fromkeys(settings.extensions):
+        missing = problem_of(name)
+        languages, unparsed = describe_languages(name, taken_languages)
+        kinds, unread = describe_kinds(name, used, taken_kinds)
+        problems = (*([missing] if missing else ()), *unparsed, *unread)
+        found.append(Extension(name, tuple(languages), tuple(kinds), problems))
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,7 +439,8 @@ def chunking_stamp(settings: Settings) -> str:
     """Name how the settings divide a file into chunks.
 
     Carry every input to the division: the parsers' version, the size
-    cap, the count cap, and the reader of a PDF. An index read under
+    cap, the count cap, the reader of a PDF, and the version of each
+    package of ``extensions`` that gives a parser. An index read under
     another stamp is read again in full on its next refresh.
     """
     from ish.adapters.parser._limits import chars_for
@@ -401,6 +451,13 @@ def chunking_stamp(settings: Settings) -> str:
     # reads every file again. The default keeps the stamp it had.
     if settings.pdf_parser != "text":
         stamp = f"{stamp}:pdf={settings.pdf_parser}"
+    # A package can replace a built-in parser, and a new version of it can
+    # divide a file in another way.
+    if settings.extensions:
+        from ish.adapters.parser._plugins import parser_versions
+
+        if packages := parser_versions(tuple(settings.extensions)):
+            stamp = f"{stamp}:extensions={','.join(packages)}"
     # Windows are more vectors of the same chunks, so turning them on or
     # off reads every file again, as a new division would.
     return f"{stamp}:windows" if settings.doc_windows else stamp
@@ -797,6 +854,21 @@ def catalog(settings: Settings) -> IndexCatalog:
     return IndexCatalog(index_dir(settings))
 
 
+def named_sources(settings: Settings) -> tuple[NamedSource, ...]:
+    """Return each entry of the ``sources`` option, with the kinds it can name.
+
+    A package of ``extensions`` gives a kind by the name of an entry point,
+    so this imports no package.
+    """
+    kinds: Collection[str] = ()
+    # Import here, so a run with no source on a server loads no client of one.
+    if settings.sources and settings.extensions:
+        from ish.adapters.file_source import available_sources
+
+        kinds = frozenset(available_sources(settings.extensions))
+    return parse_sources(settings.sources, kinds)
+
+
 def source_roots(settings: Settings) -> dict[Path, NamedSource]:
     """Return each source of the ``sources`` option by the root of its tree here.
 
@@ -808,9 +880,7 @@ def source_roots(settings: Settings) -> dict[Path, NamedSource]:
         return {}
     base = tree_base(settings)
     return {
-        base / source.name: source
-        for source in parse_sources(settings.sources)
-        if source.url
+        base / source.name: source for source in named_sources(settings) if source.url
     }
 
 
@@ -821,7 +891,7 @@ def source_places(settings: Settings) -> dict[Path, str]:
     """
     return {
         Path(source.path).resolve(): source.name
-        for source in parse_sources(settings.sources)
+        for source in named_sources(settings)
         if source.path
     }
 
@@ -833,7 +903,7 @@ def source_labels(settings: Settings) -> dict[Path, tuple[str, ...]]:
         Path(source.path).resolve() if source.path else base / source.name: (
             source.labels
         )
-        for source in parse_sources(settings.sources)
+        for source in named_sources(settings)
         if source.labels
     }
 
@@ -858,7 +928,7 @@ def source_globs(settings: Settings) -> list[SourceGlobs]:
     the globs of a source to its files, wherever the scan starts.
     Raise ``ValueError`` for a glob of a name that no source has.
     """
-    trees = {tree.name for tree in parse_sources(settings.sources)}
+    trees = {tree.name for tree in named_sources(settings)}
     globs: dict[str, tuple[list[str], list[str]]] = {}
     for option, entries in (
         ("source_include", settings.source_include),
@@ -929,10 +999,11 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     labels = source_labels(settings)
     if not roots:
         return Files(base=base, places=places, labels=labels) if places else Files()
-    from ish.adapters.file_source import FILE_SOURCES
+    from ish.adapters.file_source import available_sources
 
+    registry = available_sources(settings.extensions)
     sources = {
-        root: FILE_SOURCES[tree.kind](tree.address, tree.revision)
+        root: registry[tree.kind](tree.address, tree.revision)
         for root, tree in roots.items()
     }
     if not indexed:

@@ -708,7 +708,7 @@ class TestAFileInATreeSetsNothingOfTheMachine:
 
     SET = (
         'serve_trees = ["/elsewhere"]\nollama_pull = false\n'
-        "check_updates = false\nplugins = false\n"
+        'check_updates = false\nplugins = false\nextensions = ["ish-wiki"]\n'
     )
 
     @staticmethod
@@ -718,12 +718,13 @@ class TestAFileInATreeSetsNothingOfTheMachine:
             settings.ollama_pull,
             settings.check_updates,
             settings.plugins,
+            settings.extensions,
         )
 
     def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
         _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
         settings = load_settings(start=tmp_path, environ={})
-        assert self._of_the_machine(settings) == ((), True, True, True)
+        assert self._of_the_machine(settings) == ((), True, True, True, ())
         assert settings.limit == 9
 
     def test_a_tree_does_not_undo_a_choice_of_the_user(self, tmp_path) -> None:
@@ -731,10 +732,16 @@ class TestAFileInATreeSetsNothingOfTheMachine:
         _write(
             tmp_path / CONFIG_FILENAME,
             "serve_trees = []\nollama_pull = true\n"
-            "check_updates = true\nplugins = true\n",
+            "check_updates = true\nplugins = true\nextensions = []\n",
         )
         settings = load_settings(start=tmp_path, environ={})
-        assert self._of_the_machine(settings) == (("/elsewhere",), False, False, False)
+        assert self._of_the_machine(settings) == (
+            ("/elsewhere",),
+            False,
+            False,
+            False,
+            ("ish-wiki",),
+        )
 
 
 class TestAModelThatATreeNamesIsNotPulled:
