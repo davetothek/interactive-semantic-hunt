@@ -136,6 +136,27 @@ class TestSignIn:
             basic("user", "secret"),
         ]
 
+    def test_a_user_name_in_the_url_chooses_the_login(self) -> None:
+        """The request asked for the host "me@git.example.invalid"."""
+        server = Server(refusal(401), b"answer", b"batch")
+        asked: list[str] = []
+
+        def keeps(url: str) -> tuple[str, str]:
+            asked.append(url)
+            return "me", "secret"
+
+        url = URL.replace("https://", "https://me@")
+        made = HttpGit(url, credentials=keeps, opener=server)
+        assert made("info/refs", None) == b"answer"
+        assert made.send(f"{url}/info/lfs", b"{}", {}, 100) == b"batch"
+        assert asked == [url]
+        assert [r.full_url for r in server.requests] == [
+            f"{URL}/info/refs",
+            f"{URL}/info/refs",
+            f"{URL}/info/lfs",
+        ]
+        assert server.requests[2].get_header("Authorization") == basic("me", "secret")
+
     def test_no_credential_fails_at_once(self) -> None:
         made = HttpGit(URL, credentials=lambda url: None, opener=Server(refusal(401)))
         with pytest.raises(FileSourceError, match="git keeps no credential"):
@@ -747,6 +768,34 @@ class TestGitCredentials:
         monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
         monkeypatch.setenv("GIT_CONFIG_VALUE_0", helper)
         assert git_credentials(URL) == ("user", "s=cret")
+
+    @pytest.mark.parametrize(
+        ("user", "password"), [("me", "first"), ("me%40corp.invalid", "second")]
+    )
+    def test_the_user_name_of_the_url_chooses_the_login(
+        self, monkeypatch, tmp_path: Path, user: str, password: str
+    ) -> None:
+        """git got the user name as a part of the host, and found no login."""
+        kept = tmp_path / "kept"
+        kept.write_text(
+            "https://me:first@git.example.invalid\n"
+            "https://me%40corp.invalid:second@git.example.invalid\n"
+        )
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"store --file={kept}")
+        found = git_credentials(URL.replace("https://", f"https://{user}@"))
+        assert found is not None
+        assert found[1] == password
+
+    @pytest.mark.parametrize("end", ["%0A", "%00"])
+    def test_a_user_name_adds_no_field_to_the_question(self, monkeypatch, end) -> None:
+        def runs(*args, **kwargs):
+            raise AssertionError("git got the question")
+
+        monkeypatch.setattr(transport.programs, "run", runs)
+        url = URL.replace("https://", f"https://me{end}host=other.invalid@")
+        assert git_credentials(url) is None
 
     def test_no_helper_gives_none(self) -> None:
         assert git_credentials(URL) is None

@@ -244,6 +244,7 @@ class TestEntryPoint:
         [
             ("nourl", "The 'sources' option entry 'nourl' has no URL"),
             ("fw=~nosuchuser/fw", "The 'sources' option entry 'fw' starts with '~'"),
+            ("fw=svn://me:secret@h/r", "option entry 'fw' has a password in its URL"),
         ],
     )
     def test_an_invalid_source_is_one_error_line(
@@ -257,6 +258,7 @@ class TestEntryPoint:
         assert shown.out == ""
         assert len(shown.err.splitlines()) == 1
         assert why in shown.err
+        assert "secret" not in shown.err
 
     def test_http_with_a_token_serves_over_http(self, monkeypatch, tmp_path) -> None:
         served: list[tuple[str, int]] = []
