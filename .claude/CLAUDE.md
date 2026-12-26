@@ -226,7 +226,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
 | Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one process that fills an index |
-| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the watch that ends a server on stdio when its editor goes |
+| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the picker and the chat give the terminal back, and the watch that ends a server on stdio when its editor goes |
 | Interface | `src/ish/interfaces/threads.py` | `cap_blas_threads()`, the count of OpenBLAS threads that numpy starts with. `rules/interfaces.md` names each caller |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
 | Interface | `src/ish/interfaces/cli/args.py` | Argument parsing, derived from `Settings` |
@@ -246,6 +246,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/editing.py`, `assets/editing.js` | The keys of the normal mode of Vim as pure rules on a text and a cursor, in Python and in JavaScript. One table of cases tests both |
 | Interface | `src/ish/interfaces/assets/editing_field.js` | The keys of the normal mode in a textarea of a browser: the modes, the block cursor, and the actions of the view, over `editing.js` |
 | Interface | `src/ish/interfaces/tui/keymap.py` | The keymaps `standard` and `vim`, and the mode of the field of a window |
+| Interface | `src/ish/interfaces/tui/cursor.py` | `BeamDriver`, the one writer of the cursor of the terminal: a beam in the insert mode of `vim`, and the shape of the user again at each way out |
 | Interface | `src/ish/interfaces/tui/screens.py` | The keys on F1, the settings on F2, which write one option to the config file of the user, and the kept chats on `ctrl+l` of the chat, to open, pin, or delete one |
 | Interface | `src/ish/interfaces/tui/rows.py` | One line of the result list, laid out at the width it gets: kind, name, place, score. One source of a reply in the chat |
 | Interface | `src/ish/interfaces/tui/source.py` | The source in the preview of the picker and the chat, with the lines of a result marked |

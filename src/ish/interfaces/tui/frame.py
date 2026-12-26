@@ -8,6 +8,7 @@ marks its highlighted row with a bar, and a source shows in one preview.
 """
 
 import asyncio
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -17,12 +18,16 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from rich.segment import Segment
+from rich.style import Style
+from rich.text import Text
 from textual import events
 from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
 from textual.content import Content
 from textual.css.query import NoMatches
-from textual.geometry import Region
+from textual.driver import Driver
+from textual.errors import NoWidget
+from textual.geometry import Offset, Region
 from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
 from textual.strip import Strip
@@ -48,6 +53,8 @@ from ish.interfaces.places import (
     why_not,
 )
 from ish.interfaces.plain import plain, plain_line
+from ish.interfaces.signals import exit_on_signal, terminated_as_interrupt
+from ish.interfaces.tui.cursor import with_beam
 from ish.interfaces.tui.keymap import Modes
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import (
@@ -338,11 +345,45 @@ class ModalInput(Input):
 
     The field selects no text when it takes the focus. The next key
     after a list closes adds to the typed text and does not replace it.
+
+    The block that Textual draws is the cursor of the normal mode and of
+    ``standard``. In the insert mode of ``vim`` the field draws none,
+    because the cursor of the terminal shows there as a beam.
     """
 
     def on_mount(self) -> None:
         """Keep the typed text apart from a selection at each focus."""
         self.select_on_focus = False
+
+    def _beam(self) -> bool:
+        """Return True while the cursor of the field is a beam, not a block."""
+        return isinstance(self.app, Framed) and self.app.modes.inserts
+
+    def get_component_rich_style(
+        self, *names: str, partial: bool = False, default: Style | None = None
+    ) -> Style:
+        """Return the style of a part of the field, and none for a block not drawn.
+
+        The timer that blinks the block runs on. It also wakes the loop after
+        a SIGCONT that another thread took, so the window comes back.
+        """
+        if names == ("input--cursor",) and self._beam():
+            return Style.null()
+        return super().get_component_rich_style(
+            *names, partial=partial, default=default
+        )
+
+    @property
+    def beam_offset(self) -> Offset:
+        """Return the cell of the screen where the next character goes.
+
+        ``cursor_screen_offset`` of Textual is one cell further at the end
+        of the text, and gives a tab another width than the field draws.
+        """
+        left, top, _width, _height = self.content_region
+        typed = Text(self.value[: self.cursor_position])
+        typed.expand_tabs()
+        return Offset(left + typed.cell_len - self.scroll_offset.x, top)
 
     def _normal(self) -> "Framed | None":
         """Return the window while it is in the normal mode, or None."""
@@ -532,6 +573,75 @@ class Framed[R](App[R]):
         # choice. A place that opened for an older choice is not wanted.
         self.opening: Place | None = None
         self._choice = 0
+        # Whether SIGTERM came while the window ran.
+        self._terminated = False
+
+    # ------------------------------------------------------------------
+    # The end on SIGTERM
+    # ------------------------------------------------------------------
+
+    def run(self, **options: Any) -> R | None:
+        """Run the window. On SIGTERM, quit it, then leave as an interrupt does."""
+        with terminated_as_interrupt(self._quit_on_signal):
+            ended = super().run(**options)
+        if self._terminated:
+            raise KeyboardInterrupt
+        return ended
+
+    def _quit_on_signal(self, signum: int, frame: object) -> None:
+        """Quit on the event loop, so Textual gives the terminal back.
+
+        An exception raised here can end the loop inside Textual, before its
+        driver stops. A second SIGTERM raises one, for a window that hangs.
+        So does a signal that comes while no loop runs.
+        """
+        signal.signal(signal.SIGTERM, exit_on_signal)
+        self._terminated = True
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            exit_on_signal(signum, frame)
+        else:
+            loop.call_soon_threadsafe(self.exit)
+
+    # ------------------------------------------------------------------
+    # The cursor of the terminal
+    # ------------------------------------------------------------------
+
+    def get_driver_class(self) -> type[Driver]:
+        """Return the driver of the platform, which shows the beam of the window."""
+        return with_beam(super().get_driver_class(), self.shows_beam)
+
+    def shows_beam(self) -> bool:
+        """Return True when the cursor of the terminal shows as a beam.
+
+        It shows in the field, in the insert mode of ``vim``. A field with
+        no focus, behind a screen, or under a notice gets none.
+        """
+        field = self.focused
+        if not self.modes.inserts or not isinstance(field, ModalInput):
+            return False
+        try:
+            return self.get_widget_at(*field.beam_offset)[0] is field
+        except NoWidget:
+            return False
+
+    @property
+    def cursor_position(self) -> Offset:
+        """Return where the cursor of the terminal stands after a frame.
+
+        Textual reads it at each frame. It writes it only as the text or the
+        focus changes, before the field scrolls or moves. So find the place
+        of the beam again at each read.
+        """
+        field = self.focused
+        if isinstance(field, ModalInput) and self.shows_beam():
+            return field.beam_offset
+        return self._cursor_position
+
+    @cursor_position.setter
+    def cursor_position(self, position: Offset) -> None:
+        self._cursor_position = position
 
     # ------------------------------------------------------------------
     # Another place
@@ -1118,8 +1228,9 @@ class Framed[R](App[R]):
         return self.focused is not self.query_one(self.FIELD, Input)
 
     def show_mode(self) -> None:
-        """Show the mode in the prompt, the status line, and the key bar."""
+        """Show the mode in the prompt, the cursor, the status line, and the key bar."""
         self.query_one("#prompt", Static).update(self.modes.glyph)
+        self.query_one(self.FIELD, ModalInput).refresh()
         self.show_status()
         self.show_keys()
 

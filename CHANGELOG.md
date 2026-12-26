@@ -45,6 +45,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   reads them again. An index that already holds such chunks from an earlier
   release keeps them. Run `ish index --reindex` once at the top of the tree
   to read its files again.
+- With the keymap `vim`, the insert mode of the picker and the chat of the
+  terminal shows a beam as its cursor. Before, both modes showed a block.
+- On SIGTERM, the picker and the chat of the terminal quit and give the
+  terminal back, with exit code 130. Before, the full-screen view stayed on.
 
 ## 0.28.0 - 2026-12-25
 

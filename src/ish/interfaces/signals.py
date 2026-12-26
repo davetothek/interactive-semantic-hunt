@@ -6,7 +6,8 @@ the child running, and the child spends the quota of the person. Under
 ``terminated_as_interrupt()``, SIGTERM raises ``KeyboardInterrupt`` in
 the main thread. Each ``finally`` on the way out runs: the code that
 started a child stops it, and the status file of ``ish-serve`` goes.
-``ish-serve``, ``ish-mcp``, and ``ish remote mcp`` run under it.
+``ish-serve``, ``ish-mcp``, ``ish remote mcp``, and the windows of the
+terminal run under it.
 
 A server on stdio also ends when the process that started it goes away,
 through ``parent_watched()``. An editor starts it as the leader of a
@@ -38,8 +39,13 @@ def exit_on_signal(signum: int, _frame: object) -> None:
 
 
 @contextmanager
-def terminated_as_interrupt() -> Iterator[None]:
+def terminated_as_interrupt(
+    handler: Callable[[int, object], None] = exit_on_signal,
+) -> Iterator[None]:
     """Raise ``KeyboardInterrupt`` on SIGTERM while the block runs.
+
+    A block that must end in an order of its own gives another *handler*.
+    The window of the terminal does, because it runs an event loop.
 
     A signal handler is a main-thread thing. A test that runs the block
     on another thread runs it without the handler. Put back the handler
@@ -47,7 +53,7 @@ def terminated_as_interrupt() -> Iterator[None]:
     """
     previous = None
     if threading.current_thread() is threading.main_thread():
-        previous = signal.signal(signal.SIGTERM, exit_on_signal)
+        previous = signal.signal(signal.SIGTERM, handler)
     try:
         yield
     finally:

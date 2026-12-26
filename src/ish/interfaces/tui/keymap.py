@@ -60,6 +60,11 @@ class Modes:
         self.state = replace(self.state, normal=value)
 
     @property
+    def inserts(self) -> bool:
+        """Return True in the insert mode of ``vim``, whose cursor is a beam."""
+        return self.vim and not self.normal
+
+    @property
     def pending(self) -> str:
         """Return the first key of a chord that waits for the next key."""
         return self.state.pending
