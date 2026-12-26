@@ -72,6 +72,7 @@ from ish.adapters.vector_store.sqlite._schema import (
 )
 from ish.application.ports.vector_store import (
     STALE,
+    DivisionTest,
     FileTest,
     Ranker,
     ResultFilter,
@@ -793,9 +794,26 @@ class SqliteVectorStore:
             ).fetchone()
         return "" if row is None else str(row[0])
 
-    def set_chunking(self, stamp: str) -> None:
-        """Record the chunking stamp the files are read under from now on."""
+    def set_chunking(self, stamp: str, expected: str | None = None) -> None:
+        """Record the chunking stamp, only in place of *expected* when it is given."""
         with self._lock, self._db:
+            # With *expected*, one statement compares and writes under the
+            # write lock. chunking() reads a store with no row as empty, so
+            # an empty *expected* also matches a missing row.
+            if expected == "":
+                self._db.execute(
+                    "INSERT INTO meta (key, value) VALUES ('chunking', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value "
+                    "WHERE meta.value = ''",
+                    (stamp,),
+                )
+                return
+            if expected is not None:
+                self._db.execute(
+                    "UPDATE meta SET value = ? WHERE key = 'chunking' AND value = ?",
+                    (stamp, expected),
+                )
+                return
             self._db.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('chunking', ?)",
                 (stamp,),
@@ -902,11 +920,16 @@ class SqliteVectorStore:
         stamp: FileStamp,
         chunks: Sequence[tuple[Chunk, str]],
         windows: Mapping[str, Sequence[str]] | None = None,
+        divides: DivisionTest | None = None,
     ) -> None:
         """Replace everything held for *path*, the windows of its chunks with it."""
         text = str(path)
         with self._lock, self._db:
+            # This write takes the lock of the index. No other process can
+            # then change the chunking stamp before the rows are stored.
             self._mark_written()
+            if divides is not None and not divides(self.chunking()):
+                stamp = STALE
             self._db.execute("DELETE FROM chunks WHERE path = ?", (text,))
             self._db.execute(
                 "INSERT OR REPLACE INTO files (path, mtime_ns, size, version) "

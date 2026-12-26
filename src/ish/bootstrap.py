@@ -439,9 +439,14 @@ def chunking_stamp(settings: Settings) -> str:
     """Name how the settings divide a file into chunks.
 
     Carry every input to the division: the parsers' version, the size
-    cap, the count cap, the reader of a PDF, and the version of each
-    package of ``extensions`` that gives a parser. An index read under
-    another stamp is read again in full on its next refresh.
+    cap, the count cap, the reader of a PDF, the version of each package
+    of ``extensions`` that gives a parser, and a digest of the parsers
+    directory of the user. A refresh of an index that holds another stamp
+    reads every file that it finds, and leaves the others stale.
+
+    Take the stamp before you load the parsers. A stamp older than the code
+    that made the chunks costs one more pass. A newer one keeps the old
+    chunks for ever.
     """
     from ish.adapters.parser._limits import chars_for
 
@@ -458,6 +463,12 @@ def chunking_stamp(settings: Settings) -> str:
 
         if packages := parser_versions(tuple(settings.extensions)):
             stamp = f"{stamp}:extensions={','.join(packages)}"
+    # A parser of the user can replace a built-in one, and has no version.
+    if settings.plugins:
+        from ish.adapters.parser._plugins import parsers_digest
+
+        if digest := parsers_digest(plugin_dir()):
+            stamp = f"{stamp}:parsers={digest}"
     # Windows are more vectors of the same chunks, so turning them on or
     # off reads every file again, as a new division would.
     return f"{stamp}:windows" if settings.doc_windows else stamp
@@ -1297,6 +1308,9 @@ def build_search(
     )
     index = None
     if primary is not None:
+        # Take the stamp before the scan loads the parsers, because a parser
+        # of the user can change between the two.
+        chunking = chunking_stamp(settings)
         index = Index(
             scan=build_scan(
                 settings,
@@ -1308,7 +1322,7 @@ def build_search(
             embedder=embedder,
             vector_store=primary,
             rebuild=settings.reindex,
-            chunking=chunking_stamp(settings),
+            chunking=chunking,
             windowed=windowed(settings),
             holds=lambda path: settings.no_cache or storable(str(path)) == str(path),
             after_refresh=_kept_prune(settings),

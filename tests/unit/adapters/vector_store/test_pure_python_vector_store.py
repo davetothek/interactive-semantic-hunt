@@ -69,6 +69,22 @@ class TestIndexMaintenance:
         store.set_chunking("1:8000:1000")
         assert store.chunking() == "1:8000:1000"
 
+    def test_a_stamp_that_another_run_replaced_stays(self, store) -> None:
+        store.set_chunking("1")
+        store.set_chunking("2", expected="1")
+        assert store.chunking() == "2"
+        store.set_chunking("3", expected="1")
+        assert store.chunking() == "2"
+
+    def test_an_empty_expected_stamp_stands_for_a_store_with_none(self, store) -> None:
+        store.set_chunking("1", expected="")
+        assert store.chunking() == "1"
+        store.set_chunking("2", expected="")
+        assert store.chunking() == "1"
+        store.set_chunking("")
+        store.set_chunking("2", expected="")
+        assert store.chunking() == "2"
+
     def test_a_file_with_no_chunks_is_listed_as_read(
         self, store: PurePythonVectorStore
     ) -> None:
@@ -312,6 +328,15 @@ class TestForgetStamps:
         store.forget_stamps([Path("a.py"), Path("gone.py")])
         assert store.file_stamps() == {str(Path("a.py")): STALE}
         assert [c.symbol for c in store.chunks()] == ["f"]
+
+    def test_a_file_of_another_division_gets_the_stale_stamp(self, store) -> None:
+        from ish.application.ports.vector_store import STALE
+
+        store.set_chunking("2")
+        for name, division in (("old.py", "1"), ("new.py", "2")):
+            store.set_file(Path(name), STAMP, [], None, division.__eq__)
+        stamps = {str(Path("old.py")): STALE, str(Path("new.py")): STAMP}
+        assert store.file_stamps() == stamps
 
     def test_nothing_to_forget_writes_nothing(self, store) -> None:
         store.forget_stamps([])

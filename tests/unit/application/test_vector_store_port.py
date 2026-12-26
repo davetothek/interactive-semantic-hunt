@@ -58,7 +58,7 @@ class FakeVectorStore:
     def renew_words(self) -> None:
         return None
 
-    def set_chunking(self, stamp: str) -> None:
+    def set_chunking(self, stamp: str, expected: str | None = None) -> None:
         return None
 
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:

@@ -22,6 +22,9 @@ ResultFilter = Callable[[Chunk], bool] | None
 FileTest = Callable[[Path], bool]
 """Say whether a file can hold a chunk that a search may return."""
 
+DivisionTest = Callable[[str], bool]
+"""Say whether a chunking stamp names the division that a run writes."""
+
 
 @dataclass(frozen=True)
 class FileFilter:
@@ -194,6 +197,7 @@ class VectorStore(VectorReader, Protocol):
         stamp: FileStamp,
         chunks: Sequence[tuple[Chunk, str]],
         windows: Mapping[str, Sequence[str]] | None = None,
+        divides: DivisionTest | None = None,
     ) -> None:
         """Replace everything held for *path*.
 
@@ -201,6 +205,11 @@ class VectorStore(VectorReader, Protocol):
         *windows* maps a chunk's content hash to the hashes of its
         windows, each one more vector of that chunk. A search gives a
         chunk the best score of its own vector and its windows.
+
+        Store ``STALE`` in place of *stamp* when *divides* refuses the
+        chunking stamp of the store. Ask it inside the transaction that
+        writes the rows, so another process cannot change the stamp in
+        between, and a run that stops leaves no file with a wrong stamp.
         """
         ...
 
@@ -232,13 +241,20 @@ class VectorStore(VectorReader, Protocol):
         """Return the chunking stamp the files were read under, or empty.
 
         The stamp names how files were divided into chunks. A refresh
-        that finds a different one reads every file again and reuses
-        every vector, because a vector is keyed by content.
+        that finds a different one reads every file that it finds, leaves
+        the others stale, and reuses every vector, because a vector is
+        keyed by content.
         """
         ...
 
-    def set_chunking(self, stamp: str) -> None:
-        """Record the chunking stamp the files are read under from now on."""
+    def set_chunking(self, stamp: str, expected: str | None = None) -> None:
+        """Record the chunking stamp the files are read under from now on.
+
+        With *expected*, record it only while the store holds that stamp.
+        An empty *expected* stands for a store with no stamp.
+        Compare and write in one step, so another process cannot change the
+        stamp in between.
+        """
         ...
 
 

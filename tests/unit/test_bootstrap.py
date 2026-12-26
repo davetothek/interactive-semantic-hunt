@@ -1,7 +1,9 @@
 """Test the composition root."""
 
+import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -780,6 +782,23 @@ class TestAModelThatATreeNames:
         )
 
 
+def _dialect(kind: str) -> Path:
+    """Write a parser of the user that reads Python as one chunk of *kind*."""
+    path = bootstrap.plugin_dir() / "dialect.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "from ish.domain.chunk import Chunk\n"
+        "class Dialect:\n"
+        "    language = 'python'\n"
+        "    suffixes = frozenset({'.py'})\n"
+        "    def parse(self, path, source):\n"
+        f"        return [Chunk(path, source, {kind!r}, 'python', path.stem, 1, 2)]\n"
+        "def parser():\n"
+        "    return Dialect()\n"
+    )
+    return path
+
+
 class TestChunkingStamp:
     """Verify the stamp carries every input to how a file divides."""
 
@@ -858,6 +877,116 @@ class TestChunkingStamp:
             (found,) = search.search("alpha", limit=5)
             search.close()
             assert found.chunk.kind == kind
+
+    def test_the_parsers_directory_joins_the_stamp_only_with_a_module(self) -> None:
+        """Nobody without a parser of their own reads a file again."""
+        plain = bootstrap.chunking_stamp(Settings())
+        bootstrap.plugin_dir().mkdir(parents=True)
+        assert bootstrap.chunking_stamp(Settings()) == plain
+        _dialect("one")
+        stamp = bootstrap.chunking_stamp(Settings())
+        assert re.fullmatch(re.escape(plain) + ":parsers=[0-9a-f]{12}", stamp)
+        assert bootstrap.chunking_stamp(Settings(plugins=False)) == plain
+
+    def test_a_change_in_the_parsers_directory_reads_a_stored_file_again(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """An unchanged file kept its chunks when a parser came, changed, or went."""
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: _StubEmbedder()
+        )
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def alpha():\n    pass\n")
+        settings = Settings(git=False, cache_dir=str(tmp_path / "cache"))
+
+        def kind() -> str:
+            search = bootstrap.build_search(settings, tree, create=True)
+            search.build_index(tree)
+            (found,) = search.search("alpha", limit=5)
+            search.close()
+            return found.chunk.kind
+
+        assert kind() == "function"
+        _dialect("one")
+        assert kind() == "one"
+        parser = _dialect("two")
+        assert kind() == "two"
+        parser.unlink()
+        assert kind() == "function"
+
+    def test_a_search_in_a_folder_after_a_change_leaves_no_old_chunk(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """The folder writes the index of the tree above it, and its stamp."""
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: _StubEmbedder()
+        )
+        tree = tmp_path / "tree"
+        (tree / "sub").mkdir(parents=True)
+        (tree / "a.py").write_text("def alpha():\n    pass\n")
+        (tree / "sub" / "b.py").write_text("def beta():\n    pass\n")
+        settings = Settings(git=False, cache_dir=str(tmp_path / "cache"))
+
+        def kinds(root: Path) -> dict[str, str]:
+            with contextlib.closing(
+                bootstrap.build_search(settings, root, create=True)
+            ) as search:
+                search.build_index(root)
+            with contextlib.closing(bootstrap.build_search(settings, tree)) as search:
+                return {c.path.name: c.kind for c in search.all_chunks()}
+
+        _dialect("one")
+        assert kinds(tree) == {"a.py": "one", "b.py": "one"}
+        _dialect("two")
+        assert kinds(tree / "sub") == {"a.py": "one", "b.py": "two"}
+        assert kinds(tree) == {"a.py": "two", "b.py": "two"}
+
+    def test_a_parser_that_changes_during_the_build_is_read_again(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """A stamp newer than the code would keep the old chunks for ever.
+
+        Change the parser after the first of the two steps, the stamp and
+        the load, whichever it is.
+        """
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: _StubEmbedder()
+        )
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "a.py").write_text("def alpha():\n    pass\n")
+        settings = Settings(git=False, cache_dir=str(tmp_path / "cache"))
+        _dialect("one")
+        steps: list[str] = []
+
+        def edited_after(name: str) -> Callable:
+            step = getattr(bootstrap, name)
+
+            def run(*args, **named):
+                done = step(*args, **named)
+                if not steps:
+                    _dialect("two")
+                steps.append(name)
+                return done
+
+            return run
+
+        def refreshed() -> tuple[str, str]:
+            search = bootstrap.build_search(settings, tree, create=True)
+            search.build_index(tree)
+            (found,) = search.all_chunks()
+            stamp = search._index._store.chunking()
+            search.close()
+            return found.kind, stamp
+
+        with monkeypatch.context() as patch:
+            for name in ("chunking_stamp", "build_scan"):
+                patch.setattr(bootstrap, name, edited_after(name))
+            _kind, stamp = refreshed()
+        assert sorted(steps) == ["build_scan", "chunking_stamp"]
+        assert stamp != bootstrap.chunking_stamp(settings)
+        assert refreshed() == ("two", bootstrap.chunking_stamp(settings))
 
     def test_the_index_is_built_with_the_stamp(self, tmp_path) -> None:
         settings = replace(Settings(), no_cache=True)
@@ -1334,6 +1463,18 @@ class TestRefreshIndexes:
         symbols = {c.symbol for c in after.all_chunks()}
         after.close()
         assert "three" in symbols
+
+    def test_a_round_after_an_edit_of_a_parser_uses_the_new_parser(
+        self, nested: Path, offline
+    ) -> None:
+        """A server that runs for days follows the parsers with no restart."""
+        settings = self._settings()
+        for kind in ("one", "two"):
+            _dialect(kind)
+            assert bootstrap.refresh_indexes(settings, nested, create=True) == [nested]
+            search = bootstrap.build_search(settings, nested)
+            assert {chunk.kind for chunk in search.all_chunks()} == {kind}
+            search.close()
 
     def test_a_tree_with_a_config_keeps_its_own_index(
         self, nested: Path, offline
