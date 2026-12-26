@@ -29,7 +29,8 @@ from pathlib import Path
 
 from ish import bootstrap
 from ish.application.ports.embedder import Embedder
-from ish.application.progress import Progress
+from ish.application.progress import HELD, Progress
+from ish.application.refresh import next_look
 from ish.application.search import WARM_QUERY
 from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
@@ -77,7 +78,10 @@ class Keeper:
         self._doing: str | None = None
         # The step of the refresh as numbers, which the status carries.
         self._step: Progress | None = None
+        # The end of the last refresh that left no index out, and of the
+        # last refresh of any result.
         self._last_finished: float | None = None
+        self._last_round: float | None = None
         self._written = -math.inf
         self._lock = threading.Lock()
         self._stopping = threading.Event()
@@ -85,6 +89,13 @@ class Keeper:
         self._embedder: Embedder | None = None
         # When the next refresh is due: at once when the server starts.
         self._next = -math.inf
+        # How long to wait before the next look at an index that another
+        # program refreshes, or None when the last refresh passed none by.
+        self._look: float | None = None
+        # Whether the refresh that runs passed by an index that another
+        # program refreshes, and whether it left one out for any reason.
+        self._passed_by = False
+        self._left_out = False
 
     @property
     def root(self) -> Path:
@@ -163,6 +174,7 @@ class Keeper:
             done=0 if step is None else step.done,
             total=0 if step is None else step.total,
             step_tree=None if step is None else step.tree,
+            last_round=self._last_round,
         )
 
     def write(self) -> None:
@@ -177,17 +189,32 @@ class Keeper:
 
     def _note(self, step: Progress) -> None:
         """Record what the refresh is doing, and write it when enough time passed."""
+        self._passed_by = self._passed_by or step.stage == HELD
+        self._left_out = self._left_out or step.left_out
         self._doing = self._pacer.describe(step)
         self._step = step
         if self._clock() - self._written >= WRITE_SECONDS:
             self.write()
 
-    def refresh(self) -> None:
+    def refresh(self, *, wait: bool = False) -> bool:
         """Bring every index of the tree, and of its repository, up to date now.
+
+        Return True when the refresh left no index out, and False when it
+        failed or left one out.
 
         A worktree of the repository is kept current too, wherever it
         is, so one server serves the main checkout and its worktrees.
+
+        Pass by an index that another program refreshes now. The refresh
+        is then not finished, so look again soon, also when nobody asks
+        and no interval is set. With *wait*, wait for that program.
+
+        A refresh that left an index out for another reason, such as a lock
+        file that does not open, is not finished either. Try again on the
+        interval, because the reason seldom goes by itself. The status keeps
+        the time of the last refresh that left no index out.
         """
+        self._passed_by = self._left_out = complete = False
         self._doing = "starting"
         self._step = None
         self.write()
@@ -198,17 +225,24 @@ class Keeper:
                 on_progress=self._note,
                 checkouts=self._checkouts,
                 create=True,
+                wait=wait,
             )
-            self._last_finished = time.time()
+            complete = not self._left_out
             self._warm()
         except Exception as exc:  # noqa: BLE001 - the server outlives one bad cycle
             log.warning("Cannot refresh %s: %s", self._root, exc)
         finally:
+            self._last_round = time.time()
+            if complete:
+                self._last_finished = self._last_round
             self._doing = None
             self._step = None
             seconds = self._settings.refresh_seconds
-            self._next = math.inf if seconds <= 0 else self._clock() + seconds
+            self._look = next_look(self._look, seconds) if self._passed_by else None
+            due = self._look if self._look is not None else seconds
+            self._next = math.inf if due <= 0 else self._clock() + due
             self.write()
+        return complete
 
     def _warm(self) -> None:
         """Keep the model loaded, so the next query of a client pays no load.
@@ -226,7 +260,8 @@ class Keeper:
     def due(self) -> bool:
         """Return True when the tree needs a refresh: at start, when asked, or on time.
 
-        An interval of zero refreshes when asked alone.
+        An interval of zero refreshes when asked alone, and again after a
+        refresh that passed an index by.
         """
         if heartbeat.take_nudge(self._nudge_path):
             log.info("Asked to refresh %s now", self._root)
@@ -287,7 +322,14 @@ def _parse(argv: list[str] | None, prog: str) -> argparse.Namespace:
             "directory). The server reads the config of each tree there."
         ),
     )
-    parser.add_argument("--once", action="store_true", help="Refresh once and exit.")
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help=(
+            "Refresh once and exit. Wait for another program that refreshes one "
+            "of the indexes. Exit with 1 when an index is not refreshed."
+        ),
+    )
     parser.add_argument(
         "--service",
         action="store_true",
@@ -366,12 +408,14 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     if not keepers:
         return 0
 
+    complete = True
     # SIGTERM leaves as an interrupt does, so the status file goes too.
     with terminated_as_interrupt():
         try:
             if args.once:
-                for keeper in keepers:
-                    keeper.refresh()
+                # Refresh every tree, also after one that failed.
+                rounds = [keeper.refresh(wait=True) for keeper in keepers]
+                complete = all(rounds)
             else:
                 Ward(keepers).serve_forever()
         except KeyboardInterrupt:
@@ -379,7 +423,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         finally:
             for keeper in keepers:
                 keeper.close()
-    return 0
+    return 0 if complete else 1
 
 
 if __name__ == "__main__":  # pragma: no cover

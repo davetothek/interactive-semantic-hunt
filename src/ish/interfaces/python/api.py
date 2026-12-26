@@ -25,7 +25,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -54,9 +54,10 @@ from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
+from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreReplaced
 from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.progress import ProgressCallback
-from ish.application.search import Search
+from ish.application.search import Search, again_when_replaced
 from ish.application.sources import read_sources
 from ish.domain.address import shown_url
 from ish.domain.chunk import Chunk
@@ -309,6 +310,9 @@ class Ish:
         # True once a caller refreshes this session on a thread of its own,
         # so a question never refreshes on its way.
         self._behind = False
+        # Whether the last refresh passed the index by, because another
+        # program refreshes it. The session then owes a refresh.
+        self._passed_by = False
         # Why the last refresh that a caller marked failed, or None.
         self._failed: str | None = None
         self._vocabulary: bootstrap.Vocabulary | None = None
@@ -575,6 +579,7 @@ class Ish:
 
         Return the files removed, by tree. Raise ``LookupError`` when no
         index describes a tree there. The vectors stay: see ``sweep()``.
+        Wait for another program that writes one of the indexes.
         """
         return stored.forget_index(bootstrap.catalog(self.settings), self.path)
 
@@ -622,7 +627,9 @@ class Ish:
         Close the searches first, so no store stays open on the files
         that go. Return the files removed, by tree. Raise
         ``LookupError`` when no index describes the tree itself. The
-        vectors stay: see ``sweep()``.
+        vectors stay: see ``sweep()``. Raise ``StoreBusy`` when another
+        program writes the index. A window asks, and a person there can
+        end no wait.
         """
         self.release()
         return stored.forget_own_index(bootstrap.catalog(self.settings), self.path)
@@ -631,7 +638,8 @@ class Ish:
         """Delete the vectors no index of the repository of the path references.
 
         Return how many went. Raise ``LookupError`` when no index
-        belongs to that repository, or, outside one, to the tree.
+        belongs to that repository, or, outside one, to the tree. Wait
+        for another program that writes one of those indexes.
         """
         return stored.sweep_vectors(
             bootstrap.catalog(self.settings),
@@ -640,32 +648,69 @@ class Ish:
             bootstrap.build_prune(self.settings),
         )
 
-    def index(self, on_progress: ProgressCallback | None = None) -> int:
+    def index(
+        self, on_progress: ProgressCallback | None = None, *, wait: bool = True
+    ) -> int:
         """Build or refresh this tree's index. Return the chunks it holds.
 
         Report progress through *on_progress*, since a first index of a
         large tree runs for minutes. Leave the work to `ish-serve` when
         one keeps the tree current: ask it to refresh now, and read what
-        it wrote. Read a tree
-        on a server as it is stored: only ``refresh_all()`` and
-        `ish-serve` ask a server.
+        it wrote. Read a tree on a server as it is stored: only
+        ``refresh_all()`` and `ish-serve` ask a server.
+
+        Wait for another program that refreshes the index. Without *wait*,
+        read what is stored then, as ``refresh()`` does, and ``passed_by``
+        says so. A window asks that way, because a person there can end no
+        wait of this call.
         """
-        return self._brought_up_to_date(on_progress, create=True)
+        return self._brought_up_to_date(on_progress, create=True, wait=wait)
 
     def refresh(self, on_progress: ProgressCallback | None = None) -> int:
         """Refresh the stored index of this tree, and build none.
 
         Return the chunks it holds, 0 for a tree with no index. A read
         calls this, so a search of a tree with no index writes no file.
-        ``no_index()`` gives the text that says so.
+        ``no_index()`` gives the text that says so. Read what is stored
+        when another program refreshes the index now, and wait for nothing.
+        ``passed_by`` then says that the session still owes a refresh.
         """
-        return self._brought_up_to_date(on_progress, create=False)
+        return self._brought_up_to_date(on_progress, create=False, wait=False)
+
+    @property
+    def passed_by(self) -> bool:
+        """Return True while the session owes a refresh that it passed by.
+
+        The other program read the tree before the session asked, so an
+        edit after that is in no index. A caller that refreshes this
+        session on a thread asks again until this is False.
+        """
+        return self._passed_by
 
     @_one_listing
     def _brought_up_to_date(
-        self, on_progress: ProgressCallback | None, *, create: bool
+        self, on_progress: ProgressCallback | None, *, create: bool, wait: bool
     ) -> int:
-        """Bring the index up to date, and build it only when *create* asks."""
+        """Bring the index up to date, and build it only when *create* asks.
+
+        Decide again from the start when the index goes while this waits
+        for it. A build then makes a new one, and a read makes none.
+        """
+        return again_when_replaced(
+            partial(self._one_refresh, on_progress, create=create, wait=wait)
+        )
+
+    def _one_refresh(
+        self, on_progress: ProgressCallback | None, *, create: bool, wait: bool
+    ) -> int:
+        """Open the index, refresh it, and return the chunks it holds.
+
+        With *wait*, wait for another program that refreshes the index.
+        Otherwise read what is stored, and ``passed_by`` says that a refresh
+        is owed. A question of a session
+        that nobody refreshes on a thread tries again. Say once who is
+        not waited for, however often the session looks.
+        """
         on_a_server = self.files.virtual(self.path)
         kept = None if on_a_server else self.kept_by()
         if on_a_server:
@@ -673,7 +718,25 @@ class Ish:
         elif not create and self.no_index() is not None:
             held = 0
         elif kept is None:
-            held = self._opened(create=create).build_index(self.path, on_progress)
+            search = self._opened(create=create)
+            try:
+                held = search.build_index(self.path, on_progress, wait=wait)
+            except StoreBusy as exc:
+                if not self._passed_by:
+                    log.info("%s", exc)
+                self._passed_by = True
+                self._failed = None
+                return self.held()
+            except StoreReplaced:
+                self._retire(search)
+                raise
+            except LockFailed as exc:
+                if create:
+                    raise
+                log.warning("%s", exc)
+                self._passed_by = False
+                self._failed = str(exc)
+                return self.held()
         else:
             if create:
                 heartbeat.nudge(kept.tree)
@@ -684,8 +747,16 @@ class Ish:
                 )
             held = self.held()
         self._indexed = True
+        self._passed_by = False
         self._failed = None
         return held
+
+    def _retire(self, search: Search) -> None:
+        """Take *search* out of use, so the next call opens the indexes again."""
+        with self._building:
+            if self._search is search:
+                self._retired.append(search)
+                self._search = None
 
     def held(self) -> int:
         """Return how many chunks the index of this tree holds, without refreshing.
@@ -803,11 +874,13 @@ class Ish:
     def _ensure_indexed(self) -> None:
         """Bring a stored index up to date once, before the first question.
 
+        Try again at each question while another program holds the index.
         Refresh nothing once a caller marked a refresh through
         ``refresh_pending()``. That caller refreshes on a thread of its
         own, and the question reads what is stored.
         """
-        if not self._indexed and not self._behind:
+        owed = self._passed_by or not self._indexed
+        if owed and not self._behind:
             self.refresh()
 
     def refresh_all(
@@ -822,6 +895,7 @@ class Ish:
         ``ish-serve`` that keeps a tree to refresh it, and visit only
         the trees that no server keeps. *overrides* are the options of
         the command line, which each tree reads over its own config.
+        Wait for another program that refreshes one of the trees.
 
         An index in memory reads this tree alone. Bring that index up to
         date in place, and visit no stored index.
@@ -844,6 +918,7 @@ class Ish:
             overrides,
             create=True,
             kept=keepers.kept,
+            wait=True,
         )
 
     # ------------------------------------------------------------------

@@ -1,7 +1,8 @@
 """Verify forget and sweep against a catalog held in memory."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -45,12 +46,44 @@ class FakeCatalog:
         self.listed = list(entries)
         self.forgotten: list[IndexEntry] = []
         self.listings = 0
+        # The indexes that are locked now, each lock taken with whether
+        # its writer waits, and what happens while a writer waits.
+        self.held: list[Path] = []
+        self.locks: list[tuple[Path, bool]] = []
+        self.during_wait: Callable[[], None] = lambda: None
+        # What another program does before the sweep locks the shared store.
+        self.before_sweep: Callable[[], None] = lambda: None
 
     def entries(self) -> list[IndexEntry]:
         self.listings += 1
         return list(self.listed)
 
+    @contextmanager
+    def writing(
+        self,
+        entry: IndexEntry,
+        *,
+        wait: bool = False,
+        on_wait: Callable[[], None] = lambda: None,
+    ) -> Iterator[None]:
+        self.locks.append((entry.path, wait))
+        self.during_wait()
+        self.held.append(entry.path)
+        yield
+        self.held.remove(entry.path)
+
+    @contextmanager
+    def sweeping(self, repository: Path) -> Iterator[None]:
+        assert self.held == [], "a sweep takes the lock of the shared store first"
+        self.before_sweep()
+        shared = self.shared_store_for(repository)
+        self.held.append(shared)
+        yield
+        assert self.held == [shared]
+        self.held.remove(shared)
+
     def forget(self, entry: IndexEntry) -> list[Path]:
+        assert self.held == [entry.path], "the index goes with no lock"
         self.forgotten.append(entry)
         return [entry.path]
 
@@ -81,6 +114,15 @@ class TestForget:
         removed = forget_index(catalog, REPO)
         assert list(removed) == [REPO / "one", REPO / "other", REPO / "two"]
         assert removed[REPO / "one"] == [Path("/tmp/idx/one.db")]
+
+    def test_each_index_goes_alone_after_a_wait(self) -> None:
+        """A wait for one index keeps no other index locked."""
+        catalog = FakeCatalog(entry("two"), entry("one"))
+        forget_index(catalog, REPO)
+        assert catalog.locks == [
+            (Path("/tmp/idx/one.db"), True),
+            (Path("/tmp/idx/two.db"), True),
+        ]
 
     def test_a_gone_tree_goes_too(self) -> None:
         catalog = FakeCatalog(entry("one", present=False))
@@ -114,6 +156,11 @@ class TestForgetOwnIndex:
         removed = forget_own_index(catalog, REPO)
         assert list(removed) == [REPO]
         assert catalog.forgotten == [parent]
+
+    def test_a_window_does_not_wait(self) -> None:
+        catalog = FakeCatalog(entry("one"))
+        forget_own_index(catalog, REPO / "one")
+        assert catalog.locks == [(Path("/tmp/idx/one.db"), False)]
 
     def test_the_index_of_the_parent_stays(self) -> None:
         parent = IndexEntry(tree=REPO, path=Path("/tmp/idx/repo.db"))
@@ -161,6 +208,107 @@ class TestSweep:
         )
         assert swept == 7
         assert calls == [(entry("alone", None), [])]
+
+    def test_every_index_that_shares_the_vectors_is_locked(self) -> None:
+        """A tree that is gone counts, and another repository does not."""
+        gone = entry("gone", present=False)
+        other = entry("x", Path("/tmp/b/.git"))
+        catalog = FakeCatalog(entry("two"), gone, other, entry("one"))
+        held: list[Path] = []
+
+        def prune(keeper: IndexEntry, others: Sequence[IndexEntry]) -> int:
+            held.extend(catalog.held)
+            return 0
+
+        sweep_vectors(catalog, REPO, lambda path: (GIT, REPO), prune)
+        # Every other program holds one lock, so nobody waits for each other.
+        assert held == [
+            catalog.shared_store_for(GIT),
+            *[Path(f"/tmp/idx/{name}.db") for name in ("two", "gone", "one")],
+        ]
+        assert all(wait for _path, wait in catalog.locks)
+        assert catalog.held == []
+
+    def test_an_index_outside_a_repository_takes_its_own_lock_alone(self) -> None:
+        """It shares no store, so no lock of a shared store is made."""
+        catalog = FakeCatalog(entry("alone", None))
+        held: list[Path] = []
+
+        def prune(keeper: IndexEntry, others: Sequence[IndexEntry]) -> int:
+            held.extend(catalog.held)
+            return 0
+
+        sweep_vectors(catalog, REPO / "alone", lambda path: (None, None), prune)
+        assert held == [Path("/tmp/idx/alone.db")]
+
+    def test_an_index_that_joins_before_the_sweep_locks_the_store_is_locked(
+        self,
+    ) -> None:
+        """Its first writer passed the lock of the shared store, and it can write.
+
+        A sweep that listed the indexes before it took that lock did not wait
+        for the writer, and deleted the vector of its new chunk.
+        """
+        catalog = FakeCatalog(entry("one"))
+        held: list[Path] = []
+
+        def join() -> None:
+            catalog.listed = [entry("new"), entry("one")]
+
+        def prune(keeper: IndexEntry, others: Sequence[IndexEntry]) -> int:
+            held.extend(catalog.held)
+            return 0
+
+        catalog.before_sweep = join
+        sweep_vectors(catalog, REPO, lambda path: (GIT, REPO), prune)
+        assert held == [
+            catalog.shared_store_for(GIT),
+            Path("/tmp/idx/new.db"),
+            Path("/tmp/idx/one.db"),
+        ]
+
+    def test_an_index_that_appears_during_the_wait_is_asked(self) -> None:
+        """It writes nothing until the sweep ends, so the sweep needs no lock of it.
+
+        The sweep opens the shared store through an index that it locked.
+        """
+        catalog = FakeCatalog(entry("one"))
+        calls: list = []
+
+        def appear() -> None:
+            catalog.listed = [entry("new"), entry("one")]
+
+        def prune(keeper: IndexEntry, others: Sequence[IndexEntry]) -> int:
+            calls.append((keeper, list(others), catalog.held[1:]))
+            return 7
+
+        catalog.during_wait = appear
+        assert sweep_vectors(catalog, REPO, lambda path: (GIT, REPO), prune) == 7
+        assert calls == [(entry("one"), [entry("new")], [Path("/tmp/idx/one.db")])]
+
+    def test_an_index_that_goes_during_the_wait_is_not_opened(self) -> None:
+        """To open it makes an empty index of a forgotten tree."""
+        catalog = FakeCatalog(entry("one"), entry("two"))
+        calls: list = []
+
+        def go() -> None:
+            catalog.listed = [entry("two")]
+
+        catalog.during_wait = go
+        sweep_vectors(catalog, REPO, lambda path: (GIT, REPO), self._prune(calls))
+        assert calls == [(entry("two"), [])]
+
+    def test_a_sweep_with_no_index_left_to_open_takes_nothing(self) -> None:
+        catalog = FakeCatalog(entry("one"))
+        calls: list = []
+
+        def replace() -> None:
+            catalog.listed = [entry("new")]
+
+        catalog.during_wait = replace
+        prune = self._prune(calls)
+        assert sweep_vectors(catalog, REPO, lambda path: (GIT, REPO), prune) == 0
+        assert calls == []
 
     def test_nothing_to_ask_is_an_error(self) -> None:
         calls: list = []

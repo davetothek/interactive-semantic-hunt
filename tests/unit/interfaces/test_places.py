@@ -49,6 +49,8 @@ def _until(event: threading.Event) -> None:
 class Tree:
     """Stand in for the session of a tree, and record what uses it in order."""
 
+    passed_by = False
+
     def __init__(self, path: str | Path = "/src/app") -> None:
         self.place = str(path)
         self.done: list[str] = []

@@ -41,11 +41,12 @@ import stat
 import threading
 import time
 from collections import Counter
-from collections.abc import Collection, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from ish.adapters.vector_store._words import terms_of
+from ish.adapters.vector_store.sqlite._lock import sweeping, warn_once, writing
 from ish.adapters.vector_store.sqlite._matrix import (
     FILE_MODE,
     FORMAT_1_SUFFIX,
@@ -77,6 +78,7 @@ from ish.application.ports.vector_store import (
     Ranker,
     ResultFilter,
     StoreBusy,
+    StoreReplaced,
     file_test,
 )
 from ish.domain.chunk import Chunk
@@ -187,6 +189,9 @@ def _stems(phrases: Sequence[str]) -> list[tuple[str, ...]]:
             found[number].append(stem)
     return [tuple(found[numbers[phrase]]) for phrase in phrases]
 
+
+JOINED = "joined"
+"""The key in ``meta`` of an index that is new in its repository."""
 
 BUSY_SECONDS = 2.0
 """How long to wait for a lock before the store says the index is busy.
@@ -304,6 +309,15 @@ def make_directory(path: Path) -> None:
     path.mkdir(mode=mode, parents=True, exist_ok=True)
 
 
+def _file_at(path: Path) -> tuple[int, int] | None:
+    """Return the device and the inode of the file at *path*, or None for no file."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
 def _make_private(path: Path) -> None:
     """Make the database file *path* for the user alone, unless it is there.
 
@@ -393,9 +407,14 @@ class SqliteVectorStore:
             model_id,
             db_path.with_name(db_path.name + FORMAT_1_SUFFIX),
         )
+        # Which file this store writes. Look before the open, so a file that
+        # takes the name in between counts as another one. Windows makes the
+        # file at the open, and lets nobody delete an open file.
+        self._file = _file_at(db_path)
         self._db = sqlite3.connect(
             db_path, timeout=BUSY_SECONDS, check_same_thread=False
         )
+        self._file = self._file or _file_at(db_path)
         try:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
@@ -635,6 +654,11 @@ class SqliteVectorStore:
         index the caller touches. It also moves ``PRAGMA data_version``,
         which makes a reader in another process discard the scored
         matrix it holds.
+
+        An index that is new in a repository also records ``joined``, in
+        the same transaction. A sweep that runs now has no such index in
+        its list. The first writer of the index waits for that sweep. See
+        ``writing()``.
         """
         wanted = {
             key: str(value)
@@ -655,6 +679,8 @@ class SqliteVectorStore:
             }
             if not changed:
                 return
+            if "repository" in changed:
+                changed[JOINED] = "1"
             with self._db:
                 self._db.executemany(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
@@ -843,6 +869,67 @@ class SqliteVectorStore:
     # ------------------------------------------------------------------
     # Index maintenance
     # ------------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def writing(
+        self, *, wait: bool = False, on_wait: Callable[[], None] = lambda: None
+    ) -> Generator[None]:
+        """Keep every other writer out of this index until the context ends.
+
+        The first writer of an index that is new in its repository waits
+        for the sweep that runs now, which did not list the index. Hold the
+        lock of the shared store for no longer than that, because a first
+        refresh embeds for hours. Each later sweep lists the index and
+        waits for its lock.
+
+        Look under the lock whether the open file still has its name. A
+        forget that held the lock first deleted it, and SQLite then writes
+        to a file that nobody finds.
+        """
+        tree = self._identity["root"]
+        joined = self._joined()
+        if joined and self._shared is not None:
+            repository = self._identity["repository"]
+            with sweeping(self._shared, repository, wait=wait, on_wait=on_wait):
+                pass
+        with writing(self._path, tree, wait=wait, on_wait=on_wait):
+            if self._replaced():
+                raise StoreReplaced(
+                    f"Another ish program deleted the index of {tree or self._path}, "
+                    "or built it again, before this one could write it."
+                )
+            if joined:
+                with self._lock, self._db:
+                    self._db.execute("DELETE FROM meta WHERE key = ?", (JOINED,))
+            yield
+
+    def _replaced(self) -> bool:
+        """Return True when the open file no longer has its name.
+
+        Compare the inodes. Two looks in a row give two inodes only on a
+        file system that keeps none, and an inode proves nothing there. Go
+        on with a warning then, as for a file system with no locks. Never
+        open the file to compare descriptors. To close one drops the locks
+        that SQLite holds on the file.
+        """
+        found = _file_at(self._path)
+        if found == self._file:
+            return False
+        again = _file_at(self._path)
+        if None in (found, again) or found == again:
+            return True
+        warn_once(
+            self._path,
+            f"The file system gives {self._path} another inode at each look. "
+            "Run one ish program at a time on this index.",
+        )
+        return False
+
+    def _joined(self) -> bool:
+        """Return True for an index that nobody wrote since it joined its repository."""
+        with self._lock:
+            found = self._db.execute("SELECT 1 FROM meta WHERE key = ?", (JOINED,))
+            return found.fetchone() is not None
 
     def file_stamps(self) -> Mapping[str, FileStamp]:
         """Return the stamp held for every indexed file, by the text of its path."""

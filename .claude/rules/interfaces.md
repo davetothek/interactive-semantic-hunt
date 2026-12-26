@@ -337,6 +337,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## GUI
 
+- Refresh of the window waits for no other program on the thread that opens
+  a tree. When the index is held, the wait goes to a `Refresher` with
+  `build`, on a thread of its own, for the open tree and for a row of Trees.
+  `TreesView.stop_refresh()` ends it when the person opens another tree, and
+  when the person opens, removes, or deletes the tree of the row.
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must
   not import them. `tests/unit/interfaces/cli/test_run.py` checks it in a
   fresh interpreter.
@@ -396,6 +401,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   indexes otherwise, through `refresh_indexes(create=False)`.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
+  That is a store that does not open. The lock of a writer stops no read:
+  see "One writer at a time" in `indexing.md`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
 - `ish-serve` fills the index and answers nothing. It keeps each tree it
   names, or that `serve_trees` names, one refresh at a time on one thread.

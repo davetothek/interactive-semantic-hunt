@@ -359,3 +359,10 @@ class TestAWriteDuringARead:
 
         assert store.search([1.0, 0.0], "f", limit=5, keep=keep)
         assert added
+
+
+def test_a_store_in_memory_locks_nothing() -> None:
+    """No other program reaches it, so a writer inside a writer goes on."""
+    held = PurePythonVectorStore(ranker=rank)
+    with held.writing(), held.writing(wait=True):
+        assert held.count() == 0

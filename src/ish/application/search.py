@@ -10,6 +10,7 @@ from ish.application.ports.embedder import Embedder
 from ish.application.ports.vector_store import (
     FileFilter,
     ResultFilter,
+    StoreReplaced,
     VectorReader,
     file_test,
 )
@@ -22,6 +23,24 @@ log = logging.getLogger(__name__)
 # What a warm-up embeds. The vector is thrown away. The request is
 # what matters: it makes the daemon load the model.
 WARM_QUERY = "warm the model"
+
+OPENS = 5
+"""How many times a writer opens an index that goes under it, before it stops."""
+
+
+def again_when_replaced[T](run: Callable[[], T]) -> T:
+    """Return what *run* returns, which opens an index and writes it.
+
+    Call it again when the index went, or was built again, between the
+    open and the lock. The new call decides again which index it opens,
+    and whether there is one.
+    """
+    for _ in range(OPENS - 1):
+        try:
+            return run()
+        except StoreReplaced as exc:
+            log.info("%s Opening it again.", exc)
+    return run()
 
 
 class Search:
@@ -60,9 +79,16 @@ class Search:
         self._reader.close()
 
     def build_index(
-        self, root: Path, on_progress: ProgressCallback | None = None
+        self,
+        root: Path,
+        on_progress: ProgressCallback | None = None,
+        *,
+        wait: bool = False,
     ) -> int:
         """Bring the index in step with *root*. Return how many chunks it holds.
+
+        Raise ``StoreBusy`` when another program refreshes the index, or
+        wait for it with *wait*, as ``Index.refresh()`` does.
 
         Count rather than list, so a query does not read every stored
         chunk on its way to the few it will return.
@@ -70,7 +96,7 @@ class Search:
         if self._index is None:
             log.info("Searching stored indexes without refreshing")
         else:
-            stats = self._index.refresh(root, on_progress)
+            stats = self._index.refresh(root, on_progress, wait=wait)
             log.info(
                 "Index ready: %d files, %d chunks written, %d vectors embedded",
                 stats.files_seen,

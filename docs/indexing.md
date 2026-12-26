@@ -40,6 +40,44 @@ keyed by its text, so none of that is paid twice.
 Searching a parent never rewrites an index below it. Pass `--no-federate` to use
 only the index of the exact path.
 
+## One program writes an index at a time
+
+Several programs can read one index at one time, also while another program
+writes it. Only one program writes it. The others do one of these:
+
+| Program | While another program writes the index |
+|---|---|
+| A search, a question | It does not wait. It leaves out the refresh of that index and reads what is stored. `-v` shows a line that says so. |
+| The picker, a chat, the window | It reads what is stored at once. Behind that, it looks again each second, and refreshes when the other program ends. The status line says that it waits. |
+| `ish-mcp`, `ish-serve` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. `index_status` of `ish-mcp` says that it waits. |
+| Refresh in the window | It waits behind the window and says so, and then refreshes the index. The window stays in use. To open another tree ends the wait of the open tree. To open, remove, or delete a tree of the list ends the wait of that tree. |
+| `ish index`, `ish --refresh`, `ish-serve --once` | It waits, says so, and then refreshes the index. When a `--forget` came first, it builds the index again. |
+| `ish --forget`, `ish --sweep` | It waits, says so, and then does its work. `--sweep` waits for each index of the repository. The first refresh of a new index of the repository waits for a sweep. |
+| Delete the index in the window | It deletes nothing and says who writes the index. |
+
+Ctrl+c ends a wait. A wait can be long, because a first index of a large tree
+takes hours.
+
+The lock is a file beside the index, with `.lock` after the name of the index
+file. The vectors that the indexes of a repository share have such a file too.
+An index outside a repository keeps its own vectors, so its one lock is enough.
+The system frees the lock when a program ends or dies, so the file alone
+says nothing. ish never deletes the file, and `ish --forget` leaves it. Do not
+delete it while a program uses the index, because a second program can then
+write beside the first. An ish release with no such lock ignores it, so start
+each `ish serve` and `ish mcp` that runs again after an update.
+
+Where the file system has no locks, ish warns once and goes on without one.
+When the lock file does not open, nobody can tell whether another program
+writes the index. `ish index`, `--refresh`, `--forget`, and `--sweep` then stop
+with an error that names the file, and a search warns and reads what is stored.
+The usual cause is a file that root or another user owns. Give it to your user
+with `chown`. `ish-serve` warns once, tries again on its interval, and records
+no finished refresh for that round, so `ish doctor` shows the time of the last
+complete one. A client of a live server leaves the refresh to it and sees no
+error. The log of the server names the index, and `ish doctor` says that the
+last round of the server did not refresh each index.
+
 ## Keep the index current
 
 `ish-serve` keeps the indexes of a tree current, for every client that
@@ -149,7 +187,9 @@ One server keeps a whole repository current: every index at or below its
 tree, and every index of another checkout of the same repository, wherever
 that worktree is on disk. A second `ish-serve` for any checkout of the
 repository exits at once, and a server whose own tree is deleted stops.
-`--once` refreshes once and exits, for a cron job or a hook.
+`--once` refreshes once and exits, for a cron job or a hook. It waits for
+another program that refreshes one of the indexes, and it exits with 1 when
+it did not refresh each index.
 
 ## Worktrees and other checkouts
 

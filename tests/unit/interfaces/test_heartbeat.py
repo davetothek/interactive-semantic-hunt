@@ -59,6 +59,7 @@ class TestWriteAndRead:
             refresh_seconds=30.0,
             refreshing="Reading 3 of 9 files",
             last_finished=12.5,
+            last_round=14.5,
             stage="read",
             done=3,
             total=9,
@@ -82,6 +83,20 @@ class TestWriteAndRead:
             0,
             0,
             None,
+        )
+
+    def test_an_older_server_changes_an_index_at_its_last_refresh(
+        self, tmp_path: Path
+    ) -> None:
+        """Its status names no end of a round that left an index out."""
+        path = tmp_path / "x.status"
+        path.write_text('{"tree": "/t", "pid": 1, "updated": 2, "last_finished": 3}')
+        back = heartbeat.read(path)
+        assert back is not None
+        assert (back.last_round, back.last_change, back.incomplete) == (
+            None,
+            3.0,
+            False,
         )
 
     def test_a_count_of_null_reads_as_zero(self, tmp_path: Path) -> None:

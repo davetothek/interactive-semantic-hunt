@@ -29,6 +29,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- One program writes an index at a time. Before, `ish --sweep` during a
+  refresh could delete the vector of a new chunk. No search by meaning then
+  found the chunk, and no later refresh repaired it. A search, a server, or a
+  window that finds the index in use reads what is stored and does not wait.
+  The picker, a chat, the window, and a server refresh when the other program
+  ends. The window stays in use while its Refresh waits. `ish index`,
+  `--refresh`, `--forget`, `--sweep`, and `ish-serve --once` wait and say so.
+  ish keeps a `.lock` file beside each index and beside the vectors that the
+  indexes of a repository share, and never deletes it. When that file does
+  not open, these commands stop with an error that names it. `ish-serve --once`
+  exits with 1 after each refresh that failed or left an index out. Start every
+  `ish serve` and `ish mcp` that runs again after the update, because an
+  older release ignores the lock.
 - An invalid entry of `sources` gives one error line that names the option
   and the entry in `ish search`, `ask`, `chat`, `pick`, `list`, and `index`,
   and in `ish-mcp --http`. The program exits with 1. Before, it ended with a

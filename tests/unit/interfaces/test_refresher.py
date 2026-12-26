@@ -5,7 +5,7 @@ from contextlib import ExitStack
 
 import pytest
 
-from ish.application.progress import EMBED, Progress
+from ish.application.progress import EMBED, WAIT, Progress
 from ish.interfaces import refresher as module
 from ish.interfaces.python.api import Reach
 from ish.interfaces.refresher import Refresher
@@ -13,6 +13,8 @@ from ish.interfaces.refresher import Refresher
 
 class Session:
     """Record what the refresh asks of the session, in order."""
+
+    passed_by = False
 
     def __init__(self, reach: Reach | None = None, failure: str = "") -> None:
         self.done: list[str] = []
@@ -28,6 +30,11 @@ class Session:
         stack = ExitStack()
         stack.callback(self.done.append, "settled")
         return stack
+
+    def index(self, on_progress=None, *, wait: bool = True) -> int:
+        assert not wait, "a wait inside the call ends at no stop"
+        self.done.append("index")
+        return 1
 
     def refresh(self, on_progress=None) -> int:
         self.done.append("refresh")
@@ -118,6 +125,14 @@ class TestTheRefreshRunsBehind:
         assert [str(e) for e in seen["errors"]] == ["disk full"]
         assert seen["ready"] == []
 
+    def test_an_index_that_does_not_lock_is_a_failure(self) -> None:
+        """The session goes on with what is stored, and says why."""
+        session = Session(Reach(failed="no lock"))
+        thread, seen = _start(session)
+        thread.join()
+        assert [str(e) for e in seen["errors"]] == ["no lock"]
+        assert seen["ready"] == []
+
 
 class TestAWorkerOfAWindowRunsTheWork:
     def test_the_mark_comes_when_the_work_is_made(self, uncapped: list[str]) -> None:
@@ -188,6 +203,70 @@ class TestAStoppedRefreshEndsQuietly:
 
         refresher.work(on_step=step, on_ready=errors.append, on_error=errors.append)()
         assert errors == []
+
+
+class Held(Session):
+    """Pass the first refreshes by, because another program holds the index."""
+
+    def __init__(self, times: int) -> None:
+        super().__init__()
+        self.times = times
+
+    @property
+    def passed_by(self) -> bool:  # type: ignore[override]
+        return self.done.count("refresh") <= self.times
+
+
+class TestAnIndexThatAnotherProgramHolds:
+    """The other program read the tree before the last edits.
+
+    A thread that passed the index by once left those edits out of each
+    answer of the session.
+    """
+
+    def test_the_thread_looks_again_until_it_refreshes(self, monkeypatch) -> None:
+        monkeypatch.setattr(module, "LOOK_SECONDS", 0)
+        session = Held(times=2)
+        thread, seen = _start(session)
+        thread.join()
+        # The mark holds through the wait, so each reply says it is not done.
+        assert session.done == [
+            "pending",
+            *["refresh"] * 3,
+            "settled",
+            "reach",
+            "warm",
+        ]
+        assert [s.stage for s in seen["steps"]].count(WAIT) == 2
+        assert seen["errors"] == []
+
+    def test_a_refresh_that_a_person_asked_for_builds_the_index(self) -> None:
+        """A forget of the other program can take the index during the wait."""
+        session = Session()
+        Refresher(session, build=True).work(  # type: ignore[arg-type]
+            on_step=lambda _step: None,
+            on_ready=lambda _reach: None,
+            on_error=lambda _error: None,
+        )()
+        assert session.done == ["pending", "index", "settled", "reach", "warm"]
+
+    def test_a_stop_ends_the_wait_at_once(self, monkeypatch) -> None:
+        monkeypatch.setattr(module, "LOOK_SECONDS", 3600)
+        session = Held(times=1)
+        refresher = Refresher(session)  # type: ignore[arg-type]
+        waits = threading.Event()
+        seen: list = []
+        thread = refresher.start(
+            on_step=lambda step: waits.set() if step.stage == WAIT else None,
+            on_ready=seen.append,
+            on_error=seen.append,
+        )
+        assert waits.wait(30)
+        refresher.stop()
+        thread.join(30)
+        assert not thread.is_alive()
+        assert seen == []
+        assert session.done == ["pending", "refresh", "settled"]
 
 
 class TestAModelThatFailsIsNoFailedRefresh:

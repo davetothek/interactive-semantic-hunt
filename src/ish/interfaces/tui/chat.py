@@ -76,6 +76,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from ish import programs
+from ish.application import progress
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
@@ -875,10 +876,16 @@ class ChatApp(Framed[Switch | None]):
         self._from_thread(self.show_title, chat_id, title)
 
     def _refresh_step(self, step: Progress) -> None:
-        """Hand a step of the refresh to the status line, from its thread."""
+        """Hand a step of the refresh to the status line, from its thread.
+
+        The refresh of another program can take hours, so the question that
+        the picker handed over does not wait for it.
+        """
         if changes_the_index(step):
             self._refresh_worked = True
         self._from_thread(self.show_refresh, self._pacer.describe(step))
+        if step.stage == progress.WAIT:
+            self._from_thread(self.call_later, self._ask_handed_over)
 
     def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
@@ -927,8 +934,9 @@ class ChatApp(Framed[Switch | None]):
 
         With a refresh behind the chat, the question waits for its end, or
         for the first question that the person sends. The session then
-        holds its chunks, and its reach is no longer stale. The text is a
-        question, so no command or quit word of the field reads it.
+        holds its chunks, and its reach is no longer stale. When the refresh
+        waits for another program, the question reads what is stored. The
+        text is a question, so no command or quit word of the field reads it.
         """
         question, self._question = self._question, ""
         if not question:

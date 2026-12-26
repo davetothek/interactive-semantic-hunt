@@ -6,7 +6,8 @@ no trace on disk.
 """
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from ish.adapters.vector_store._words import split_identifier
@@ -78,6 +79,12 @@ class PurePythonVectorStore:
     # ------------------------------------------------------------------
     # Index maintenance
     # ------------------------------------------------------------------
+
+    def writing(
+        self, *, wait: bool = False, on_wait: Callable[[], None] = lambda: None
+    ) -> AbstractContextManager[None]:
+        """Lock nothing. No other program reaches this store."""
+        return nullcontext()
 
     def file_stamps(self) -> Mapping[str, FileStamp]:
         """Return the stamp held for every indexed file, by the text of its path."""

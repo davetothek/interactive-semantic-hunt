@@ -150,6 +150,55 @@ paths:
   `STALE` file of a tree on a server holds no version, so a session
   reads its newest.
 
+## One writer at a time
+
+- A writer holds the lock of an index for its whole work: `Index.refresh()`
+  from the first read of the stamps to the last write, and a forget. A
+  reader takes no lock.
+- A sweep takes the lock of the shared vectors store, then lists the
+  indexes, and then takes the lock of each one. It holds them all to the end
+  of the prune. An index outside a repository shares no store, so its sweep
+  takes the lock of that index alone.
+- An index that is new in its repository records `joined` in `meta`. Its
+  first writer takes the lock of the shared store and frees it at once, and
+  then takes the lock of the index. A sweep that did not list the index has
+  then ended, and each later sweep lists it. Never hold the lock of the
+  shared store during a refresh. A first refresh embeds for hours.
+- Only a sweep holds two locks at a time. Keep it so, and no two programs
+  wait for each other.
+- Take the lock through `VectorStore.writing()`, or through
+  `IndexCatalog.writing()` for an index that is not open. Both reach
+  `sqlite/_lock.py`, the one place that locks. The store in memory locks
+  nothing.
+- A held lock raises `StoreBusy`. Only a caller that passes `wait` waits:
+  `Ish.index()`, `Ish.refresh_all()`, `Ish.forget()`, `Ish.sweep()`, and
+  `ish-serve --once`. The window calls `Ish.index(wait=False)`. Every other
+  refresh leaves the index out, logs the text of the error at INFO, and
+  reads what is stored. It is no failed refresh.
+- A refresh that passed an index by is still owed, because the other program
+  read the tree before the last edits. `Ish.passed_by` says so, and
+  `Refresher` asks again until it is False. `ish-serve` and the watch of
+  `ish-mcp` look again after `next_look()`. No question waits for that.
+- `refresh_trees()` reports one step with `left_out` for each tree that it
+  did not refresh: `HELD` for an index that another program writes, and
+  `FAILED` for every other reason. `ish-serve` sets `last_finished` only
+  after a round with no such step, and `last_round` after each round. A
+  client that keeps what it read of an index compares
+  `Status.last_change`, because a round that left one index out changed the
+  others. A round with `FAILED` alone runs again on the interval.
+- A writer looks under the lock whether its open file still has its name, and
+  raises `StoreReplaced` when a forget came first. Open the index through
+  `again_when_replaced()`, which decides again what to open. Where two looks
+  in a row give two inodes, warn once and go on. Never open the file to
+  compare descriptors, because to close one drops the locks of SQLite.
+- Go on with no lock only for an error of `NO_LOCKS`, which a file system
+  with no locks gives. Every other error raises `LockFailed`. A writer that
+  a person started stops with it, and a read warns and reads what is stored.
+- Never delete the lock file, in a forget or anywhere else. Add no name of
+  it to a list of files that go with an index.
+- Use `flock` on POSIX, never `lockf`. `lockf` locks for the process, so two
+  threads of one process both get it.
+
 ## The SQLite store
 
 - Opening an index writes nothing to it. Read the stored root first and write

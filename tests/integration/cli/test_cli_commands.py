@@ -819,8 +819,8 @@ class TestRefreshBesideAServer:
         monkeypatch.setattr(
             Search,
             "build_index",
-            lambda self, root, on_progress=None: (
-                visited.append(root) or build(self, root, on_progress)
+            lambda self, root, on_progress=None, *, wait=False: (
+                visited.append(root) or build(self, root, on_progress, wait=wait)
             ),
         )
         return visited

@@ -268,6 +268,22 @@ class TestServers:
             "ish-serve 10: /fw, waiting",
         ]
 
+    def test_a_server_whose_last_round_left_an_index_out_says_so(self) -> None:
+        """Its clients leave the refresh to it, and see no error."""
+        live = [
+            self.status(last_finished=960.0, last_round=990.0),
+            self.status(pid=8, last_round=990.0),
+            self.status(pid=9, last_finished=990.0, last_round=990.0),
+        ]
+        checks = doctor.check_servers(lambda: live, lambda: 1000.0, lambda _t: 5)
+        said = "Its last round did not refresh each index."
+        assert [(c.level, c.detail) for c in checks] == [
+            (doctor.INFO, f"ish-serve 7: /fw, waiting, last refresh 40 s ago. {said}"),
+            (doctor.INFO, f"ish-serve 8: /fw, waiting. {said}"),
+            (doctor.OK, "ish-serve 9: /fw, waiting, last refresh 10 s ago"),
+        ]
+        assert "Read the log of the server." in checks[0].fix
+
     def test_a_tree_with_no_chunk_after_a_refresh_warns(self) -> None:
         """ish-serve refreshed a tree to nothing for days, and read as ok."""
         live = [

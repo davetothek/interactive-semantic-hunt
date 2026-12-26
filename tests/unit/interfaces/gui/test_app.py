@@ -40,7 +40,15 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
-from ish.interfaces import clipboard, doctor, editor, heartbeat, launcher, updates
+from ish.interfaces import (
+    clipboard,
+    doctor,
+    editor,
+    heartbeat,
+    launcher,
+    refresher,
+    updates,
+)
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
@@ -70,6 +78,8 @@ def chunk(symbol: str, line: int = 1, language: str = "python", **kw) -> Chunk:
 
 class FakeSession:
     """Stand in for the Ish session, with the real filter parser."""
+
+    passed_by = False
 
     def __init__(
         self,
@@ -110,6 +120,9 @@ class FakeSession:
         self._fail_search = fail_search
         self.searched: list[tuple[str, bool]] = []
         self.indexed = 0
+        # Set once the other program that holds the index ends, if there is one.
+        self.other: threading.Event | None = None
+        self.looks = 0
         self.asked: list[str] = []
         self.answer: Callable[..., Answer] | None = None
         # The server that keeps each tree a search reads, as keepers() gives it.
@@ -210,7 +223,12 @@ class FakeSession:
         self.searched.append((text, stored))
         return [Match(c, 0.9) for c in self.chunks(query) if text in c.symbol][:limit]
 
-    def index(self, on_progress=None) -> int:
+    def index(self, on_progress=None, *, wait: bool = True) -> int:
+        assert not wait, "a window ends no wait of this call"
+        self.passed_by = self.other is not None and not self.other.is_set()
+        if self.passed_by:
+            self.looks += 1
+            return self.held()
         self.indexed += 1
         if on_progress is not None:
             on_progress(Progress(EMBED, done=1, total=2))
@@ -5905,9 +5923,9 @@ class TestRemoveATree:
             view = window.trees_view
             real = view.stop_refresh
 
-            async def stop() -> None:
+            async def stop(*tree: Path) -> None:
                 order.append("stop")
-                await real()
+                await real(*tree)
 
             view.stop_refresh = stop
             with user:
@@ -6091,12 +6109,12 @@ class TestRemoveATree:
             reached, release = asyncio.Event(), asyncio.Event()
             real, calls = view.stop_refresh, []
 
-            async def stop() -> None:
+            async def stop(*tree: Path) -> None:
                 calls.append(1)
                 if len(calls) == 1:
                     reached.set()
                     await release.wait()
-                await real()
+                await real(*tree)
 
             view.stop_refresh = stop
 
@@ -6303,7 +6321,7 @@ class TestRemoveATree:
                 await window.trees_view.delete_index(Path("/tree"))
             await user.should_see("Cannot delete the index of tree: file is not")
             # The window reads the tree again, and the refresh runs again.
-            assert not window.trees_view._behind[0].stopped
+            assert not window.trees_view._behind[Path("/tree")][0].stopped
 
         simulate(session, test, tmp_path)
 
@@ -6365,6 +6383,220 @@ class TestRemoveATree:
             assert other.forgotten == 0
 
         simulate(FakeSession(), test, tmp_path, open_session=lambda _tree: other)
+
+
+class TestARefreshBesideAnotherProgram:
+    """Refresh waited for the other program on the thread that opens a tree.
+
+    A first index of a large tree runs for hours. The window opened no other
+    tree and read no status for that time, and nothing ended the wait.
+    """
+
+    WAITS = "Waiting for another ish program..."
+
+    @pytest.fixture(autouse=True)
+    def quick(self, monkeypatch) -> None:
+        monkeypatch.setattr(refresher, "LOOK_SECONDS", 0.01)
+
+    @pytest.fixture()
+    def other(self):
+        """Hold every index of a test until it is set."""
+        ends = threading.Event()
+        yield ends
+        ends.set()
+
+    @pytest.fixture()
+    def row(self, tmp_path: Path) -> Path:
+        tree = tmp_path / "row"
+        tree.mkdir()
+        return tree
+
+    @staticmethod
+    def opener(made: list[FakeSession], other: threading.Event, **options: Any):
+        def open_session(path: Path) -> FakeSession:
+            session = FakeSession(**options)
+            session.path = path
+            session.other = other
+            made.append(session)
+            return session
+
+        return open_session
+
+    @staticmethod
+    async def waits(window: app.Window, tree: Path) -> None:
+        """Wait until the window shows that the Refresh of *tree* waits."""
+        building = window.trees_view._building
+        await until(
+            lambda: tree in building and building[tree].label == "Waiting",
+            f"No wait showed: {window.status.text}",
+            THREAD_SECONDS,
+        )
+
+    def test_the_window_opens_another_tree_during_the_wait(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Over real indexes: the test holds the lock as another program does."""
+        from ish import bootstrap
+        from ish.adapters.vector_store.sqlite import writing
+        from tests.paused_refresh import StubEmbedder
+
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: StubEmbedder()
+        )
+        settings = Settings(cache_dir=str(tmp_path / "idx"), git=False)
+        trees = [tmp_path / "one", tmp_path / "two"]
+        for tree in trees:
+            tree.mkdir()
+            (tree / "a.py").write_text("def alpha():\n    return 1\n")
+            with Ish(tree, settings=settings) as built:
+                built.index()
+        one, two = trees
+        session = Ish(one, settings=settings)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: not session.refreshing, "The refresh never ended.", 20.0
+            )
+            with writing(bootstrap.catalog(settings).path_for(one), one):
+                with user:
+                    await asyncio.wait_for(window.trees_view.refresh(), THREAD_SECONDS)
+                await self.waits(window, one)
+                assert window.status.text == self.WAITS
+                with user:
+                    await asyncio.wait_for(window.open_tree(two), THREAD_SECONDS)
+                assert window.session.path == two
+                assert not session.refreshing
+                assert one not in window.trees_view._behind
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda tree: Ish(tree, settings=settings),
+            )
+        finally:
+            session.close()
+
+    def test_the_open_tree_refreshes_when_the_other_program_ends(
+        self, tmp_path: Path, other: threading.Event
+    ) -> None:
+        """The tree has no index, so the end of the wait builds one."""
+        session = FakeSession(stored=False)
+        session.other = other
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            with user:
+                await window.trees_view.refresh()
+            await self.waits(window, session.path)
+            assert session.indexed == 0
+            other.set()
+            await until(
+                lambda: window.trees == [str(session.path)],
+                "The tree was never built.",
+                THREAD_SECONDS,
+            )
+            assert session.indexed == 1
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+
+        simulate(session, test, tmp_path)
+
+    def test_a_row_waits_and_leaves_the_window_in_use(
+        self, tmp_path: Path, row: Path, other: threading.Event
+    ) -> None:
+        from ish.interfaces.gui.trees import REFRESHING_NOW
+
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            with user:
+                click = asyncio.create_task(view.build_index(row))
+            await self.waits(window, row)
+            # The thread that opens a tree is free.
+            loop = asyncio.get_running_loop()
+            free = window.indexer.submit(loop, lambda: "free")
+            assert await asyncio.wait_for(free, THREAD_SECONDS) == "free"
+            # The wait says so once, and leaves the line to what comes next.
+            window.status.set_text("A text of another action")
+            looks = made[-1].looks
+            await until(
+                lambda: made[-1].looks > looks + 2, "No more looks.", THREAD_SECONDS
+            )
+            assert window.status.text == "A text of another action"
+            opened = len(made)
+            with user:
+                await asyncio.wait_for(view.build_index(row), THREAD_SECONDS)
+            assert window.status.text == REFRESHING_NOW
+            assert len(made) == opened
+            other.set()
+            await asyncio.wait_for(click, THREAD_SECONDS)
+            assert sum(s.indexed for s in made) == 1
+            assert all(s.closed for s in made)
+            assert window.status.text == "Ready"
+            assert row in view._refreshed
+            assert str(row) in window.trees
+
+        opener = self.opener(made, other)
+        simulate(FakeSession(), test, tmp_path, open_session=opener)
+
+    @pytest.mark.parametrize("line", [WAITS, "A text of another action"])
+    @pytest.mark.parametrize("end", ["open_tree", "remove_tree", "delete_index"])
+    def test_the_wait_of_a_row_ends_with_what_the_person_does(
+        self, tmp_path: Path, row: Path, other: threading.Event, end: str, line: str
+    ) -> None:
+        """A wait that went on built the index that the person deleted.
+
+        The status line said for good that the window stops the refresh.
+        """
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            with user:
+                click = asyncio.create_task(view.build_index(row))
+            await self.waits(window, row)
+            waiting = made[-1]
+            window.status.set_text(line)
+            act = getattr(window if end == "open_tree" else view, end)
+            with user:
+                await asyncio.wait_for(act(row), THREAD_SECONDS)
+            await asyncio.wait_for(click, THREAD_SECONDS)
+            assert waiting.closed
+            other.set()
+            assert waiting.indexed == 0
+            assert row not in view._indexing
+            assert row not in view._refreshed
+            if end == "open_tree":
+                assert "Stopping" not in window.status.text
+            else:
+                assert window.status.text == ("Ready" if line == self.WAITS else line)
+
+        opener = self.opener(made, other)
+        simulate(FakeSession(), test, tmp_path, open_session=opener)
+
+    def test_a_refresh_of_a_row_that_fails_after_the_wait_says_why(
+        self, tmp_path: Path, row: Path, other: threading.Event
+    ) -> None:
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                click = asyncio.create_task(window.trees_view.build_index(row))
+            await self.waits(window, row)
+            other.set()
+            await asyncio.wait_for(click, THREAD_SECONDS)
+            assert window.status.text == ("Error building the index of row: disk full")
+            assert all(s.closed for s in made)
+
+        opener = self.opener(made, other, fail_index="disk full")
+        simulate(FakeSession(), test, tmp_path, open_session=opener)
 
 
 def watching(window: app.Window) -> list[object]:

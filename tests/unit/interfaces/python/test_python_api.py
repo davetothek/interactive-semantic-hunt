@@ -275,7 +275,9 @@ class TestSharedSession:
             monkeypatch.setattr(
                 ish._use_case,
                 "build_index",
-                lambda path, on_progress=None: counted.append(1) or original(path),
+                lambda path, on_progress=None, *, wait=False: (
+                    counted.append(1) or original(path)
+                ),
             )
             ish.search("configure")
             ish.search("configure")

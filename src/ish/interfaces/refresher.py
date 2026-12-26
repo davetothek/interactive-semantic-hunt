@@ -9,6 +9,13 @@ the index holds, and its reply says that a refresh still runs. After a
 refresh that failed, a question still reads what is stored, and its
 reply says why the refresh failed.
 
+While another program refreshes the index, the thread looks again until
+that program ends, and then refreshes. That program read the tree before
+the last edits. No question waits for this, and until the thread ends a
+reply says that the refresh is not complete. A Refresh of the window that
+finds the index in use waits here too, so the window stays in use and can
+end the wait.
+
 ``stop()`` ends the refresh at its next step. The window waits for that
 end before it closes the session of a tree it leaves, so that refresh
 writes nothing to a closed store. A program that ends, such as the
@@ -23,10 +30,13 @@ from contextlib import AbstractContextManager
 from functools import partial
 from typing import Any
 
-from ish.application.progress import Progress, ProgressCallback
+from ish.application.progress import WAIT, Progress, ProgressCallback
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reach
 from ish.interfaces.threads import cap_blas_threads
+
+LOOK_SECONDS = 1.0
+"""How long the thread rests before it looks again at an index that is held."""
 
 
 def _nothing() -> None:
@@ -40,8 +50,10 @@ class _Stopped(Exception):
 class Refresher:
     """Refresh the stored index of one session on a daemon thread."""
 
-    def __init__(self, session: Ish) -> None:
+    def __init__(self, session: Ish, *, build: bool = False) -> None:
+        """Refresh the index of *session*, and build one only with *build*."""
         self.session = session
+        self._build = build
         self._stop = threading.Event()
 
     def stop(self) -> None:
@@ -78,7 +90,8 @@ class Refresher:
         failure of the refresh to *on_error*, and a failure of the model
         to *on_model_error*. Each callback runs on the thread of the
         work. The session refreshes nothing when ``ish-serve`` keeps the
-        tree, and builds no index for a tree with none.
+        tree. It builds no index for a tree with none, unless a person asked
+        for that and *build* says so.
         """
         pending = self.session.refresh_pending()
         return partial(
@@ -114,6 +127,13 @@ class Refresher:
         thread.start()
         return thread
 
+    def _refresh(self, on_step: ProgressCallback) -> None:
+        """Refresh the index once, or pass it by when another program holds it."""
+        if self._build:
+            self.session.index(on_step, wait=False)
+        else:
+            self.session.refresh(on_step)
+
     def _step(self, on_step: ProgressCallback, step: Progress) -> None:
         """Give *step* to *on_step*, unless ``stop()`` asked the refresh to end."""
         if self._stop.is_set():
@@ -134,12 +154,23 @@ class Refresher:
                 try:
                     cap_blas_threads()
                     before()
-                    self.session.refresh(partial(self._step, on_step))
+                    step = partial(self._step, on_step)
+                    self._refresh(step)
+                    while self.session.passed_by:
+                        step(Progress(WAIT))
+                        if self._stop.wait(LOOK_SECONDS):
+                            return
+                        self._refresh(step)
                 except _Stopped:
                     return
             if self._stop.is_set():
                 return
             reach = self.session.reach()
+            if reach.failed is not None:
+                # The session read what is stored, because the index does
+                # not lock.
+                on_error(RuntimeError(reach.failed))
+                return
             on_ready(reach)
         except Exception as exc:
             if not self._stop.is_set():

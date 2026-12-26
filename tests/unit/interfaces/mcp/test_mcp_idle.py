@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.application import refresh
+from ish.application.progress import HELD, Progress
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import RELEASE_RETRY_SECONDS, IshTools
 from ish.interfaces.threads import USER_THREAD_VARIABLES
@@ -393,6 +395,28 @@ class TestWatchFollowsTheCalls:
         tools.refresh({"path": str(project)})
         assert _until(lambda: rounds == [1])
         assert project not in tools._dozing
+
+    def test_a_release_keeps_the_request_that_met_a_held_index(
+        self, tools: IshTools, project: Path, clock: Clock, monkeypatch
+    ) -> None:
+        """The next call then refreshes, with no interval too."""
+        rounds: list[int] = []
+
+        def passes(settings, root, on_progress, **_options) -> None:
+            rounds.append(1)
+            on_progress(Progress(HELD))
+
+        monkeypatch.setattr(bootstrap, "refresh_indexes", passes)
+        monkeypatch.setattr(refresh, "FIRST_LOOK_SECONDS", 3600)
+        monkeypatch.setattr(refresh, "LONGEST_LOOK_SECONDS", 3600)
+        with tools.calling():
+            tools.refresh({"path": str(project)})
+        assert _until(lambda: rounds == [1] and project not in tools._progress)
+        clock.now += 601
+        tools.release_if_idle()
+        assert "refreshing: no" in tools.index_status({"path": str(project)})
+        _search(tools, project)
+        assert _until(lambda: len(rounds) == 2)
 
 
 class TestHeap:

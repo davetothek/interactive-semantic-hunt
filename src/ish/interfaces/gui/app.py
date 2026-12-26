@@ -1049,6 +1049,9 @@ class Window:
             ui.notify(f"Cannot open {tree}: {exc}", type="negative", multi_line=True)
             return
         await self.trees_view.stop_refresh()
+        # A Refresh of the new tree can wait in its row for another program.
+        # The refresh of the open tree does that work now.
+        await self.trees_view.stop_refresh(tree)
         old, self.session = self.session, session
         await self.indexer.submit(loop, old.close)
         self._put_first(tree)

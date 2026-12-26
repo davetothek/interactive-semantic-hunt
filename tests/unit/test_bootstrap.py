@@ -3116,7 +3116,7 @@ class TestTreesOnAServer:
     ) -> None:
         from ish.application.search import Search
 
-        def broken(self, root, on_progress=None):
+        def broken(self, root, on_progress=None, *, wait=False):
             raise PermissionError("denied")
 
         monkeypatch.setattr(Search, "build_index", broken)

@@ -64,7 +64,8 @@ jobs:
 
       # The other tests of the two login files set POSIX modes, which
       # Windows does not have. Their Windows tests are named for it, as
-      # are the tests of a program that ish starts by its name.
+      # are the tests of a program that ish starts by its name, and the
+      # tests of the lock of an index, which Windows gives in its own way.
       - run: >-
           uv run --python 3.12 pytest --no-cov -q tests/unit/test_paths.py
       - run: >-
@@ -72,6 +73,7 @@ jobs:
           tests/unit/adapters/test_logins.py
           tests/unit/adapters/login_store/test_file.py
           tests/unit/test_programs.py
+          tests/unit/adapters/vector_store/sqlite/test_lock.py
 
       - name: Run the installed commands
         run: |

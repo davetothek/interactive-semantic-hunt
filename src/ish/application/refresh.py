@@ -7,13 +7,14 @@ means visiting each tree in turn, each with a search of its own.
 
 import logging
 from collections.abc import Callable, Collection, Mapping
+from functools import partial
 from pathlib import Path
 
 from ish.application.files import Files
 from ish.application.ports.index_catalog import IndexCatalog, RepositoryCheckout
-from ish.application.ports.vector_store import StoreBusy
-from ish.application.progress import REFRESH, Progress, ProgressCallback
-from ish.application.search import Search
+from ish.application.ports.vector_store import LockFailed, StoreBusy
+from ish.application.progress import FAILED, HELD, REFRESH, Progress, ProgressCallback
+from ish.application.search import Search, again_when_replaced
 from ish.application.stored import covering, indexes_for, named_trees
 
 log = logging.getLogger(__name__)
@@ -21,6 +22,16 @@ log = logging.getLogger(__name__)
 # Open the search that refreshes one tree, given the repository and the
 # checkout its index records, or None when the plan knows none.
 OpenSearch = Callable[[Path, RepositoryCheckout | None], Search]
+
+FIRST_LOOK_SECONDS = 1.0
+"""How soon a server looks again at an index that another program refreshes."""
+
+LONGEST_LOOK_SECONDS = 30.0
+"""How long it waits at most between two looks, with no interval of its own."""
+
+# The error of each index that did not lock at its last refresh. A server
+# that refreshes every half minute warns once, until the index locks again.
+_UNLOCKED: dict[Path, str] = {}
 
 
 def plan(
@@ -88,6 +99,8 @@ def refresh_trees(
     open_search: OpenSearch,
     on_progress: ProgressCallback | None = None,
     kept: Collection[Path] = (),
+    *,
+    wait: bool = False,
 ) -> list[Path]:
     """Bring the index of each of *trees* up to date, in order. Return those refreshed.
 
@@ -95,8 +108,17 @@ def refresh_trees(
     second walk beside it would embed the same files again. A server
     that is down, one that sends more than the memory holds, or an index
     another process fills, stops the tree of that server alone, and the
-    other trees still come up to date. Leave out of the result such a
-    tree, and a place that is not there.
+    other trees still come up to date. A place that is not there and an
+    index that does not lock stop no other tree either. Pass by a tree
+    whose index another program refreshes now. With *wait*, wait for that
+    program and then refresh the tree, and raise the error of a lock that
+    fails.
+
+    Leave each tree that was not refreshed out of the result, and report
+    one step for it, whose ``left_out`` is True: ``HELD`` for an index that
+    another program refreshes, and ``FAILED`` for every other reason. The
+    log says why. Warn once of an index that does not lock, and again only
+    after a refresh that did lock it.
     """
     left = [tree for tree in trees if tree in kept]
     if left:
@@ -104,39 +126,91 @@ def refresh_trees(
         trees = [tree for tree in trees if tree not in kept]
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
+        report = placed(on_progress or _nothing, tree, number, len(trees))
         if tree in files.places and not tree.is_dir():
             log.warning("Cannot refresh %s: it is not a directory.", tree)
+            report(Progress(FAILED))
             continue
         log.info("Refreshing the index for %s", tree)
-        within = None
-        if on_progress is not None:
-            within = placed(on_progress, tree, number, len(trees))
-            within(Progress(REFRESH))
-        on_a_server = files.mount_of(tree) is not None
-        try:
-            search = open_search(tree, identities.get(tree))
-        except StoreBusy as exc:
-            if not on_a_server:
-                raise
-            log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-            continue
-        try:
-            search.build_index(tree, within)
-        except OSError as exc:
-            if not on_a_server:
-                raise
-            log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-            continue
-        except MemoryError:
-            # The error often has no text of its own.
-            if not on_a_server:
-                raise
-            log.warning("Cannot refresh %s: out of memory", files.url_of(tree))
-            continue
-        finally:
-            search.close()
-        refreshed.append(tree)
+        report(Progress(REFRESH))
+        run = partial(
+            _visited,
+            tree,
+            files,
+            partial(open_search, tree, identities.get(tree)),
+            report,
+            wait,
+        )
+        left_out = again_when_replaced(run)
+        if left_out is None:
+            refreshed.append(tree)
+        else:
+            report(Progress(left_out))
     return refreshed
+
+
+def _nothing(_step: Progress) -> None:
+    """Report nothing, for a caller that asks for no steps."""
+
+
+def _visited(
+    tree: Path,
+    files: Files,
+    open_search: Callable[[], Search],
+    on_progress: ProgressCallback,
+    wait: bool,
+) -> str | None:
+    """Open the index of *tree* and refresh it.
+
+    Return None, or the stage that says why the index stays as it is.
+    """
+    on_a_server = files.mount_of(tree) is not None
+    try:
+        search = open_search()
+    except StoreBusy as exc:
+        if not on_a_server:
+            raise
+        log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
+        return FAILED
+    try:
+        search.build_index(tree, on_progress, wait=wait)
+    except StoreBusy as exc:
+        log.info("%s", exc)
+        return HELD
+    except LockFailed as exc:
+        if wait:
+            raise
+        known = _UNLOCKED.get(tree) == str(exc)
+        _UNLOCKED[tree] = str(exc)
+        log.log(logging.INFO if known else logging.WARNING, "%s", exc)
+        return FAILED
+    except OSError as exc:
+        if not on_a_server:
+            raise
+        log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
+        return FAILED
+    except MemoryError:
+        # The error often has no text of its own.
+        if not on_a_server:
+            raise
+        log.warning("Cannot refresh %s: out of memory", files.url_of(tree))
+        return FAILED
+    finally:
+        search.close()
+    _UNLOCKED.pop(tree, None)
+    return None
+
+
+def next_look(last: float | None, interval: float) -> float:
+    """Return the seconds until a server looks again at an index it passed by.
+
+    Look soon after the first time, and wait twice as long as the *last*
+    time after that. Never wait longer than *interval*, the time between
+    two rounds. An interval of 0 gives no round, so a request that met a
+    held index then waits at most ``LONGEST_LOOK_SECONDS``.
+    """
+    longest = interval if interval > 0 else LONGEST_LOOK_SECONDS
+    return min(FIRST_LOOK_SECONDS if last is None else 2 * last, longest)
 
 
 def placed(

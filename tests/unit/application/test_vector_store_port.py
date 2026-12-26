@@ -1,6 +1,7 @@
 """Test the VectorStore protocol contract."""
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from ish.application.ports.vector_store import VectorReader, VectorStore
@@ -63,6 +64,11 @@ class FakeVectorStore:
 
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         return {}
+
+    def writing(
+        self, *, wait: bool = False, on_wait: Callable[[], None] = lambda: None
+    ) -> AbstractContextManager[None]:
+        return nullcontext()
 
     def close(self) -> None:
         return None

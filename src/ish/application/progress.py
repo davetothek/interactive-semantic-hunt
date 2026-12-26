@@ -22,6 +22,12 @@ READY = "ready"
 """The index is in step with the tree."""
 REFRESH = "refresh"
 """Starting on one tree of several."""
+WAIT = "wait"
+"""Waiting for another program that writes the index."""
+HELD = "held"
+"""Left an index as it is, because another program writes it."""
+FAILED = "failed"
+"""Left an index as it is, because its refresh is not possible now."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +51,11 @@ class Progress:
         """Return this step, placed inside a refresh of several trees."""
         return replace(self, tree=tree, tree_number=number, tree_count=count)
 
+    @property
+    def left_out(self) -> bool:
+        """Return True when the refresh left an index as it is, for any reason."""
+        return self.stage in (HELD, FAILED)
+
     def __str__(self) -> str:
         """Render the step as one line a person can read."""
         parts = []
@@ -52,7 +63,11 @@ class Progress:
             parts.append(
                 f"Refreshing {self.tree_number} of {self.tree_count}: {self.tree.name}"
             )
-        if self.stage == DISCOVER:
+        if self.stage in (WAIT, HELD):
+            parts.append("Waiting for another ish program")
+        elif self.stage == FAILED:
+            parts.append("Cannot refresh the index")
+        elif self.stage == DISCOVER:
             parts.append("Looking for source files")
         elif self.stage == READ:
             parts.append(f"Reading {self.done} of {self.total} files")

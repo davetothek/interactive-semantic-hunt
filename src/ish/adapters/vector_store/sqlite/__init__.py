@@ -1,9 +1,11 @@
 """SQLite: the persistent vector store, its tables, and its matrix file.
 
 ``store.py`` holds the store. ``_schema.py`` holds the tables and their
-version, and ``_matrix.py`` the file of vectors mapped beside an index.
+version, ``_matrix.py`` the file of vectors mapped beside an index, and
+``_lock.py`` the lock that lets one writer into an index at a time.
 """
 
+from ish.adapters.vector_store.sqlite._lock import sweeping, writing
 from ish.adapters.vector_store.sqlite._matrix import (
     FORMAT_1_SUFFIX,
     MATRIX_HEADER_BYTES,
@@ -34,4 +36,6 @@ __all__ = [
     "count_chunks",
     "make_directory",
     "shared_name",
+    "sweeping",
+    "writing",
 ]
