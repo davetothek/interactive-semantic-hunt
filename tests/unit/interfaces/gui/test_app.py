@@ -5077,6 +5077,42 @@ class TestTreeRows:
             open_session=self.opener(trees, made),
         )
 
+    def test_a_tick_reads_a_tree_with_its_index_in_memory_once(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        """No server keeps such an index, so a live one of the path changes nothing."""
+        tree = trees["kept"]
+        serve(tree, last_finished=time.time() - 60, refreshing="starting")
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        made: list[FakeSession] = []
+
+        class InMemory(FakeSession):
+            def keepers(self) -> heartbeat.Keepers:
+                return heartbeat.Keepers({tree: None}, in_memory=True)
+
+        def open_session(path: Path) -> FakeSession:
+            session = InMemory()
+            session.path = path
+            made.append(session)
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_trees()
+            opened = len(made)
+            shown = view._fresh[tree]
+            await view.tick()
+            assert view._fresh[tree] == shown
+            assert not shown.moving
+            serve(tree, last_finished=time.time())
+            await view.tick()
+            assert len(made) == opened
+
+        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+
     def test_a_refresh_that_starts_and_ends_while_trees_shows(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:

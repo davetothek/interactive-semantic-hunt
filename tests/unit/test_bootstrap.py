@@ -1794,16 +1794,13 @@ class TestStoredTrees:
         )
         assert list(found) == [(nested / "child").resolve()]
 
-    def test_no_cache_reads_the_tree_alone(self, nested: Path, monkeypatch) -> None:
+    def test_no_cache_reads_the_tree_alone(self, nested: Path) -> None:
         from ish.interfaces.python import api
 
-        seen = []
-        monkeypatch.setattr(
-            api.heartbeat, "keepers", lambda trees, **kw: seen.append(trees)
-        )
         settings = Settings(git=False, no_cache=True)
-        api.Ish(nested, settings=settings).keepers()
-        assert seen == [{nested.resolve(): None}]
+        keepers = api.Ish(nested, settings=settings).keepers()
+        assert keepers.servers == {nested.resolve(): None}
+        assert keepers.in_memory
 
 
 class TestCoveringIndex:

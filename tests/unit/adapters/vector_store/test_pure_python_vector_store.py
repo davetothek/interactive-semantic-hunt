@@ -341,3 +341,21 @@ class TestForgetStamps:
     def test_nothing_to_forget_writes_nothing(self, store) -> None:
         store.forget_stamps([])
         assert store.file_stamps() == {}
+
+
+class TestAWriteDuringARead:
+    """A file that a refresh added on another thread stopped a search."""
+
+    def test_a_search_goes_on_when_a_file_comes(self, store) -> None:
+        store.add_vectors({"h": [1.0, 0.0]})
+        store.set_file(Path("a.py"), STAMP, [(make_chunk("f", "a.py"), "h")])
+        added: list[Path] = []
+
+        def keep(chunk: Chunk) -> bool:
+            path = Path(f"new{len(added)}.py")
+            added.append(path)
+            store.set_file(path, STAMP, [(make_chunk("f", str(path)), "h")])
+            return True
+
+        assert store.search([1.0, 0.0], "f", limit=5, keep=keep)
+        assert added

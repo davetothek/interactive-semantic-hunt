@@ -780,7 +780,8 @@ class TestRefreshBuilds:
             "refresh_indexes",
             lambda *a, create=False, **k: asked.append(create) or [],
         )
-        assert main(["--refresh", str(project), *FLAGS]) == 0
+        flags = ["--cache-dir", str(project / "idx"), "--no-git"]
+        assert main(["--refresh", str(project), *flags]) == 0
         assert asked == [True]
 
 

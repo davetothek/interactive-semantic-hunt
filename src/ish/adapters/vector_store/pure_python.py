@@ -59,6 +59,10 @@ class PurePythonVectorStore:
     """In-memory exact nearest-neighbor search using pure Python math.
 
     Exact for MVP-sized repositories with no external dependency.
+
+    A session refreshes on one thread and searches on another. Each read
+    goes over a copy of the list of files, so a file that a refresh adds
+    does not stop a search.
     """
 
     def __init__(self, *, ranker: Ranker) -> None:
@@ -77,7 +81,7 @@ class PurePythonVectorStore:
 
     def file_stamps(self) -> Mapping[str, FileStamp]:
         """Return the stamp held for every indexed file, by the text of its path."""
-        return {str(path): stamp for path, stamp in self._stamps.items()}
+        return {str(path): stamp for path, stamp in list(self._stamps.items())}
 
     def missing_vectors(self, hashes: Collection[str]) -> set[str]:
         """Return the subset of *hashes* that has no stored vector."""
@@ -147,13 +151,15 @@ class PurePythonVectorStore:
 
     def chunks(self) -> Sequence[Chunk]:
         """Return every chunk the store holds, ordered by path then line."""
-        found = [chunk for entries in self._chunks.values() for chunk, _ in entries]
+        found = [
+            chunk for entries in list(self._chunks.values()) for chunk, _ in entries
+        ]
         found.sort(key=lambda c: (str(c.path), c.start_line))
         return found
 
     def count(self) -> int:
         """Return how many chunks the store holds."""
-        return sum(len(entries) for entries in self._chunks.values())
+        return sum(len(entries) for entries in list(self._chunks.values()))
 
     def indexed_paths(self) -> Sequence[Path]:
         """Return every file the store has read, chunks or none."""
@@ -161,7 +167,7 @@ class PurePythonVectorStore:
 
     def chunk_paths(self) -> Sequence[Path]:
         """Return every file that holds at least one chunk."""
-        return sorted(path for path, entries in self._chunks.items() if entries)
+        return sorted(path for path, entries in list(self._chunks.items()) if entries)
 
     def search(
         self,
@@ -189,7 +195,7 @@ class PurePythonVectorStore:
         """
         in_view = file_test(keep)
         scored: list[Match] = []
-        for path, entries in self._chunks.items():
+        for path, entries in list(self._chunks.items()):
             if in_view is not None and not in_view(path):
                 continue
             windows = self._windows.get(path, {})
@@ -217,7 +223,7 @@ class PurePythonVectorStore:
 
         in_view = file_test(keep)
         scored: list[tuple[int, Chunk]] = []
-        for path, entries in self._chunks.items():
+        for path, entries in list(self._chunks.items()):
             if in_view is not None and not in_view(path):
                 continue
             for chunk, _digest in entries:
