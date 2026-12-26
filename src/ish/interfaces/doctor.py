@@ -205,6 +205,45 @@ def check_language_model(
     return [Check("Language model", OK, f"{settings.language_model}: {name}")]
 
 
+def check_extensions(
+    settings: Settings,
+    describe: Callable[[Settings], Sequence[bootstrap.Extension]] = (
+        bootstrap.describe_extensions
+    ),
+) -> list[Check]:
+    """Name what each package of ``extensions`` gives, and what did not load.
+
+    With no package named, give no line.
+    """
+    report = []
+    for extension in describe(settings):
+        given = [f"the language {name}" for name in extension.languages]
+        given += [f"the source kind {kind}" for kind in extension.kinds]
+        if given:
+            detail = f"{extension.name} gives {' and '.join(given)}."
+            report.append(Check("Extensions", OK, detail))
+        elif not extension.problems:
+            report.append(
+                Check(
+                    "Extensions",
+                    WARN,
+                    f"{extension.name} gives no parser and no file source.",
+                    "Remove it from extensions, or install a version that has some.",
+                )
+            )
+        report += [
+            Check(
+                "Extensions",
+                WARN,
+                problem,
+                "Install or update the package beside ish, or remove it from "
+                "extensions.",
+            )
+            for problem in extension.problems
+        ]
+    return report
+
+
 def check_index(path: Path, session: Any) -> list[Check]:
     """Say what the stored index of the tree at *path* holds.
 
@@ -534,6 +573,7 @@ def run(
         "config": lambda: check_config(path),
         "embedder": lambda: check_embedder(settings),
         "language model": lambda: check_language_model(settings),
+        "extensions": lambda: check_extensions(settings),
         "index": lambda: check_index(path, session),
         "servers": check_servers,
         "mcp": check_mcp,

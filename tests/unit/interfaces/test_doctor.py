@@ -1,5 +1,6 @@
 """Test the checks of ish doctor and the Health view."""
 
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,81 @@ class TestEmbedder:
         )
         assert check.level == doctor.FAIL
         assert "connection refused" in check.detail
+
+
+class TestExtensions:
+    NAMED = Settings(extensions=("ish-wiki",))
+
+    def test_no_package_gives_no_line(self) -> None:
+        assert doctor.check_extensions(Settings()) == []
+
+    def test_a_package_says_what_it_gives(self, packages) -> None:
+        packages.install_wiki()
+        (check,) = doctor.check_extensions(self.NAMED)
+        assert check == doctor.Check(
+            "Extensions",
+            doctor.OK,
+            "ish-wiki gives the language wikitext and the source kind wiki.",
+        )
+
+    def test_a_package_that_is_not_installed_warns(self, packages) -> None:
+        (check,) = doctor.check_extensions(self.NAMED)
+        assert check.level == doctor.WARN
+        assert "'ish-wiki', which is not installed" in check.detail
+
+    def test_a_package_that_gives_nothing_warns(self, packages) -> None:
+        packages.install("ish-wiki", {"other": {"x": "x:y"}})
+        (check,) = doctor.check_extensions(self.NAMED)
+        assert check.level == doctor.WARN
+        assert "gives no parser and no file source" in check.detail
+
+    def test_a_part_that_does_not_load_is_named_beside_the_rest(self, packages) -> None:
+        packages.install(
+            "ish-wiki",
+            {
+                "ish.parsers": {"w": "ish_gone:x"},
+                "ish.file_sources": {"wiki": "ish_gone:x", "page": "ish_gone:x"},
+            },
+        )
+        settings = replace(self.NAMED, sources=("specs=wiki://h/hw", "here=/srv"))
+        given, parser, source = doctor.check_extensions(settings)
+        assert given.detail == "ish-wiki gives the source kind page."
+        assert (parser.level, source.level) == (doctor.WARN, doctor.WARN)
+        assert "The parser in ish-wiki (ish_gone:x) failed to load" in parser.detail
+        assert "The source in ish-wiki (ish_gone:x) failed to load" in source.detail
+
+    def test_a_missing_package_of_a_source_hides_no_line(self, packages) -> None:
+        """The URL names a kind that ish does not know, because of that package."""
+        packages.install_wiki()
+        settings = Settings(
+            extensions=("ish-gone", "ish-wiki"),
+            sources=("specs=page+https://h/hw", "hb=wiki+https://h/hb"),
+        )
+        missing, given = doctor.check_extensions(settings)
+        assert missing.level == doctor.WARN
+        assert "'ish-gone', which is not installed" in missing.detail
+        assert given.level == doctor.OK
+        assert "ish_wiki_source" in sys.modules
+
+    def test_what_an_earlier_package_gives_is_a_problem(self, packages) -> None:
+        packages.install_wiki()
+        packages.install(
+            "ish-second",
+            {
+                "ish.parsers": {"w": "ish_wiki_parser:WikitextParser"},
+                "ish.file_sources": {"wiki": "ish_wiki_source:WikiSource"},
+            },
+        )
+        first, language, kind = doctor.check_extensions(
+            Settings(extensions=("ish-wiki", "ish-second"))
+        )
+        assert first.level == doctor.OK
+        assert (language.level, kind.level) == (doctor.WARN, doctor.WARN)
+        assert language.detail == (
+            "ish-second gives the language 'wikitext', which ish-wiki already "
+            "gives. ish uses the first."
+        )
+        assert "the source kind 'wiki', which ish-wiki already gives" in kind.detail
 
 
 class TestLanguageModel:

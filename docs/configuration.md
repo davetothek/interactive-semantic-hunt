@@ -70,6 +70,7 @@ that concerns your machine, and not the one tree, is yours too:
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
 | `serve_trees` | which folders `ish serve` reads and keeps an index of |
 | `ollama_pull`, `check_updates`, `plugins` | whether ish pulls a model, asks PyPI for a newer version, and loads your parsers |
+| `extensions` | the installed packages whose code ish runs |
 
 ish ignores such an option, and prints one warning that names the file and
 the options. Set them in the user config file, `~/.config/ish/config.toml`,
@@ -167,6 +168,10 @@ revision = "main"
   Subversion. ish removes `svn+` before it calls `svn`, but keeps
   `svn+ssh`. Every other URL names a git repository over HTTP. ish
   removes `git+` before it, so `git+https://` also names git.
+- A package can add a kind of source, such as `wiki` for `wiki://` and
+  `wiki+https://`. Name the package in `extensions`, as
+  [extend](extending.md#a-package-of-its-own) says. Any other name before
+  `+` is an error, which names this option.
 - With no `revision`, a tree follows the newest commit. With one, it
   stays at that revision. For Subversion, a revision is a number,
   `HEAD`, or a date in braces, as `svn` reads it. For git, it is a

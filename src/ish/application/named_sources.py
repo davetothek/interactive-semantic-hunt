@@ -7,13 +7,15 @@ shows a file of it. ish indexes a directory where it is. An entry may
 give labels, which a search filters on and which never change what is
 indexed. The scheme of the URL says
 which server holds it: ``svn://``, ``svn+ssh://``, and ``svn+`` before
-another scheme name Subversion, and any other URL names git. A tree with
-no revision follows the newest commit, and a tree with one stays at it.
+another scheme name Subversion. An extension adds a kind, such as
+``wiki``, which ``wiki://`` and ``wiki+`` before another scheme name. Any
+other URL names git. A tree with no revision follows the newest commit,
+and a tree with one stays at it.
 """
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ish.domain.address import words_of
@@ -28,6 +30,8 @@ _NAME = re.compile(rf"{_PART}(/{_PART})*")
 # Labels follow the name after a colon, such as "hwe/fw:hwe,specs".
 LABELS = ":"
 _LABEL = re.compile(_PART)
+# The kinds that ish reads with no extension.
+_BUILT_IN = ("svn", "git")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 
 
@@ -38,7 +42,8 @@ class NamedSource:
     *link* is a template of the web page of a file, with ``{path}``,
     ``{start}``, and ``{end}``, or "" to let ish work it out. *path* is
     a directory on this machine, for a source with no URL. *labels*
-    name what the source holds, for the ``label:`` filter.
+    name what the source holds, for the ``label:`` filter. *kinds* names
+    the kinds of the extensions, which the scheme of the URL can name.
     """
 
     name: str
@@ -47,25 +52,35 @@ class NamedSource:
     link: str = ""
     path: str = ""
     labels: tuple[str, ...] = ()
+    kinds: Collection[str] = field(default=(), compare=False, repr=False)
 
     @property
     def kind(self) -> str:
-        """Return the server that holds the source: ``svn`` or ``git``."""
-        scheme = _scheme(self.url)
-        return "svn" if scheme == "svn" or scheme.startswith("svn+") else "git"
+        """Return what reads the source: ``svn``, ``git``, or one of *kinds*."""
+        return server_of(self.url, self.kinds)[0]
 
     @property
     def address(self) -> str:
-        """Return the URL its client reads, without the ``svn+`` or ``git+`` prefix.
+        """Return the URL its client reads, without the prefix of its kind."""
+        return server_of(self.url, self.kinds)[1]
 
-        Subversion reads ``svn+ssh://`` itself, so that one stays.
-        """
-        scheme = _scheme(self.url)
-        for prefix in ("svn+", "git+"):
-            inner = scheme.removeprefix(prefix)
-            if scheme.startswith(prefix) and inner != "ssh":
-                return inner + self.url[len(scheme) :]
-        return self.url
+
+def server_of(url: str, kinds: Collection[str] = ()) -> tuple[str, str]:
+    """Return the kind that the scheme of *url* names, and the address to read.
+
+    The scheme is a kind, or a kind with ``+`` before another scheme. The
+    address leaves that prefix out. *kinds* names the kinds of the
+    extensions. A URL that names no kind is an address of git.
+    Subversion reads ``svn+ssh://`` itself, so that one stays, and
+    ``git+ssh://`` stays too.
+    """
+    scheme = _scheme(url)
+    prefix, plus, inner = scheme.partition("+")
+    if prefix not in _BUILT_IN and prefix not in kinds:
+        return "git", url
+    if not plus or (inner == "ssh" and prefix in _BUILT_IN):
+        return prefix, url
+    return prefix, inner + url[len(scheme) :]
 
 
 def _scheme(url: str) -> str:
@@ -87,7 +102,9 @@ def parse_abouts(entries: Sequence[str]) -> dict[str, str]:
     return found
 
 
-def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
+def parse_sources(
+    entries: Sequence[str], kinds: Collection[str] | None = None
+) -> tuple[NamedSource, ...]:
     """Return one source for each ``NAME=URL[=REVISION[=LINK]]`` or ``NAME=PATH``.
 
     ``NAME:LABEL,LABEL`` in place of the name gives the labels. The link
@@ -100,6 +117,10 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
     value that is neither a URL nor a whole path, a path with a
     revision or a link, or a label that is not one word. The error shows
     no password of a URL, wherever the entry holds that URL.
+
+    *kinds* names the kinds of the extensions. With it, also raise for a
+    URL whose scheme has a prefix that names no kind. A caller that reads
+    only names and labels gives None, which checks no prefix.
     """
     parsed: list[NamedSource] = []
     for entry in entries:
@@ -118,6 +139,14 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
         labels = _labels(name, listed)
         url = where if _scheme(where) else ""
         path = "" if url else _directory(name, where)
+        prefix, plus, _inner = _scheme(url).partition("+")
+        if kinds is not None and plus and prefix not in {*_BUILT_IN, *kinds}:
+            raise ValueError(
+                f"The {OPTION!r} option entry {name!r} has a URL that starts with "
+                f"'{prefix}+', and ish has no source of the kind {prefix!r}. "
+                f"Install the package that gives it, and name it in the 'extensions' "
+                f"option."
+            )
         if path and (revision or link):
             raise ValueError(
                 f"The {OPTION!r} option entry {name!r} gives a revision or a "
@@ -134,7 +163,7 @@ def parse_sources(entries: Sequence[str]) -> tuple[NamedSource, ...]:
                     f"The {OPTION!r} option puts the source {inner!r} inside "
                     f"the source {outer!r}. Give one of them another name."
                 )
-        parsed.append(NamedSource(name, url, revision, link, path, labels))
+        parsed.append(NamedSource(name, url, revision, link, path, labels, kinds or ()))
     return tuple(parsed)
 
 

@@ -2,7 +2,8 @@
 
 Two things are made to be added: a language and an embedding backend.
 Each has one folder, one table, and a recipe at the top of the folder's
-`__init__.py`.
+`__init__.py`. A parser and a file source can also come from
+[a package of its own](#a-package-of-its-own).
 
 **A language** is a class with a `language`, a set of `suffixes`, and a
 `parse(path, source)` that returns chunks. Put it in a module named after
@@ -42,3 +43,124 @@ a `from_option(model)` classmethod, and takes one line in `EMBEDDERS` in
 the keys. A backend that needs a package the default install does not carry
 is an extra in `pyproject.toml`, and a model trained with task prefixes gets
 a row in `_prefixes.py`.
+
+## A package of its own
+
+A package that you keep in another repository can give ish a parser, a file
+source, or both. A file source reads the files of a tree on a server, as
+ish does for git and Subversion. The package names each one in an entry
+point. This is the `pyproject.toml` of a package `ish-wiki`, which reads
+the pages of a wiki:
+
+```toml
+[project]
+name = "ish-wiki"
+version = "1.0"
+
+[project.entry-points."ish.parsers"]
+wikitext = "ish_wiki.parser:WikitextParser"
+
+[project.entry-points."ish.file_sources"]
+wiki = "ish_wiki.source:WikiSource"
+```
+
+Install the package in the environment of ish, and name it in the user
+config file, `~/.config/ish/config.toml`:
+
+```sh
+uv tool install interactive-semantic-hunt --with ish-wiki
+pipx inject interactive-semantic-hunt ish-wiki
+```
+
+```toml
+extensions = ["ish-wiki"]
+
+[[sources]]
+name = "handbook"
+url = "wiki+https://wiki.example.com/handbook"
+link = "https://wiki.example.com/handbook/{path}"
+```
+
+An extension is code, so ish loads only the packages that you name. A
+config file in a tree cannot name one. `ish doctor` lists what each
+package gives, or why it did not load. Start a resident program, such as
+`ish-mcp` or `ish-serve`, again after you install or update a package.
+The next refresh then reads every file again when a package with a parser
+came, went, or has another version. When you change a parser and keep its
+version, run `ish index --reindex`.
+
+**A parser.** The entry in `ish.parsers` names a callable with no argument
+that returns a parser, such as the class itself. The parser is the same as
+the one that `parser()` of a module in `~/.config/ish/parsers/` returns: it
+has a `language`, `suffixes`, and `parse`, and may have `aliases`, a
+`category`, `binary` with `parse_bytes`, and `slow`. ish does not read the
+name of the entry.
+
+When two parsers read one language, the parser of a package replaces the
+built-in one, and a parser in `~/.config/ish/parsers/` replaces both. Of
+two packages, the first in `extensions` wins, with a warning. An entry that
+does not load gives one warning and no parser. A refresh then removes the
+files that only this parser reads from the index.
+
+A suffix belongs to one parser. When a package brings a new language with a
+suffix that a built-in parser reads, such as `.md`, each search stops with
+an error. Give the parser the language name of the built-in one to replace
+it, or set the `languages` option to enable only one of the two.
+
+**A file source.** The name of the entry in `ish.file_sources` is the kind
+of the source. It starts with a lowercase letter, and holds lowercase
+letters, digits, `.`, and `-`. The URL of a `sources` entry chooses the
+kind by its scheme:
+
+| URL | kind | address the source gets |
+|---|---|---|
+| `wiki://host/handbook` | `wiki` | `wiki://host/handbook` |
+| `wiki+https://host/handbook` | `wiki` | `https://host/handbook` |
+
+`svn`, `git`, `http`, and `https` name the sources of ish, and no package
+replaces them. The entry names a callable that takes the address and the
+revision of the entry, or `""` for no revision, and returns the source:
+
+```python
+from collections.abc import Mapping
+
+from ish.application.ports.file_source import FileSourceError
+from ish.domain.stamp import FileStamp
+
+
+class WikiSource:
+    def __init__(self, url: str, revision: str) -> None:
+        self.url = url
+
+    def listing(self) -> Mapping[str, FileStamp]: ...
+
+    def read(self, path: str, stamp: FileStamp | None = None) -> bytes: ...
+
+    def prepare(self, paths, stamps=None) -> None: ...
+
+    def prefetch(self, paths, stamps=None) -> None: ...
+```
+
+- `listing()` gives each file by its path in the tree, such as
+  `pages/start.wiki`, with a `FileStamp`. A stamp changes when the file
+  changes. Its two numbers are whole numbers from 0, and its `version` holds
+  no `+`.
+- `listing()` gives the whole tree or raises `FileSourceError`. ish removes
+  a file that the listing leaves out from the index. ish refuses a listing
+  with a path or a stamp that it cannot use.
+- `read()` gives the bytes of a file, at the version of `stamp` when ish
+  gives one. It raises `FileNotFoundError` for a file that the tree does not
+  hold, and `FileSourceError` when the server fails.
+- ish shows the text of an error in a terminal, a log, and the reply of a
+  tool. It takes the user and the query out of each URL in the text. Put no
+  other secret in the text.
+- A server that does not answer in time raises `TimeoutError`. ish then
+  fails each later call at once, for 5 minutes or until the next refresh.
+  So give each request a timeout.
+- `prepare()` and `prefetch()` say which files ish reads next. A source that
+  reads one file a request does nothing in them.
+- ish turns any other error into a `FileSourceError`. The refresh then skips
+  that tree with a warning, and its index stays as it is.
+- Several threads can call one source at the same time.
+- ish imports the source when it first lists or reads a tree of that kind.
+- A chunk links to a page only when the `sources` entry has a `link`.

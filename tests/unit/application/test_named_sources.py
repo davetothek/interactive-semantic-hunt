@@ -2,7 +2,7 @@
 
 import pytest
 
-from ish.application.named_sources import NamedSource, parse_sources
+from ish.application.named_sources import NamedSource, parse_sources, server_of
 
 
 class TestParse:
@@ -93,6 +93,43 @@ class TestKind:
     def test_the_scheme_decides(self, url: str, kind: str, address: str) -> None:
         tree = NamedSource("t", url)
         assert (tree.kind, tree.address) == (kind, address)
+
+
+class TestAKindOfAnExtension:
+    """Verify the scheme of a URL also names a kind that an extension gives."""
+
+    KINDS = frozenset({"wiki", "a.b-c"})
+
+    @pytest.mark.parametrize(
+        ("url", "kind", "address"),
+        [
+            ("wiki://host/hw", "wiki", "wiki://host/hw"),
+            ("wiki+https://host/hw", "wiki", "https://host/hw"),
+            ("WIKI+https://host/hw", "wiki", "https://host/hw"),
+            ("wiki+ssh://host/hw", "wiki", "ssh://host/hw"),
+            ("wiki+x+y://host/hw", "wiki", "x+y://host/hw"),
+            ("a.b-c://host/hw", "a.b-c", "a.b-c://host/hw"),
+            ("svn+https://host/hw", "svn", "https://host/hw"),
+            ("svn+ssh://host/hw", "svn", "svn+ssh://host/hw"),
+            ("https://host/wiki", "git", "https://host/wiki"),
+            ("wikis://host/hw", "git", "wikis://host/hw"),
+        ],
+    )
+    def test_the_scheme_decides(self, url: str, kind: str, address: str) -> None:
+        assert server_of(url, self.KINDS) == (kind, address)
+        (tree,) = parse_sources([f"t={url}"], self.KINDS)
+        assert (tree.kind, tree.address) == (kind, address)
+
+    @pytest.mark.parametrize("kinds", [(), KINDS])
+    def test_a_prefix_that_names_no_kind_fails(self, kinds) -> None:
+        with pytest.raises(ValueError, match="'extensions' option") as raised:
+            parse_sources(["t=other+https://me:secret@host/hw"], kinds)
+        assert "'other+'" in str(raised.value)
+        assert "secret" not in str(raised.value)
+
+    def test_a_caller_that_reads_names_alone_checks_no_prefix(self) -> None:
+        (tree,) = parse_sources(["t:hw=wiki+https://host/hw"])
+        assert (tree.name, tree.labels) == ("t", ("hw",))
 
 
 class TestAPath:

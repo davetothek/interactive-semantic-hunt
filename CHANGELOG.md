@@ -8,6 +8,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The option `extensions` names installed packages that give ish a parser
+  or a file source, such as `extensions = ["ish-wiki"]`. A `sources` URL
+  such as `wiki+https://` then reads a tree through the package. A URL with
+  an unknown name before `+` is an error of `sources`. Before, only the
+  refresh of that tree failed. `ish doctor` lists what each package gives.
+
 ## 0.28.0 - 2026-12-25
 
 ### Added
