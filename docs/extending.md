@@ -190,5 +190,14 @@ class WikiSource:
 - ish turns any other error into a `FileSourceError`. The refresh then skips
   that tree with a warning, and its index stays as it is.
 - Several threads can call one source at the same time.
-- ish imports the source when it first lists or reads a tree of that kind.
+- A source can have one more member, `credit`: a text or a property that
+  names whom the texts come from and the license, such as
+  `credit = "Example Wiki, CC BY 4.0, https://example.com/license"`. ish shows
+  it once [wherever it shows a text of the
+  source](configuration.md#the-credit-of-a-source). Leave it out when no text
+  asks for one. ish reads it once in a process, so send no request for it.
+  A credit that fails counts as none, and the texts still show.
+- ish imports the source when it first lists or reads a tree of that kind, or
+  when it lists the sources by name. A search that shows no text imports
+  nothing.
 - A chunk links to a page only when the `sources` entry has a `link`.

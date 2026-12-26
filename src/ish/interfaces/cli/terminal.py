@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from ish.domain.text import fenced_lines
 from ish.interfaces.format import (
+    CREDIT,
     WIDTH,
     SourceLine,
     SourceList,
@@ -43,6 +44,10 @@ _STAND_IN = "ish-file://"
 # A source of an answer: a footnote definition, or an item of a numbered
 # list of sources, that holds one link.
 _SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\n]+\]\((\S+)\))$")
+
+# A character that Markdown can read as a mark. A backslash before any of
+# them gives the character itself.
+_MARKUP = re.compile(r"[!-/:-@\[-`{-~]")
 
 # Spaces in a style at the end of a line, which Rich adds to fill the
 # width. A copied line would keep them.
@@ -379,7 +384,8 @@ def _source_lines(
 
     The heading counts the sources, their files, and their types. A line
     gives the numbers of the sources of its file, the file at the first
-    line of its first source, their symbols, and the type at the edge.
+    line of its first source, their symbols, and the type at the edge. End
+    with the credit of the sources, in grey.
     """
     files: dict[str, list[SourceLine]] = {}
     kinds: dict[str, int] = {}
@@ -404,6 +410,9 @@ def _source_lines(
     for path, group in files.items():
         parts = _row(group, labels[path].ljust(column), width)
         lines.append(_line(parts, width, color, theme))
+    for credit in sources.credits:
+        rows = _wrapped(credit, width)
+        lines += [_line([(row, _GREY, "")], width, color, theme) for row in rows]
     return lines
 
 
@@ -615,7 +624,8 @@ def _prepared(
     numbered list, with its details on lines of their own, and each marker
     as its number in brackets. When *linked*, the number opens the source:
     the URL of its number in *urls*, or else in the sources *markdown* lists.
-    Keep each line of a fenced block as it is. Pair each line with True
+    Keep each line of a fenced block as it is. A credit below the sources
+    is no Markdown, so escape each mark in it. Pair each line with True
     when it belongs to a source.
     """
     lines = markdown.split("\n")
@@ -629,7 +639,7 @@ def _prepared(
         return f"\\[{number}\\]"
 
     out: list[tuple[str, bool]] = []
-    in_source = False
+    in_source = listed = False
     for line, code in zip(lines, fenced, strict=True):
         if code:
             in_source = False
@@ -638,11 +648,14 @@ def _prepared(
         source = _SOURCE.match(line)
         if source:
             out.append((f"{source[1] or source[2]}. {source[3]}", True))
-            in_source = True
+            in_source = listed = True
         elif in_source and line.startswith(" ") and line.strip():
             # A backslash ends the line above, so each detail keeps a line.
             out[-1] = (f"{out[-1][0]}\\", True)
             out.append((f"   {line.strip()}", True))
+        elif listed and line.startswith(CREDIT):
+            in_source = False
+            out.append((_MARKUP.sub(r"\\\g<0>", line), True))
         else:
             in_source = False
             out.append((mark_citations(line, marker), False))

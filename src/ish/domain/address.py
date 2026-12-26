@@ -8,6 +8,9 @@ password or a token.
 A person can write a password with any character in it, so no rule finds
 its end in each address. Where two readings are possible, these functions
 cut too much. The mark ``...`` shows such a cut.
+
+A credit is another case. A person writes it for each reader to see, and a
+license asks for its words, so ``credit_text()`` keeps all but a password.
 """
 
 import re
@@ -25,6 +28,13 @@ _START = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]*")
 # can hold a token.
 _QUERY = re.compile(r"[?#][^ ]*")
 _WORD = re.compile(r"[^ ]*")
+# The user part at the start of a URL after its scheme. A colon with no port
+# after it starts a password, which can hold any character but a space. So it
+# ends at the last "@" of the word. A user with no password ends before the
+# path, so an "@" of a path, a query, or a later word is none.
+_USER = re.compile(
+    r"\A(?:[^ /?#:\[]*(?::|%3[Aa])(?!\d{1,5}(?:[/?#, ]|\Z))[^ ]*@|[^ /?#]*@)",
+)
 
 
 def words_of(text: str) -> str:
@@ -38,6 +48,16 @@ def words_of(text: str) -> str:
         scheme, mark, rest = part.partition("://")
         found.append(scheme + mark + _open_part(rest))
     return _plain("".join(found))
+
+
+def credit_text(text: str) -> str:
+    """Return *text*, a credit, on one line with no control character.
+
+    Take the user and the password out of each URL, and keep the rest of the
+    URL and each word after it. Cut a text of more than ``WORDS`` characters.
+    """
+    first, *rest = " ".join(text.split()).split("://")
+    return _plain("://".join([first, *(_USER.sub("", part) for part in rest)]))
 
 
 def shown_url(url: str) -> str:

@@ -14,6 +14,7 @@ import * as vscode from "vscode";
 import {
   adopted,
   bodyOf,
+  copyOf,
   ChatBook,
   chatActionAdvice,
   chatIsGone,
@@ -50,6 +51,7 @@ import {
   turnsHtml,
   updateAdvice,
   withoutValue,
+  withPlainCredits,
 } from "./chat";
 import { nextSideName } from "./side";
 import type { ChatCommand, Completion, ToolReply } from "./server";
@@ -481,7 +483,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     for (const turn of turns) {
       chat.turns.push({
         question: turn.question,
-        html: await rendered(turn.answer),
+        html: await rendered(withPlainCredits(turn.answer)),
         markdown: turn.answer,
         cited: [],
         searched: [],
@@ -1171,7 +1173,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     if (turn?.markdown === undefined) {
       return;
     }
-    await vscode.env.clipboard.writeText(turn.markdown);
+    await vscode.env.clipboard.writeText(copyOf(turn.markdown, turn.cited));
     this.say("The answer is on the clipboard.");
   }
 

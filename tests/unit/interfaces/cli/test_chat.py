@@ -103,6 +103,9 @@ class Session:
     def link(self, chunk: Chunk) -> str:
         return "https://docs.example.invalid/tree/docs/boot.md#L1-3"
 
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
+
     def kind_of(self, chunk: Chunk) -> str:
         return "doc"
 
@@ -1011,6 +1014,30 @@ class TestAFullReplyStreams:
     def test_a_model_that_streams_nothing_replies_as_before(self, capsys) -> None:
         self._converse(Session(), "why", brief=False)
         assert "The watchdog resets the board. [1]" in capsys.readouterr().out
+
+
+class TestTheCreditInTheLineChat:
+    """Each reply ends its sources with the credit, a streamed one too."""
+
+    LINE = "Credit: Example Wiki, CC BY 4.0"
+
+    @pytest.mark.parametrize("made", [Session, StreamingSession])
+    @pytest.mark.parametrize("brief", [True, False])
+    def test_a_reply_and_more_show_it_once_each(
+        self, capsys, made: type[Session], brief: bool
+    ) -> None:
+        session = made()
+        session.credits = {WATCHDOG.path: "Example Wiki, CC BY 4.0"}
+        converse(
+            session,
+            brief=brief,
+            report=lambda t, s: None,
+            read_line=_lines("why", "/more"),
+            render=True,
+            terminal=False,
+        )
+        shown = [line.strip() for line in capsys.readouterr().out.splitlines()]
+        assert shown.count(self.LINE) == 2
 
 
 class TestTheChatTakesItsSettings:

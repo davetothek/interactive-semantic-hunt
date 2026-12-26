@@ -32,6 +32,7 @@ from ish.interfaces.mcp.server import (
     chat_tool,
     chats_tool,
     complete_tool,
+    credited,
     found_reply,
     list_tool,
     listing_tool,
@@ -119,6 +120,7 @@ class RemoteTools:
             self._remote.link,
             self._remote.kind_of,
             copy=self._copy,
+            credit_of=self._remote.credit_of,
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(noted(reply, answer.note), ensure_ascii=False)
@@ -141,6 +143,7 @@ class RemoteTools:
             self._remote.kind_of,
             self._remote.text_of,
             copy=self._copy,
+            credit_of=self._remote.credit_of,
             extra={"server": {"host": self.host, "version": self._remote.version}},
         )
 
@@ -193,7 +196,8 @@ class RemoteTools:
 
         ``copies.opening()`` decides what the copy holds, as it does for
         the picker and the window. ``document`` says that the copy holds
-        the text of a document, which is plain text under any name. Raise
+        the text of a document, which is plain text under any name. ``credit``
+        is the credit that the text asks for, when it asks for one. Raise
         ``ValueError`` with the reason when nothing opens.
         """
         _text(arguments, "file")
@@ -217,17 +221,16 @@ class RemoteTools:
         if found.file is None or found.lines is None:
             raise ValueError(found.missing)
         first, last = found.lines
-        return json.dumps(
-            {
-                "file": str(found.file),
-                "line": found.line,
-                "first": first,
-                "last": last,
-                "note": found.note,
-                "document": found.document,
-            },
-            ensure_ascii=False,
-        )
+        opened = {
+            "file": str(found.file),
+            "line": found.line,
+            "first": first,
+            "last": last,
+            "note": found.note,
+            "document": found.document,
+        }
+        credit = self._remote.credit_of(Path(path))
+        return json.dumps(credited(opened, credit), ensure_ascii=False)
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""

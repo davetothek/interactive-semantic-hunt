@@ -82,6 +82,7 @@ from ish.interfaces.conversation import (
     first_mark,
     forked_line,
     kept_chunk,
+    kept_credits,
     kept_opening,
     picked,
     read_kept,
@@ -92,6 +93,7 @@ from ish.interfaces.conversation import (
 )
 from ish.interfaces.format import (
     SourceLine,
+    credit_lines,
     display_path,
     mark_citations,
     source_list,
@@ -853,6 +855,8 @@ class Shown:
     tokens: list[str] = field(default_factory=list)
     # The reply as the store keeps it, which ``yy`` copies.
     answer: str = ""
+    # The line of each credit that the sources ask for, once.
+    credits: list[str] = field(default_factory=list)
 
 
 class ChatView:
@@ -1875,7 +1879,11 @@ class ChatView:
             files=self.home.source.files,
             base=self.home.session.path,
         )
-        shown_turn = self._add_turn(question, sources, reply, [asked, answer])
+        # The answer read each source, so this asks no server.
+        credits = credit_lines(
+            (listed.chunk.path for listed in sources), self.home.source.credit_of
+        )
+        shown_turn = self._add_turn(question, sources, reply, [asked, answer], credits)
         reply.set_content(reply_html(answered.shown, self._chips_of(shown_turn)))
         with answer:
             self._actions(answered.markdown, answered.cited, answered.usage)
@@ -1921,11 +1929,18 @@ class ChatView:
         return {listed.key for shown in self.turns for listed in shown.sources}
 
     def _add_turn(
-        self, question: str, sources: list[Listed], reply: Any, elements: list[Any]
+        self,
+        question: str,
+        sources: list[Listed],
+        reply: Any,
+        elements: list[Any],
+        credits: list[str],
     ) -> Shown:
         """Number a turn, make the tokens of its chips, and show its sources."""
         self._numbered += 1
-        shown = Shown(self._numbered, question, sources, reply, elements)
+        shown = Shown(
+            self._numbered, question, sources, reply, elements, credits=credits
+        )
         for index, listed in enumerate(sources):
             if not listed.cited:
                 continue
@@ -2084,6 +2099,8 @@ class ChatView:
                 self._card(shown, index, listed)
             if not shown.sources:
                 ui.label("This answer cites no source.").classes("ish-muted text-sm")
+            for credit in shown.credits:
+                ui.label(credit).classes("ish-muted text-xs ish-credit").mark("credit")
 
     def _card(self, shown: Shown, index: int, listed: Listed) -> None:
         """Add the card of one source. The selected card shows its text."""
@@ -2143,6 +2160,12 @@ class ChatView:
                 ui.label(found.text).classes("text-xs ish-kept-gone").mark("kept-gone")
                 return
             code = home.code_html(found.chunk, found.text)
+            # The chat kept its credits. A text that shows now can have one
+            # that it did not keep. The read reached the source, so this asks
+            # no server.
+            for credit in credit_lines([found.chunk.path], home.source.credit_of):
+                if credit not in shown.credits:
+                    shown.credits.append(credit)
             read = found
 
             def open_it() -> None:
@@ -2326,7 +2349,13 @@ class ChatView:
                     reply = (
                         ui.html("", sanitize=True).classes("ish-answer").mark("reply")
                     )
-            shown = self._add_turn(turn.question, sources, reply, [asked, answer])
+            shown = self._add_turn(
+                turn.question,
+                sources,
+                reply,
+                [asked, answer],
+                kept_credits(turn.answer),
+            )
             shown.kept = True
             shown.since = kept.started
             shown.answer = turn.answer

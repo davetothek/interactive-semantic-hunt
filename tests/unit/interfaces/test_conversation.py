@@ -42,6 +42,7 @@ from ish.interfaces.conversation import (
     forked_line,
     help_lines,
     kept_chunk,
+    kept_credits,
     kept_opening,
     model_failed,
     picked,
@@ -110,6 +111,9 @@ class Session:
 
     def query_for(self, question: str, history: str) -> str:
         return question
+
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
 
     def kind_of(self, chunk: Chunk) -> str:
         return "doc"
@@ -989,3 +993,17 @@ class TestControlCharacters:
         assert reply_text(kept) == "# why?\n\nIt[2J resets. [1]"
         assert plain(copy_text(kept)) == copy_text(kept)
         assert "[^1]: a.md:1" in copy_text(kept)
+
+
+class TestTheCreditsOfAKeptAnswer:
+    """A kept chat holds the credits in its text, so no server is asked."""
+
+    def test_the_lines_come_from_the_list_of_sources_alone(self) -> None:
+        text = (
+            "# why?\n\nCredit: not this one [^1].\n\n## Sources\n\n[^1]: a.md:1-2\n"
+            "    doc · A\n\nCredit: Example\x1b Wiki\n\nCredit: The team\n\n"
+            "## Follow-up searches\n\nCredit: nor this one"
+        )
+        assert kept_credits(text) == ["Credit: Example Wiki", "Credit: The team"]
+        assert "Example" not in reply_text(text)
+        assert "Credit: The team" in copy_text(text)

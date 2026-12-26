@@ -131,11 +131,45 @@ class GuardedSource:
         self._source: FileSource | None = None
         self._lock = Lock()
         self._silence = Silence(f"the other files of {self._shown}")
+        # What the package answered for its credit, "" for a failure, or None
+        # before it answered. And whether a warning said that it gives none.
+        self._credit: str | None = None
+        self._warned = False
 
     @property
     def url(self) -> str:
         """Return the URL of the tree, with no user name, for a message."""
         return self._shown
+
+    @property
+    def credit(self) -> str:
+        """Return the credit that the package gives, or "" for none.
+
+        The member is optional. Build the source when no call built it, which
+        imports the package. A read of a text has built it already. The text
+        is the one of the package: ``Files.credit_of()`` cleans it.
+
+        A credit that fails takes no text away. So log it once, count it as
+        none, and start no silence after a timeout. Ask again only when the
+        package gave no source to ask.
+        """
+        if self._credit is not None:
+            return self._credit
+        answer: str | None = None
+        try:
+            source = self._built()
+            answer = ""
+            with self._errors():
+                given = getattr(source, "credit", "")
+            if not isinstance(given, str):
+                raise self._bad(f"a credit of the type {type(given).__name__}")
+            answer = given
+        except FileSourceError as exc:
+            if not self._warned:
+                self._warned = True
+                log.warning("Cannot get the credit of %s: %s", self._shown, exc)
+        self._credit = answer
+        return answer or ""
 
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each file with its stamp, or fail when one entry is damaged."""
@@ -209,21 +243,29 @@ class GuardedSource:
 
     @contextmanager
     def _call(self, reads: bool = False) -> Iterator[None]:
-        """Guard one call of the package, and raise only the errors of the port.
+        """Guard one call that asks the server, in the silence of the source.
+
+        *reads* is the one of ``_errors()``.
+        """
+        with self._silence.guard(), self._errors(reads):
+            yield
+
+    @contextmanager
+    def _errors(self, reads: bool = False) -> Iterator[None]:
+        """Raise only the errors of the port from one call of the package.
 
         With *reads*, a ``FileNotFoundError`` says that the tree does not
         hold the file. Leave out the cause of each error. A traceback shows
         the cause, which can hold a URL with a password.
         """
-        with self._silence.guard():
-            try:
-                yield
-            except FileNotFoundError as exc:
-                if reads:
-                    raise FileNotFoundError(words_of(str(exc))) from None
-                raise self._failure(exc) from None
-            except Exception as exc:
-                raise self._failure(exc) from None
+        try:
+            yield
+        except FileNotFoundError as exc:
+            if reads:
+                raise FileNotFoundError(words_of(str(exc))) from None
+            raise self._failure(exc) from None
+        except Exception as exc:
+            raise self._failure(exc) from None
 
     def _failure(self, exc: Exception) -> FileSourceError:
         """Return *exc* as an error of the source, with no secret of a URL.

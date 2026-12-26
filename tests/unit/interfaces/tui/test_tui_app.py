@@ -910,6 +910,9 @@ class TestStaleWorkIsDropped:
             self.begun: list[str] = []
             self._chunks = [chunk(f"sym{i}") for i in range(5)]
 
+        def credit_of(self, path):
+            return ""
+
         def refresh_pending(self):
             return nullcontext()
 
@@ -1037,6 +1040,9 @@ class TestQuittingIsImmediate:
         def __init__(self) -> None:
             self.entered = threading.Event()
             self.settings = Settings()
+
+        def credit_of(self, path):
+            return ""
 
         def refresh_pending(self):
             return nullcontext()
@@ -1173,6 +1179,9 @@ class TestTypingBeforeTheIndexOpens:
             self.files = Files()
             self.queries: list[str] = []
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
+
+        def credit_of(self, path):
+            return ""
 
         def refresh_pending(self):
             return nullcontext()
@@ -1765,6 +1774,9 @@ class TestPaintBeforeTheScan:
             # The refresh waits for this, or for `delay`, so a test can
             # hold it open until it has seen what it needs.
             self.release = threading.Event()
+
+        def credit_of(self, path):
+            return ""
 
         def refresh_pending(self):
             return nullcontext()

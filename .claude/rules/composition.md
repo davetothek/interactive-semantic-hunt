@@ -19,6 +19,8 @@ paths:
 - Code of a package comes only from the packages that `extensions` names,
   through `adapters/_extensions.py`. Never list every installed package. A
   run that names none does not import `importlib.metadata`.
+- `source_credits()` gives the credits of the `source_credit` option to the
+  `Files` of `build_files()`. No other code reads that option.
 - `named_sources()` reads the `sources` option with the kinds of the
   extensions, and `server_of()` of `application/named_sources.py` alone
   decides the kind and the address of a URL. An extension never replaces

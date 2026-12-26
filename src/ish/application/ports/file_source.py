@@ -6,6 +6,10 @@ The index stores where a chunk is, never what it says, so a tree read
 from a source leaves nothing of its text on this machine: a scan reads
 each file into memory, and a preview reads it again from the source.
 
+A source can also give the credit that its texts ask for, the
+``Credited`` port. Most sources give none, so a source needs no such
+member.
+
 A source follows a branch or stays at one revision. A listing settles
 the revision, and the reads after it use that revision.
 """
@@ -78,5 +82,19 @@ class FileSource(Protocol):
         nothing. *stamps* gives the version that the next read of a path
         asks for, as in ``prepare()``. Raise no error: a read that finds
         no file fetches it, and fails as it fails with no prefetch.
+        """
+        ...
+
+
+@runtime_checkable
+class Credited(Protocol):
+    """Contract for a source whose texts come under a license that asks for a credit."""
+
+    @property
+    def credit(self) -> str:
+        """One line that names whom the texts come from, or "" for none.
+
+        ish reads it when it shows a text of the tree or lists the source,
+        so give it without a request to the server.
         """
         ...

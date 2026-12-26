@@ -512,3 +512,51 @@ class TestRead:
             str(refused.value) == "'refresh_index' is not a tool that reads the server."
         )
         assert served.calls == []
+
+
+class TestTheCreditOfATextOfAServer:
+    """A server gives the credit with a text, and an older one gives none."""
+
+    ENTRY = {
+        "path": "wiki/a.md",
+        "type": "doc",
+        "location": {"kind": "lines", "start": 1, "end": 2},
+        "kind": "section",
+        "symbol": "A",
+        "language": "markdown",
+        "url": "",
+        "score": 0.5,
+        "text": "Kick it.",
+        "summary": "Kick it.",
+    }
+
+    def _asked(self, given: dict) -> tuple[str, dict]:
+        """Return the credit of the page, and its entry of a search."""
+        entry = self.ENTRY | given
+        reply = json.dumps({"sources": [entry], "terms": []})
+        found = Reply("one", {"results": ["one"], "entries": [entry]})
+        running = Running(
+            [
+                Tool("sources", "Answer.", {"type": "object"}, lambda _a: reply),
+                Tool("search_code", "Answer.", {"type": "object"}, lambda _a: found),
+            ]
+        )
+        try:
+            source = _source(running)
+            source.sources("kick", 5)
+            (listed,) = source.search("kick", 5, "text").entries or ()
+            return source.credit_of(Path("wiki/a.md")), dict(listed)
+        finally:
+            running.close()
+
+    def test_it_is_cleaned_as_a_credit_of_a_source_here(self) -> None:
+        credit, entry = self._asked({"credit": "Wiki\n\x1b https://a:b@x.org/l"})
+        assert credit == entry["credit"] == "Wiki \ufffd https://x.org/l"
+
+    @pytest.mark.parametrize("given", [{}, {"credit": 7}, {"credit": ""}])
+    def test_an_older_server_and_a_credit_that_is_no_text_give_none(
+        self, given: dict
+    ) -> None:
+        credit, entry = self._asked(given)
+        assert credit == ""
+        assert "credit" not in entry

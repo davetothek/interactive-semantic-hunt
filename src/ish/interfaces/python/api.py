@@ -49,7 +49,7 @@ from ish.application.filters import Filters, parse_query
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
 from ish.application.index import no_index
-from ish.application.named_sources import parse_abouts
+from ish.application.named_sources import parse_texts
 from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
@@ -1314,7 +1314,10 @@ class Ish:
         whole = Chunk(path, "", "file", self._language_of(path), None, 1, 1)
         if whole.is_document(documents):
             return Whole(None, f"{name} is a document that is not text.")
-        return read_whole(path, self.settings.encodings, self.files, shown=name)
+        found = read_whole(path, self.settings.encodings, self.files, shown=name)
+        if found.text is None:
+            return found
+        return replace(found, credit=self.credit_of(path))
 
     def _trees(self) -> list[Path]:
         """Return each tree whose files a name from outside may read.
@@ -1440,6 +1443,15 @@ class Ish:
         ``type_patterns`` of this tree.
         """
         return self._words.categorize(chunk)
+
+    def credit_of(self, path: Path) -> str:
+        """Return the credit that a text of *path* asks for, or "" for none.
+
+        ``Files.credit_of()`` decides it, from the ``source_credit`` option
+        and then from the source. The first question about a source of a
+        package imports that package, unless a read did.
+        """
+        return self.files.credit_of(path)
 
     def link(self, chunk: Chunk) -> str:
         """Return a URL that opens *chunk* at its location.
@@ -1654,22 +1666,25 @@ class Ish:
     def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
         """Return each source of the configuration, with the chunks it holds."""
         named = [self.files.name_of(chunk.path) or "" for chunk in chunks]
-        abouts = parse_abouts(self.settings.source_about)
+        abouts = parse_texts(self.settings.source_about)
         found: list[dict[str, object]] = []
         for tree in bootstrap.named_sources(self.settings):
             inside = tree.name + "/"
-            found.append(
-                {
-                    "name": tree.name,
-                    "about": abouts.get(tree.name, ""),
-                    "server": tree.kind if tree.url else "disk",
-                    # A URL can hold a password, and a model reads the entry.
-                    "where": shown_url(tree.url) if tree.url else tree.path,
-                    "revision": tree.revision,
-                    "labels": list(tree.labels),
-                    "chunks": sum(1 for name in named if name.startswith(inside)),
-                }
-            )
+            entry: dict[str, object] = {
+                "name": tree.name,
+                "about": abouts.get(tree.name, ""),
+                "server": tree.kind if tree.url else "disk",
+                # A URL can hold a password, and a model reads the entry.
+                "where": shown_url(tree.url) if tree.url else tree.path,
+                "revision": tree.revision,
+                "labels": list(tree.labels),
+                "chunks": sum(1 for name in named if name.startswith(inside)),
+            }
+            root = self.files.root_of(tree.name)
+            credit = "" if root is None else self.credit_of(root)
+            if credit:
+                entry["credit"] = credit
+            found.append(entry)
         return found
 
     def _labels_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:

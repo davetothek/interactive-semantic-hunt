@@ -325,6 +325,8 @@ local function row(line, entry, paint, options)
     query = options.query,
     words = options.words,
     name = result.name,
+    -- Whom the text comes from, when its source asks for a credit.
+    credit = type(entry) == 'table' and entry.path == result.path and type(entry.credit) == 'string' and entry.credit or nil,
     -- The file of this machine. The path of a server names no file here.
     abs = not result.server and (is_absolute(result.path) and result.path or (base .. '/' .. result.path)) or nil,
     -- A result of a server stays in the tree of the server.
@@ -516,7 +518,7 @@ local function file_of(place)
   if place.server then
     return place.copy
   end
-  return { file = place.abs, line = place.line, first = place.first, last = place.last }
+  return { file = place.abs, line = place.line, first = place.first, last = place.last, credit = place.credit }
 end
 
 -- Return why this machine cannot read the file of *place*, or nil. The
@@ -555,6 +557,12 @@ local REASON_CELLS = 200
 
 local function reason_of(text)
   return shorten((clean(text):gsub('%.%s*$', '')), REASON_CELLS)
+end
+
+-- The line of *credit*, as every front end of ish writes it. ish bounds
+-- the text, so the line stays whole.
+local function credit_line(credit)
+  return 'Credit: ' .. clean(credit)
 end
 
 -- Ask for the source of *place*, a result of a server, and call *done*
@@ -600,6 +608,7 @@ local function resolve(place, done, look)
         first = first,
         last = math.max(first, bounded(reply.last)),
         note = type(reply.note) == 'string' and reply.note or '',
+        credit = type(reply.credit) == 'string' and reply.credit or nil,
         document = reply.document == true,
       }
       why = nil
@@ -647,13 +656,14 @@ local function preview_of(place, failed)
     return say('No preview: ' .. unread .. '.')
   end
   local note = source.note and source.note ~= '' and ('(%s) '):format(reason_of(source.note)) or ''
+  local credit = source.credit and credit_line(source.credit) .. ' ' or ''
   local ok, filetype = pcall(vim.filetype.match, { filename = filetype_name(place), contents = lines })
   return {
     content = lines,
     filetype = ok and filetype or nil,
     line = source.first,
     col = 1,
-    title = ' ' .. clean(place.path) .. ' ' .. note,
+    title = ' ' .. clean(place.path) .. ' ' .. note .. credit,
     -- The lines of the result. The previewer of the client marks them.
     ish_span = { first = source.first, last = source.last, words = place.words },
     do_not_cache = true,
@@ -683,8 +693,15 @@ local function open_one(place, how, failed)
   end
   if why then
     warn(reason_of(why) .. ': ' .. tail(clean(place.path), 60))
-  elseif source.note and source.note ~= '' then
+    return buffer
+  end
+  if source.note and source.note ~= '' then
     vim.notify('ish: ' .. reason_of(source.note))
+  end
+  -- A person sees the credit of a file here in the preview, and the copy
+  -- of a file of a server opens with no other word on where it comes from.
+  if place.server and source.credit then
+    vim.notify('ish: ' .. credit_line(source.credit))
   end
   return buffer
 end

@@ -267,7 +267,9 @@ class TestControlCharacters:
 
         part = AnswerPart("It\x1b[2J resets.", ())
         answer = Answer((part,), covered=True, sources=())
-        session = SimpleNamespace(link=None, kind_of=None, files=Files())
+        session = SimpleNamespace(
+            link=None, kind_of=None, files=Files(), credit_of=lambda path: ""
+        )
         text, _ = answer_markdown(session, "why?", answer, brief=brief)
         assert "It[2J resets." in text
         assert "\x1b" not in text

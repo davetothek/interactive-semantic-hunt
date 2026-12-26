@@ -169,17 +169,21 @@ class SettingsView:
                         self._widgets[f.name].add_slot("option", SCHEME_OPTION)
                         self._widgets[f.name].add_slot("selected-item", SCHEME_SELECTED)
                 else:
-                    self._texts[f.name] = config.shown(current)
+                    self._texts[f.name] = config.shown(f, current)
+                    lines = config.has_lines(f)
+                    made = ui.textarea if lines else ui.input
                     field = (
-                        ui.input(value=self._texts[f.name])
-                        .props("dense outlined")
+                        made(value=self._texts[f.name])
+                        .props("dense outlined" + (" autogrow" if lines else ""))
                         .classes("w-56")
                         .mark(f"setting-{f.name}")
                     )
-                    field.on(
-                        "keydown.enter",
-                        lambda _e, f=f, w=field: self.save_text(f, w.value),
-                    )
+                    # Enter starts the next entry in a field of several lines.
+                    if not lines:
+                        field.on(
+                            "keydown.enter",
+                            lambda _e, f=f, w=field: self.save_text(f, w.value),
+                        )
                     field.on(
                         "blur", lambda _e, f=f, w=field: self.save_text(f, w.value)
                     )
@@ -209,7 +213,8 @@ class SettingsView:
         the field writes nothing back.
         """
         if name in self._texts:
-            value = config.shown(value)
+            field = next(f for f in config.editable() if f.name == name)
+            value = config.shown(field, value)
             self._texts[name] = value
         self.show_value(name, value)
 
@@ -229,7 +234,7 @@ class SettingsView:
         if self._quiet:
             return
         if isinstance(f.default, tuple) and isinstance(value, str):
-            value = [part.strip() for part in value.split(",") if part.strip()]
+            value = config.items(f, value)
         if f.name == "gui_theme":
             home.save_mode(str(value))
             return
@@ -262,7 +267,7 @@ class SettingsView:
             ui.notify(str(exc), type="negative", multi_line=True)
             return
         if f.name in self._texts:
-            self._texts[f.name] = config.shown(f.default)
+            self._texts[f.name] = config.shown(f, f.default)
             self.show_value(f.name, self._texts[f.name])
         else:
             self.show_value(f.name, f.default)

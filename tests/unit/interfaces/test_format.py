@@ -12,6 +12,7 @@ from ish.interfaces.format import (
     Citation,
     cell_width,
     citations,
+    credit_lines,
     cut_left,
     display_path,
     format_chunk_line,
@@ -26,6 +27,7 @@ from ish.interfaces.format import (
     source_list,
     summary_of,
     symbol_of,
+    with_credits,
 )
 
 
@@ -1770,3 +1772,31 @@ class TestControlCharacters:
             {"name": "d\x1b[2Joc", "chunks": 3, "server": "git\x9b", "labels": ["a\nb"]}
         ]
         assert listing_lines(entries) == ["d[2Joc  3  git  a b"]
+
+
+class TestCreditLines:
+    """One line for each different credit, however many texts ask for it."""
+
+    def test_each_credit_shows_once_in_the_order_of_the_texts(self) -> None:
+        credits = {"a": "Example Wiki", "b": "", "c": "The team", "d": "Example Wiki"}
+        lines = credit_lines(
+            [Path(name) for name in "abcda"], lambda path: credits[path.name]
+        )
+        assert lines == ["Credit: Example Wiki", "Credit: The team"]
+
+    def test_no_function_and_no_credit_give_no_line(self) -> None:
+        assert credit_lines([Path("a")], None) == []
+        assert credit_lines([Path("a")], lambda path: "") == []
+
+    def test_a_text_that_leaves_ish_holds_them_below_it(self) -> None:
+        assert with_credits("x = 1\n", []) == "x = 1\n"
+        assert with_credits("x = 1\n", ["Credit: A"]) == "x = 1\n\nCredit: A\n"
+
+    def test_a_listing_with_no_credit_keeps_its_lines(self) -> None:
+        entry = {"name": "wiki", "chunks": 3, "server": "git", "where": "https://x"}
+        plain = listing_lines([entry | {"labels": ["hw"]}])
+        assert plain == ["wiki  3  git https://x  hw"]
+        credited = entry | {"labels": [], "credit": "Example Wiki"}
+        first, second = listing_lines([entry | {"labels": ["hw"]}, credited])
+        assert first == plain[0]
+        assert second == "wiki  3  git https://x      Credit: Example Wiki"

@@ -20,6 +20,13 @@ export interface Result {
   summary?: string;
   /** The type of the file, such as `code` or `doc`. Only an entry of `_meta` has it. */
   type?: string;
+  /** Whom the text comes from and its license, when its source asks for a credit. */
+  credit?: string;
+}
+
+/** The line of *credit*, as every front end of ish writes it. */
+export function creditLine(credit: string): string {
+  return `Credit: ${credit}`;
 }
 
 // The path is greedy and may hold colons, so the range that follows
@@ -128,6 +135,9 @@ export function parseEntry(entry: unknown): Result | undefined {
   }
   if (typeof read.summary === "string" && read.summary !== "") {
     result.summary = read.summary;
+  }
+  if (typeof read.credit === "string" && read.credit !== "") {
+    result.credit = read.credit;
   }
   return result;
 }

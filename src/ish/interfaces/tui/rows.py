@@ -229,6 +229,15 @@ def question_heading(question: str) -> Callable[[int], Content]:
     return lay
 
 
+def credit_line(credit: str) -> Callable[[int], Content]:
+    """Return a line of the list that gives *credit*, dim, below the sources."""
+
+    def lay(width: int) -> Content:
+        return fit(Content.styled(credit, QUIET), width)
+
+    return lay
+
+
 def spread(left: Content, right: Content, width: int) -> Content:
     """Return *left* and *right* at the two ends of *width* cells.
 

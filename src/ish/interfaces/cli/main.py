@@ -23,10 +23,12 @@ from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli import actions
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
 from ish.interfaces.format import (
+    CreditOf,
     SourceList,
     answer_footer,
     answer_text,
     answer_usage,
+    credit_lines,
     format_brief,
     format_selection,
     format_usage,
@@ -88,7 +90,19 @@ def _run_query(args: CliArgs) -> int:
                 terminal=on_terminal(shape),
             )
             sys.stdout.write(f"{line}\n")
+        if shape == "text":
+            _write_credits(ish, found)
     return state
+
+
+def _write_credits(session: Session, chunks: Sequence[Chunk]) -> None:
+    """Print each credit that the texts of *chunks* ask for, once, on stdout.
+
+    Only the text shape shows a text. A line of the other two shapes is a
+    result, and a program reads it.
+    """
+    for line in credit_lines((c.path for c in chunks), session.credit_of):
+        sys.stdout.write(f"{line}\n")
 
 
 def on_terminal(shape: str) -> bool:
@@ -236,7 +250,13 @@ def answered(
     answer. Otherwise they are None.
     """
     stream = streamed(
-        settings, question, session.link, ticker, brief=brief, files=session.files
+        settings,
+        question,
+        session.link,
+        ticker,
+        brief=brief,
+        files=session.files,
+        credit_of=session.credit_of,
     )
     answer = session.ask(
         question,
@@ -258,6 +278,7 @@ def answered(
             session.link,
             session.kind_of,
             session.files,
+            credit_of=session.credit_of,
         )
         return answer, text, sources
     text, _cited = answer_markdown(session, question, answer, brief=brief)
@@ -275,7 +296,12 @@ def answer_markdown(
     if brief:
         return plain(format_brief(answer)), []
     text, cited = answer_text(
-        answer, question, session.link, kind_of=session.kind_of, files=session.files
+        answer,
+        question,
+        session.link,
+        kind_of=session.kind_of,
+        files=session.files,
+        credit_of=session.credit_of,
     )
     return plain(text), cited
 
@@ -397,13 +423,14 @@ def streamed(
     *,
     brief: bool,
     files: "Files | None" = None,
+    credit_of: CreditOf | None = None,
 ) -> "StreamedAnswer | None":
     """Return what shows a full answer on a terminal as it is written, or None.
 
     A pipe and a brief answer get the whole text at its end, as before.
     Write each block above the busy line, and draw it as ``show_answer``
     draws the rest of the answer. Name a file of a tree on a server
-    through *files*.
+    through *files*, and end the sources with what *credit_of* gives.
     """
     if brief or not sys.stdout.isatty():
         return None
@@ -423,6 +450,7 @@ def streamed(
         render=render,
         files=files,
         sources=not _lists_by_file(settings),
+        credit_of=credit_of,
     )
     return stream
 
@@ -712,7 +740,8 @@ def _run_scan(args: CliArgs) -> int:
     """Scan the path and list every chunk in the plain output format."""
     ish = Ish(args.path, settings=args.settings)
     shape = args.settings.format
-    for chunk in ish.scan():
+    chunks = ish.scan()
+    for chunk in chunks:
         shown = render(
             chunk,
             shape,
@@ -721,6 +750,8 @@ def _run_scan(args: CliArgs) -> int:
             terminal=on_terminal(shape),
         )
         sys.stdout.write(f"{shown}\n")
+    if shape == "text":
+        _write_credits(ish, chunks)
     return 0
 
 

@@ -29,7 +29,13 @@ from ish.domain.text import split_lines
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed, no_model
 from ish.interfaces.editor import Started, start
-from ish.interfaces.format import display_path, format_selection, lexer_of, symbol_of
+from ish.interfaces.format import (
+    credit_lines,
+    display_path,
+    format_selection,
+    lexer_of,
+    symbol_of,
+)
 from ish.interfaces.places import (
     NOTHING,
     Carried,
@@ -589,7 +595,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         chip.update(Content(plain_line(described)))
         chip.display = bool(described)
 
-    def _pane(self) -> Static | None:
+    def _pane(self) -> SourcePane | None:
         """Return the preview pane, or None once the interface has closed.
 
         An interface that closes removes its widgets, and still handles
@@ -598,7 +604,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         fail the picker on the way out.
         """
         try:
-            return self.query_one("#preview-pane", Static)
+            return self.query_one("#preview-pane", SourcePane)
         except NoMatches:
             return None
 
@@ -806,6 +812,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             marked=around.marked,
             lit=lit,
             top=self.view_top(chunk),
+            # The read above reached the source, so this asks no server.
+            credits=credit_lines([chunk.path], self.session.credit_of),
         )
 
     def _around(self, chunk: Chunk) -> Around:

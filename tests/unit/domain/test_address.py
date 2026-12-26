@@ -2,7 +2,7 @@
 
 import pytest
 
-from ish.domain.address import WORDS, shown_url, words_of
+from ish.domain.address import WORDS, credit_text, shown_url, words_of
 
 MARK = "\N{REPLACEMENT CHARACTER}"
 
@@ -103,3 +103,50 @@ class TestShownUrl:
     )
     def test_only_the_place_is_shown(self, url, shown) -> None:
         assert shown_url(url) == shown
+
+
+class TestCreditText:
+    """Verify a credit keeps its license and its addresses, and no password."""
+
+    @pytest.mark.parametrize(
+        "credit",
+        [
+            "Example Wiki, https://example.com/license, CC BY 4.0, info@example.com",
+            "Text by Ann, https://social.example/@ann, CC BY 4.0",
+            "Example Wiki, https://wiki.example/index.php?title=License#by, CC BY 4.0",
+            "Example Wiki, https://wiki.example:8080/@ann, http://[::1]/@ann",
+            "Ann at ann@example.com: CC BY 4.0",
+        ],
+    )
+    def test_the_words_and_the_addresses_stay(self, credit: str) -> None:
+        assert credit_text(credit) == credit
+
+    @pytest.mark.parametrize(
+        ("url", "shown"),
+        [
+            ("https://me:secret@a.invalid/x?y=1", "https://a.invalid/x?y=1"),
+            ("https://me@a.invalid", "https://a.invalid"),
+            ("https://me:se@cret@a.invalid/", "https://a.invalid/"),
+            ("https://me:se,cret@a.invalid/", "https://a.invalid/"),
+            ("https://me:se/cret@a.invalid/x", "https://a.invalid/x"),
+            ("https://me:se?cret@a.invalid/x", "https://a.invalid/x"),
+            ("https://me:s@e/cret@a.invalid/x", "https://a.invalid/x"),
+            ("https://me:s@e?cret@a.invalid/x", "https://a.invalid/x"),
+            ("https://me:12@3/cret@a.invalid/x", "https://a.invalid/x"),
+            ("https://:s@e/cret@a.invalid/x", "https://a.invalid/x"),
+            ("https://me%3As@e/cret@a.invalid/x", "https://a.invalid/x"),
+            (
+                "https://a.invalid/?u=https://me:secret@b.invalid/",
+                "https://a.invalid/?u=https://b.invalid/",
+            ),
+        ],
+    )
+    def test_the_user_and_the_password_of_a_url_go(self, url: str, shown: str) -> None:
+        assert credit_text(f"By {url}, CC BY 4.0") == f"By {shown}, CC BY 4.0"
+        assert credit_text(url) == shown
+
+    def test_it_is_one_bounded_line_with_no_control_character(self) -> None:
+        assert credit_text(" Example\x1b[2J\n Wiki ") == f"Example{MARK}[2J Wiki"
+        assert credit_text("x" * (WORDS + 1)) == "x" * WORDS + "..."
+        start = "x" * (WORDS - 15)
+        assert "secret" not in credit_text(f"{start} https://me:secret@a.invalid/")

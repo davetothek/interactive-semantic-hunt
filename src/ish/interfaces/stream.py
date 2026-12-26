@@ -19,6 +19,7 @@ from ish.application.answer import Answer, AnswerBlock
 from ish.application.files import Files
 from ish.domain.chunk import Chunk
 from ish.interfaces.format import (
+    CreditOf,
     answer_head,
     answer_tail,
     answer_text,
@@ -49,12 +50,14 @@ class StreamedAnswer:
         footnotes: bool = True,
         files: Files | None = None,
         sources: bool = True,
+        credit_of: CreditOf | None = None,
     ) -> None:
         """Write each block through *write*, drawn by *render* when it is given.
 
         Mark citations as footnotes, or with *footnotes* False as ``[n]``,
         as a chat does. Name a file of a tree on a server through *files*.
         With *sources* False, leave the list of sources out of the end.
+        Below the list, give each credit that *credit_of* knows of a source.
         """
         self._question = question
         self._link = link
@@ -63,6 +66,7 @@ class StreamedAnswer:
         self._footnotes = footnotes
         self._files = files
         self._sources = sources
+        self._credit_of = credit_of
         self._mark = footnote if footnotes else spaced
         self._numbers: dict[Chunk, int] = {}
         self._shown: list[AnswerBlock] = []
@@ -116,6 +120,7 @@ class StreamedAnswer:
             footnotes=self._footnotes,
             files=self._files,
             sources=self._sources,
+            credit_of=self._credit_of,
         )
         return plain("\n".join(lines + tail))
 
@@ -128,6 +133,7 @@ class StreamedAnswer:
             footnotes=self._footnotes,
             files=self._files,
             sources=self._sources,
+            credit_of=self._credit_of,
         )
         return plain(text)
 

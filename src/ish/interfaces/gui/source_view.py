@@ -30,7 +30,12 @@ from nicegui import background_tasks, ui
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.domain.text import lines_of, split_lines
-from ish.interfaces.format import display_path, symbol_of
+from ish.interfaces.format import (
+    credit_lines,
+    display_path,
+    symbol_of,
+    with_credits,
+)
 from ish.interfaces.gui.home import OPEN_IN_EDITOR, Home
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.plain import plain
@@ -226,6 +231,9 @@ class SourceView:
                 note = ui.label(READING).classes("ish-muted text-xs").mark("view-note")
             code = ui.html("").classes(f"w-full grow ish-view-code {CODE_PANE}")
             code.mark("view-code")
+            credit = ui.label("").classes("ish-muted text-xs ish-credit")
+            credit.mark("view-credit")
+            credit.set_visibility(False)
             # A paste can end in a terminal, so clean the text.
             code.on(
                 "mousedown",
@@ -242,7 +250,7 @@ class SourceView:
                 text,
                 (button, copy, lines),
                 spinner,
-                note,
+                (note, credit),
                 code,
                 query,
                 source,
@@ -257,7 +265,7 @@ class SourceView:
         text: Callable[[], str],
         buttons: tuple[Any, Any, list[str]],
         spinner: Any,
-        note: Any,
+        labels: tuple[Any, Any],
         code: Any,
         query: str,
         source: Callable[[str], bool] | None,
@@ -266,15 +274,21 @@ class SourceView:
 
         *buttons* are the button that opens the source, the button that
         copies the lines, and the one-item list that holds their text.
+        *labels* are the note above the text and the credit below it.
         The cut and the coloring are work for the thread that reads, so
         the loop of the window only sets the finished HTML.
         """
         button, copy, lines = buttons
         marked_html = self.home.marked_html
+        note, credit = labels
+        credit_of = self.home.source.credit_of
+        credits: list[str] = []
 
         def read() -> Drawn:
             found = whole()
             said = "" if found.text is not None else text()
+            # Ask after the read, which gives the credit of a server too.
+            credits.extend(credit_lines([chunk.path], credit_of))
             return draw(chunk, found, said, marked_html, query, source)
 
         try:
@@ -296,7 +310,9 @@ class SourceView:
         if drawn.document:
             button.set_text("Open the document")
         note.set_text(drawn.note)
-        lines[0] = drawn.lines
+        lines[0] = with_credits(drawn.lines, credits)
+        credit.set_text(" ".join(credits))
+        credit.set_visibility(bool(credits and drawn.lines))
         if drawn.lines:
             copy.enable()
         code.set_content(drawn.html)

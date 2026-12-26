@@ -14,6 +14,7 @@ import logging
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -50,7 +51,12 @@ from ish.application.globs import SourceGlobs, glob_rules, path_labels
 from ish.application.grepable import listing, parse_grepable
 from ish.application.index import Index
 from ish.application.languages import LanguageResolver, resolve_with
-from ish.application.named_sources import NamedSource, parse_sources, server_of
+from ish.application.named_sources import (
+    NamedSource,
+    parse_sources,
+    parse_texts,
+    server_of,
+)
 from ish.application.ports.chunk_source import ChunkSource
 from ish.application.ports.embedder import Embedder
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
@@ -919,6 +925,15 @@ def source_labels(settings: Settings) -> dict[Path, tuple[str, ...]]:
     }
 
 
+def source_credits(settings: Settings) -> dict[Path, str]:
+    """Return the credit that the user gave each source, by its root here."""
+    credits = parse_texts(settings.source_credit)
+    named = source_places(settings) | {
+        root: tree.name for root, tree in source_roots(settings).items()
+    }
+    return {root: credits[name] for root, name in named.items() if name in credits}
+
+
 def source_names(settings: Settings) -> Files:
     """Return Files that name each path of a source and reach no server.
 
@@ -1008,8 +1023,12 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     places = source_places(settings)
     base = tree_base(settings)
     labels = source_labels(settings)
+    credits = source_credits(settings)
+    if not roots and not places:
+        return Files()
+    named = partial(Files, base=base, places=places, labels=labels, credits=credits)
     if not roots:
-        return Files(base=base, places=places, labels=labels) if places else Files()
+        return named()
     from ish.adapters.file_source import available_sources
 
     registry = available_sources(settings.extensions)
@@ -1018,7 +1037,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         for root, tree in roots.items()
     }
     if not indexed:
-        return Files(sources, base=base, places=places, labels=labels)
+        return named(sources)
     from ish.adapters.vector_store.sqlite import SqliteVectorStore
 
     indexes = {root: catalog(settings).path_for(root) for root in sources}
@@ -1031,7 +1050,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
         # The mark of a scan is no part of the version a server knows.
         return None if stamp is None or stamp == STALE else stamp.unmarked()
 
-    return Files(sources, stamp_in_index, base=base, places=places, labels=labels)
+    return named(sources, stamp_in_index)
 
 
 def build_stores(

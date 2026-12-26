@@ -111,6 +111,12 @@ test("a row shows the tag, the name, the lines, and the score as a width", () =>
   assert.ok(!html.includes("style="));
 });
 
+test("the tip of a row holds the credit of its source below its text", () => {
+  const html = listHtml([entry("wiki/a.md", "doc", { summary: "Kick it.", credit: "Example Wiki" })], "", 0);
+  assert.match(html, /title="[^"]* — Kick it.\nCredit: Example Wiki"/);
+  assert.ok(!listHtml(LISTING, "", 1).includes("redit"));
+});
+
 test("a result with a place shows the place", () => {
   const html = listHtml(
     [entry("a.pdf", "doc", { startLine: undefined, endLine: undefined, place: "pages 3–4" })],
@@ -122,7 +128,9 @@ test("a result with a place shows the place", () => {
 
 test("each text of a server is escaped", () => {
   const bad = '"><img src=x onerror=alert(1)>';
-  const hostile = entry(bad, bad, { symbol: bad, kind: bad, summary: bad, place: bad, startLine: undefined });
+  const hostile = entry(bad, bad, {
+    symbol: bad, kind: bad, summary: bad, place: bad, credit: bad, startLine: undefined,
+  });
   const html = listHtml([hostile], "", 0) + facetsHtml([hostile], "", bad) + optionsHtml([bad], 0, escapeHtml);
   assert.ok(!html.includes("<img"));
 });

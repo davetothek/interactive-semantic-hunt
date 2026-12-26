@@ -609,6 +609,12 @@ a second on an index of up to 70,000 chunks. A few long queries within the
 bound can still take half a minute or more. A server on stdio has none of
 the three.
 
+A reply that holds a text of a source with a [credit](configuration.md#the-credit-of-a-source)
+gives it as `credit` beside the text: in each entry of `_meta`, in each source
+of `ask`, `chat`, and `sources`, in each source of `about` and `list`, and in
+`read_file` and `open_source`. The text shape of `search_code` and
+`list_chunks` ends with it as a line that starts with `Credit:`.
+
 A server over HTTP also offers `read_file`, which gives the whole text of
 one file that its index holds. A client opens a source of the server
 from a copy of the whole file, at the line of the source. `read_file`

@@ -13,6 +13,7 @@ from collections.abc import Collection
 from copy import copy
 from dataclasses import replace
 
+from rich.segment import Segment
 from rich.style import Style as RichStyle
 from rich.syntax import Syntax, SyntaxTheme
 from rich.text import Span
@@ -32,6 +33,10 @@ from ish.domain.text import split_lines
 
 # The cells of a tab in the preview.
 TAB_SIZE = 4
+
+# The most rows that the credit of a source takes at the end of the preview.
+# A low preview keeps one row at least for the text.
+CREDIT_ROWS = 3
 
 # The lines that one step of the mouse wheel moves the view.
 WHEEL_LINES = 3
@@ -73,7 +78,8 @@ class Source(Visual):
     the accent color when *lit* holds the line too. No line gets a
     background, so one rule serves every theme. The view starts *top*
     lines below line *first*. The whole text is highlighted, so a line
-    below the top keeps the colors it has in the file.
+    below the top keeps the colors it has in the file. *credit* is the line
+    that ``SourcePane`` keeps in view for a source that asks for a credit.
     """
 
     def __init__(
@@ -86,7 +92,9 @@ class Source(Visual):
         *,
         top: int = 0,
         lit: Collection[int] = (),
+        credit: str = "",
     ) -> None:
+        self.credit = credit
         self.code = code
         self.first = first
         self.marked = marked
@@ -115,6 +123,15 @@ class Source(Visual):
         moved = copy(self)
         moved.top = self._within(top)
         return moved
+
+    def opened(self, rows: int) -> "Source":
+        """Return the same source with its view as a preview of *rows* rows opens.
+
+        The view starts at the first line, or as far down as the first marked
+        line needs to show.
+        """
+        hit = self.marked.start - self.first if self.marked else 0
+        return self.at(hit - rows + 1)
 
     @property
     def count(self) -> int:
@@ -224,8 +241,11 @@ class SourcePane(Static):
     A drag that starts in the pane selects in the pane alone, wherever the
     pointer goes. The mouse belongs to the pane until the button is up.
     The wheel asks the window to move the view, because the window keeps
-    how far down the view starts.
+    how far down the view starts. *moved* says that a person moved the view.
+    Until then the first marked line stays in view when the pane gets a size.
     """
+
+    moved = False
 
     class Wheel(Message):
         """The wheel turned over the pane, to move the view by *lines*."""
@@ -256,6 +276,68 @@ class SourcePane(Static):
             alone: dict[Widget, Selection] = {self: selection}
             self.screen.selections = alone
 
+    def render_line(self, y: int) -> Strip:
+        """Return row *y* of the view. The credit of the source takes the last rows.
+
+        So a long text never moves the credit out of view. The window moves the
+        view by ``text_rows``. So the keys bring each line under the credit into
+        view, and the wheel stops with the last line above it. A drag over the
+        credit reaches the end of that line, and no line that the credit covers.
+        """
+        rows = self._credit_rows()
+        at = y - self.text_rows
+        if not 0 <= at < len(rows):
+            return super().render_line(y)
+        style = self.rich_style + RichStyle(dim=True)
+        row = Strip([Segment(rows[at], style)]).adjust_cell_length(
+            self.size.width, style
+        )
+        return row.apply_offsets(*self._end_of_view())
+
+    @property
+    def text_rows(self) -> int:
+        """Return how many rows show the text: all but the rows of the credit."""
+        return self.size.height - len(self._credit_rows())
+
+    def open(self, shown: Source, *, moved: bool) -> None:
+        """Show *shown*. Keep its view when a person *moved* it, or open it."""
+        self.moved = moved
+        self.update(shown)
+        self.on_resize()
+
+    def on_resize(self) -> None:
+        """Keep the first marked line in view, unless a person moved the view.
+
+        A hidden pane has no rows, so its view waits for the first size.
+        """
+        shown = self.content
+        if self.moved or not self.text_rows or not isinstance(shown, Source):
+            return
+        opened = shown.opened(self.text_rows)
+        if opened.top != shown.top:
+            self.update(opened)
+
+    def _end_of_view(self) -> Offset:
+        """Return the cell after the last row that shows a line of the source."""
+        return Offset(self.size.width, self.text_rows - 1)
+
+    def _credit_rows(self) -> list[str]:
+        """Return the credit of the source in view, wrapped to the pane, or nothing.
+
+        Cut it with ``…`` past ``CREDIT_ROWS``, or past the rows that leave one
+        for the text.
+        """
+        shown = self.content
+        if not isinstance(shown, Source) or not shown.credit or not self.size.width:
+            return []
+        rows = [row.plain for row in Content(shown.credit).wrap(self.size.width)]
+        most = max(0, min(CREDIT_ROWS, self.size.height - 1))
+        kept = rows[:most]
+        if kept and len(rows) > most:
+            rest = Content(f"{kept[-1]} {rows[most]}")
+            kept[-1] = rest.truncate(self.size.width, ellipsis=True).plain
+        return kept
+
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
         """Return the text of the file under *selection*, for a copy."""
         shown = self.content
@@ -282,6 +364,7 @@ class SourcePane(Static):
     def _in_view(self, selection: Selection) -> Selection:
         """Return *selection* with an end outside the pane at the edge of the view.
 
+        The view ends above the credit of the source.
         A selection with no end at all is the whole text, as a double click
         selects it.
         """
@@ -290,5 +373,5 @@ class SourcePane(Static):
             return selection
         return Selection(
             Offset(0, 0) if start is None else start,
-            Offset(self.size.width, self.size.height - 1) if end is None else end,
+            self._end_of_view() if end is None else end,
         )

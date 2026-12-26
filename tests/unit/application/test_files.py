@@ -26,6 +26,7 @@ from ish.application.files import (
     served,
 )
 from ish.application.ports.file_source import FileSource
+from ish.domain.address import WORDS
 from ish.domain.stamp import FileStamp
 from tests.unit.application.fake_source import FakeSource
 
@@ -1026,6 +1027,74 @@ class TestLabels:
         assert files.labels_of(Path("/srv/hw/fw/a.c")) == {"hwe", "specs"}
         assert files.labels_of(Path("/srv/hw/b.c")) == {"hwe"}
         assert files.labels_of(Path("/home/c.c")) == frozenset()
+
+
+class TestTheCreditOfAPath:
+    """Verify one function decides whom the text of a path comes from."""
+
+    WIKI, NOTES = Path("/srv/wiki"), Path("/srv/wiki/notes")
+
+    class Credited(FakeSource):
+        credit = "Example Wiki, https://me:secret@example.com/license, CC BY 4.0"
+
+    def test_the_credit_of_the_source_has_no_secret_and_no_control_character(
+        self,
+    ) -> None:
+        source = self.Credited()
+        files = Files({ROOT: source})
+        shown = "Example Wiki, https://example.com/license, CC BY 4.0"
+        assert files.credit_of(ROOT / "a.md") == files.credit_of(ROOT) == shown
+        source.credit = "Example\x1b[2J\nWiki"
+        assert files.credit_of(ROOT / "a.md") == "Example\ufffd[2J Wiki"
+        source.credit = "x" * 9_000
+        assert len(files.credit_of(ROOT / "a.md")) == WORDS + len("...")
+
+    def test_the_credit_of_the_user_wins_and_asks_no_source(self) -> None:
+        class Asked(FakeSource):
+            @property
+            def credit(self) -> str:
+                raise AssertionError("a question can import a package")
+
+        files = Files({ROOT: Asked()}, credits={ROOT: "The team"})
+        assert files.credit_of(ROOT / "a.md") == "The team"
+
+    def test_a_source_that_gives_none_and_a_path_of_no_source_have_none(self) -> None:
+        files = Files({ROOT: FakeSource()}, credits={self.WIKI: "Example Wiki"})
+        assert files.credit_of(ROOT / "a.md") == ""
+        assert files.credit_of(Path("/srv/other.md")) == ""
+
+    def test_an_inner_place_wins_and_one_with_none_has_the_outer_one(self) -> None:
+        places = {self.WIKI: "wiki", self.NOTES: "notes"}
+        outer = {self.WIKI: "Example Wiki"}
+        page = self.NOTES / "a.md"
+        assert Files(places=places, credits=outer).credit_of(page) == "Example Wiki"
+        both = Files(places=places, credits=outer | {self.NOTES: "The team"})
+        assert both.credit_of(page) == "The team"
+        assert both.credit_of(self.WIKI / "b.md") == "Example Wiki"
+
+    def test_the_credit_of_the_user_is_cleaned_too(self) -> None:
+        given = "Example Wiki, https://me:secret@example.com/license \x1b[2J"
+        shown = "Example Wiki, https://example.com/license \ufffd[2J"
+        files = Files({ROOT: FakeSource()}, credits={ROOT: given, self.WIKI: given})
+        assert files.credit_of(ROOT / "a.md") == shown
+        assert files.credit_of(self.WIKI / "a.md") == shown
+
+    def test_a_source_inside_a_place_has_no_credit_of_the_place(self) -> None:
+        """The data directory of ish can be in a directory with a credit."""
+        home = {Path("/data"): "My notes"}
+        files = Files(
+            {ROOT: self.Credited()}, places={Path("/data"): "me"}, credits=home
+        )
+        assert files.credit_of(ROOT / "a.md").startswith("Example Wiki")
+        assert files.credit_of(Path("/data/b.md")) == "My notes"
+        files = Files({ROOT: FakeSource()}, places={Path("/data"): "me"}, credits=home)
+        assert files.credit_of(ROOT / "a.md") == ""
+
+    def test_a_name_gives_its_root(self) -> None:
+        files = Files({ROOT: FakeSource()}, places={self.WIKI: "wiki"})
+        assert files.root_of("specs") == ROOT
+        assert files.root_of("wiki") == self.WIKI
+        assert files.root_of("other") is None
 
 
 class TestAReadAtTheIndexedVersion:
