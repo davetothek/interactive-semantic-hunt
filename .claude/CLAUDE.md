@@ -205,6 +205,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/channel/unix.py` | A channel and a doorway over a Unix socket: who may connect, the limits of a line, and a peer that does not read |
 | Adapter | `src/ish/adapters/channel/_daemon_lock.py` | `DaemonLock`, which lets one daemon run for each data directory, and raises where the disk has no locks |
 | Adapter | `src/ish/adapters/channel/_daemon_file.py` | Write and read the record of the daemon that runs, a JSON file in the data directory |
+| Adapter | `src/ish/adapters/channel/_parts.py` | `part_of()`: the name of a file of the daemon before its rename, and the delete of the parts that a kill left |
 | Adapter | `src/ish/adapters/channel/_errors.py` | An error of the system as an error of the channel port |
 | Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py` |
 | Adapter | `src/ish/adapters/vector_store/sqlite/_lock.py` | `writing()`: the lock file beside an index, which lets one writer in at a time, across processes and threads. `sweeping()`: the lock of the vectors store that indexes share |

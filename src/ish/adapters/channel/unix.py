@@ -5,6 +5,16 @@ make a directory under the temporary directory first, so each side looks
 at it before it uses the socket. The directory must be a real one, belong
 to this user, and be closed to all others.
 
+The daemon lock says whose socket file counts. A person can delete the lock
+file, and then an older daemon and the next one can both use the path. So a
+doorway makes its file under a name of its own, moves it to the path, and then
+looks at the lock again.
+
+One race stays, because no call of the system looks at the lock and changes
+the path in one step. A daemon can lose its lock just after it looks, and
+then replace or delete the file of the next daemon. The next daemon learns
+that when it calls ``intact()``, and can then open its doorway again.
+
 A socket here never blocks. Each wait is a ``poll()`` with a limit, so one
 thread can send within its own limit while another one receives.
 """
@@ -22,6 +32,7 @@ from pathlib import Path
 
 from ish.adapters.channel._daemon_lock import DIRECTORY_MODE, DaemonLock
 from ish.adapters.channel._errors import unreachable
+from ish.adapters.channel._parts import part_of
 from ish.application.ports.channel import (
     MAX_LINE_FROM_DAEMON,
     MAX_LINE_TO_DAEMON,
@@ -35,8 +46,9 @@ from ish.application.ports.channel import (
 # Who may connect to the socket: the user alone.
 SOCKET_MODE = 0o600
 
-# How long a daemon that starts looks for the lock. A program that only
-# asks whether a daemon runs holds it for an instant.
+# How long a daemon that starts looks for the lock, and opens its doorway
+# again when it loses the lock. A program that only asks whether a daemon
+# runs holds the lock for an instant.
 TAKE_SECONDS = 1.0
 
 # How many programs can wait for the daemon to accept them.
@@ -159,12 +171,19 @@ class UnixChannel:
 class UnixDoorway:
     """The socket file where programs reach the daemon."""
 
-    def __init__(self, listening: socket.socket, path: Path) -> None:
-        """Own the socket *listening*, whose file is at *path*."""
+    def __init__(
+        self,
+        listening: socket.socket,
+        path: Path,
+        file: tuple[int, int] | None,
+        lock: DaemonLock,
+    ) -> None:
+        """Own the socket *listening*, whose *file* goes to *path* under *lock*."""
         listening.setblocking(False)
         self._socket = listening
         self._path = path
-        self._file = _file_at(path)
+        self._file = file
+        self._lock = lock
         # ``close()`` writes to one end, which wakes ``accept()`` at the other.
         self._bell, self._rope = socket.socketpair()
         self._accepting = threading.Lock()
@@ -188,19 +207,30 @@ class UnixDoorway:
             raise ChannelClosed
 
     def intact(self) -> bool:
-        """Return True while the file at the path is the one of this doorway."""
-        found = None if self._closed else _file_at(self._path)
-        return found is not None and found == self._file
+        """Return True while the file at the path is the one of this doorway.
+
+        The lock counts too. The next daemon can have another runtime
+        directory, and then it leaves this file in place.
+        """
+        return not self._closed and self._at_path()
+
+    def _at_path(self) -> bool:
+        """Return True while the path and the lock belong to this doorway.
+
+        Look at the lock last. Another daemon takes the lock before it
+        touches the path, so ``close()`` then has the most time to delete.
+        """
+        found = _file_at(self._path)
+        return found is not None and found == self._file and self._lock.held()
 
     def close(self) -> None:
         """Close the doorway, and delete its file. Leave the file of another one."""
         if not self._closing.acquire(blocking=False):
             return
-        ours = self.intact()
         self._closed = True
         self._rope.send(b"\n")
         with self._accepting:
-            if ours:
+            if self._at_path():
                 with contextlib.suppress(OSError):
                     self._path.unlink()
             for each in (self._socket, self._bell, self._rope):
@@ -228,31 +258,58 @@ def connect(path: Path) -> UnixChannel:
     return UnixChannel(connecting, MAX_LINE_FROM_DAEMON)
 
 
-def open_doorway(path: Path, lock: DaemonLock) -> UnixDoorway:
+def open_doorway(
+    path: Path, lock: DaemonLock, *, clock: Callable[[], float] = time.monotonic
+) -> UnixDoorway:
     """Open the doorway at *path* as the holder of *lock*.
 
     Take the lock first, and keep it: the caller frees it at the end of the
     daemon. A daemon that lost its socket file opens another doorway under
-    the lock that it holds. Raise ``DoorwayTaken`` when another daemon holds
-    the lock, and ``Unreachable`` when the doorway does not open.
+    the lock that it holds. When the lock or the file goes at the same time,
+    start again from the lock. Raise ``DoorwayTaken`` when another daemon
+    holds the lock, or when ``TAKE_SECONDS`` are over. Raise ``Unreachable``
+    when the doorway does not open.
     """
-    if not lock.take(TAKE_SECONDS):
-        raise DoorwayTaken(lock.path)
+    left = TAKE_SECONDS
+    end = clock() + left
+    while left >= 0 and lock.take(left):
+        doorway = _open(path, lock)
+        if doorway is not None:
+            return doorway
+        left = end - clock()
+    raise DoorwayTaken(lock.path)
+
+
+def _open(path: Path, lock: DaemonLock) -> UnixDoorway | None:
+    """Open a doorway at *path*, or return None when another daemon came between.
+
+    The path can hold the file of that daemon, so delete nothing there.
+    """
     _make_private(path.parent)
     try:
         listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     except OSError as exc:
         raise unreachable(exc, path) from exc
     try:
-        # Only the holder of the lock listens here, so nobody uses this file.
-        path.unlink(missing_ok=True)
-        listening.bind(str(path))
-        path.chmod(SOCKET_MODE)
-        listening.listen(BACKLOG)
-        return UnixDoorway(listening, path)
+        with part_of(path) as part:
+            listening.bind(str(part))
+            part.chmod(SOCKET_MODE)
+            listening.listen(BACKLOG)
+            file = _file_at(part)
+            # Replace the file of a daemon that died.
+            os.replace(part, path)
+        doorway = UnixDoorway(listening, path, file, lock)
+    except FileNotFoundError:
+        # Another daemon deleted the part, or a person the directory.
+        listening.close()
+        return None
     except OSError as exc:
         listening.close()
         raise unreachable(exc, path) from exc
+    if doorway.intact():
+        return doorway
+    doorway.close()
+    return None
 
 
 def _make_private(directory: Path) -> None:

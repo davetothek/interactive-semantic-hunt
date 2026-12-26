@@ -2,6 +2,7 @@
 
 import errno
 import os
+import signal
 import socket
 import stat
 import subprocess
@@ -28,6 +29,7 @@ from ish.application.ports.channel import (
     LineTooLong,
     Unreachable,
 )
+from ish.interfaces.signals import terminated_as_interrupt
 
 # How long a test waits for a thread that must end.
 SOON = 30
@@ -553,7 +555,178 @@ class TestOpenADoorway:
         assert (said.value.kind, said.value.path) == ("failed", below.parent)
 
 
+class TestALockFileThatGoesWhileADoorwayOpens:
+    """A person can delete the data directory at any moment of a start."""
+
+    @pytest.fixture()
+    def at_the_bind(self, monkeypatch) -> Callable[[Callable[[], object]], None]:
+        """Return a function that sets what happens after the next bind."""
+        real = Path.chmod
+        next_ones: list[Callable[[], object]] = []
+
+        def chmod(file: Path, mode: int) -> None:
+            if file.is_socket() and next_ones:
+                next_ones.pop()()
+            real(file, mode)
+
+        monkeypatch.setattr(Path, "chmod", chmod)
+        return next_ones.append
+
+    def test_the_older_daemon_does_not_take_the_file_of_the_next_for_its_own(
+        self, path, lock, monkeypatch, at_the_bind
+    ) -> None:
+        monkeypatch.setattr(unix, "TAKE_SECONDS", 0.0)
+        second = DaemonLock(lock.path)
+        opened: list[UnixDoorway] = []
+
+        def start_the_next() -> None:
+            lock.path.unlink()
+            opened.append(open_doorway(path, second))
+
+        at_the_bind(start_the_next)
+        with pytest.raises(DoorwayTaken):
+            open_doorway(path, lock)
+        (doorway,) = opened
+        assert doorway.intact()
+        _reach(path, doorway)
+        doorway.close()
+        second.free()
+
+    def test_the_next_daemon_learns_that_the_older_one_replaced_its_file(
+        self, path, lock, monkeypatch
+    ) -> None:
+        """The older daemon looked at its lock just before the file went."""
+        assert lock.take()
+        lock.path.unlink()
+        second = DaemonLock(lock.path)
+        doorway = open_doorway(path, second)
+        takes = iter([True, False])
+        monkeypatch.setattr(lock, "take", lambda _seconds: next(takes))
+        with pytest.raises(DoorwayTaken):
+            open_doorway(path, lock)
+        assert not doorway.intact()
+        again = open_doorway(path, second)
+        doorway.close()
+        assert again.intact()
+        _reach(path, again)
+        again.close()
+        second.free()
+
+    def test_the_next_daemon_does_not_take_the_file_of_the_older_for_its_own(
+        self, path, lock, monkeypatch, at_the_bind
+    ) -> None:
+        """No program would reach a daemon that finds its doorway intact."""
+        assert lock.take()
+        lock.path.unlink()
+        # The older daemon took its lock before the delete, and goes on after it.
+        takes = iter([True, False])
+        monkeypatch.setattr(lock, "take", lambda _seconds: next(takes))
+        said: list[object] = []
+
+        def let_the_older_go_on() -> None:
+            with pytest.raises(DoorwayTaken) as taken:
+                open_doorway(path, lock)
+            said.append(taken.value)
+
+        at_the_bind(let_the_older_go_on)
+        second = DaemonLock(lock.path)
+        doorway = open_doorway(path, second)
+        assert len(said) == 1
+        assert doorway.intact()
+        _reach(path, doorway)
+        doorway.close()
+        second.free()
+
+    def test_the_daemon_locks_the_next_file_when_no_other_one_did(
+        self, path, lock, at_the_bind
+    ) -> None:
+        at_the_bind(lock.path.unlink)
+        doorway = open_doorway(path, lock)
+        assert DaemonLock(lock.path).taken()
+        assert doorway.intact()
+        _reach(path, doorway)
+        doorway.close()
+        assert list(path.parent.iterdir()) == []
+
+    def test_a_daemon_that_loses_each_lock_gives_up_in_time(
+        self, path, lock, at_the_bind
+    ) -> None:
+        now = [0.0]
+
+        def lose() -> None:
+            lock.path.unlink()
+            now[0] += 0.4
+            at_the_bind(lose)
+
+        at_the_bind(lose)
+        with pytest.raises(DoorwayTaken):
+            open_doorway(path, lock, clock=lambda: now[0])
+        assert now[0] == pytest.approx(1.2)
+
+
+def _reach(path: Path, doorway: UnixDoorway) -> None:
+    """Make sure that a program at *path* reaches *doorway*."""
+    program = connect(path)
+    accepted = _on_a_thread(doorway.accept)()
+    assert isinstance(accepted, UnixChannel)
+    program.send("status")
+    assert accepted.receive(SOON) == "status"
+    program.close()
+    accepted.close()
+
+
+class TestTheEndOnASignal:
+    """The daemon stops on SIGTERM as on an interrupt, and then closes."""
+
+    @pytest.mark.parametrize("call", ["accept", "receive", "send"])
+    def test_a_close_after_the_interrupt_waits_for_nobody(
+        self, pair, doorway, monkeypatch, call
+    ) -> None:
+        program, _ = pair
+
+        def interrupted(*_args: object) -> bool:
+            signal.raise_signal(signal.SIGTERM)
+            return False
+
+        monkeypatch.setattr(unix, "_wait", interrupted)
+        with terminated_as_interrupt(), pytest.raises(KeyboardInterrupt):
+            if call == "accept":
+                doorway.accept()
+            elif call == "receive":
+                program.receive(None)
+            else:
+                program.send("status")
+        assert _on_a_thread(doorway.close)() is None
+        assert _on_a_thread(program.close)() is None
+
+
 class TestADoorway:
+    def test_a_lost_lock_is_a_lost_doorway(self, path, doorway, lock) -> None:
+        """The next daemon can listen at a path of its own."""
+        lock.path.unlink()
+        second = DaemonLock(lock.path)
+        elsewhere = path.with_name("other.sock")
+        other = open_doorway(elsewhere, second)
+        assert path.is_socket()
+        assert not doorway.intact()
+        assert other.intact()
+        other.close()
+        second.free()
+
+    def test_a_close_with_no_lock_deletes_nothing(self, path, doorway, lock) -> None:
+        """The next daemon can move its file to the path at that moment."""
+        lock.path.unlink()
+        doorway.close()
+        assert path.is_socket()
+
+    def test_it_leaves_no_part_and_deletes_the_part_of_a_dead_daemon(
+        self, path, lock
+    ) -> None:
+        left = path.with_name(f".{path.name}.1.part")
+        _leave_a_socket(left)
+        open_doorway(path, lock).close()
+        assert list(path.parent.iterdir()) == []
+
     def test_it_knows_that_its_file_is_gone(self, path, doorway, lock) -> None:
         assert doorway.intact()
         path.unlink()

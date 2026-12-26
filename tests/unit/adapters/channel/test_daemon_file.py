@@ -12,6 +12,9 @@ import pytest
 from ish.adapters.channel._daemon_file import read_record, write_record
 from ish.application.ports.channel import DaemonRecord, Unreachable
 
+# The most that a process ID of POSIX can be.
+MAX_PID = 2**31 - 1
+
 RECORD = DaemonRecord(
     address="/run/user/1000/ish/daemon-0123456789ab.sock",
     pid=4711,
@@ -46,12 +49,33 @@ def test_the_user_alone_reads_the_file(path) -> None:
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-def test_a_part_that_a_dead_daemon_left_stops_no_write(path) -> None:
-    left = path.with_name(f".{path.name}.{os.getpid()}.part")
-    left.write_text("half")
+def test_the_next_write_deletes_each_part_that_a_dead_daemon_left(path) -> None:
+    """A kill before the rename leaves one, and the next daemon has another ID."""
+    for number in (os.getpid(), 1, 4194304):
+        path.with_name(f".{path.name}.{number}.part").write_text("half")
     write_record(path, RECORD)
     assert read_record(path) == RECORD
-    assert not left.exists()
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_a_write_deletes_no_file_with_another_name(path) -> None:
+    names = {
+        ".daemon.json.part",
+        ".daemon.json.0.part",
+        ".daemon.json.12a.part",
+        ".daemon.json.12.part.old",
+        ".daemon-json.12.part",
+        ".other.json.12.part",
+        "daemon.json.12.part",
+    }
+    for name in names:
+        path.with_name(name).write_text("keep")
+    # Nobody but a person makes a directory with the name of a part.
+    path.with_name(".daemon.json.12.part").mkdir()
+    write_record(path, RECORD)
+    assert read_record(path) == RECORD
+    left = {each.name for each in path.parent.iterdir()}
+    assert left == names | {path.name, ".daemon.json.12.part"}
 
 
 def test_a_field_of_a_newer_daemon_is_passed_over(path) -> None:
@@ -89,7 +113,14 @@ def test_a_file_of_another_shape_is_no_record(path, caplog, text) -> None:
         ("pid", "4711"),
         ("pid", True),
         ("pid", 1.5),
+        # A signal to one of these goes to a group, or raises an OverflowError.
+        ("pid", 0),
+        ("pid", -1),
+        ("pid", MAX_PID + 1),
         ("started", "1000.5"),
+        ("started", float("nan")),
+        ("started", float("inf")),
+        ("started", float("-inf")),
         ("started", 10**400),
         # No file has such a name, so each call with it raises a ValueError.
         ("address", "/tmp/a\0b/x.sock"),
@@ -118,6 +149,12 @@ def _warning(path: Path) -> str:
     return f"Cannot read the record of the ish daemon in {path}."
 
 
+@pytest.mark.parametrize("pid", [1, MAX_PID])
+def test_each_process_id_of_the_system_is_one(path, pid) -> None:
+    write_record(path, replace(RECORD, pid=pid))
+    assert read_record(path) == replace(RECORD, pid=pid)
+
+
 def test_a_whole_number_is_a_time(path) -> None:
     write_record(path, replace(RECORD, started=1000))
     assert read_record(path) == replace(RECORD, started=1000.0)
@@ -126,7 +163,6 @@ def test_a_whole_number_is_a_time(path) -> None:
 def test_a_write_that_fails_leaves_the_old_record_and_no_part(
     path, monkeypatch
 ) -> None:
-    """The next daemon has another process ID, so it would delete no part."""
     write_record(path, RECORD)
 
     def full(*_args: object) -> None:

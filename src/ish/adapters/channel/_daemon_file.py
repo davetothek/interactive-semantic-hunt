@@ -5,15 +5,16 @@ environment, such as a cron job with no ``XDG_RUNTIME_DIR``, finds the
 same daemon. The daemon that holds the lock is the only writer.
 """
 
-import contextlib
 import json
 import logging
+import math
 import os
 from dataclasses import asdict
 from pathlib import Path
 from typing import get_args
 
 from ish.adapters.channel._errors import unreachable
+from ish.adapters.channel._parts import part_of
 from ish.application.ports.channel import DaemonRecord, StartedBy
 
 log = logging.getLogger(__name__)
@@ -21,24 +22,21 @@ log = logging.getLogger(__name__)
 # Who may read the file: the user alone.
 FILE_MODE = 0o600
 
+# The most that ``pid_t`` holds, a signed number of 32 bits.
+MAX_PID = 2**31 - 1
+
 
 def write_record(path: Path, record: DaemonRecord) -> None:
     """Write *record* at *path* in one step, so a reader never sees half of it."""
     text = json.dumps(asdict(record) | {"index": str(record.index)}, indent=1)
-    part = path.with_name(f".{path.name}.{os.getpid()}.part")
     try:
-        # A daemon with the same process ID can have died before its rename.
-        part.unlink(missing_ok=True)
-        descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        os.replace(part, path)
+        with part_of(path) as part:
+            descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(text)
+            os.replace(part, path)
     except OSError as exc:
         raise unreachable(exc, path) from exc
-    finally:
-        # The next daemon has another process ID, so it never deletes this part.
-        with contextlib.suppress(OSError):
-            part.unlink(missing_ok=True)
 
 
 def read_record(path: Path) -> DaemonRecord | None:
@@ -66,7 +64,7 @@ def _record(raw: dict[str, object]) -> DaemonRecord:
     started_by = {name: name for name in get_args(StartedBy)}[raw["started_by"]]
     return DaemonRecord(
         address=_text(raw["address"]),
-        pid=_whole(raw["pid"]),
+        pid=_pid(raw["pid"]),
         version=_text(raw["version"]),
         prefix=_text(raw["prefix"]),
         index=Path(_text(raw["index"])),
@@ -91,6 +89,23 @@ def _whole(value: object) -> int:
     return value
 
 
+def _pid(value: object) -> int:
+    """Return *value*, the ID of one process.
+
+    A signal to 0 or to a negative number goes to a group of processes.
+    """
+    number = _whole(value)
+    if not 0 < number <= MAX_PID:
+        raise ValueError
+    return number
+
+
 def _number(value: object) -> float:
-    """Return *value*, a number with or without a fraction."""
-    return value if isinstance(value, float) else float(_whole(value))
+    """Return *value*, a number with or without a fraction.
+
+    JSON of Python has a NaN and an infinity, and neither one is a time.
+    """
+    number = value if isinstance(value, float) else float(_whole(value))
+    if not math.isfinite(number):
+        raise ValueError
+    return number

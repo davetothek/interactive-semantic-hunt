@@ -130,7 +130,10 @@ class Channel(Protocol):
     def close(self) -> None:
         """End the channel, and drop each line that no call returned.
 
-        A second call does nothing.
+        A second call does nothing. Never call this from a signal handler:
+        it waits for the thread that sends or receives, and that thread can
+        be the one that the handler stopped. Let the handler raise an error,
+        and close the channel after the error left the call.
         """
         ...
 
@@ -150,12 +153,18 @@ class Doorway(Protocol):
         ...
 
     def intact(self) -> bool:
-        """Return True while a program that looks for the doorway finds this one."""
+        """Return True while a program that looks for the doorway finds this one.
+
+        Return False too when nobody can tell. The daemon then opens the
+        doorway again, and that call raises the error.
+        """
         ...
 
     def close(self) -> None:
         """Close the doorway, and wake a thread that waits in ``accept()``.
 
         Each channel that it gave stays open. A second call does nothing.
+        Never call this from a signal handler, for the reason that
+        ``Channel.close()`` gives.
         """
         ...

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -141,6 +142,112 @@ class TestADeletedLockFile:
         assert len(opened) == 2
         assert DaemonLock(path).taken()
         lock.free()
+
+    def test_a_look_at_the_lock_that_is_held_takes_nothing(self, path) -> None:
+        """A doorway asks this, and must never get the lock of the next file."""
+        lock, other = DaemonLock(path), DaemonLock(path)
+        assert not lock.held()
+        assert lock.take()
+        assert lock.held()
+        path.unlink()
+        assert not lock.held()
+        assert not path.exists()
+        assert other.take()
+        assert not lock.held()
+        assert other.held()
+        other.free()
+        assert not other.held()
+        lock.free()
+
+
+def test_an_error_that_does_not_say_gone_keeps_the_lock(
+    path, descriptors, monkeypatch
+) -> None:
+    """Another daemon would take the lock that this one gives up."""
+    lock, other = DaemonLock(path), DaemonLock(path)
+    assert lock.take()
+
+    def denied(*_args: object, **_options: object) -> os.stat_result:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", denied)
+        with pytest.raises(Unreachable) as said:
+            lock.take()
+        assert (said.value.kind, said.value.path) == ("denied", path)
+        assert not lock.held()
+    opened, closed = descriptors
+    assert closed == []
+    assert lock.held()
+    assert not other.take()
+    assert lock.take()
+    assert len(opened) == 2
+    lock.free()
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, FileExistsError])
+class TestADirectoryThatGoesDuringATake:
+    """``open`` gives the first error then, and ``mkdir`` the second."""
+
+    def test_the_daemon_looks_again(self, path, monkeypatch, error) -> None:
+        real = _daemon_lock.open_lock
+        errors = iter([error(), error()])
+
+        def open_lock(at: Path) -> int:
+            for each in errors:
+                raise each
+            return real(at)
+
+        monkeypatch.setattr(_daemon_lock, "open_lock", open_lock)
+        rests: list[float] = []
+        lock = DaemonLock(path, clock=lambda: 0.0, pause=rests.append)
+        assert lock.take(1.0)
+        assert rests == [LOOK_SECONDS] * 2
+        lock.free()
+
+    def test_the_error_comes_when_the_time_is_over(
+        self, path, monkeypatch, error
+    ) -> None:
+        now = [0.0]
+
+        def open_lock(_at: Path) -> int:
+            raise error
+
+        def pause(_seconds: float) -> None:
+            now[0] += 0.5
+
+        monkeypatch.setattr(_daemon_lock, "open_lock", open_lock)
+        with pytest.raises(Unreachable) as said:
+            DaemonLock(path, clock=lambda: now[0], pause=pause).take(1.0)
+        assert said.value.path == path
+        assert isinstance(said.value.__cause__, error)
+        assert now[0] == 1.0
+
+
+def test_two_threads_that_take_one_lock_leave_one_file_open(
+    path, descriptors, monkeypatch
+) -> None:
+    counted = _daemon_lock.open_lock
+    lock = DaemonLock(path)
+    answers: list[bool] = []
+
+    def open_lock(at: Path) -> int:
+        monkeypatch.setattr(_daemon_lock, "open_lock", counted)
+        descriptor = counted(at)
+        # The other thread takes the lock between the open and the look.
+        thread = threading.Thread(target=lambda: answers.append(lock.take()))
+        thread.start()
+        thread.join()
+        return descriptor
+
+    monkeypatch.setattr(_daemon_lock, "open_lock", open_lock)
+    assert not lock.take()
+    assert answers == [True]
+    opened, closed = descriptors
+    assert closed == opened[:1]
+    assert lock.held()
+    lock.free()
+    assert sorted(closed) == sorted(opened)
 
 
 def test_a_lock_that_is_not_taken_leaves_no_file_open(path, descriptors) -> None:
