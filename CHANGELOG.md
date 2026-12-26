@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.29.0 - 2026-12-26
+
 ### Added
 
 - The option `extensions` names installed packages that give ish a parser
