@@ -1335,6 +1335,37 @@ class TestSources:
         with pytest.raises(ConfigError, match="one of url and path, not both"):
             load_settings(start=tmp_path, environ={})
 
+    @pytest.mark.parametrize(
+        ("table", "why"),
+        [
+            ("url = 'https://me:sec=ret@x/a.git'", "the url or path of a table cannot"),
+            ("url = 'https://me:sec-ret@x/a.git'\nbad = 1", "not 'bad'"),
+            ("url = 'me:sec-ret@x:a'\nbad = 1", "not 'bad'"),
+            ("url = 'https:/me:sec-ret@x/a.git'\nbad = 1", "not 'bad'"),
+        ],
+    )
+    def test_an_error_of_a_table_shows_no_password(
+        self, tmp_path, table: str, why: str
+    ) -> None:
+        """The error quoted each value of the table."""
+        whole = "[[sources]]\nname = 'y'\nurl = 'https://y/b.git'\n"
+        _write(user_config_path(), f"{whole}[[sources]]\nname = 'x'\n{table}\n")
+        with pytest.raises(ConfigError, match=why) as caught:
+            load_settings(start=tmp_path, environ={})
+        assert "'sources' has an invalid value in entry 2: " in str(caught.value)
+        assert "ret@" not in f"{caught.value} {caught.value.__cause__}"
+
+    def test_a_value_that_is_no_list_shows_no_password(self, tmp_path) -> None:
+        _write(user_config_path(), "[sources]\nfw = 'me:secret@x/a.git'\n")
+        with pytest.raises(ConfigError, match="invalid value: expected a") as caught:
+            load_settings(start=tmp_path, environ={})
+        assert "secret" not in str(caught.value)
+
+    def test_the_repr_shows_no_entry(self) -> None:
+        """An entry holds its password until the option is read."""
+        entry = "fw=https://me:secret@x/fw.git"
+        assert "secret" not in repr(Settings(sources=(entry,)))
+
     def test_a_table_with_labels(self, tmp_path) -> None:
         _write(
             user_config_path(),

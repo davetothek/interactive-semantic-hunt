@@ -196,6 +196,21 @@ class TestAnErrorShowsNoPassword:
         assert shown in str(caught.value)
 
     @pytest.mark.parametrize(
+        ("rest", "shown"),
+        [
+            ("hunter2@x/fw.git", "number 2. "),
+            ("hunter2!", "number 2. "),
+            ("hunter2@x/a.git=main=https://web/{path}", "number 2: '...x/a.git=main="),
+        ],
+    )
+    def test_the_rest_of_a_password_that_a_space_splits(self, rest, shown) -> None:
+        """The error quoted the end of a password that the shell split in two."""
+        with pytest.raises(ValueError, match="no usable name") as caught:
+            parse_sources(["fw=https://me:abc", rest])
+        assert "hunter2" not in str(caught.value)
+        assert shown in str(caught.value)
+
+    @pytest.mark.parametrize(
         ("entry", "reason"),
         [
             ("fw=me:hunter2@x/fw.git", "no URL with a scheme"),
@@ -238,3 +253,125 @@ class TestLabels:
     def test_a_label_that_is_not_one_word_fails(self, label: str) -> None:
         with pytest.raises(ValueError, match="not one word"):
             parse_sources([f"fw:{label}=https://x/fw.git"])
+
+
+class TestAPasswordInAUrl:
+    """A URL gave its password to the command line of svn, and to a config file."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "svn://me:secret@host/hw",
+            "svn+https://me:secret@host/hw",
+            "svn+ssh://me:secret@host/hw",
+            "https://me:secret@host/hw.git",
+            "git+https://me:secret@host/hw.git",
+            "wiki://me:secret@host",
+            "wiki+https://me:secret@host/hw",
+            "SVN+HTTPS://me:secret@host/hw",
+            "https:///me:secret@host/hw.git",
+            "https://me%3Asecret@host/hw.git",
+            "https://me%3asecret@host/hw.git",
+            "https://me:@host/hw.git",
+            "https://:secret@host/hw.git",
+            "https://me:secret@[::1]:8443/hw.git",
+            "https://me@corp.invalid:secret@host/hw.git",
+            "https://me:se@cret@host/hw.git",
+            "https://me:se cret@host/hw.git",
+            "https://me:se=cret@host/hw.git=main",
+            "https://me:se=cr=et@host/hw.git=main",
+            "https://me:12=secret@host/hw.git",
+            "https://me:se/cret@host/hw.git",
+            "https://me:se?cret@host/hw.git",
+            "https://me:se#cret@host/hw.git",
+            "https://me:/secret@host/hw.git",
+            "https://me:?secret@host/hw.git",
+            "https://me:#secret@host/hw.git",
+            "https://me:=sec/ret@host/hw.git",
+            "https:///C:/secret@host/hw.git",
+            "https://me@corp.invalid:se/cret@host/hw.git",
+            "https://mirror/https://me:secret@host/hw.git",
+        ],
+    )
+    @pytest.mark.parametrize("kinds", [None, frozenset({"wiki"})])
+    def test_it_fails_and_shows_no_part_of_the_url(self, value: str, kinds) -> None:
+        with pytest.raises(ValueError, match="has a password in its URL") as caught:
+            parse_sources([f"hwe/fw:specs={value}"], kinds)
+        said = str(caught.value)
+        assert said.startswith("The 'sources' option entry 'hwe/fw' ")
+        assert "\n" not in said
+        for part in ("secret", "cret", "host", "corp", "://"):
+            assert part not in said
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "svn+ssh://me@host/hw",
+            "https://me@host/hw.git",
+            "https://me%40corp.invalid@host/hw.git",
+            "https://me@[::1]:8443/hw.git",
+            "https://[::1]:8443/hw@2",
+            "https://host:8443=main=https://me@web:443/{path}?at=a:b@c#{start}",
+            "https://me@host:8443/hw.git=pkg@1.2",
+            "https://host=pkg@1.2",
+            "https://host/hw.git?at=a:b@c",
+            "svn+file:///srv/a:b@c/hw",
+            "svn+file:///C:/hw@2",
+            "svn://host:3690/hw={2026-01-01}",
+            "svn://host/={2026-01-01T10:00}=https://web/@team/{path}",
+            "https://[::1]/=pkg@1.2",
+            "https://host:8443/=pkg@1.2",
+        ],
+    )
+    def test_a_user_name_alone_and_a_port_pass(self, value: str) -> None:
+        (source,) = parse_sources([f"fw={value}"])
+        assert value.startswith(source.url)
+
+    @pytest.mark.parametrize(
+        ("value", "advice"),
+        [
+            ("svn://me:secret@host/hw", "run 'svn info URL' once in a terminal. "),
+            ("svn+https://me:secret@host/hw", "terminal, with no 'svn+' before the"),
+            ("svn+ssh://me:secret@host/hw", "sign in with an SSH key, because svn"),
+            ("https://me:secret@host/hw", "'git credential approve'"),
+            ("GIT+https://me:secret@host/hw", "'git credential approve'"),
+            ("wiki+https://me:secret@host/hw", "where the package of the source"),
+        ],
+    )
+    def test_the_error_says_where_the_login_goes(self, value: str, advice: str) -> None:
+        with pytest.raises(ValueError, match="Remove it, and") as caught:
+            parse_sources([f"fw={value}"])
+        assert advice in str(caught.value)
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "https://me:secret@web/{path}",
+            "https://me:se/cret@web/{path}",
+            "https:/me:secret@web/{path}",
+            "HTTPS:me:secret@web/{path}",
+            "https:\\\\me:secret@web/{path}",
+            "https:/\t/me:secret@web/{path}",
+            "//me:secret@web/{path}",
+            "me:secret@web/{path}",
+        ],
+    )
+    def test_a_link_with_one_fails(self, link: str) -> None:
+        with pytest.raises(ValueError, match="'fw' has a password in its link") as said:
+            parse_sources([f"fw=https://host/hw.git=main={link}"])
+        assert "cret" not in str(said.value)
+        assert "web" not in str(said.value)
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "https://web:443/{path}?at=a:b@c#{start}",
+            "http:web:443/{path}@2",
+            "//web:443/{path}@2",
+            "/view/{path}@2",
+            "file:///C:/hw/{path}@2",
+        ],
+    )
+    def test_a_link_with_none_passes(self, link: str) -> None:
+        (source,) = parse_sources([f"fw=https://host/hw.git=main={link}"])
+        assert source.link == link
