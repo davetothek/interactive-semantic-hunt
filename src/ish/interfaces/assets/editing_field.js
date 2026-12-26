@@ -15,12 +15,13 @@ var ishField = (() => {
   const states = new WeakMap();
   // The selection that is the block cursor, apart from one of the person.
   const blocks = new WeakMap();
-  // The field with a pending key, and where that key was typed.
+  // The field with pending keys, and where the last of them was typed.
   let chord = null;
   const boxOf = (field) =>
     field && (field.tagName === "TEXTAREA" || field.tagName === "INPUT")
       ? field.closest(".ish-vim") : null;
-  const stateOf = (field) => states.get(field) || ishEditing.fresh();
+  const stateOf = (field) =>
+    states.get(field) || ishEditing.fresh(field.tagName === "INPUT");
   const isNormal = (field) => !!boxOf(field) && stateOf(field).normal;
   const cursorOf = (field) => ishEditing.characters(field.value, field.selectionStart);
 
@@ -73,7 +74,7 @@ var ishField = (() => {
     if (written) field.dispatchEvent(new Event("input", {bubbles: true}));
   };
 
-  // End a chord, such as the d of dw.
+  // End a command that waits for its last key, such as d2i.
   const drop = () => {
     if (!chord) return;
     states.set(chord.field, {...stateOf(chord.field), pending: ""});
@@ -85,10 +86,36 @@ var ishField = (() => {
     Home: "0", End: "$",
   };
 
-  // A dead key that gives ^ on a Nordic or a German layout.
-  const deadCaret = (event) =>
-    (event.code === "BracketRight" && event.shiftKey)
-    || (event.code === "Backquote" && !event.shiftKey);
+  // The signs that a dead key can stand for, by its place on the keyboard:
+  // alone, with Shift, and with AltGr or Option. They are the ones of the
+  // Nordic, the German, and the US International layouts. A browser reports
+  // each one as `Dead`, and does not name the layout.
+  const DEAD = {
+    BracketRight: ["¨", "^", "~"],
+    Backquote: ["^`", "", ""],
+    Equal: ["´", "`", "´"],
+    Quote: ["'", '"', ""],
+  };
+  // True while the person holds the key for the third sign of a key, such as
+  // the brackets of a Nordic keyboard: AltGr, or Option on macOS. Windows
+  // reports AltGr as ctrl and alt together too.
+  const isThirdSign = (event) =>
+    (!!event.getModifierState && event.getModifierState("AltGraph"))
+    || (event.altKey && !event.ctrlKey && !event.metaKey
+      && navigator.platform.startsWith("Mac"));
+  // The first sign of a dead key that the rules can use now, or nothing.
+  const deadSign = (event, state) => {
+    const signs = DEAD[event.code] || ["", "", ""];
+    const level = isThirdSign(event) ? 2 : Number(!!event.shiftKey);
+    return Array.from(signs[level]).find((sign) => ishEditing.knows(state, sign));
+  };
+  const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"];
+  // The sign of the dead key before this key, when it acted.
+  let acted = "";
+  // The character that a key gives after a dead key that acted. Space gives
+  // the sign itself, which is used up. A letter can come with its accent.
+  const afterDead = (name, sign) =>
+    (name === sign ? "" : Array.from(name.normalize("NFD"))[0]);
 
   // Return true when the key is used up. Leave a key that the page also
   // reads, such as Enter and Esc, and return false. `listOpen` says that
@@ -107,7 +134,11 @@ var ishField = (() => {
     }
     const state = stateOf(field);
     let name = event.key;
+    // The key that follows a modifier says what both do.
+    if (MODIFIERS.includes(name)) return false;
     const dead = name === "Dead";
+    const sign = acted;
+    acted = "";
     // An input method keeps each key of the insert mode.
     if ((event.isComposing || event.keyCode === 229) && !(state.normal && dead)) {
       return false;
@@ -127,8 +158,15 @@ var ishField = (() => {
     if (!state.normal) return false;
     if (dead) {
       event.preventDefault();
-      if (!deadCaret(event)) return true;
-      name = "^";
+      acted = deadSign(event, state) || "";
+      if (!acted) return true;
+      name = acted;
+    } else if (sign && Array.from(name).length === 1) {
+      name = afterDead(name, sign);
+      if (!name) {
+        event.preventDefault();
+        return true;
+      }
     }
     if (name === "Enter") {
       drop();
@@ -136,30 +174,42 @@ var ishField = (() => {
       event.preventDefault();
       return true;
     }
-    // AltGr types a character of some layouts, and is no shortcut. Windows
-    // reports it as ctrl and alt together.
-    const altGr = event.getModifierState && event.getModifierState("AltGraph");
-    if (!altGr && (event.ctrlKey || event.altKey || event.metaKey)) {
+    const typed = name;
+    const types = dead || (isThirdSign(event) && Array.from(name).length === 1);
+    if (!types && (event.ctrlKey || event.altKey || event.metaKey)) {
       const plain = !event.altKey && !event.shiftKey;
       if (plain && name === "z") name = "u";
       else if (plain && !event.metaKey && (name === "d" || name === "u")) {
         name = "ctrl+" + name;
-      } else return false;
+      } else {
+        // The page runs the shortcut, so the keys before it end here.
+        drop();
+        return false;
+      }
     } else if (name in ARROWS) {
       if (event.shiftKey) return false;
       name = ARROWS[name];
     } else if (name === "Backspace" || name === "Delete") {
+      drop();
       event.preventDefault();
       return true;
     } else if (Array.from(name).length !== 1) {
       return false;
     }
     event.preventDefault();
+    // An arrow or a shortcut is no character for f or r, so it ends them.
+    if (name !== typed && ishEditing.waits(state)) {
+      drop();
+      return true;
+    }
     const step = ishEditing.press(state, field.value, cursorOf(field), name);
     apply(field, step);
     if (step.action && step.action !== "insert") act(step.action);
     return true;
   };
+
+  // The number of an action, such as -3 of `move(-3)`.
+  const stepOf = (action) => Number(/-?\d+/.exec(action)[0]);
 
   // The page sent the text, so `u` starts again.
   const sent = (field) => {
@@ -211,5 +261,5 @@ var ishField = (() => {
     });
   }, true);
 
-  return {key, sent, refresh, reset: forget};
+  return {key, sent, refresh, stepOf, reset: forget};
 })();

@@ -1136,7 +1136,7 @@ class Framed[R](App[R]):
     def action_keys(self) -> None:
         """Show each key of the window under its keymap."""
         self.modes.pending = ""
-        self.push_screen(KeysScreen(self.key_help()))
+        self.push_screen(KeysScreen(self.key_help(), normal=self.modes.normal))
 
     async def read_normal(self, event: events.Key, *, field: bool) -> None:
         """Run a key of the normal mode, and keep it from the widget.
@@ -1196,7 +1196,8 @@ class Framed[R](App[R]):
         if self.modes.normal:
             self.modes.pending = ""
         else:
-            line.cursor_position = self.modes.leave(line.value, line.cursor_position)
+            step = self.modes.leave(line.value, line.cursor_position)
+            line.value, line.cursor_position = step.text, step.cursor
         line.focus()
         self.show_mode()
 
@@ -1389,13 +1390,21 @@ SHARED_KEYS = (
 VIM_KEYS = (
     ("esc", "the normal mode, from the field"),
     ("i a /", "back to the field, at the cursor or after it"),
-    ("I A", "back to the field, at the start or the end of the line"),
-    ("h l w b e", "move in the text by character or word"),
-    ("0 ^ $", "the start, the first word, or the end of the line"),
-    ("x, D, dd", "delete a character, to the end, or the line"),
-    ("dw db de d$ d0", "delete a word, or to an end of the line"),
-    ("cw cb ce c$ c0, C, cc", "delete the same, and type"),
-    ("u", "undo"),
+    ("I A", "back to the field, at an end of the line"),
+    ("h l 0 ^ $", "move by character, or to an end of the line"),
+    ("w b e ge, W B E gE", "move by word, or by word between blanks"),
+    ("f F t T, ; ,", "to a character of the line, and to the next"),
+    ("d c y", "delete, change, or yank up to a motion"),
+    ("iw aw iW aW", "after d, c, or y: the word at the cursor"),
+    ("i( i[ i{ i<, ib iB", "after d, c, or y: the text in brackets"),
+    ("i\" i' i`", "after d, c, or y: the text in quotes"),
+    ('a( a"', "the same, with the brackets or the quotes"),
+    ("dd cc S Y", "delete, change, or yank the line"),
+    ("D C, x X s", "delete or change the rest, or a character"),
+    ("r ~", "write over a character, or swap its case"),
+    ("p P", "put the text of the last d, c, or y"),
+    (". u", "repeat the last change, or undo it"),
+    ("3w 2dd d2w 3.", "a count does it that many times"),
     ("q", "quit, in the normal mode"),
     ("?", "these keys, in the normal mode"),
 )

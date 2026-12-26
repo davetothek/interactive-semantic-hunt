@@ -39,6 +39,7 @@ interface Case {
   cursor: number;
   keys: string[];
   start?: string;
+  single?: boolean;
   want: [string, number, string];
   actions?: string[];
 }
@@ -55,14 +56,14 @@ interface Step {
 }
 
 interface Rules {
-  fresh(): State;
+  fresh(single?: boolean): State;
   press(state: State, text: string, cursor: number, key: string): Step;
   leaveInsert(state: State, text: string, cursor: number): Step;
 }
 
 /** What the keys of *item* leave, played as the Python test plays them. */
 function played(rules: Rules, item: Case) {
-  let state: State = rules.fresh();
+  let state: State = rules.fresh(item.single);
   if (item.start !== "insert") {
     state = { ...state, normal: true, since: null } as State;
   }

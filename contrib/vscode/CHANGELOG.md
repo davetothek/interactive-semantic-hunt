@@ -13,6 +13,17 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   The Chat view shows it below the sources of an answer, and Copy takes it
   along. The tip of a result in the Search view ends with it. It needs an ish
   that sends the credit.
+- More keys of Vim in the query field and the question field, with the
+  keymap `vim`: text objects such as `ciw`, `di"`, and `dib`, `f` `F` `t`
+  `T` with `;` and `,`, counts such as `3w` and `d2w`, `W` `B` `E` `ge`
+  `gE`, `r` `s` `S` `X` `~` `Y`, `y` with a motion, `p`, `P`, and `.`. The
+  register stays in the field and never reaches the clipboard. `5j` moves
+  five results in the Search view.
+
+### Fixed
+
+- On macOS, the normal mode of the keymap `vim` reads a character that
+  Option types. On a Nordic keyboard, `]f` and `[f` did nothing before.
 
 ## 0.9.0 - 2026-12-25
 

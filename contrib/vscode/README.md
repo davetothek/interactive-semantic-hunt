@@ -113,9 +113,12 @@ is a command and types nothing. The prompt changes from `❯` to `❮`,
 `-- NORMAL --` shows, the cursor is a block, and the key bar names the
 keys of the mode. A click on an empty place of the view leaves the keys
 active. The keys that edit the text are
-[those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim).
+[those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim):
+motions, text objects such as `ciw`, counts, `y` and `p`, and `.`.
 A shortcut with Ctrl, Alt, or Cmd keeps its meaning, apart from
-`Ctrl+D` and `Ctrl+U`. The other keys act on the view:
+`Ctrl+D` and `Ctrl+U`. A character that Option types on macOS, such as
+`[` on a Nordic keyboard, is a key like the others. The other keys act on
+the view:
 
 | key | the Search view | the Chat view |
 |---|---|---|

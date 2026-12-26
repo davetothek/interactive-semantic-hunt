@@ -261,3 +261,41 @@ def test_the_script_and_the_view_agree_on_the_question(tmp_path: Path) -> None:
 
     simulate(session, test, tmp_path)
     assert session.asked == ["what resets the r"]
+
+
+SCROLLED = """
+const composer = eval("(" + process.argv[3] + ")");
+const chat = {
+  clientHeight: 300, scrollTop: 7, scrollHeight: 900, moved: [],
+  scrollBy(x, y) { this.moved.push(y); },
+};
+globalThis.document.getElementById = (id) => (id === "chat" ? chat : null);
+globalThis.emit = (args) => chat.moved.push(args);
+composer(keydown("Escape"));
+chat.moved = [];
+for (const key of ["j", "1", "2", "j", "3", "k", "2", "J"]) composer(keydown(key));
+composer(keydown("d", {ctrlKey: true}));
+composer(keydown("u", {ctrlKey: true}));
+process.stdout.write(JSON.stringify(chat.moved));
+"""
+
+
+@needs_node
+def test_a_count_scrolls_the_chat_that_many_lines() -> None:
+    script = chat.COMPOSER_KEYS_SCRIPT.replace("LIST", "list").replace("CHAT", "chat")
+    done = subprocess.run(
+        [
+            str(NODE),
+            "-e",
+            FAKE_PAGE + SCROLLED,
+            str(RULES),
+            str(RULES.parent / "editing_field.js"),
+            script,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    moved = json.loads(done.stdout)
+    assert moved == [40, 480, -120, {"vim": "aside(1)"}, 150, -150]

@@ -123,14 +123,34 @@ class OverScreen(ModalScreen[None]):
     ]
 
 
+# The keys that scroll the list of the keys, and the share of its height
+# that each one moves. The letters scroll it in the normal mode of Vim.
+SCROLLS = {"up": -0.1, "down": 0.1, "pageup": -1, "pagedown": 1}
+VIM_SCROLLS = {"k": -0.1, "j": 0.1, "ctrl+u": -0.5, "ctrl+d": 0.5}
+
+
 class KeysScreen(OverScreen):
-    """Each key of a window and what it does. Any other key closes it."""
+    """Each key of a window and what it does. Any other key closes it.
 
-    DEFAULT_CSS = SCREEN_CSS.format(name="KeysScreen")
+    A list that is longer than the terminal scrolls with the arrows, with
+    page up and page down, with the wheel, and in the *normal* mode with
+    the keys of Vim. Each of them closes a list that shows whole.
+    """
 
-    def __init__(self, keys: Sequence[tuple[str, str]]) -> None:
+    DEFAULT_CSS = (
+        SCREEN_CSS.format(name="KeysScreen")
+        + """
+    KeysScreen > Vertical {
+        overflow-y: auto;
+        scrollbar-size-vertical: 1;
+    }
+    """
+    )
+
+    def __init__(self, keys: Sequence[tuple[str, str]], *, normal: bool = False):
         super().__init__()
         self.keys = list(keys)
+        self._scrolls = {**SCROLLS, **(VIM_SCROLLS if normal else {})}
 
     def compose(self) -> ComposeResult:
         width = max((len(key) for key, _does in self.keys), default=0) + 2
@@ -140,12 +160,26 @@ class KeysScreen(OverScreen):
         ]
         with Vertical() as box:
             box.border_title = "Keys"
-            box.border_subtitle = "any key closes"
             yield Static(Content("\n").join(lines), id="key-list")
+
+    def on_resize(self) -> None:
+        """Name the keys that scroll, once the size says if the list is longer."""
+        self.call_after_refresh(self._name_keys)
+
+    def _name_keys(self) -> None:
+        box = self.query_one(Vertical)
+        more = "↑↓ more · any other key closes"
+        box.border_subtitle = more if box.max_scroll_y else "any key closes"
 
     def on_key(self, event: events.Key) -> None:
         event.stop()
-        self.dismiss()
+        box = self.query_one(Vertical)
+        share = self._scrolls.get(event.key)
+        if share is None or not box.max_scroll_y:
+            self.dismiss()
+            return
+        rows = round(share * box.size.height)
+        box.scroll_relative(y=rows, animate=False, immediate=True)
 
 
 class SettingsScreen(OverScreen):
