@@ -16,6 +16,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   an unknown name before `+` is an error of `sources`. Before, only the
   refresh of that tree failed. `ish doctor` lists what each package gives.
 
+### Fixed
+
+- An invalid entry of `sources` gives one error line that names the option
+  and the entry in `ish search`, `ask`, `chat`, `pick`, `list`, and `index`,
+  and in `ish-mcp --http`. The program exits with 1. Before, it ended with a
+  Python traceback. The window shows the error for a question in Chat and
+  for a kept chat. Before, a click there did nothing. The error of an entry
+  such as `fw=~name/dir`, with no such home directory on the machine, now
+  names the option too.
+
 ## 0.28.0 - 2026-12-25
 
 ### Added
