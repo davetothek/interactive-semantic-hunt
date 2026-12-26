@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-26
+
 ### Added
 
 - A source can ask for a credit, such as the name of a wiki and its license.
