@@ -2302,16 +2302,22 @@ class ChatView:
         """Show the turns of the chat *kept*, and go on with it.
 
         Keep the model and the filters of the chat so far, which the store
-        does not keep.
+        does not keep. Change nothing when the ``sources`` option holds an
+        invalid entry, and say so.
         """
+        home = self.home
+        try:
+            files = home.source.files
+        except ValueError as exc:
+            ui.notify(str(exc), type="negative", multi_line=True)
+            return
         self.new_chat()
         self._conversation().resume(kept)
-        home = self.home
         for turn in kept.turns:
             sources = kept_sources(
                 turn,
                 self._seen(),
-                files=home.source.files,
+                files=files,
                 base=home.session.path,
             )
             with self.messages:

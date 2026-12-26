@@ -166,12 +166,15 @@ def recorder(
     holds. Give *on_title* the id and the title when it lands, on the
     thread of the title. An empty title leaves the first question as the
     name of the chat.
+
+    Read the files of the session only to keep a turn. An invalid entry of
+    the ``sources`` option then fails a question, and never the start of a
+    chat.
     """
     store = session.chat_store()
     if store is None:
         return None
     place = session.place
-    files = session.files
     base = _base(place)
     # One lock for the state below, which the thread of a title shares.
     lock = threading.Lock()
@@ -205,7 +208,7 @@ def recorder(
                 place,
                 started[chat_id],
                 now,
-                earlier[chat_id] + tuple(_turn(t, base, files) for t in turns),
+                earlier[chat_id] + tuple(_turn(t, base, session.files) for t in turns),
                 titles[chat_id],
                 pinned,
             )

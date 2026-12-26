@@ -239,6 +239,25 @@ class TestEntryPoint:
         assert server_module.main(["--http", "127.0.0.1:0"]) == 1
         assert TOKEN_VARIABLE in caplog.text
 
+    @pytest.mark.parametrize(
+        ("entry", "why"),
+        [
+            ("nourl", "The 'sources' option entry 'nourl' has no URL"),
+            ("fw=~nosuchuser/fw", "The 'sources' option entry 'fw' starts with '~'"),
+        ],
+    )
+    def test_an_invalid_source_is_one_error_line(
+        self, monkeypatch, tmp_path, capsys, entry, why
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv(TOKEN_VARIABLE, "0" * 32)
+        monkeypatch.setenv("ISH_SOURCES", entry)
+        assert server_module.main(["--http", "127.0.0.1:0"]) == 1
+        shown = capsys.readouterr()
+        assert shown.out == ""
+        assert len(shown.err.splitlines()) == 1
+        assert why in shown.err
+
     def test_http_with_a_token_serves_over_http(self, monkeypatch, tmp_path) -> None:
         served: list[tuple[str, int]] = []
 

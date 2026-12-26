@@ -162,3 +162,59 @@ class TestAPlace:
         assert len(lines) == 2
         assert any("hwe/local/src/local.py:1-2" in line for line in lines)
         assert any("hwe/local/top.py:1-2" in line for line in lines)
+
+
+class TestAnInvalidSourceIsOneErrorLine:
+    """An invalid entry of ``sources`` gives one line, and never a traceback."""
+
+    @pytest.fixture()
+    def project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        (tmp_path / "one.py").write_text("def one():\n    pass\n")
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            ["search", "one", "."],
+            ["one", "."],
+            ["index", "."],
+            ["list", "."],
+            ["list", "sources", "."],
+            ["ask", "what is one", "."],
+            ["chat", "."],
+            ["pick", "."],
+            ["--refresh", "."],
+            ["search", "one", "gone/away"],
+        ],
+        ids=" ".join,
+    )
+    def test_each_command_names_the_option_and_the_entry(
+        self, project: Path, capsys, words: list[str]
+    ) -> None:
+        assert main([*words, "--sources", "nourl"]) == 1
+        shown = capsys.readouterr()
+        assert shown.out == ""
+        assert len(shown.err.splitlines()) == 1
+        assert "The 'sources' option entry 'nourl' has no URL" in shown.err
+
+    def test_each_error_of_the_option_is_one_line(self, project: Path, capsys) -> None:
+        twice = ["--sources", "a=/one", "a=/two"]
+        assert main(["search", "one", ".", *twice]) == 1
+        shown = capsys.readouterr().err
+        assert len(shown.splitlines()) == 1
+        assert "The 'sources' option names 'a' twice." in shown
+
+    def test_a_home_of_an_unknown_user_names_the_entry(
+        self, project: Path, capsys
+    ) -> None:
+        assert main(["search", "one", ".", "--sources", "fw=~nosuchuser/fw"]) == 1
+        shown = capsys.readouterr().err
+        assert len(shown.splitlines()) == 1
+        assert "The 'sources' option entry 'fw' starts with '~'" in shown
+
+    def test_the_traceback_shows_at_debug_verbosity(
+        self, project: Path, capsys
+    ) -> None:
+        assert main(["search", "one", ".", "-vv", "--sources", "nourl"]) == 1
+        assert "Traceback:" in capsys.readouterr().err

@@ -832,13 +832,14 @@ def main(argv: list[str] | None = None) -> int:
         return _run_forget(args)
     if args.settings.sweep:
         return _run_sweep(args)
-    located = bootstrap.locate(args.settings, args.path)
-    if located is None:
-        log.error("Path does not exist: %s", args.path)
-        return 1
-    args = replace(args, path=located)
 
     try:
+        # Read the sources option here, where an invalid entry is reported.
+        located = bootstrap.locate(args.settings, args.path)
+        if located is None:
+            log.error("Path does not exist: %s", args.path)
+            return 1
+        args = replace(args, path=located)
         if args.settings.refresh:
             cap_blas_threads()
             line = ProgressLine()

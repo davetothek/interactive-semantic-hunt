@@ -12,6 +12,7 @@ import random
 import re
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
@@ -37,6 +38,7 @@ from ish.interfaces.conversation import (
 )
 from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.gui import app, chat, home, theme
+from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
 from tests.unit.interfaces import copy_rule
@@ -2421,5 +2423,45 @@ class TestTheMenuOfAKeptChat:
             assert view.chat_actions()[0].title == "Unpin this chat"
             await run_title(user, window, ">delete this chat")
             await user.should_see("Delete this chat?")
+
+        simulate(session, test, tmp_path)
+
+
+class TestAnInvalidSourceStopsNoWindow:
+    """An invalid entry of ``sources`` shows as text in the Chat view."""
+
+    WHY = "The 'sources' option entry 'nourl' has no URL"
+
+    @pytest.fixture()
+    def session(self, tmp_path: Path) -> Iterator[Any]:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "one.py").write_text("def one():\n    pass\n")
+        with Ish(tree, settings=Settings(git=False, sources=("nourl",))) as made:
+            yield made
+
+    def test_a_question_says_why_it_failed(self, session: Any, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what is one?")
+            (reply,) = replies(user)
+            assert f"The question failed: {self.WHY}" in reply
+
+        simulate(session, test, tmp_path)
+
+    def test_a_kept_chat_says_why_it_does_not_open(
+        self, session: Any, tmp_path: Path
+    ) -> None:
+        turn = StoredTurn("what is one?", "A function.", "A function.", ())
+        now = time.time()
+        # The store drops an old chat, so this one is new.
+        session.chat_store().save(StoredChat("c1", session.place, now, now, (turn,)))
+
+        async def test(user: User, window: app.Window) -> None:
+            await user.should_see("what is one?", marker="kept-chat")
+            user.find(marker="kept-chat").click()
+            # The status line holds the text too, so read the notice alone.
+            assert any(self.WHY in said for said in user.notify.messages)
+            assert window.chat_view.conversation is None
+            assert window.chat_view.turns == []
 
         simulate(session, test, tmp_path)

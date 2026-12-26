@@ -114,9 +114,10 @@ def parse_sources(
     folder, as ``hwe/fw-specs`` does. Raise ``ValueError`` that names
     the option for an entry with no name, a name that cannot name a
     directory, a name used twice, a source inside another source, a
-    value that is neither a URL nor a whole path, a path with a
-    revision or a link, or a label that is not one word. The error shows
-    no password of a URL, wherever the entry holds that URL.
+    value that is neither a URL nor a whole path, a path that ish cannot
+    use, a path with a revision or a link, or a label that is not one
+    word. The error shows no password of a URL, wherever the entry holds
+    that URL.
 
     *kinds* names the kinds of the extensions. With it, also raise for a
     URL whose scheme has a prefix that names no kind. A caller that reads
@@ -186,12 +187,25 @@ def _directory(name: str, where: str) -> str:
     """Return *where* as the whole path of a directory, with ``~`` expanded.
 
     Raise ``ValueError`` for a value that is neither a URL nor a whole
-    path. A relative path would name a place that moves with the
+    path, that holds a null character, or whose home directory ish cannot
+    find. A relative path would name a place that moves with the
     directory each command starts in. The error does not show the value,
     because a URL with no scheme can hold a password too.
     """
     if where.startswith(("/", "~")):
-        return str(Path(where).expanduser())
+        if "\0" in where:
+            raise ValueError(
+                f"The {OPTION!r} option entry {name!r} has a path with a null "
+                f"character. No path holds one."
+            )
+        try:
+            return str(Path(where).expanduser())
+        except RuntimeError as exc:
+            raise ValueError(
+                f"The {OPTION!r} option entry {name!r} starts with '~', and "
+                f"this machine has no such home directory. Write '~/' for your "
+                f"own home directory, or give the whole path."
+            ) from exc
     raise ValueError(
         f"The {OPTION!r} option entry {name!r} has no URL with a scheme, "
         f"such as https:// or svn://, and no whole path that starts with "

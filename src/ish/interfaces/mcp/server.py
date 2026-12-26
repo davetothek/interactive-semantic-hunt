@@ -2563,20 +2563,23 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
 
     if args.http:
         _warn_of_a_tree_that_sets_sign_in(root)
-        try:
+    try:
+        if args.http:
             address = _address(args.http)
             access = bootstrap.build_access(settings)
             trusted = _trusted(settings.trusted_proxy)
             _refuse_a_password_from_the_network(address[0], access.methods(), trusted)
             transport = HttpTransport(*address, access.admit, access, trusted=trusted)
-        except ValueError as exc:
-            log.error("%s", exc)
-            return 1
+        # Over HTTP, the tools read the sources option as they start.
+        tools = IshTools(settings, root, over_http=bool(args.http))
+    except ValueError as exc:
+        log.error("%s", exc)
+        log.debug("Traceback:", exc_info=True)
+        return 1
 
     if args.http:
         # Who called which tool shows at every verbosity.
         logging.getLogger("ish.audit").setLevel(logging.INFO)
-    tools = IshTools(settings, root, over_http=bool(args.http))
     server = Server(
         SERVER_NAME,
         installed_version(),

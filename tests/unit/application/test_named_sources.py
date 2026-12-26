@@ -150,6 +150,19 @@ class TestAPath:
         with pytest.raises(ValueError, match="no whole path"):
             parse_sources([f"x={where}"])
 
+    @pytest.mark.parametrize("where", ["~nosuchuser/fw", "~nosuchuser"])
+    def test_a_home_directory_that_does_not_exist_fails(self, where) -> None:
+        with pytest.raises(ValueError, match="'sources' option entry 'x'") as caught:
+            parse_sources([f"x={where}"])
+        assert "no such home directory" in str(caught.value)
+        assert "nosuchuser" not in str(caught.value)
+
+    @pytest.mark.parametrize("where", ["/srv/a\0b", "~a\0b/c", "~/a\0b"])
+    def test_a_path_with_a_null_character_fails(self, where) -> None:
+        with pytest.raises(ValueError, match="'sources' option entry 'x'") as caught:
+            parse_sources([f"x={where}"])
+        assert "a null character" in str(caught.value)
+
     @pytest.mark.parametrize("entry", ["x=/srv/a=7", "x=/srv/a==https://web/{path}"])
     def test_a_path_takes_no_revision_and_no_link(self, entry) -> None:
         with pytest.raises(ValueError, match="Only a source with a URL"):
