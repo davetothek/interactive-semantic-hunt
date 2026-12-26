@@ -390,8 +390,7 @@ class SvnSource:
         try:
             done = self._run(argv, timeout)
         except subprocess.TimeoutExpired:
-            # The cause holds the command line, with the password that a
-            # URL can have.
+            # The cause holds the command line, with all of the URL.
             raise SourceTimeout(
                 f"svn {args[0]} of {self._shown} took more than {timeout:.0f} s"
             ) from None

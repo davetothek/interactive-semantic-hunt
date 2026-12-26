@@ -33,6 +33,21 @@ _LABEL = re.compile(_PART)
 # The kinds that ish reads with no extension.
 _BUILT_IN = ("svn", "git")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
+# A password in the user part of a URL. The colon before it can be
+# percent-encoded. In the second form, a "/", "?", or "#" of the password
+# ends the host too early, and the text after the colon is no port and no
+# drive letter of a file. A password that starts with digits and one of
+# these reads as a port.
+_PASSWORD = re.compile(
+    r"""://+(?:
+        [^/?#]*(?::|%3A)[^/?#]*@
+        | [^/?#:\[]*(?::|%3A)(?!\d+[/?#=]|(?<=file:///[A-Z]:)/).*@
+    )""",
+    re.VERBOSE | re.IGNORECASE | re.DOTALL,
+)
+# What a browser skips before the user part of a link: the scheme, and any
+# run of slashes and backslashes, or none.
+_LINK_START = re.compile(r"(?:https?:)?[/\\\s]*", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,24 +130,24 @@ def parse_sources(
     the option for an entry with no name, a name that cannot name a
     directory, a name used twice, a source inside another source, a
     value that is neither a URL nor a whole path, a path that ish cannot
-    use, a path with a revision or a link, or a label that is not one
-    word. The error shows no password of a URL, wherever the entry holds
-    that URL.
+    use, a path with a revision or a link, a label that is not one
+    word, or a password in the URL or the link. The error shows no
+    password of a URL, wherever the entry holds that URL.
 
     *kinds* names the kinds of the extensions. With it, also raise for a
     URL whose scheme has a prefix that names no kind. A caller that reads
     only names and labels gives None, which checks no prefix.
     """
     parsed: list[NamedSource] = []
-    for entry in entries:
+    for number, entry in enumerate(entries, start=1):
         fields = [part.strip() for part in entry.split(SEPARATOR, 3)]
         named, where, revision, link = [*fields, "", "", ""][:4]
         name, _colon, listed = named.partition(LABELS)
         # A URL with no name before it reads as a name and its labels.
         if "://" in named or not _NAME.fullmatch(name):
             raise ValueError(
-                f"The {OPTION!r} option has an entry with no usable name: "
-                f"{words_of(entry)!r}. "
+                f"The {OPTION!r} option has an entry with no usable name, "
+                f"number {number}{_quoted(entry)}. "
                 f"A name holds letters, digits, '_', '.', and '-', and '/' puts "
                 f"the source in a folder. Write it as 'NAME{SEPARATOR}URL', "
                 f"'NAME{SEPARATOR}URL{SEPARATOR}REVISION', or 'NAME{SEPARATOR}PATH'."
@@ -148,6 +163,8 @@ def parse_sources(
                 f"Install the package that gives it, and name it in the 'extensions' "
                 f"option."
             )
+        if url:
+            _refuse_password(name, entry.partition(SEPARATOR)[2].strip(), link)
         if path and (revision or link):
             raise ValueError(
                 f"The {OPTION!r} option entry {name!r} gives a revision or a "
@@ -166,6 +183,72 @@ def parse_sources(
                 )
         parsed.append(NamedSource(name, url, revision, link, path, labels, kinds or ()))
     return tuple(parsed)
+
+
+def _quoted(entry: str) -> str:
+    """Return ``: 'ENTRY'`` for an error, or "" for an entry with no URL.
+
+    A shell splits an entry with a space in its password when no quotes
+    hold it together, and the rest of the password then reads as an entry.
+    So show nothing before an "@", and no text that holds no URL.
+    """
+    if "://" not in entry:
+        return ""
+    before, _at, after = words_of(entry).rpartition("@")
+    return f": {('...' if before else '') + after!r}"
+
+
+def _in_link(link: str) -> bool:
+    """Return whether a browser finds a password in *link*.
+
+    A browser reads ``https:user@host`` and ``//user@host`` as an address
+    too, and it reads a backslash as a slash.
+    """
+    rest = _LINK_START.sub("", link, count=1)
+    if rest != link or "://" not in link:
+        link = f"://{rest}"
+    return _PASSWORD.search(link) is not None
+
+
+def _refuse_password(name: str, value: str, link: str) -> None:
+    """Raise ``ValueError`` when the URL or the *link* of a source holds a password.
+
+    A program gets the URL on its command line, which each user of the
+    machine can read. A browser, a reply, and a model get the link. *value*
+    is the whole entry after the name, because a password can hold the
+    separator. A user name alone passes, because it chooses the login.
+    """
+    if _in_link(link):
+        raise ValueError(
+            f"The {OPTION!r} option entry {name!r} has a password in its link. "
+            f"Remove it, because each reader of a result sees the link."
+        )
+    if not _PASSWORD.search(value):
+        return
+    kind, plus, inner = _scheme(value).partition("+")
+    if (kind, inner) == ("svn", "ssh"):
+        advice = (
+            "Remove it, and sign in with an SSH key, because svn keeps no password "
+            "of ssh."
+        )
+    elif kind == "svn":
+        bare = ", with no 'svn+' before the URL" if plus else ""
+        advice = (
+            f"Remove it, and run 'svn info URL' once in a terminal{bare}. svn asks "
+            f"for the password and keeps it."
+        )
+    elif kind in ("git", "http", "https"):
+        advice = (
+            "Remove it, and save the login in a credential helper of git, such as "
+            "with 'git credential approve'."
+        )
+    else:
+        advice = (
+            "Remove it, and save the login where the package of the source reads it."
+        )
+    raise ValueError(
+        f"The {OPTION!r} option entry {name!r} has a password in its URL. {advice}"
+    )
 
 
 def _labels(name: str, listed: str) -> tuple[str, ...]:

@@ -172,6 +172,8 @@ revision = "main"
   `wiki+https://`. Name the package in `extensions`, as
   [extend](extending.md#a-package-of-its-own) says. Any other name before
   `+` is an error, which names this option.
+- A URL with a password, such as `https://me:PASSWORD@host/`, is an error,
+  and so is a `link` with one. See [Logins](#logins).
 - With no `revision`, a tree follows the newest commit. With one, it
   stays at that revision. For Subversion, a revision is a number,
   `HEAD`, or a date in braces, as `svn` reads it. For git, it is a
@@ -429,11 +431,55 @@ A tree on a host ish does not know, and with no `link`, has no link. Its
 results show the path alone. A file that has no lines, such as a slide,
 links to the page with no line in it.
 
+### Logins
+
+ish refuses an entry of `sources` with a password in its `url` or its
+`link`. The config file keeps the entry as plain text. `svn` gets the URL
+on its command line, where other users of the machine can read it. Each
+reader of a result sees the link. ish keeps no login. `svn` and `git`
+keep it, and ish asks them.
+
+For Subversion, run `svn info` once in a terminal, with the URL that `svn`
+reads, so with no `svn+` before `https://`:
+
+```sh
+svn info https://svn.example.com/hw/trunk/docs
+```
+
+`svn` asks for the password and keeps it. On a machine with no key store,
+`svn` then asks whether to keep the password unencrypted on the disk. It
+keeps the password only when you answer `yes`.
+
+For `svn+ssh://`, sign in with an SSH key. `ssh` asks for a password at
+each call, and `svn` does not keep it.
+
+For git, set a credential helper, such as `store` or the one of your
+system. Then run `git ls-remote` once in a terminal:
+
+```sh
+git ls-remote https://git.example.com/hw/firmware.git
+```
+
+`git` asks for the user name and the password, and the helper keeps them.
+`git credential approve` gives the login to the helper too. With no helper,
+`git` keeps nothing and shows no error. `store` writes the password as
+plain text to `~/.git-credentials`.
+
+- A user name alone is no error. In `svn+ssh://me@host/` and
+  `https://me@host/`, it chooses the login. With none, `git` gives the
+  login that the helper keeps for the host.
+- Some hosts take a token as the user name. ish cannot tell a token from a
+  name, so it does not refuse one. Save a token in the credential helper
+  too, and never in the URL.
+- Write `/` after the host or the port when the URL ends there and the
+  revision or the link holds an `@`, such as `https://host:8443/=pkg@1.2`.
+  Without it, the text before the `@` can read as a password.
+
 ### Subversion
 
 ish lists the tree with `svn list` and reads each file with `svn cat`.
-It runs `svn` with `--non-interactive`. Save the credentials of the
-server with `svn` first. ish keeps none.
+It runs `svn` with `--non-interactive`, so a login that `svn` does not
+keep is an error at once. See [Logins](#logins).
 
 - One read of a file gets 5 minutes, and one listing 30 minutes.
 - One file and one listing hold at most 512 MB each, so a server cannot
@@ -459,9 +505,9 @@ that does not allow one gives an error that says so.
   for the credential git keeps for the URL. A credential helper, a
   store, or a keychain that `git` already uses serves ish too. ish runs
   it with no prompt, so a missing credential fails at once. Save one
-  with `git` first, such as with a clone over HTTP. git then reads the
-  config of the user and of the system, and never the config of the
-  repository that ish runs in.
+  first, as [Logins](#logins) says. git then reads the config of the user
+  and of the system, and never the config of the repository that ish runs
+  in.
 - ish reads a file that the repository keeps in Git LFS through the LFS
   batch API of the server, with the same credential. It does not read
   an object larger than 512 MB, the size of the cache of fetched files.

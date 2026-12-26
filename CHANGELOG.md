@@ -26,6 +26,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   first refresh of each tree after this update reads every file again, once.
   Start every `ish serve` and `ish mcp` that runs again after the update.
   Otherwise the old and the new release read every file again in turn.
+- A password in the URL or the `link` of a `sources` entry is an error. Save
+  the login with `svn info URL` or in a credential helper of git, or use an
+  SSH key for `svn+ssh://`.
 
 ### Fixed
 
@@ -65,6 +68,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ish --no-cache` finds the chunks of a tree that a live `ish serve` keeps
   current. Before, it found nothing. A session with `no_cache` now refreshes
   its own index in memory, and asks nothing of the server.
+- A git URL of `sources` with a user name, such as `https://me@host/fw.git`,
+  works, and the name chooses the login. Before, ish could not reach the
+  server.
 
 ## 0.28.0 - 2026-12-25
 

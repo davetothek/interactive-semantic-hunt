@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ish.application import named_servers
+from ish.domain.address import words_of
 from ish.paths import config_dir
 
 log = logging.getLogger(__name__)
@@ -496,8 +497,11 @@ class Settings:
             metavar="REGEX=HOLDS",
         ),
     )
+    # An entry can hold a password until ``parse_sources()`` refuses it, so
+    # the repr leaves the option out.
     sources: tuple[str, ...] = field(
         default=(),
+        repr=False,
         metadata=_opt(
             INDEXED,
             "Name the places every search reads: a tree on a Subversion or "
@@ -1658,8 +1662,11 @@ def _coerce(
     Take a list item that is a table only for an option with *table*
     keys. With *pairs*, take one table of pairs too. Raise
     ``ConfigError`` when the value cannot represent that type, and name
-    the forms an option with *pairs* takes.
+    the forms an option with *pairs* takes. An error of ``sources`` gives
+    the number of the entry and quotes no value, because each value can
+    hold a password.
     """
+    number = 0
     try:
         if isinstance(default, tuple):
             if pairs and isinstance(value, Mapping):
@@ -1673,7 +1680,11 @@ def _coerce(
                 value = [part for part in value.split(split) if part]
             if not isinstance(value, Sequence) or isinstance(value, str | bytes):
                 raise TypeError("expected a list of strings")
-            return tuple(_item(item, table) for item in value)
+            items = []
+            for item in value:
+                number += 1
+                items.append(_item(item, table))
+            return tuple(items)
         if isinstance(default, bool):
             if isinstance(value, str):
                 return value.strip().lower() in {"1", "true", "yes", "on"}
@@ -1692,8 +1703,11 @@ def _coerce(
                 f"with {first} and {second}, or one [{name}] table of "
                 f"{first} = {second}"
             )
+        shown = f" {words_of(repr(value))}"
+        if name == "sources":
+            shown = f" in entry {number}" if number else ""
         raise ConfigError(
-            f"Option {name!r} has an invalid value {value!r}: {exc}{forms}"
+            f"Option {name!r} has an invalid value{shown}: {exc}{forms}"
         ) from exc
 
 
@@ -1740,8 +1754,12 @@ def _item(item: Any, table: tuple[str, ...]) -> str:
         str(next((item[key] for key in place if key in item), "")).strip()
         for place in places
     ]
-    if any("=" in v for v in values[:-1]):
-        raise TypeError(f"a table value before the last cannot hold '=': {values}")
+    # Name the key and not its value, because a URL can hold a password.
+    for place, value in zip(table[:-1], values[:-1], strict=True):
+        if "=" in value:
+            raise TypeError(
+                f"the {place.replace('|', ' or ')} of a table cannot hold '='"
+            )
     if listed and listed in item:
         values[0] += ":" + _joined_list(listed, item[listed])
     while len(values) > 1 and not values[-1]:

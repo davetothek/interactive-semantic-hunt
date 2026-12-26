@@ -213,7 +213,7 @@ class GuardedSource:
 
         With *reads*, a ``FileNotFoundError`` says that the tree does not
         hold the file. Leave out the cause of each error. A traceback shows
-        the cause, which can hold the URL with its password.
+        the cause, which can hold a URL with a password.
         """
         with self._silence.guard():
             try:
@@ -228,9 +228,9 @@ class GuardedSource:
     def _failure(self, exc: Exception) -> FileSourceError:
         """Return *exc* as an error of the source, with no secret of a URL.
 
-        The package gets the URL with its password, so clean the text of
-        its own ``FileSourceError`` too. A timeout stays one, because a
-        reader asks a silent server only once.
+        The package can put a URL with a password in the text, so clean its
+        own ``FileSourceError`` too. A timeout stays one, because a reader
+        asks a silent server only once.
         """
         kind = SourceTimeout if isinstance(exc, TimeoutError) else FileSourceError
         said = words_of(str(exc))

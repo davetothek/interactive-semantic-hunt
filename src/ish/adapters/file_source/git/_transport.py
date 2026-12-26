@@ -28,7 +28,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from ish import programs
 from ish.adapters import _http
@@ -68,15 +68,22 @@ if hasattr(os, "register_at_fork"):
 def git_credentials(url: str) -> tuple[str, str] | None:
     """Return the user name and the password git keeps for *url*, or None.
 
+    A user name in *url* chooses the login, as it does for git.
+
     git reads the config of the repository it runs in, and that config
     can name a helper or a program that asks for a password. So git runs
     outside every tree, and only the config of the user and of the system
     apply.
     """
     parts = urlsplit(url)
-    asked = (
-        f"protocol={parts.scheme}\nhost={parts.netloc}\n"
-        f"path={parts.path.lstrip('/')}\n\n"
+    signed, _at, host = parts.netloc.rpartition("@")
+    user = unquote(signed.partition(":")[0])
+    if "\n" in user or "\0" in user:
+        # Each line of the question is one field, and git refuses such a
+        # name in a URL.
+        return None
+    asked = f"protocol={parts.scheme}\nhost={host}\npath={parts.path.lstrip('/')}\n" + (
+        f"username={user}\n\n" if user else "\n"
     )
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     try:
@@ -227,7 +234,8 @@ class HttpGit:
         if signed and self._authorization is not None:
             sent["Authorization"] = self._authorization
         try:
-            request = urllib.request.Request(url, data=body, headers=sent)
+            address = _without_user(url)
+            request = urllib.request.Request(address, data=body, headers=sent)
             return self._opener(request, REQUEST_SECONDS, limit)
         except urllib.error.HTTPError:
             raise
@@ -284,6 +292,14 @@ class HttpGit:
         return FileSourceError(
             f"{self._shown}/{path} answered {exc.code} {words_of(str(exc.reason))}"
         )
+
+
+def _without_user(url: str) -> str:
+    """Return *url* with no user part, which urllib reads as a part of the host."""
+    parts = urlsplit(url)
+    if "@" not in parts.netloc:
+        return url
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2]).geturl()
 
 
 def _check(url: str, sender: str) -> None:

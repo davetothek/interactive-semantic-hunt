@@ -143,7 +143,11 @@ kind by its scheme:
 
 `svn`, `git`, `http`, and `https` name the sources of ish, and no package
 replaces them. The entry names a callable that takes the address and the
-revision of the entry, or `""` for no revision, and returns the source:
+revision of the entry, or `""` for no revision, and returns the source. The
+address never has a password, because ish refuses a `sources` entry with
+one. It can have a user name. A source that signs in reads the login from
+another place, such as a credential helper, and its documentation says
+where:
 
 ```python
 from collections.abc import Mapping

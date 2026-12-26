@@ -3051,7 +3051,7 @@ class TestTreesOnAServer:
         settings = Settings(
             git=False,
             sources=(
-                "damaged=git+https://user:secret@git.example.invalid/damaged.git",
+                "damaged=git+https://secret@git.example.invalid/damaged.git",
                 "whole=git+https://git.example.invalid/whole.git",
             ),
         )

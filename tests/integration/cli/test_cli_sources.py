@@ -213,6 +213,17 @@ class TestAnInvalidSourceIsOneErrorLine:
         assert len(shown.splitlines()) == 1
         assert "The 'sources' option entry 'fw' starts with '~'" in shown
 
+    @pytest.mark.parametrize("verbose", [[], ["-vv"]], ids=["plain", "debug"])
+    def test_a_password_in_a_url_shows_nowhere(
+        self, project: Path, capsys, verbose: list[str]
+    ) -> None:
+        entry = "fw=svn+https://me:secret@svn.example.invalid/hw"
+        assert main(["search", "one", ".", *verbose, "--sources", entry]) == 1
+        shown = capsys.readouterr()
+        assert "option entry 'fw' has a password in its URL" in shown.err
+        assert "secret" not in shown.out + shown.err
+        assert "example.invalid" not in shown.out + shown.err
+
     def test_the_traceback_shows_at_debug_verbosity(
         self, project: Path, capsys
     ) -> None:
