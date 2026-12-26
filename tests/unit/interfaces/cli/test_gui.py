@@ -2,14 +2,18 @@
 
 import builtins
 import logging
+import pkgutil
+import runpy
+import socket
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from ish.interfaces import launcher
-from ish.interfaces.cli import gui
+from ish.interfaces.cli import STOPPED, gui
 
 
 def finds(*present: str):
@@ -116,6 +120,109 @@ class TestMain:
         with caplog.at_level(logging.ERROR, logger="ish"):
             assert gui.main([str(tmp_path)]) == 1
         assert "[gui]" in caplog.text
+
+
+class TestPort:
+    """A tunnel to the window needs a port that stays the same."""
+
+    def test_the_tab_takes_the_port_of_the_flag(self, tmp_path: Path, shown) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as held:
+            port = held.getsockname()[1]
+        assert gui.main([str(tmp_path), "--browser", "--port", str(port)]) == 0
+        assert shown[0]["port"] == port
+
+    def test_with_no_flag_the_window_chooses(self, tmp_path: Path, shown) -> None:
+        assert gui.main([str(tmp_path), "--browser"]) == 0
+        assert shown[0]["port"] is None
+
+    def test_a_port_that_is_taken_is_refused_in_one_line(
+        self, tmp_path: Path, shown, capsys
+    ) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as held:
+            port = held.getsockname()[1]
+            assert gui.main([str(tmp_path), "--browser", "--port", str(port)]) == 1
+        said = capsys.readouterr().err
+        assert f"Cannot use port {port}: " in said
+        assert said.count("\n") == 1
+        # The tree does not open for a window that cannot show.
+        assert (shown, FakeIsh.opened) == ([], [])
+
+    @pytest.mark.parametrize("text", ["0", "65536", "-1", "http", "80.5", ""])
+    def test_a_number_that_is_no_port_is_refused(
+        self, tmp_path: Path, shown, capsys, text: str
+    ) -> None:
+        with pytest.raises(SystemExit) as stopped:
+            gui.main([str(tmp_path), "--browser", f"--port={text}"])
+        assert stopped.value.code == 2
+        assert f"{text!r} is no port" in capsys.readouterr().err
+        assert shown == []
+
+    @pytest.mark.parametrize("text", ["1", "65535"])
+    def test_the_first_and_the_last_port_pass(self, text: str) -> None:
+        assert gui._parser().parse_args(["--port", text]).port == int(text)
+
+    def test_a_machine_that_cannot_draw_a_window_takes_a_port(
+        self, tmp_path: Path, shown, monkeypatch
+    ) -> None:
+        """Its tab needs a port too, and a person who gives one wants the tab."""
+        monkeypatch.setattr(gui, "toolkit", lambda: "")
+        monkeypatch.setattr(gui.sys, "platform", "linux")
+
+        def never(**_kw) -> bool:
+            raise AssertionError("offered a window to a line that wants a tab")
+
+        with socket.create_server(("127.0.0.1", 0)) as held:
+            port = held.getsockname()[1]
+        line = [str(tmp_path), "--port", str(port)]
+        assert gui.main(line, ask_first=never, interactive=lambda: True) == 0
+        assert (shown[0]["port"], shown[0]["native"]) == (port, False)
+
+    def test_a_desktop_window_takes_no_port(
+        self, tmp_path: Path, shown, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setattr(gui, "toolkit", lambda: "native")
+        with pytest.raises(SystemExit) as stopped:
+            gui.main([str(tmp_path), "--port", "8000"])
+        assert stopped.value.code == 2
+        assert "--port needs --browser" in capsys.readouterr().err
+        assert shown == []
+
+
+class TestCtrlCStopsTheWindow:
+    """The line of a tab says to press ctrl+c, which printed a traceback."""
+
+    @pytest.fixture(autouse=True)
+    def _stopped(self, monkeypatch) -> None:
+        from ish.interfaces.gui import app
+        from ish.interfaces.python import api
+
+        def stop(session, **_kwargs) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(app, "run", stop)
+        monkeypatch.setattr(api, "Ish", FakeIsh)
+        monkeypatch.setattr(gui, "Ish", FakeIsh)
+
+    def test_the_ish_gui_program_ends_with_one_line(
+        self, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        root = Path(__file__).parents[4]
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        program = pkgutil.resolve_name(project["project"]["scripts"]["ish-gui"])
+        monkeypatch.setattr(sys, "argv", ["ish-gui", "--browser", str(tmp_path)])
+        assert program() == STOPPED
+        assert capsys.readouterr().err == "ish: stopped\n"
+
+    def test_the_module_ends_with_one_line(
+        self, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        """ish starts the module again after an install."""
+        monkeypatch.delitem(sys.modules, gui.MODULE)
+        monkeypatch.setattr(sys, "argv", ["gui", "--browser", str(tmp_path)])
+        with pytest.raises(SystemExit) as stopped:
+            runpy.run_module(gui.MODULE, run_name="__main__")
+        assert stopped.value.code == STOPPED
+        assert capsys.readouterr().err == "ish: stopped\n"
 
 
 class TestPywebviewToolkit:

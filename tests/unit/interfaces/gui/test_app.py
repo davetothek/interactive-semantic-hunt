@@ -8,6 +8,7 @@ tests free of a model and a daemon.
 import ast
 import asyncio
 import contextlib
+import inspect
 import json
 import os
 import subprocess
@@ -4245,6 +4246,55 @@ class TestRun:
         monkeypatch.setattr(native, "find_open_port", lambda: 8123)
         app.run(FakeSession(), config_path=tmp_path / "c.toml", native=False)
         assert seen[0]["port"] == 8123
+
+    def test_the_window_takes_the_port_it_is_given(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        seen: list[dict] = []
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: seen.append(kw))
+        app.run(FakeSession(), config_path=tmp_path / "c", native=False, port=8456)
+        assert seen[0]["port"] == 8456
+
+    @pytest.mark.parametrize(
+        ("native", "said"),
+        [
+            (False, "The window is at http://127.0.0.1:8456. Press ctrl+c to stop it."),
+            (True, ""),
+        ],
+    )
+    def test_a_tab_says_where_it_is_once_the_server_listens(
+        self, tmp_path: Path, monkeypatch, capsys, native: bool, said: str
+    ) -> None:
+        """A person whose browser did not open could not find the window.
+
+        Run the hooks of the start as NiceGUI does, before the server
+        listens, and then let the server listen. NiceGUI 3.8 awaits only a
+        hook that is a coroutine function, so this start does the same.
+        """
+        from nicegui import app as served
+        from nicegui.server import Server
+
+        hooks: list = []
+        server = SimpleNamespace(started=False)
+        monkeypatch.setattr(Server, "instance", server, raising=False)
+        monkeypatch.setattr(served, "on_startup", hooks.append)
+
+        async def serve() -> None:
+            started = [(hook, hook()) for hook in hooks]
+            waits = [
+                asyncio.ensure_future(result)
+                for hook, result in started
+                if inspect.iscoroutinefunction(hook)
+            ]
+            for _ in range(3):
+                await asyncio.sleep(0)
+            assert capsys.readouterr().err == ""
+            server.started = True
+            await asyncio.gather(*waits)
+
+        monkeypatch.setattr(app.ui, "run", lambda root, **kw: asyncio.run(serve()))
+        app.run(FakeSession(), config_path=tmp_path / "c", native=native, port=8456)
+        assert capsys.readouterr().err.splitlines() == ([said] if said else [])
 
     def test_the_window_closes_when_the_server_stops(
         self, tmp_path: Path, monkeypatch
