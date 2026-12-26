@@ -7,6 +7,7 @@ search does not pay for a server.
 """
 
 import sys
+from collections.abc import Callable
 
 # The exit code a shell gives a command that SIGINT stopped.
 STOPPED = 130
@@ -45,15 +46,21 @@ def run(argv: list[str] | None = None) -> int:
     Every other line goes to the search program. The name is not
     ``main``, because that is the module of the search program in this
     package.
+    """
+    words = list(sys.argv[1:] if argv is None else argv)
+    return stoppable(lambda: _program(words))
+
+
+def stoppable(program: Callable[[], int]) -> int:
+    """Run *program*, which Ctrl-C can stop. Return an exit code.
 
     Ctrl-C stops the program with ``STOPPED`` and one line on stderr, in
     place of a traceback. What the program stopped keeps what it stored:
     an index run keeps each file it wrote, and SQLite rolls back the
     transaction that was open.
     """
-    words = list(sys.argv[1:] if argv is None else argv)
     try:
-        return _program(words)
+        return program()
     except KeyboardInterrupt:
         if sys.stderr.isatty():
             # Clear a busy line, so the message starts a line of its own.

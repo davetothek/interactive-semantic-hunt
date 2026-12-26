@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from ish.interfaces.gui import guard
 from ish.interfaces.gui.guard import OwnWindowOnly
 
 PORT = 8123
@@ -129,3 +130,13 @@ class TestAnotherPageReachesNothing:
 
 def test_the_start_and_the_stop_of_the_server_pass() -> None:
     assert ask("lifespan") == (True, [])
+
+
+@pytest.mark.parametrize("host", [OWN, LOCALHOST])
+def test_the_origin_has_the_form_of_the_address(monkeypatch, host: str) -> None:
+    """The guard would refuse its own window if the two forms were different."""
+    monkeypatch.setattr(
+        guard, "address", lambda port, host="127.0.0.1": f"https://{host}:{port}"
+    )
+    assert ask("http", ("host", host), ("origin", f"https://{host}"))[0]
+    assert not ask("http", ("host", host), ("origin", f"http://{host}"))[0]

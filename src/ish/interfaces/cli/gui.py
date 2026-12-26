@@ -2,8 +2,9 @@
 
 The window shows in a desktop window through pywebview when this machine
 can draw one, and in a tab of the web browser when it cannot. Either way
-it listens on the loopback address alone. NiceGUI loads here and nowhere
-on the way of a search, because a search must not pay for it.
+it listens on the loopback address alone. A tab gets a line on stderr with
+its address, for a person whose browser does not open. NiceGUI loads here
+and nowhere on the way of a search, because a search must not pay for it.
 """
 
 import argparse
@@ -16,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ish import programs
+from ish.interfaces.cli import stoppable
+from ish.interfaces.gui.address import refusal
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.python.api import Ish
@@ -65,6 +68,15 @@ def toolkit(platform: str = sys.platform, found=importlib.util.find_spec) -> str
     return ""
 
 
+def _port(text: str) -> int:
+    """Return the port that *text* names, for the parser of the flags."""
+    if not text.isdecimal() or not 1 <= int(text) <= 65535:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is no port. Give a number from 1 to 65535."
+        )
+    return int(text)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ish gui",
@@ -75,6 +87,13 @@ def _parser() -> argparse.ArgumentParser:
         "--browser",
         action="store_true",
         help="Show the window in a tab of the web browser of this machine.",
+    )
+    parser.add_argument(
+        "--port",
+        type=_port,
+        metavar="N",
+        help="The port of the tab. The default is the first free port from "
+        "8000. A desktop window takes no --port.",
     )
     parser.add_argument(
         "-v",
@@ -167,7 +186,8 @@ def main(
     terminal, offer to install what it needs, and start again after it.
     """
     words = list(sys.argv[1:] if argv is None else argv)
-    args = _parser().parse_args(words)
+    parser = _parser()
+    args = parser.parse_args(words)
     setup_logging(verbosity=args.verbose, color=resolve_color("auto"))
     tree = Path(args.path).expanduser().resolve()
     if not tree.is_dir():
@@ -183,7 +203,11 @@ def main(
         log.error(EXTRA)
         return 1
     drawn_with = "" if args.browser else toolkit()
-    if not args.browser and not drawn_with and sys.platform.startswith("linux"):
+    if drawn_with and args.port is not None:
+        parser.error("--port needs --browser. A desktop window takes a free port.")
+    # A line with --port asks for a tab, so offer no toolkit for a window.
+    offers = not args.browser and args.port is None
+    if offers and not drawn_with and sys.platform.startswith("linux"):
         if interactive() and ask_first(window_library=True):
             return _start_again(again, words)
     if not args.browser and not drawn_with:
@@ -197,9 +221,12 @@ def main(
         # Qt writes each console message of the page to the terminal.
         os.environ.setdefault("QT_LOGGING_RULES", QUIET_QT)
     native = bool(drawn_with)
+    if args.port is not None and (reason := refusal(args.port)):
+        log.error("Cannot use port %d: %s. Give another --port.", args.port, reason)
+        return 1
     cap_blas_threads()
     with Ish(tree) as session:
-        app.run(session, config_path=user_config_path(), native=native)
+        app.run(session, config_path=user_config_path(), native=native, port=args.port)
     return 0
 
 
@@ -213,6 +240,11 @@ def _start_again(again: Callable[[str, list[str]], None], words: list[str]) -> i
     return 0
 
 
+def program() -> int:
+    """Run ``ish-gui``. Return an exit code, for Ctrl-C too."""
+    return stoppable(main)
+
+
 if __name__ == "__main__":  # pragma: no cover
     # The Start menu shortcut of Windows runs this module with pythonw.
-    sys.exit(main())
+    sys.exit(program())

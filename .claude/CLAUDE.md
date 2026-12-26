@@ -276,6 +276,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI, and `join()`, the wait for its last call |
 | Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the refresh of the index on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
+| Interface | `src/ish/interfaces/gui/address.py` | The host and the address of the window, whether a port is free, and the line on stderr that names the address once the server listens |
 | Interface | `src/ish/interfaces/gui/guard.py` | `OwnWindowOnly`, which refuses each request and each socket that the window did not send, by its `Host`, its `Origin`, and its `Sec-Fetch-Site` |
 | Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, `View`, what the window asks of each view, and `dialog_open()` and `reveal()`, which every view shares |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query with its filters as chips, the switch of the side, the results by file with facets of their types, a preview that marks the hits, the keys of the picker, and the queries searched last |

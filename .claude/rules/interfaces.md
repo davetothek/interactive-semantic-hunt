@@ -386,6 +386,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   each socket goes through `OwnWindowOnly` of
   `src/ish/interfaces/gui/guard.py`, because a page of another site in the
   browser reaches the loopback address too.
+- `src/ish/interfaces/gui/address.py` alone holds the host and the address of
+  the window. The server, the guard, and the line on stderr take it from there.
+- In a browser, `announce()` writes the address once the server listens. A
+  startup hook of NiceGUI runs before that. A desktop window writes nothing.
 - `keymap_of()` of `settings.py` alone resolves the keymap of an
   interface from `keymap`, `tui_keymap`, and `gui_keymap`.
 - The browser edits the question of the keymap `vim`, through

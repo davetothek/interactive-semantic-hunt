@@ -12,6 +12,8 @@ its pages and for its socket.
 from collections.abc import Iterable
 from typing import Any
 
+from ish.interfaces.gui.address import HOST, address
+
 # The relations of a request that the window or the person sends: from a
 # page of the same server, and from no page. A page on another port of this
 # machine is ``same-site``, so that value is not one of them.
@@ -24,10 +26,10 @@ class OwnWindowOnly:
     def __init__(self, app: Any, *, port: int) -> None:
         """Wrap *app*, the server that listens on *port* of the loopback address."""
         self.app = app
-        hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
-        self.hosts = {host.encode() for host in hosts}
-        self.origins = {f"http://{host}".encode() for host in hosts}
-        self.refusal = f"This server answers only http://{hosts[0]}.\n".encode()
+        names = (HOST, "localhost")
+        self.hosts = {f"{name}:{port}".encode() for name in names}
+        self.origins = {address(port, name).encode() for name in names}
+        self.refusal = f"This server answers only {address(port)}.\n".encode()
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         """Pass on what the window sent, and refuse the rest with a 403."""

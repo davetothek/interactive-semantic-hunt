@@ -1621,16 +1621,17 @@ pipx install 'interactive-semantic-hunt[gui-gtk]'  # needs libgirepository and c
 ```
 
 Without them, and from a launcher with no terminal to ask in, the window
-opens in a tab of the web browser, and `--browser` asks for that tab. The system mode of the theme reads the
-dark preference of the desktop from `GTK_THEME`, gsettings, or the GTK
-settings file, so it follows the desktop under a window manager such as
-sway too.
+opens in a tab of the web browser, and `--browser` asks for that tab. See
+[The window in a browser](#the-window-in-a-browser).
+
+The system mode of the theme reads the dark preference of the desktop from
+`GTK_THEME`, gsettings, or the GTK settings file, so it follows the desktop
+under a window manager such as sway too.
 
 The window answers only at its own address on this machine, as
 `127.0.0.1` or as `localhost`. It refuses the page of any other site, and
 a click on a link to the window in such a page. Type or paste the address
-of the window. To open the tab through an SSH tunnel, give both ends of
-the tunnel the port of the window.
+of the window.
 
 Copy and Copy path in the desktop window put the text on the clipboard
 through a command of the system, not through the page:
@@ -1661,6 +1662,36 @@ Settings has an "Add to the menu" button:
 On Linux and macOS the launcher keeps the `PATH` of the shell that made
 it, so the window finds a command such as `claude` that a tool manager
 puts on it.
+
+### The window in a browser
+
+`ish gui --browser` writes the address of the window on stderr once the
+window answers. `ish gui` does so too on a machine that cannot draw a
+desktop window. A desktop window writes nothing.
+
+```
+The window is at http://127.0.0.1:8000. Press ctrl+c to stop it.
+```
+
+ish takes the first free port from 8000. `--port N` chooses the port. On a
+machine that can draw a desktop window, `--port` needs `--browser`. When
+another program holds that port, ish says so and stops.
+
+To use the window of another machine over SSH, choose a port there:
+
+```sh
+ish gui --browser --port 8000 ~/src/firmware
+```
+
+Then open a tunnel on your own machine, and open `http://127.0.0.1:8000` in
+its browser:
+
+```sh
+ssh -L 8000:127.0.0.1:8000 HOST
+```
+
+Give both ends of the tunnel the same port. The window compares the port
+in the address of each request with its own, and refuses another one.
 
 ### Search in the window
 

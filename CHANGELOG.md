@@ -8,6 +8,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- `ish gui --browser` prints the address of the window on stderr once the
+  window answers, and so does `ish gui` where no desktop window can open.
+  `--port N` chooses the port of such a tab, so an SSH tunnel can stay the
+  same.
+
+### Fixed
+
+- Ctrl-C ends `ish-gui` with one line and exit 130, as it ends `ish gui`.
+  It printed a traceback.
+
 ## 0.29.0 - 2026-12-26
 
 ### Added
