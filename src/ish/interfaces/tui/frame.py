@@ -1216,9 +1216,13 @@ class Framed[R](App[R]):
     def _left_the_field(self) -> None:
         """Start the normal mode when a widget of the window took the focus.
 
-        Keep the insert mode when the field has the focus again.
+        Keep the insert mode when the field has the focus again. Keep it too
+        while the whole terminal has no focus, as Vim does. Textual gives
+        the focus back to the field when the person comes back.
         """
         if self.modes.normal or isinstance(self.screen, ModalScreen):
+            return
+        if not self.app_focus:
             return
         if not self.away_from_the_field():
             return

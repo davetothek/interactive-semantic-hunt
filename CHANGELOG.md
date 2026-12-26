@@ -79,6 +79,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - With the keymap `vim` on macOS, the normal mode of the Chat view of the
   window reads a character that Option types. On a Nordic keyboard, `]f` and
   `[f` did nothing before.
+- With the keymap `vim`, the picker and the chat of the terminal keep the
+  insert mode when you go to another window and come back. Before, the field
+  was in the normal mode, and the next letters were commands.
 - On SIGTERM, the picker and the chat of the terminal quit and give the
   terminal back, with exit code 130. Before, the full-screen view stayed on.
 - `ish --no-cache` finds the chunks of a tree that a live `ish serve` keeps

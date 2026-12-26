@@ -1223,6 +1223,62 @@ class TestTheFocusOutOfTheFieldStartsTheNormalMode:
         assert run(body()) == (False, True)
 
 
+class TestATerminalThatLosesTheFocusKeepsTheMode:
+    """A look at another window of the desktop started the normal mode.
+
+    The person came back to a field that took each letter as a command.
+    """
+
+    @staticmethod
+    async def after(app: IshApp | ChatApp, *keys: str) -> list[tuple]:
+        """Leave the terminal after *keys*, come back, and type an x."""
+        seen = []
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press(*keys)
+            field = app.query_one(app.FIELD, Input)
+            for event in (events.AppBlur(), events.AppFocus()):
+                app.post_message(event)
+                await pilot.pause()
+                seen.append((app.modes.normal, field.has_focus, prompt_of(app)))
+            await pilot.press("x")
+            await pilot.pause()
+            seen.append(field.value)
+        return seen
+
+    def test_the_insert_mode_stays(self) -> None:
+        for app in (vim_picker(), ChatApp(vim_session())):
+            assert run(self.after(app, *"ab")) == [
+                (False, False, "❯"),
+                (False, True, "❯"),
+                "abx",
+            ]
+
+    def test_the_normal_mode_stays(self) -> None:
+        for app in (vim_picker(), ChatApp(vim_session())):
+            assert run(self.after(app, *"ab", "escape")) == [
+                (True, False, "❮"),
+                (True, True, "❮"),
+                "a",
+            ]
+
+    def test_tab_after_the_return_still_starts_the_normal_mode(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.post_message(events.AppBlur())
+                await pilot.pause()
+                app.post_message(events.AppFocus())
+                await pilot.pause()
+                kept = app.modes.normal
+                await pilot.press("tab")
+                await pilot.pause()
+                return kept, app.modes.normal
+
+        assert run(body()) == (False, True)
+
+
 class TestTheViewOfThePreview:
     """alt+j and alt+k move the view of the preview in both windows."""
 

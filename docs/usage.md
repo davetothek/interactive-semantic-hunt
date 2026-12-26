@@ -1413,7 +1413,8 @@ empty line is a word to `w` and `b`. The main differences are these:
 
 A click or Tab that gives the focus to a list, to the replies, or to
 the filters starts the normal mode, as Vim leaves the insert mode when
-you leave the text. The keys of the normal mode that act on the window
+you leave the text. A look at another window of the desktop keeps the
+mode. The keys of the normal mode that act on the window
 act there too. A key that edits the text acts in the field alone. `i`,
 `a`, `I`, `A`, and `/` give the focus back to the field, in the insert
 mode. On a list, a key that is no command goes on to the list. Space,
