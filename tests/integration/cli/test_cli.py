@@ -609,6 +609,12 @@ class TestAQueryBesideAServer:
 
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Fake())
 
+    @pytest.fixture()
+    def stored(self, project: Path, offline, capsys) -> Path:
+        assert main(["index", str(project)]) == 0
+        capsys.readouterr()
+        return project
+
     @staticmethod
     def _keep(project: Path, refreshing: str | None) -> None:
         from ish.interfaces import heartbeat
@@ -630,11 +636,11 @@ class TestAQueryBesideAServer:
         monkeypatch.setattr(busy.sys.stderr, "isatty", lambda: True, raising=False)
 
     def test_the_run_refreshes_nothing_and_names_the_step(
-        self, project: Path, offline, monkeypatch, capsys
+        self, stored: Path, monkeypatch, capsys
     ) -> None:
         from ish.application.search import Search
 
-        self._keep(project, "Refreshing 1 of 1: proj, Embedded 8 of 16 chunks")
+        self._keep(stored, "Refreshing 1 of 1: proj, Embedded 8 of 16 chunks")
         self._terminal(monkeypatch)
         walked: list[Path] = []
         monkeypatch.setattr(
@@ -642,17 +648,17 @@ class TestAQueryBesideAServer:
             "build_index",
             lambda self, root, on_progress=None: walked.append(root) or 0,
         )
-        assert main(["config", str(project), "--no-cache"]) == 0
+        assert main(["config", str(stored)]) == 0
         err = capsys.readouterr().err
         assert walked == []
         assert "ish-serve: Refreshing 1 of 1: proj, Embedded 8 of 16 chunks" in err
 
     def test_a_server_between_refreshes_is_not_mentioned(
-        self, project: Path, offline, monkeypatch, capsys
+        self, stored: Path, monkeypatch, capsys
     ) -> None:
-        self._keep(project, None)
+        self._keep(stored, None)
         self._terminal(monkeypatch)
-        assert main(["config", str(project), "--no-cache"]) == 0
+        assert main(["config", str(stored)]) == 0
         assert "ish-serve" not in capsys.readouterr().err
 
     def test_without_a_server_the_run_shows_its_own_progress(
@@ -665,6 +671,35 @@ class TestAQueryBesideAServer:
         assert "Embedded 4 of 4 chunks" in captured.err
         assert "ish-serve" not in captured.err
         assert "load_config" in captured.out
+
+    @pytest.mark.parametrize("refreshing", [None, "Embedded 8 of 16 chunks"])
+    def test_a_run_with_no_cache_reads_its_own_index(
+        self, project: Path, offline, monkeypatch, capsys, refreshing: str | None
+    ) -> None:
+        """The run left its index in memory to the server, and found nothing."""
+        self._terminal(monkeypatch)
+        line = ["config", str(project), "--no-cache"]
+        assert main(line) == 0
+        alone = capsys.readouterr().out
+        assert "load_config" in alone
+        self._keep(project, refreshing)
+        assert main(line) == 0
+        beside = capsys.readouterr()
+        assert beside.out == alone
+        assert "ish-serve" not in beside.err
+
+    @pytest.mark.parametrize("words", [["index"], ["--refresh", "config"]])
+    def test_a_run_with_no_cache_asks_nothing_of_the_server(
+        self, project: Path, offline, capsys, words: list[str]
+    ) -> None:
+        from ish.interfaces import heartbeat
+
+        self._keep(project, None)
+        assert main([*words, str(project), "--no-cache"]) == 0
+        said = capsys.readouterr()
+        assert "4 chunks" in said.err or "load_config" in said.out
+        assert "ish-serve" not in said.err
+        assert not heartbeat.nudge_for(project).exists()
 
 
 class TestTerminalSizeForPiping:

@@ -49,6 +49,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   terminal shows a beam as its cursor. Before, both modes showed a block.
 - On SIGTERM, the picker and the chat of the terminal quit and give the
   terminal back, with exit code 130. Before, the full-screen view stayed on.
+- `ish --no-cache` finds the chunks of a tree that a live `ish serve` keeps
+  current. Before, it found nothing. A session with `no_cache` now refreshes
+  its own index in memory, and asks nothing of the server.
 
 ## 0.28.0 - 2026-12-25
 

@@ -533,10 +533,10 @@ class Ish:
         trees below the path.
         """
         repository, _checkout = self.identity
-        index, default_index = self._index_dirs()
-        return heartbeat.find(
-            self.path, repository, index=index, default_index=default_index
-        )
+        # The key is the path as it resolves now, which can differ from the
+        # path of the session once a link takes the place of the folder.
+        (server,) = self._keepers_of({self.path: repository}).servers.values()
+        return server
 
     def keepers(self) -> heartbeat.Keepers:
         """Return the live server that keeps each tree a search of this path reads.
@@ -552,14 +552,22 @@ class Ish:
         trees = stored.stored_trees(
             entries, self.path, self.identity, federate=federate
         )
-        index, default_index = self._index_dirs()
-        return heartbeat.keepers(trees, index=index, default_index=default_index)
+        return self._keepers_of(trees)
 
-    def _index_dirs(self) -> tuple[Path, Path]:
-        """Return the index directory this session reads, and the default one."""
-        return (
-            bootstrap.index_dir(self.settings),
-            bootstrap.index_dir(replace(self.settings, cache_dir="")),
+    def _keepers_of(self, trees: Mapping[Path, Path | None]) -> heartbeat.Keepers:
+        """Return the live server that keeps the index of each of *trees* here.
+
+        ``kept_by()`` and ``keepers()`` both ask here, so every caller
+        gets one answer. An index in memory belongs to this session
+        alone. A server writes only stored indexes, so none keeps it.
+        """
+        if self.settings.no_cache:
+            alone = dict.fromkeys(tree.resolve() for tree in trees)
+            return heartbeat.Keepers(alone, in_memory=True)
+        return heartbeat.keepers(
+            trees,
+            index=bootstrap.index_dir(self.settings),
+            default_index=bootstrap.index_dir(replace(self.settings, cache_dir="")),
         )
 
     def forget(self) -> dict[Path, list[Path]]:
@@ -814,9 +822,15 @@ class Ish:
         ``ish-serve`` that keeps a tree to refresh it, and visit only
         the trees that no server keeps. *overrides* are the options of
         the command line, which each tree reads over its own config.
+
+        An index in memory reads this tree alone. Bring that index up to
+        date in place, and visit no stored index.
         """
-        self.close()
         keepers = self.keepers()
+        if keepers.in_memory:
+            self.refresh(on_progress)
+            return [self.path]
+        self.close()
         for status in keepers.nudge():
             log.warning(
                 "ish-serve %d keeps %s current. Asked it to refresh.",

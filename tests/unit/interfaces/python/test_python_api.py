@@ -548,6 +548,11 @@ class TestKeptByAServer:
     """Verify the session leaves the refresh to ish-serve when one keeps the tree."""
 
     @staticmethod
+    def _stored(project: Path) -> Ish:
+        """Return a session that reads the index on disk, as a server writes it."""
+        return Ish(project, settings=Settings(git=False))
+
+    @staticmethod
     def _keep(project: Path, **more) -> heartbeat.Status:
         fields: dict = {"tree": project.resolve(), "pid": 4242, "updated": time.time()}
         fields.update(more)
@@ -567,7 +572,7 @@ class TestKeptByAServer:
             "build_index",
             lambda self, root, on_progress=None: walked.append(root) or 0,
         )
-        with _ish(project) as ish, caplog.at_level("INFO", logger="ish"):
+        with self._stored(project) as ish, caplog.at_level("INFO", logger="ish"):
             assert ish.index() == 0
             assert ish._indexed is True
             assert ish.kept_by() is not None
@@ -577,7 +582,7 @@ class TestKeptByAServer:
 
     def test_a_stale_server_is_read_past(self, project: Path, offline) -> None:
         self._keep(project, updated=0.0)
-        with _ish(project) as ish:
+        with self._stored(project) as ish:
             assert ish.kept_by() is None
             assert ish.index() > 0
 
@@ -585,7 +590,7 @@ class TestKeptByAServer:
         self, project: Path, offline
     ) -> None:
         self._keep(project, refreshing="Embedded 8 of 16 chunks")
-        kept = _ish(project).kept_by()
+        kept = self._stored(project).kept_by()
         assert kept is not None
         assert kept.refreshing == "Embedded 8 of 16 chunks"
         assert kept.pid == 4242
@@ -615,6 +620,67 @@ class TestKeptByAServer:
 
     def test_this_process_is_not_a_server(self, project: Path, offline) -> None:
         assert _ish(project).kept_by() is None
+
+    def test_a_link_in_the_place_of_the_folder_names_no_server(self, project) -> None:
+        """An open session raised a KeyError, because the path led elsewhere."""
+        with _ish(project) as ish:
+            assert ish.kept_by() is None
+            moved = project.with_name("moved")
+            project.rename(moved)
+            project.symlink_to(moved, target_is_directory=True)
+            assert ish.kept_by() is None
+
+
+class TestAnIndexInMemoryBesideAServer:
+    """A session with no cache left its index to a server that cannot fill it.
+
+    The index is in the memory of the session, and a server writes the
+    stored index alone. The session held no chunk and found nothing.
+    """
+
+    @pytest.fixture()
+    def kept(self, project: Path, offline) -> Path:
+        TestKeptByAServer._keep(project, refreshing="Embedded 8 of 16 chunks")
+        return project.resolve()
+
+    def test_no_server_keeps_it(self, kept: Path) -> None:
+        assert Ish(kept, settings=Settings(git=False)).kept_by() is not None
+        with _ish(kept) as ish:
+            assert ish.kept_by() is None
+            assert ish.keepers() == heartbeat.Keepers({kept: None}, in_memory=True)
+
+    def test_a_question_reads_the_tree(self, kept: Path) -> None:
+        with _ish(kept) as ish:
+            assert ish.search("configure")
+            assert ish.held() > 0
+
+    def test_index_nudges_no_server(self, kept: Path) -> None:
+        with _ish(kept) as ish:
+            assert ish.index() > 0
+        assert not heartbeat.nudge_for(kept).exists()
+
+    def test_refresh_all_brings_it_up_to_date_and_stores_nothing(
+        self, kept: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A stored index below the tree is no part of the index in memory."""
+        data = tmp_path / "data"
+        monkeypatch.setenv("XDG_DATA_HOME", str(data))
+        below = kept / "below"
+        below.mkdir()
+        (below / "part.py").write_text("def part():\n    pass\n")
+        with Ish(below, settings=Settings(git=False)) as stored:
+            # The server of the parent reaches this tree, so build it directly.
+            bootstrap.build_search(stored.settings, below, create=True).build_index(
+                below
+            )
+        files = sorted(data.rglob("*"))
+        with _ish(kept) as ish:
+            held = ish.index()
+            (kept / "late.py").write_text("def late():\n    pass\n")
+            assert ish.refresh_all() == [kept]
+            assert ish.held() == held + 1
+        assert sorted(data.rglob("*")) == files
+        assert not heartbeat.nudge_for(kept).exists()
 
 
 class TestAsk:

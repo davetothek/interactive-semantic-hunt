@@ -691,6 +691,8 @@ class IshTools:
 
         Record what the refresh is doing as it goes. Ask again on each
         round, because a server can start or stop while the watch runs.
+        Refresh an index in memory through its session, because a search
+        reads no other copy of it.
         """
         session = self._by_root.get(root)
         kept = session.keepers() if session is not None else None
@@ -703,13 +705,16 @@ class IshTools:
             self._progress[root] = str(step)
 
         try:
-            bootstrap.refresh_indexes(
-                self._settings,
-                root,
-                on_progress=note,
-                create=root in self._builds,
-                kept=kept.kept if kept is not None else (),
-            )
+            if session is not None and kept is not None and kept.in_memory:
+                session.refresh(note)
+            else:
+                bootstrap.refresh_indexes(
+                    self._settings,
+                    root,
+                    on_progress=note,
+                    create=root in self._builds,
+                    kept=kept.kept if kept is not None else (),
+                )
             # The watch thread has nothing waiting on it, so pay the
             # model load here rather than on the next query. A watch
             # that a release stopped opens no index again.

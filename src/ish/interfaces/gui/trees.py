@@ -254,7 +254,8 @@ class Read:
     delete. *keepers* pairs each index that ``keepers()`` names for the
     tree with the tree of the server that keeps it, or None, which a tick
     looks for among the status files. *seen* is the signature of those
-    servers.
+    servers. *in_memory* is ``Keepers.in_memory``: a tick looks for no
+    server of such a tree.
     """
 
     fresh: Fresh
@@ -262,6 +263,7 @@ class Read:
     keepers: tuple[tuple[Path, Path | None], ...] = ()
     seen: tuple = ()
     own: bool = False
+    in_memory: bool = False
 
 
 def anchored(method):
@@ -485,7 +487,8 @@ class TreesView:
 
         Read the status files alone. An index of a tree is kept by the
         server that kept it at the last read, or by a server of its own
-        path. Say of each tree whether its folder is there.
+        path. No server keeps an index in memory. Say of each tree
+        whether its folder is there.
         """
         home = self.home
         keepers = None
@@ -502,7 +505,8 @@ class TreesView:
             read = self._reads.get(tree)
             pairs = read.keepers if read is not None and read.keepers else ()
             # An index with no server at the read finds a server of its own path.
-            found = {key: live.get(server or key) for key, server in pairs}
+            near = {} if read is not None and read.in_memory else live
+            found = {key: near.get(server or key) for key, server in pairs}
             servers[tree] = (
                 heartbeat.Keepers(found or {tree: live.get(tree)}),
                 tree.is_dir(),
@@ -603,7 +607,9 @@ class TreesView:
                 (key, None if server is None else server.tree)
                 for key, server in keepers.servers.items()
             )
-            found[tree] = Read(fresh, chunks, pairs, seen_of(tree, keepers), own)
+            found[tree] = Read(
+                fresh, chunks, pairs, seen_of(tree, keepers), own, keepers.in_memory
+            )
         return found
 
     def _set_fresh(self, tree: Path, fresh: Fresh) -> None:

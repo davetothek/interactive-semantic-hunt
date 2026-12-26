@@ -211,9 +211,14 @@ class Keepers:
 
     *servers* maps each tree to its server. A caller reads ``kept`` and
     ``unkept`` to decide what it refreshes itself.
+
+    *in_memory* says that the index is in the memory of one session. No
+    server can keep such an index, so a caller refreshes it through that
+    session and looks for no server later.
     """
 
     servers: Mapping[Path, Status | None]
+    in_memory: bool = False
 
     @property
     def kept(self) -> frozenset[Path]:

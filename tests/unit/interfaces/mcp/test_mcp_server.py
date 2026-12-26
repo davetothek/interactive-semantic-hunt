@@ -999,6 +999,22 @@ class TestBesideAServer:
     """
 
     @pytest.fixture()
+    def tools(self, project: Path, stub_backend, tmp_path_factory):
+        """Return the tools over a stored index, the only one a server keeps."""
+        settings = Settings(git=False, cache_dir=str(tmp_path_factory.mktemp("idx")))
+        self._build(settings, project)
+        made = IshTools(settings, project)
+        yield made
+        made.close()
+
+    @staticmethod
+    def _build(settings: Settings, project: Path) -> None:
+        """Write the index of *project*, as a refresh of the server does."""
+        search = bootstrap.build_search(settings, project.resolve(), create=True)
+        search.build_index(project.resolve())
+        search.close()
+
+    @pytest.fixture()
     def kept(self, project: Path, tools: IshTools) -> heartbeat.Status:
         # A server says which index directory it writes, and a client
         # defers only to a server of its own.
@@ -1064,7 +1080,8 @@ class TestBesideAServer:
         )
         tools.index_status({"path": str(project)})
         # The index grew, as it does when the server writes to it.
-        tools._session_for(project.resolve())._use_case.build_index(project.resolve())
+        (project / "late.py").write_text("def late():\n    pass\n")
+        self._build(tools._settings, project)
         tools.index_status({"path": str(project)})
         # The server finished another refresh.
         heartbeat.write(
@@ -1074,6 +1091,7 @@ class TestBesideAServer:
                 pid=4242,
                 updated=time.time(),
                 last_finished=200.0,
+                index=kept.index,
             ),
         )
         tools.index_status({"path": str(project)})
@@ -1087,7 +1105,9 @@ class TestBesideAServer:
         monkeypatch.setattr(
             bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1)
         )
-        tools = IshTools(Settings(git=False, no_cache=True, refresh_seconds=0), project)
+        settings = Settings(git=False, refresh_seconds=0)
+        self._build(settings, project)
+        tools = IshTools(settings, project)
         try:
             tools.search({"query": "config", "path": str(project)})
             assert project.resolve() in tools._watched
