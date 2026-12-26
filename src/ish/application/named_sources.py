@@ -104,8 +104,10 @@ def _scheme(url: str) -> str:
     return found.group(1).lower() if found else ""
 
 
-def parse_abouts(entries: Sequence[str]) -> dict[str, str]:
-    """Return the sentence of each source that ``NAME=TEXT`` entries give.
+def parse_texts(entries: Sequence[str]) -> dict[str, str]:
+    """Return the text of each source that ``NAME=TEXT`` entries give.
+
+    ``source_about`` and ``source_credit`` hold such entries.
 
     A later entry for one name wins, as a later file does.
     """

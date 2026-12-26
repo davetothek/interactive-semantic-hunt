@@ -175,7 +175,6 @@ def recorder(
     if store is None:
         return None
     place = session.place
-    base = _base(place)
     # One lock for the state below, which the thread of a title shares.
     lock = threading.Lock()
     started: dict[str, float] = {}
@@ -208,7 +207,7 @@ def recorder(
                 place,
                 started[chat_id],
                 now,
-                earlier[chat_id] + tuple(_turn(t, base, session.files) for t in turns),
+                earlier[chat_id] + tuple(_turn(session, t) for t in turns),
                 titles[chat_id],
                 pinned,
             )
@@ -279,9 +278,19 @@ def keep_answer(
     return chat_id in saved
 
 
-def _markdown(turn: Turn, base: Path | None, files: Any) -> str:
-    """Return the Markdown that the store keeps for *turn*."""
-    return format_answer(turn.answer, turn.question, _no_link, base=base, files=files)
+def _markdown(session: Session, turn: Turn) -> str:
+    """Return the Markdown that the store keeps for *turn*, with its credits.
+
+    A copy and an export read this text, so the credit leaves ish with it.
+    """
+    return format_answer(
+        turn.answer,
+        turn.question,
+        _no_link,
+        base=_base(session.place),
+        files=session.files,
+        credit_of=session.credit_of,
+    )
 
 
 def markdown_of(session: Session, turn: Turn) -> str:
@@ -291,14 +300,14 @@ def markdown_of(session: Session, turn: Turn) -> str:
     citation, and the list of its sources. A window gives it to ``copy_text()``
     for a new reply, so a new reply and a kept one copy the same text.
     """
-    return _markdown(turn, _base(session.place), session.files)
+    return _markdown(session, turn)
 
 
-def _turn(turn: Turn, base: Path | None, files: Any) -> StoredTurn:
+def _turn(session: Session, turn: Turn) -> StoredTurn:
     answer = turn.answer
     return StoredTurn(
         turn.question,
-        _markdown(turn, base, files),
+        _markdown(session, turn),
         said(answer),
         tuple(
             StoredSource(str(c.path), c.start_line, c.end_line, c.symbol or "")
@@ -319,7 +328,7 @@ def current(session: Session, chat: Chat) -> StoredChat:
     if kept is None:
         now = time.time()
         place = session.place
-        turns = tuple(_turn(t, _base(place), session.files) for t in chat.turns)
+        turns = tuple(_turn(session, t) for t in chat.turns)
         kept = StoredChat(chat.id, place, now, now, turns)
     if not kept.turns:
         raise LookupError("The chat has no turn yet. Ask a question first.")

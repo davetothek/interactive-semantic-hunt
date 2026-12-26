@@ -43,7 +43,9 @@ from ish.interfaces import heartbeat
 from ish.interfaces.conversation import turn_usage
 from ish.interfaces.format import (
     NOT_COVERED_TEXT,
+    CreditOf,
     answer_usage,
+    credit_lines,
     display_path,
     format_answer,
     format_brief,
@@ -876,8 +878,12 @@ class IshTools:
         # A matched part of a chunk is not its head, so only a whole text
         # stands for the read of the summary.
         texts = [None if matched else text for text, matched in excerpts]
-        entries = result_entries(session, results, root, texts)
-        return found_reply(lines, note, entries=entries, words=query_words(query))
+        shown = shape == "text"
+        entries = result_entries(session, results, root, texts, shown=shown)
+        credits = credit_lines([c.path for c in found if shown], session.credit_of)
+        return found_reply(
+            lines, note, entries=entries, words=query_words(query), credits=credits
+        )
 
     def _search_limit(self, asked: Any) -> int:
         """Return how many results a search gives, within a bound over HTTP."""
@@ -912,6 +918,7 @@ class IshTools:
             session.kind_of,
             base=root,
             files=session.files,
+            credit_of=session.credit_of,
         )
         return json.dumps(noted(reply, note), ensure_ascii=False)
 
@@ -1110,6 +1117,7 @@ class IshTools:
             session.text_of,
             base=root,
             files=session.files,
+            credit_of=session.credit_of,
         )
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
@@ -1147,7 +1155,7 @@ class IshTools:
             # has none of its own, so send them beside its place.
             if chunk.place is not None:
                 entry["lines"] = [chunk.start_line, chunk.end_line]
-            return entry
+            return credited(entry, session.credit_of(chunk.path))
 
         return json.dumps(
             noted(
@@ -1195,7 +1203,8 @@ class IshTools:
             raise ValueError(
                 not_served(name) if self._over_http and whole.unheld else whole.reason
             )
-        return json.dumps({"path": name, "text": whole.text}, ensure_ascii=False)
+        reply = credited({"path": name, "text": whole.text}, whole.credit)
+        return json.dumps(reply, ensure_ascii=False)
 
     def index_exists(self, arguments: Mapping[str, Any]) -> str:
         """Say whether a stored index holds chunks for a path, as JSON.
@@ -1218,9 +1227,12 @@ class IshTools:
         if not chunks:
             return f"No source files found under {root}."
         shape = str(arguments.get("format") or self._settings.format)
-        return "\n".join(
+        lines = [
             render(chunk, shape, base=root, files=session.files) for chunk in chunks
-        )
+        ]
+        if shape == "text":
+            lines += credit_lines((c.path for c in chunks), session.credit_of)
+        return "\n".join(lines)
 
     def listing(self, arguments: Mapping[str, Any]) -> str:
         """Return each source, label, or type, with the chunks it holds, as JSON.
@@ -1535,7 +1547,10 @@ def search_tool(
             "question will not appear in the code. A result is a "
             "pointer, not evidence: read the text of a chunk before you "
             "state what it says. Pass format 'text' to get the start of "
-            "each chunk." + NO_INDEX_TEXT + " on the last line, after the results."
+            "each chunk. A line that starts with 'Credit:' below such texts "
+            "names whom they come from: keep it with a text that you pass on."
+            + NO_INDEX_TEXT
+            + " on the last line, after the results."
         ),
         schema={
             "type": "object",
@@ -1743,7 +1758,8 @@ def file_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         description=(
             "Return the whole text of one file that the index holds, for a "
             "client that opens a source as its whole file. Returns JSON: "
-            "'path', the file as the call names it, and 'text'. It reads the "
+            "'path', the file as the call names it, 'text', and 'credit' when "
+            "the source of the file asks for one. It reads the "
             "tree the server serves, and takes no path. A file that holds no "
             f"chunk of the index, a document, or a file of more than {megabytes} "
             "MiB fails the call with the reason."
@@ -1774,7 +1790,8 @@ def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "it. Returns JSON: 'file', the path of the copy, 'line', where "
             "it opens, 'first' and 'last', the lines of the result in the "
             "copy, 'note', why the copy holds the result alone, or an "
-            "empty text, and 'document', true for the text of a document. A "
+            "empty text, 'document', true for the text of a document, and "
+            "'credit' when the source of the file asks for one. A "
             "document, such as a PDF, gives the text of the result alone. A "
             "result that ish cannot open fails the call with the reason."
         ),
@@ -2022,6 +2039,7 @@ def chat_result(
     files: Files | None = None,
     copy: Copy | None = None,
     extra: Mapping[str, Any] | None = None,
+    credit_of: CreditOf | None = None,
 ) -> Reply:
     """Return the reply of the ``chat`` tool for *outcome*, and its ``_meta``.
 
@@ -2044,7 +2062,8 @@ def chat_result(
     model the chat chose, else the model of the answer, else empty for
     the model of the settings. ``pinned`` is each source that the next
     answers read whatever the search finds. ``/why`` gives ``reasons``
-    in the reply, one for each source the last answer read.
+    in the reply, one for each source the last answer read. With
+    *credit_of*, each source of a turn has its ``credit``, when it has one.
     """
     chat = outcome.held
     filters = chat.filters
@@ -2089,6 +2108,7 @@ def chat_result(
         base=base,
         files=files,
         copy=copy,
+        credit_of=credit_of,
     )
     text, cited = format_chat(
         answer,
@@ -2101,7 +2121,8 @@ def chat_result(
     )
 
     def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
-        return described(chunk, link, kind_of, base, files, number, copy)
+        entry = described(chunk, link, kind_of, base, files, number, copy)
+        return credited(entry, credit_of(chunk.path) if credit_of else "")
 
     data |= {
         "chat": outcome.chat,
@@ -2190,6 +2211,7 @@ def found_reply(
     nothing: str = "",
     entries: list[dict[str, Any]] | None = None,
     words: list[str] | None = None,
+    credits: Sequence[str] = (),
 ) -> Reply:
     """Return the reply of ``search_code``: the text, and the results as data.
 
@@ -2202,7 +2224,9 @@ def found_reply(
     ``_meta`` also holds each result as data, in ``entries``, in the
     order of ``results``. With *words*, it holds the words of the query
     that mark a hit, in ``words``, so a client marks the lines that every
-    other front end marks.
+    other front end marks. *credits* holds the line of each credit that the
+    texts of the results ask for. The text holds each one once, below the
+    results and above the note.
     """
     meta: dict[str, Any] = {"results": results}
     if entries is not None:
@@ -2211,7 +2235,7 @@ def found_reply(
         meta["words"] = words
     if note:
         meta["note"] = note
-    shown = [*(results or [nothing]), *([note] if note else [])]
+    shown = [*(results or [nothing]), *credits, *([note] if note else [])]
     return Reply("\n".join(shown), meta)
 
 
@@ -2220,12 +2244,19 @@ def result_entries(
     results: Sequence[tuple[Chunk, float]],
     base: Path,
     texts: Sequence[str | None] | None = None,
+    *,
+    shown: bool = False,
 ) -> list[dict[str, Any]]:
     """Return each result of a search as data, for a list of an editor client.
 
     Give where each chunk is and what it is, as ``described`` gives a
     source, with its score and the line of ``result_summaries``. Pass
-    the text of a chunk in *texts* when the call already read it.
+    the text of a chunk in *texts* when the call already read it. *shown*
+    says that the reply holds the text of each result.
+
+    An entry gives its ``credit`` when the reply holds a text of it, the
+    summary line included. A name and a place ask for none, so a search for
+    lines alone imports no package to learn the credit of its source.
     """
     chunks = [chunk for chunk, _ in results]
     summaries = result_summaries(
@@ -2235,8 +2266,14 @@ def result_entries(
     for (chunk, score), summary in zip(results, summaries, strict=True):
         entry = described(chunk, session.link, session.kind_of, base, session.files)
         entry |= {"score": round(score, 4), "summary": summary}
-        entries.append(entry)
+        credit = session.credit_of(chunk.path) if shown or summary else ""
+        entries.append(credited(entry, credit))
     return entries
+
+
+def credited(entry: dict[str, Any], credit: str) -> dict[str, Any]:
+    """Return *entry* with *credit* as ``credit``, or as it is when there is none."""
+    return entry | {"credit": credit} if credit else entry
 
 
 def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
@@ -2335,6 +2372,7 @@ def answer_data(
     base: Path | None = None,
     files: Files | None = None,
     copy: Copy | None = None,
+    credit_of: CreditOf | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *answer*, as data for JSON.
 
@@ -2342,11 +2380,13 @@ def answer_data(
     path from *base*, or from the name of its tree through *files*, the
     name of a file of a source or a place, the location as data, and a
     link. A question the documents do not cover
-    gets the closest sources in place of an answer.
+    gets the closest sources in place of an answer. With *credit_of*, a
+    source has its ``credit``, when it has one.
     """
 
     def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
-        return described(chunk, link, kind_of, base, files, number, copy)
+        entry = described(chunk, link, kind_of, base, files, number, copy)
+        return credited(entry, credit_of(chunk.path) if credit_of else "")
 
     # What the answer cost: the models, their tokens, and the seconds
     # of each stage, so a client can show where the time went.
@@ -2385,7 +2425,13 @@ def answer_data(
     # The text `ish --ask` prints, so a client in a terminal shows
     # the answer the way a local run does.
     reply["markdown"] = format_answer(
-        answer, question, link, base=base, kind_of=kind_of, files=files
+        answer,
+        question,
+        link,
+        base=base,
+        kind_of=kind_of,
+        files=files,
+        credit_of=credit_of,
     )
     return reply
 

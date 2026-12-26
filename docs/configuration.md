@@ -61,7 +61,7 @@ that concerns your machine, and not the one tree, is yours too:
 |---|---|
 | `editor`, `claude_command` | the program that ish starts |
 | `forget`, `sweep`, `refresh`, `reindex` | to delete an index, or to embed it again, on a plain query |
-| `remote`, `remotes`, `sources`, `source_include`, `source_exclude`, `source_about` | the server that gets your token or your credentials, and what ish reads from it |
+| `remote`, `remotes`, `sources`, `source_include`, `source_exclude`, `source_about`, `source_credit` | the server that gets your token or your credentials, what ish reads from it, and what ish says of it |
 | `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
 | `language_model`, `allowed_language_models`, `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model` | the model that gets the text of the tree |
 | `answer_tools` | to let the model read the files of the tree |
@@ -296,6 +296,49 @@ url = "https://git.example.com/sys/specs.git"
 - A source cannot sit inside another source, so `hwe` and
   `hwe/fw-specs` cannot both name a source. A directory inside another
   named directory gives its files its own name.
+
+### The credit of a source
+
+Some texts come under a license that asks for a credit wherever a person
+sees the text, such as Creative Commons BY. Give the credit as one line of
+text:
+
+```toml
+[[sources]]
+name = "handbook"
+url = "https://git.example.com/wiki/handbook.git"
+credit = "Example Wiki, CC BY 4.0, https://example.com/license"
+```
+
+`credit` works for a source with a `url` and for one with a `path`. On a
+command line, write `--source-credit "handbook=Example Wiki, CC BY 4.0"`. In
+`ISH_SOURCE_CREDIT` and in the Settings view of the window, write one entry on
+a line.
+
+ish shows the line `Credit: Example Wiki, ...` once for the texts of that
+source:
+
+- below the results of `--format text`, and below the sources of an answer
+  and of a reply of a chat, so a copy and an export of them hold it too
+- below the preview of the picker, of the chat, and of the window
+- at the end of its line in `ish list sources`
+- in the replies of the MCP tools, as a line and as the field `credit`, and
+  so in the VS Code extension and the Neovim client
+
+A line of a result with no text shows no credit, so a script that reads such
+lines sees no change. A brief answer, a file that opens in your editor, and
+a terminal preview of one row show none.
+
+- The credit is a text for a person. ish does not index it, does not search
+  it, and does not send it to a language model.
+- ish takes the user and the password out of each URL in it, and keeps each
+  other word. It cuts the credit at 500 characters.
+- Write no password in a credit, because ish misses one that holds a space or
+  `://`, or that starts with digits and a `/`, `?`, `#`, or `,`.
+- A package of `extensions` can give the credit of its sources. Your `credit`
+  replaces it.
+- A server gives the credit of its sources to `ish remote`. A server of an
+  older release gives none.
 
 ### Labels
 

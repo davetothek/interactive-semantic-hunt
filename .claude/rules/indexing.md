@@ -291,6 +291,10 @@ paths:
 - A stamp of a file of a server names what reads that version again:
   the revision that last changed it for svn, the blob id in `version`
   for git.
+- A source that asks for a credit has a `credit`, the `Credited` port. The
+  member is optional, so `FileSource` does not name it. No store holds a
+  credit, and nothing embeds or ranks it. A credit that fails starts no
+  silence of its source, so each text still reads.
 - A listing is complete or it raises `FileSourceError`. Only then is a
   file it leaves out gone. A source error is an `OSError` and keeps the
   file. A missing `svn` or `git` is a source error, never

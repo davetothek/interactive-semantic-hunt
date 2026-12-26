@@ -46,7 +46,7 @@ pipe gets the line mode of ``cli/chat.py``.
 import asyncio
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
@@ -109,6 +109,7 @@ from ish.interfaces.conversation import (
     first_mark,
     forked_line,
     kept_chunk,
+    kept_credits,
     kept_opening,
     model_failed,
     no_model,
@@ -126,6 +127,7 @@ from ish.interfaces.copies import Opening
 from ish.interfaces.editor import Started, start
 from ish.interfaces.format import (
     citations,
+    credit_lines,
     display_path,
     format_selection,
     lexer_of,
@@ -171,7 +173,13 @@ from ish.interfaces.tui.frame import (
     side_part,
     top_of,
 )
-from ish.interfaces.tui.rows import Row, command_line, question_heading, source_line
+from ish.interfaces.tui.rows import (
+    Row,
+    command_line,
+    credit_line,
+    question_heading,
+    source_line,
+)
 from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
@@ -1584,7 +1592,11 @@ class ChatApp(Framed[Switch | None]):
             self._failed_shown = []
             self._last_shown = parts
             self._last_sources = len(self._sources)
-        reply.rows = self._list_sources(asked, answered.cited)
+        # The answer read each source, so this asks no server.
+        credits = credit_lines(
+            (chunk.path for chunk in answered.cited), self.session.credit_of
+        )
+        reply.rows = self._list_sources(asked, answered.cited, credits)
 
     async def _drop_last(self) -> None:
         """Remove each reply of the turn that a reply took the place of.
@@ -1598,10 +1610,13 @@ class ChatApp(Framed[Switch | None]):
             listed.remove_option_at_index(index)
         del self._sources[self._last_sources :]
 
-    def _list_sources(self, asked: str, cited: list[Chunk]) -> range:
+    def _list_sources(
+        self, asked: str, cited: list[Chunk], credits: Sequence[str]
+    ) -> range:
         """Add the sources of one reply to the list, and return their rows.
 
-        They stand under the question. Mark the first of them, so the
+        They stand under the question, and the line of each of *credits*
+        stands under them. Mark the first of them, so the
         newest sources are in view.
         """
         listed = self.query_one("#sources", OptionList)
@@ -1620,6 +1635,9 @@ class ChatApp(Framed[Switch | None]):
             )
             listed.add_option(Option(Row(lay)))
             self._sources.append(chunk)
+        for credit in credits:
+            listed.add_option(Option(Row(credit_line(credit)), disabled=True))
+            self._sources.append(None)
         self.query_one("#sources-box").border_subtitle = f"{len(cited)} cited"
         if cited:
             listed.highlighted = first
@@ -1720,7 +1738,7 @@ class ChatApp(Framed[Switch | None]):
         marked = range(lines[0], lines[-1] + 1) if lines else range(0)
         frame.show_source(
             self,
-            self.query_one("#preview", Static),
+            self.query_one("#preview", SourcePane),
             title=preview_title(chunk, shown),
             subtitle=subtitle,
             text=text,
@@ -1728,6 +1746,11 @@ class ChatApp(Framed[Switch | None]):
             first=chunk.start_line,
             marked=marked,
             top=self.view_top(chunk),
+            credits=(
+                credit_lines([chunk.path], self.session.credit_of)
+                if text and reads
+                else ()
+            ),
         )
 
     async def _read_kept(self, chunk: Chunk) -> None:
@@ -1844,7 +1867,8 @@ class ChatApp(Framed[Switch | None]):
             self._answer = turn.answer
             cited = [kept_chunk(source) for source in turn.sources]
             self._kept.update(dict.fromkeys(cited))
-            reply.rows = self._list_sources(turn.question, cited)
+            credits = kept_credits(turn.answer)
+            reply.rows = self._list_sources(turn.question, cited, credits)
         messages.scroll_end(animate=False)
 
     def action_new_chat(self) -> None:

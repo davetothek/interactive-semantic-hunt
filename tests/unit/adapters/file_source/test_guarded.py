@@ -397,3 +397,66 @@ class TestABadAnswer:
         source, _inner = guarded(read=data)
         with pytest.raises(FileSourceError, match=r"a text of the type .* a\.wiki"):
             source.read("a.wiki")
+
+
+class TestTheCreditOfAPackage:
+    """A source can give the credit that its texts ask for."""
+
+    def test_the_credit_builds_the_source_once(self) -> None:
+        inner = Inner()
+        inner.credit = "Example Wiki"
+        entry: Any = Entry(lambda url, revision: inner)
+        source = GuardedSource(entry, URL)
+        assert (source.credit, source.credit) == ("Example Wiki", "Example Wiki")
+        assert entry.loads == 1
+        assert inner.calls == []
+
+    def test_a_source_with_no_such_member_gives_none(self) -> None:
+        source, _inner = guarded()
+        assert source.credit == ""
+
+    def test_a_credit_that_is_no_text_warns_once_and_a_text_still_reads(
+        self, caplog
+    ) -> None:
+        source, inner = guarded(read=b"text")
+        inner.credit = 7
+        with caplog.at_level("WARNING"):
+            assert (source.credit, source.credit) == ("", "")
+        (record,) = caplog.records
+        assert record.getMessage() == (
+            f"Cannot get the credit of {SHOWN}: The 'wiki' source of {SHOWN} gave a "
+            "credit of the type int"
+        )
+        assert source.read("a.wiki") == b"text"
+
+    def test_a_package_that_fails_first_gives_its_credit_later(self, caplog) -> None:
+        entry: Any = Entry(ImportError("no module"))
+        source = GuardedSource(entry, URL)
+        assert source.credit == ""
+        inner = Inner()
+        inner.credit = "Example Wiki"
+        entry.made = lambda url, revision: inner
+        assert source.credit == "Example Wiki"
+
+    @pytest.mark.parametrize("failure", [TimeoutError("slow"), RuntimeError("no")])
+    def test_a_credit_that_fails_is_asked_once_and_every_text_still_reads(
+        self, failure: Exception, caplog
+    ) -> None:
+        """A credit that timed out must not start the silence of the source."""
+        asked: list[str] = []
+
+        class Failing(Inner):
+            @property
+            def credit(self) -> str:
+                asked.append("credit")
+                raise failure
+
+        inner = Failing()
+        inner.answers = {"read": b"text"}
+        entry: Any = Entry(lambda url, revision: inner)
+        source = GuardedSource(entry, URL)
+        assert (source.credit, source.credit) == ("", "")
+        assert asked == ["credit"]
+        assert source.read("a.wiki") == b"text"
+        (record,) = caplog.records
+        assert "Cannot get the credit of" in record.getMessage()

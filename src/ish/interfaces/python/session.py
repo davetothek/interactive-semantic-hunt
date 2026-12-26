@@ -188,6 +188,15 @@ class Session(Protocol):
         """Return a URL that opens *chunk*."""
         ...
 
+    def credit_of(self, path: Path) -> str:
+        """Return the credit that a text of *path* asks for, or "" for none.
+
+        *path* is the path of a chunk of this session. The credit is one line
+        that is safe to show. Every front end asks here, and shows it once
+        wherever it shows a text of the source.
+        """
+        ...
+
     def kind_of(self, chunk: Chunk) -> str:
         """Return what *chunk* holds: code, doc, test, or config."""
         ...

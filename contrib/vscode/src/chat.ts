@@ -5,7 +5,7 @@
 // builds the page. It knows nothing of the editor, so it needs no
 // window to test.
 
-import { lineSpan } from "./results";
+import { creditLine, lineSpan } from "./results";
 import { ACCENT_CSS } from "./style";
 import {
   EDIT_KEYS, editingScript, type Hints, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS, vimBars,
@@ -37,6 +37,8 @@ export interface Cited {
   line?: number;
   /** The last line of the source, when it has lines. */
   end?: number;
+  /** Whom the text comes from and its license, when the source asks for a credit. */
+  credit?: string;
 }
 
 /**
@@ -527,6 +529,9 @@ function citedOf(value: unknown): Cited | undefined {
   if (typeof entry.copy === "string" && entry.copy !== "") {
     cited.copy = entry.copy;
   }
+  if (typeof entry.credit === "string" && entry.credit !== "") {
+    cited.credit = entry.credit;
+  }
   const location = entry.location as Record<string, unknown> | null | undefined;
   if (
     location?.kind === "lines" &&
@@ -1014,6 +1019,44 @@ function cardsHtml(turn: Turn, index: number): string {
     .join("");
 }
 
+/** The line of each different credit of *sources*, in their order. */
+function creditLines(sources: readonly Cited[]): string[] {
+  const credits = sources.flatMap((source) => (source.credit === undefined ? [] : [source.credit]));
+  return [...new Set(credits)].map(creditLine);
+}
+
+/**
+ * What Copy gives of a turn: its Markdown, and below it the credit of
+ * each cited source. A kept answer holds its credits already.
+ */
+export function copyOf(markdown: string, cited: readonly Cited[]): string {
+  const credits = creditLines(cited);
+  return credits.length === 0 ? markdown : `${markdown.trimEnd()}\n\n${credits.join("\n\n")}\n`;
+}
+
+/** The headings of the list of sources in a kept answer. */
+const SOURCES_HEADINGS = ["## Sources", "## Closest sources"];
+
+/**
+ * The Markdown of a kept answer with each credit below its sources escaped.
+ * A credit is a text of its source and no Markdown, so the renderer shows
+ * it as it is, as the page shows the credit of a new answer.
+ */
+export function withPlainCredits(markdown: string): string {
+  let listing = false;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("## ")) {
+        listing = SOURCES_HEADINGS.includes(line);
+      }
+      return listing && line.startsWith(creditLine(""))
+        ? line.replace(/[!-/:-@[-`{-~]/g, "\\$&")
+        : line;
+    })
+    .join("\n");
+}
+
 /** The sources of one turn: the cited ones, then the ones the answer read. */
 function sourcesHtml(turn: Turn, index: number): string {
   const all = sourcesOf(turn);
@@ -1040,7 +1083,9 @@ function sourcesHtml(turn: Turn, index: number): string {
     : `<details class="read-list"><summary>${read.length} read, not cited</summary>${read.join("")}</details>`;
   return (
     `<div class="sources"><div class="sources-head">Sources · ${counts.join(" · ")}</div>` +
-    `${cited.join("")}${others}</div>`
+    `${cited.join("")}${others}` +
+    creditLines(all).map((line) => `<div class="dim credit">${escapeHtml(line)}</div>`).join("") +
+    "</div>"
   );
 }
 
@@ -1235,6 +1280,7 @@ export function page(nonce: string): string {
   .sources { border-top: 1px solid var(--ish-line); padding-top: 10px; margin-bottom: 8px; }
   .sources-head, .read-list summary { font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
     text-transform: uppercase; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
+  .credit { padding: 4px 6px; font-size: 11px; overflow-wrap: anywhere; }
   .read-list summary { cursor: pointer; margin: 6px 0 4px; }
   .row { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px 0 6px;
     border: 1px solid transparent; border-radius: 7px; color: inherit; text-decoration: none; font-size: 12px; }

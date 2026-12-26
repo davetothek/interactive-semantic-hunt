@@ -147,6 +147,9 @@ class FakeSession:
     def warm(self) -> None:
         return None
 
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
+
     def text_of(self, chunk: Chunk) -> str | None:
         return self.parsed.get(chunk.symbol or "")
 
@@ -311,6 +314,9 @@ class Session:
 
     def query_for(self, question: str, history: str) -> str:
         return f"the watchdog: {question}"
+
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
 
     def kind_of(self, chunk: Chunk) -> str:
         return "doc"

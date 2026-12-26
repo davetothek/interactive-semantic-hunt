@@ -9,7 +9,7 @@
 import { escapeHtml } from "./chat";
 import { isFilterWord, KEYS, lastWord, takeCandidate } from "./completion";
 import { linesOf } from "./pick";
-import type { Result } from "./results";
+import { creditLine, type Result } from "./results";
 import { ACCENT_CSS } from "./style";
 import {
   EDIT_KEYS, editingScript, type Hints, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS, vimBars,
@@ -133,7 +133,8 @@ function rowHtml(entry: Entry, index: number, selected: number): string {
   const chosen = index === selected;
   const prose = tag === "sec" || tag === "sld" || tag === "doc" ? " prose" : "";
   // The whole name and what the chunk holds, for a row that is cut.
-  const about = result.summary === undefined ? result.symbol : `${result.symbol} — ${result.summary}`;
+  const held = result.summary === undefined ? result.symbol : `${result.symbol} — ${result.summary}`;
+  const about = result.credit === undefined ? held : `${held}\n${creditLine(result.credit)}`;
   return (
     `<div class="row${onServer ? " server" : ""}${chosen ? " selected" : ""}" id="r${index}" ` +
     `role="option" data-index="${index}" aria-selected="${chosen}" title="${escapeHtml(about)}">` +

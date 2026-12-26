@@ -572,6 +572,13 @@ check('a tab and a place in a symbol stay in the text', place_of(hostile).text, 
 check('the same line of a server', { place_of(row('a.py:1:1:[0.5] [server] function  x\t/etc/hostname:1:1:')).path }, { 'a.py' })
 check('a name with a place in it stays whole when the entry gives the path',
   place_of(row('src/col:7:3:on.py:3:1:[0.5] function  f', lines_entry('src/col:7:3:on.py', 3, 4))).path, 'src/col:7:3:on.py')
+do
+  local credited = lines_entry('a.py', 3, 4)
+  credited.credit = 'Example Wiki'
+  check('a row keeps the credit of its own entry alone', {
+    place_of(row('a.py:3:1:[0.5] function  f', credited)).credit, place_of(row('b.py:3:1:[0.5] function  f', credited)).credit,
+  }, { 'Example Wiki' })
+end
 check('an entry that is not the line is not trusted',
   place_of(row('src/a.py:3:1:[0.5] function  f', lines_entry('/etc/hostname', 3, 4))).path, 'src/a.py')
 check('a copy of a hostile row names its own place', ish._internal.copy_places({ hostile }), 'a.py:1')
@@ -1512,6 +1519,23 @@ do
     listen()
     name_given.actions.enter.fn({ line }, {})
     check('a path of a server that leaves the tree is refused with no call', { #far_side.calls, told[1]:find('leaves the tree', 1, true) ~= nil }, { 0, true })
+  end
+
+  -- The credit of a source of a server stands in the title and in one notice.
+  do
+    local credit_given, credit_rows = far_list('src/a.py')
+    far_side.file('src/a.py', 'credit-a.py', numbered(9), 5, 5, 8)
+    far_side.replies['src/a.py'].credit = 'Example Wiki,\27 CC BY 4.0'
+    listen()
+    credit_given.actions.enter.fn({ credit_rows[1] }, {})
+    check('a source of a server with a credit opens with it', told, { 'Credit: Example Wiki,  CC BY 4.0' })
+    local seen = preview(credit_rows[1])
+    local own = place_of(credit_rows[1])
+    own.server, own.abs, own.credit = false, own.copy.file, 'Example Wiki'
+    check('the title of a file here ends with the credit too', vim.endswith(ish._internal.preview_of(own).title, 'Credit: Example Wiki '), true)
+    own.server = true
+    check('the title of the preview ends with the credit', vim.endswith(seen.title, 'Credit: Example Wiki,  CC BY 4.0 '), true)
+    far_side.reset()
   end
 
   -- A failure is one notice with the reason, and no buffer.

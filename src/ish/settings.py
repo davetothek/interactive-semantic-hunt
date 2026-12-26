@@ -514,7 +514,7 @@ class Settings:
             "With no revision, follow the newest commit. "
             "NAME:LABEL,LABEL gives labels for label:. "
             "A file takes a [[sources]] table with name, url or path, "
-            "revision, link, labels, include, exclude, and [[sources.paths]] "
+            "revision, link, labels, include, exclude, credit, and [[sources.paths]] "
             "tables of match with labels or type, "
             "a template of the web page of a file with {path}, {start}, and "
             "{end}.",
@@ -545,6 +545,21 @@ class Settings:
             "agent knows where to search. The about tool of ish mcp gives "
             "it. A [[sources]] table takes it as about.",
             tree=False,
+            nargs="+",
+            metavar="NAME=TEXT",
+        ),
+    )
+    source_credit: tuple[str, ...] = field(
+        default=(),
+        metadata=_opt(
+            INDEXED,
+            "Name whom a text of a source comes from and its license, as "
+            "'NAME=TEXT'. ish shows it once wherever it shows a text of that "
+            "source. It replaces the credit that a package of extensions "
+            "gives. A [[sources]] table takes it as credit.",
+            tree=False,
+            # A credit holds commas, so a line of the environment is one entry.
+            split="\n",
             nargs="+",
             metavar="NAME=TEXT",
         ),
@@ -1806,9 +1821,12 @@ def _accept(source: str, raw: Mapping[str, Any]) -> dict[str, Any]:
     return accepted
 
 
+# The keys of a [[sources]] table that take one line of text.
+_SENTENCES = ("about", "credit")
+
 # The keys of a [[sources]] table that are options of their own, and
 # the keys of each of its [[sources.paths]] tables.
-_SPREAD = ("include", "exclude", "paths", "about")
+_SPREAD = ("include", "exclude", "paths", *_SENTENCES)
 _PATH_KEYS = ("match", "labels", "type")
 
 
@@ -1816,8 +1834,9 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Move the path rules of each [[sources]] table into the options that hold them.
 
     ``include`` and ``exclude`` become ``source_include`` and
-    ``source_exclude`` entries of ``NAME=glob``, and ``about`` a
-    ``source_about`` entry of ``NAME=TEXT``. Each [[sources.paths]]
+    ``source_exclude`` entries of ``NAME=glob``. ``about`` becomes a
+    ``source_about`` entry of ``NAME=TEXT``, and ``credit`` a
+    ``source_credit`` entry of the same form. Each [[sources.paths]]
     table becomes a ``path_labels`` or a ``path_types`` entry, with its
     glob under the name of the source. The rules of a file come after
     those the file gives at the top level. Raise ``ConfigError`` for a
@@ -1840,10 +1859,11 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
             for key in ("include", "exclude"):
                 for glob in _globs(table.get(key, [])):
                     added.setdefault(f"source_{key}", []).append(f"{name}={glob}")
-            if "about" in table:
-                added.setdefault("source_about", []).append(
-                    f"{name}={_sentence(table['about'])}"
-                )
+            for key in _SENTENCES:
+                if key in table:
+                    added.setdefault(f"source_{key}", []).append(
+                        f"{name}={_sentence(key, table[key])}"
+                    )
             for rule in _path_tables(table.get("paths", [])):
                 glob = f"{name}/{_glob(rule['match']).strip('/')}"
                 if "labels" in rule:
@@ -1864,10 +1884,13 @@ def _spread_sources(source: str, raw: Mapping[str, Any]) -> Mapping[str, Any]:
     return spread
 
 
-def _sentence(value: Any) -> str:
-    """Return *value*, a text on one line, or raise ``TypeError``."""
+def _sentence(key: str, value: Any) -> str:
+    """Return *value* of *key*, a text on one line, or raise ``TypeError``.
+
+    The error does not show the value, because a URL in it can hold a password.
+    """
     if not isinstance(value, str) or not value.strip():
-        raise TypeError(f"about takes a text, not {value!r}")
+        raise TypeError(f"{key} takes a text that is not empty")
     return " ".join(value.split())
 
 

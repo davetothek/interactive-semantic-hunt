@@ -28,6 +28,7 @@ from ish.application.ports.chunk_source import (
     ChunkSourceError,
     ChunkText,
     Found,
+    credit_in,
 )
 from ish.application.ports.language_model import LanguageModel
 from ish.application.preview import Whole
@@ -104,6 +105,8 @@ class RemoteIsh:
         # again without asking the server for it. One session can hold
         # several chats, as the chat tool of ``ish remote mcp`` does.
         self._chats: dict[str, dict[Chunk, str]] = {}
+        # The credit of each file whose whole text the server sent.
+        self._credits: dict[Path, str] = {}
         # The text of each chunk the last ``find`` returned, for a preview.
         self._shown: dict[Chunk, str] = {}
 
@@ -366,9 +369,12 @@ class RemoteIsh:
     def about(self) -> dict[str, Any]:
         """Return what the ``about`` tool of the server says it holds.
 
-        Raise ``ChunkSourceError`` for a reply that is no JSON object.
+        Clean the credit of each source. Raise ``ChunkSourceError`` for a
+        reply that is no JSON object.
         """
-        return self._object(self.read("about", {}))
+        told = self._object(self.read("about", {}))
+        _clean_credits(told.get("sources"))
+        return told
 
     def _object(self, reply: str) -> dict[str, Any]:
         """Return the JSON object that *reply*, the text of a tool, holds."""
@@ -534,15 +540,17 @@ class RemoteIsh:
         except (ChunkSourceError, OSError) as exc:
             return Whole(None, str(exc))
         try:
-            text = json.loads(reply)["text"]
+            sent = json.loads(reply)
+            text, credit = sent["text"], credit_in(sent)
         except (ValueError, KeyError, TypeError, RecursionError):
-            text = None
+            text, credit = None, ""
         if not isinstance(text, str):
             return Whole(
                 None,
                 f"{self.host} answered {FILE_TOOL} in a shape this ish cannot read.",
             )
-        return Whole(text)
+        self._credits[chunk.path] = credit
+        return Whole(text, credit=credit)
 
     def _sent(self, chunk: Chunk, sent: str | None) -> str:
         """Return the text the server sent of *chunk*, or an empty text."""
@@ -559,12 +567,20 @@ class RemoteIsh:
     ) -> str:
         """Return the sources, labels, or types the server lists, as its JSON.
 
-        Send a filter only when the call gives it.
+        Send a filter only when the call gives it. Clean each credit in the
+        reply. A reply with no credit stays as the server wrote it.
         """
         given = {"lang": list(lang), "under": under, "type": list(type)}
         given["label"] = list(label)
         arguments = {name: value for name, value in given.items() if value}
-        return self._source.read("list", {"kind": kind} | arguments)
+        reply = self._source.read("list", {"kind": kind} | arguments)
+        try:
+            told = self._object(reply)
+        except ChunkSourceError:
+            return reply
+        if not _clean_credits(told.get("entries")):
+            return reply
+        return json.dumps(told, ensure_ascii=False)
 
     @property
     def files(self) -> Files:
@@ -578,6 +594,13 @@ class RemoteIsh:
     def link(self, chunk: Chunk) -> str:
         """Return the URL the server gave for *chunk*."""
         return self._source.link(chunk)
+
+    def credit_of(self, path: Path) -> str:
+        """Return the credit the server gave for the texts of *path*, or "".
+
+        A server sends it with a text. One of an older release sends none.
+        """
+        return self._credits.get(path) or self._source.credit_of(path)
 
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*."""
@@ -609,3 +632,16 @@ def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:
     them. A server of an older release ignores both.
     """
     return Filters(label=(*label, *parse_query(query)[1].label)).label
+
+
+def _clean_credits(entries: object) -> bool:
+    """Clean the credit of each of *entries*, the sources that a server listed.
+
+    A server can send any shape, so leave alone what is no entry. Return
+    True when an entry has a credit.
+    """
+    listed = entries if isinstance(entries, list) else []
+    credited = [e for e in listed if isinstance(e, dict) and "credit" in e]
+    for entry in credited:
+        entry["credit"] = credit_in(entry)
+    return bool(credited)

@@ -144,3 +144,26 @@ def test_an_answer_written_whole_holds_no_control_character() -> None:
     )
     assert "a[2Jb" in rest
     assert plain(rest) == rest
+
+
+@pytest.mark.parametrize("streamed", [0, 1, 2])
+def test_the_credits_end_the_sources_once_and_stand_above_the_searches(
+    streamed,
+) -> None:
+    credits = {A.path: "Example Wiki", B.path: "The team"}
+    answer = _answer(SUMMARY, STEPS, searches=("reset delay",))
+    screen = Screen()
+    stream = StreamedAnswer(QUESTION, link, write=screen, credit_of=credits.get)
+    for block in answer.blocks[:streamed]:
+        stream.block(block)
+    text = screen.text + stream.rest(answer)
+    assert "/d/spec/\n\nCredit: Example Wiki\n\nCredit: The team\n\n## Follow" in text
+    assert text == answer_text(answer, QUESTION, link, credit_of=credits.get)[0]
+
+
+def test_a_window_that_lists_the_sources_apart_gets_no_credit_in_the_text() -> None:
+    answer = _answer(SUMMARY)
+    given = {"sources": False, "credit_of": lambda path: "Example Wiki"}
+    stream = StreamedAnswer(QUESTION, link, write=Screen(), **given)
+    assert "Credit" not in stream.rest(answer)
+    assert "Credit" not in answer_text(answer, QUESTION, link, **given)[0]

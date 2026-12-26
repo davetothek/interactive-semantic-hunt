@@ -54,6 +54,7 @@ from ish.interfaces import chat_log
 from ish.interfaces.copies import Opening
 from ish.interfaces.format import (
     CLOSEST_LEAD,
+    CREDIT,
     NOT_COVERED_TEXT,
     SOURCES_HEADINGS,
     answer_footer,
@@ -532,6 +533,22 @@ def kept_chunk(source: StoredSource) -> Chunk:
         start_line=source.start_line,
         end_line=source.end_line,
     )
+
+
+def kept_credits(text: str) -> list[str]:
+    """Return the line of each credit in the list of sources of a kept answer.
+
+    A kept chat holds them in its Markdown *text*, so a window shows them
+    again with no question to a server.
+    """
+    found: list[str] = []
+    listing = False
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            listing = line in SOURCES_HEADINGS
+        elif listing and line.startswith(CREDIT):
+            found.append(plain_line(line))
+    return found
 
 
 def without_sources(text: str) -> str:

@@ -265,6 +265,7 @@ class _Loop:
                 brief=turn.brief,
                 kind_of=self.session.kind_of,
                 files=self.session.files,
+                credit_of=self.session.credit_of,
             )
             text = plain(text)
         if self.draw:
@@ -296,6 +297,7 @@ class _Loop:
             render=self._drawn if self.draw else None,
             footnotes=False,
             files=self.session.files,
+            credit_of=self.session.credit_of,
         )
 
     def sources(self) -> None:

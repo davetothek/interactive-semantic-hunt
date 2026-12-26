@@ -12,6 +12,7 @@ import {
   chipsHtml,
   commandAdvice,
   commandOf,
+  copyOf,
   COMMANDS_AFTER,
   filterArgs,
   filtersLine,
@@ -33,6 +34,7 @@ import {
   type Turn,
   turnsHtml,
   withoutValue,
+  withPlainCredits,
 } from "../src/chat";
 
 /** A reply as the chat tool of an ish with commands writes one. */
@@ -361,4 +363,38 @@ test("the script of the page is valid, and runs the functions the tests check", 
   // The page gives each value that comes from the extension no way to run.
   assert.ok(!/ on[a-z]+="/.test(html));
   assert.ok(!/style="/.test(html));
+});
+
+test("a source with a credit shows it once below the sources, and Copy takes it along", () => {
+  const credit = "Example Wiki, <b>CC BY 4.0</b>";
+  const wiki = { n: 1, path: "wiki/a.md", type: "doc", symbol: "A", url: "", location: null, credit };
+  const other = { ...wiki, n: 2, path: "wiki/b.md" };
+  const read = parseReply(JSON.stringify({ chat: "c1", text: "See [1] [2].", cited: [wiki, other], searched: [] }));
+  assert.equal(read.cited[0].credit, credit);
+  const turn: Turn = { question: "why?", html: "<p>See</p>", cited: read.cited, searched: [] };
+  const html = turnsHtml([turn], false);
+  assert.equal(html.split("Credit: ").length, 2);
+  assert.ok(html.includes("Credit: Example Wiki, &lt;b&gt;CC BY 4.0&lt;/b&gt;"));
+  assert.equal(copyOf("See [1] [2].", read.cited), `See [1] [2].\n\nCredit: ${credit}\n`);
+});
+
+test("a source with no credit changes neither the page nor the copy", () => {
+  const read = parseReply(TEXT);
+  assert.equal(read.cited[0].credit, undefined);
+  assert.equal(copyOf("It runs.", read.cited), "It runs.");
+  const turn: Turn = { question: "why?", html: "<p>It runs</p>", cited: read.cited, searched: [] };
+  assert.ok(!turnsHtml([turn], false).includes("redit"));
+});
+
+test("a kept answer shows its credit as a text, and keeps every other line", () => {
+  const answer = [
+    "# why?", "", "Credit: *you* [^1].", "", "## Sources", "", "[^1]: [a.md](https://x.invalid)",
+    "", "Credit: *Wiki*, <b>CC BY 4.0</b> [x](https://e.invalid/a_b)", "", "## Follow-up searches", "", "Credit: *x*",
+  ];
+  const shown = withPlainCredits(answer.join("\n")).split("\n");
+  const changed = shown.filter((line, index) => line !== answer[index]);
+  assert.deepEqual(changed, [
+    "Credit\\: \\*Wiki\\*\\, \\<b\\>CC BY 4\\.0\\<\\/b\\> \\[x\\]\\(https\\:\\/\\/e\\.invalid\\/a\\_b\\)",
+  ]);
+  assert.equal(withPlainCredits("# why?\n\nIt resets."), "# why?\n\nIt resets.");
 });

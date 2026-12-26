@@ -1,11 +1,13 @@
 """Test how the GUI writes one option to the config file of the user."""
 
+from dataclasses import fields
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ish.interfaces.gui import config
-from ish.settings import ConfigError
+from ish.settings import ConfigError, Settings
 
 KEPT = """\
 # My settings.
@@ -99,6 +101,10 @@ class TestOverriddenBy:
         assert found == "ISH_TUI_LIMIT"
 
 
+def option(name: str) -> Any:
+    return next(f for f in fields(Settings) if f.name == name)
+
+
 class TestForm:
     def test_an_option_of_tables_is_left_out(self) -> None:
         names = {f.name for f in config.editable()}
@@ -106,5 +112,13 @@ class TestForm:
         assert "sources" not in names
 
     def test_a_list_shows_as_words_and_commas(self) -> None:
-        assert config.shown(("a", "b")) == "a, b"
-        assert config.shown(3) == "3"
+        assert config.shown(option("ignore"), ("a", "b")) == "a, b"
+        assert config.shown(option("tui_limit"), 3) == "3"
+        assert config.items(option("ignore"), "a, b ,") == ["a", "b"]
+
+    def test_a_list_of_credits_shows_one_entry_on_a_line(self) -> None:
+        """A credit holds commas of its own."""
+        entries = ("wiki=Example Wiki, CC BY 4.0", "notes=The team")
+        text = config.shown(option("source_credit"), entries)
+        assert text == "wiki=Example Wiki, CC BY 4.0\nnotes=The team"
+        assert config.items(option("source_credit"), f"{text}\n \n") == list(entries)

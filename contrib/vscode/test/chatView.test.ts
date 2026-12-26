@@ -496,6 +496,21 @@ test("Enter on a kept chat shows it again, and a history with no chat says so", 
   assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["Boot?"]);
 });
 
+test("a kept chat gives the renderer its credit escaped, and Copy the text as it is", async () => {
+  const host = new Host();
+  const { view, chat } = open(host);
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  const pick = await history(view);
+  const answer = "It arms.\n\n## Sources\n\n1. a.md\n\nCredit: *Wiki*";
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "a", turns: [{ question: "Boot?", answer }] }),
+  }));
+  pick.accept(pick.items[0]);
+  await settle();
+  assert.ok(chat()?.turns[0].html?.includes("Credit\\: \\*Wiki\\*"));
+  assert.equal(chat()?.turns[0].markdown, answer);
+});
+
 /** The commands the view runs, in its own order, as it lists them with no list of the server. */
 const OWN = ["/retry", "/edit", "/model", "/type", "/label", "/under", "/more", "/new"];
 

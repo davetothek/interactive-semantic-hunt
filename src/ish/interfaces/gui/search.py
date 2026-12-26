@@ -28,7 +28,7 @@ from nicegui.events import GenericEventArguments, KeyEventArguments
 
 from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.match import Match
-from ish.interfaces.format import display_path, symbol_of
+from ish.interfaces.format import credit_lines, display_path, symbol_of
 from ish.interfaces.gui.home import (
     OPEN_IN_EDITOR,
     Home,
@@ -437,6 +437,10 @@ class SearchView:
                 .classes(f"w-full grow ish-preview-code {CODE_PANE}")
                 .mark("preview")
             )
+            self.credit = (
+                ui.label("").classes("ish-muted text-xs ish-credit").mark("credit")
+            )
+            self.credit.set_visibility(False)
         self.head.set_visibility(False)
 
     def key_bar(self) -> Any:
@@ -917,6 +921,7 @@ class SearchView:
             self.meta.set_text("")
             self.preview.set_content(NOTHING_MARKED if self.empty_shown else "")
             self.head.set_visibility(False)
+            self.credit.set_visibility(False)
             return
         chunk = self.results[index].chunk
         session = self.home.session
@@ -935,6 +940,10 @@ class SearchView:
         )
         self.meta.set_text(f"{kind_label(chunk.kind)} · {where}")
         self.preview.set_content(self.home.source_html(chunk, self._shown_query))
+        # The preview read the source, so this asks no server.
+        credits = credit_lines([chunk.path], self.home.source.credit_of)
+        self.credit.set_text(" ".join(credits))
+        self.credit.set_visibility(bool(credits))
         self.head.set_visibility(True)
 
     def move(self, delta: int) -> None:

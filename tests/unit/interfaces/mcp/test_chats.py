@@ -61,6 +61,9 @@ class Session:
     def chat_store(self):
         return None
 
+    def credit_of(self, path: Path) -> str:
+        return ""
+
     def reach(self) -> Reach:
         return getattr(self, "reached", Reach())
 

@@ -7,6 +7,13 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- A source can ask for a credit, such as the name of a wiki and its license.
+  The Chat view shows it below the sources of an answer, and Copy takes it
+  along. The tip of a result in the Search view ends with it. It needs an ish
+  that sends the credit.
+
 ## 0.9.0 - 2026-12-25
 
 ### Added

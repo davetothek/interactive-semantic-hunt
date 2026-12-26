@@ -46,6 +46,9 @@ class Session:
         self.place = place
         self.files = Files()
 
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
+
     def chat_store(self):
         return self._store
 
@@ -895,3 +898,14 @@ class TestATitleDuringADelete:
         [deleter] = deleters
         deleter.join()
         assert ChatFolder(tmp_path).load(chat_id) is None
+
+
+@pytest.mark.parametrize("form", ["md", "json"])
+def test_an_export_takes_the_credit_of_a_source_along(tmp_path: Path, form) -> None:
+    store = ChatFolder(tmp_path)
+    session = Session(store)
+    session.credits = {Path("/tree/boot.c"): "Example Wiki"}
+    keep = chat_log.recorder(session)
+    keep("abc", (turn(),))
+    kept = store.load("abc")
+    assert chat_log.exported(kept, form).count("Credit: Example Wiki") == 1

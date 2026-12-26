@@ -86,6 +86,9 @@ class Server:
     def link(self, chunk):
         return f"https://docs.example.invalid/tree/{chunk.path}"
 
+    def credit_of(self, path):
+        return getattr(self, "credits", {}).get(path, "")
+
     def kind_of(self, chunk):
         return "doc"
 
@@ -943,3 +946,40 @@ class TestTheWholeFileOfAChunkOfAServer:
         assert found.text is None
         assert found.document
         assert found.reason == "docs/deck.pdf is a document that is not text."
+
+
+class TestTheCreditOfAServer:
+    def test_a_whole_file_and_a_chunk_each_give_it(self, server: Server) -> None:
+        remote = RemoteIsh(_settings())
+        page = Path("docs/gain.md")
+        assert remote.credit_of(page) == ""
+        server.credits = {page: "Example Wiki"}
+        assert remote.credit_of(page) == "Example Wiki"
+        server.credits = {}
+        server.read = lambda tool, given: json.dumps({"text": "x", "credit": "A\nB"})
+        assert remote.whole(replace(GAIN, path=page)).credit == "A B"
+        assert remote.credit_of(page) == "A B"
+
+    def test_each_listing_cleans_it_and_keeps_the_rest(self, server: Server) -> None:
+        entry = {"name": "wiki", "chunks": 1}
+        listed = [entry | {"credit": "A\x1b"}, entry]
+        clean = [entry | {"credit": "A\ufffd"}, entry]
+        told = {"entries": listed, "sources": listed, "note": "x"}
+        server.read = lambda tool, given: json.dumps(told)
+        remote = RemoteIsh(_settings())
+        assert remote.entries("sources") == clean
+        assert json.loads(remote.listing("sources")) == told | {"entries": clean}
+        assert remote.about() == told | {"sources": clean}
+
+    def test_a_listing_with_no_credit_stays_as_the_server_wrote_it(
+        self, server: Server
+    ) -> None:
+        for reply in ('{"entries":  [{"name": "a"}]}', "no JSON", '"credit"', "[]"):
+            server.read = lambda tool, given, reply=reply: reply
+            assert RemoteIsh(_settings()).listing("sources") == reply
+
+    @pytest.mark.parametrize("sources", [7, ["credit"], None])
+    def test_an_about_of_another_shape_stays(self, server: Server, sources) -> None:
+        told = {"about": "x", "sources": sources}
+        server.read = lambda tool, given: json.dumps(told)
+        assert RemoteIsh(_settings()).about() == told

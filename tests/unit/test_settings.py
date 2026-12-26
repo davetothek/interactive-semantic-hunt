@@ -1572,7 +1572,7 @@ class TestAboutASource:
     """A [[sources]] table says in a sentence what its source holds."""
 
     def test_a_table_gives_its_about_to_the_option(self, tmp_path: Path) -> None:
-        from ish.application.named_sources import parse_abouts
+        from ish.application.named_sources import parse_texts
 
         config = tmp_path / "config.toml"
         config.write_text(
@@ -1583,7 +1583,7 @@ class TestAboutASource:
         )
         settings = load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
         assert settings.source_about == ("fw=Board firmware, the firmware folder",)
-        assert parse_abouts(settings.source_about) == {
+        assert parse_texts(settings.source_about) == {
             "fw": "Board firmware, the firmware folder"
         }
 
@@ -1600,10 +1600,59 @@ class TestAboutASource:
             load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
 
     def test_a_later_entry_for_one_name_wins_and_a_bare_one_is_skipped(self) -> None:
-        from ish.application.named_sources import parse_abouts
+        from ish.application.named_sources import parse_texts
 
         entries = ("fw=old", "fw=new", "noname", "=nameless", "empty=")
-        assert parse_abouts(entries) == {"fw": "new"}
+        assert parse_texts(entries) == {"fw": "new"}
+
+
+class TestCreditOfASource:
+    """A [[sources]] table names whom the texts of its source come from."""
+
+    CREDIT = "Example Wiki, CC BY 4.0, https://example.com/license"
+
+    def _file(self, tmp_path: Path, credit: str) -> Path:
+        config = tmp_path / "config.toml"
+        config.write_text(
+            '[[sources]]\nname = "wiki"\nurl = "https://x.invalid/wiki.git"\n'
+            f"credit = {credit}\n"
+        )
+        return config
+
+    def test_a_table_gives_its_credit_to_the_option(self, tmp_path: Path) -> None:
+        config = self._file(tmp_path, f'"{self.CREDIT}"')
+        settings = load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
+        assert settings.source_credit == (f"wiki={self.CREDIT}",)
+        assert settings.sources == ("wiki=https://x.invalid/wiki.git",)
+
+    @pytest.mark.parametrize("value", ["3", '" "', "[]"])
+    def test_a_credit_that_is_no_text_is_refused(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        config = self._file(tmp_path, value)
+        with pytest.raises(ConfigError, match="credit takes a text"):
+            load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
+
+    @pytest.mark.parametrize(
+        "value", ['["https://me:sec@r/et@x/"]', '{ by = "https://me:sec@r/et@x/" }']
+    )
+    def test_an_error_of_a_credit_shows_no_password(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        """The error quoted the value, with the password of its URL."""
+        config = self._file(tmp_path, value)
+        with pytest.raises(ConfigError, match="entry 'wiki': credit takes") as caught:
+            load_settings(start=tmp_path, environ={"ISH_CONFIG": str(config)})
+        assert "et@" not in f"{caught.value} {caught.value.__cause__}"
+
+    def test_a_credit_of_the_environment_keeps_its_commas(self, tmp_path: Path) -> None:
+        given = {"ISH_SOURCE_CREDIT": f"wiki={self.CREDIT}\nnotes=The team"}
+        settings = load_settings(start=tmp_path, environ=given)
+        assert settings.source_credit == (f"wiki={self.CREDIT}", "notes=The team")
+
+    def test_a_file_in_a_tree_sets_no_credit(self) -> None:
+        """A tree could hide the credit of a source, or give a false one."""
+        assert "source_credit" in NOT_FROM_A_TREE
 
 
 class TestIncludeRoot:

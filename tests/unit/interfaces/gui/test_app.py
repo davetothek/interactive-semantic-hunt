@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Coroutine, Sequence
 from contextlib import ExitStack
 from dataclasses import fields, replace
@@ -307,6 +308,9 @@ class FakeSession:
 
     def query_for(self, question: str, history: str) -> str:
         return question
+
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
 
     def kind_of(self, chunk: Chunk) -> str:
         return "code"
@@ -1985,6 +1989,9 @@ class FakeRemote:
         names = {"types": ["spec"], "labels": ["specs"]}[kind]
         entries = [{"name": name, "chunks": 3} for name in names]
         return json.dumps({"kind": kind, "entries": entries})
+
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
 
     def kind_of(self, chunk: Chunk) -> str:
         return "doc"
@@ -3990,6 +3997,28 @@ class TestSettings:
             assert self.path(tmp_path).read_text() == 'ignore = [".git", "build"]\n'
 
         simulate(FakeSession(), test, tmp_path)
+
+    def test_a_credit_keeps_its_commas_and_a_line_is_one_entry(
+        self, tmp_path: Path
+    ) -> None:
+        """The form cut a credit at each comma, and so dropped its license."""
+        credit = "wiki=Example Wiki, CC BY 4.0, https://example.com/license"
+        session = FakeSession()
+        session.settings = replace(session.settings, source_credit=(credit,))
+
+        async def test(user: User, window: app.Window) -> None:
+            field = window.settings_view._widgets["source_credit"]
+            assert field.value == credit
+            typed = user.find(marker="setting-source_credit")
+            typed.type("\nnotes=The team")
+            # Enter starts the next line, so the field saves when it loses focus.
+            typed.trigger("keydown.enter")
+            assert not self.path(tmp_path).exists()
+            typed.trigger("blur")
+            written = tomllib.loads(self.path(tmp_path).read_text())
+            assert written == {"source_credit": [credit, "notes=The team"]}
+
+        simulate(session, test, tmp_path)
 
     def test_the_editor_applies_at_once(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:

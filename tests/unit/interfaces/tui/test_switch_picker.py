@@ -106,6 +106,9 @@ class Far(FakeSession):
     def filters_of(self, query: str = "") -> Any:
         raise AssertionError("a server knows no filters of this machine")
 
+    def credit_of(self, path: Path) -> str:
+        return getattr(self, "credits", {}).get(path, "")
+
     def text_of(self, _chunk: Chunk) -> str | None:
         return self.sent
 

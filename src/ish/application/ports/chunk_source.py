@@ -10,8 +10,10 @@ machine that asks decides which model reads the text.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ish.domain.address import credit_text
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
 
@@ -39,6 +41,16 @@ NOT_UNDERSTOOD = "sent a reply that ish does not understand."
 
 class ChunkSourceError(Exception):
     """Report a source that cannot be reached, refuses a call, or answers badly."""
+
+
+def credit_in(sent: Mapping[str, Any]) -> str:
+    """Return the ``credit`` that a server *sent*, cleaned, or "" for none.
+
+    A server wrote the text, so clean it as ``Files.credit_of()`` cleans the
+    credit of a source here.
+    """
+    credit = sent.get("credit")
+    return credit_text(credit) if isinstance(credit, str) else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +156,10 @@ class ChunkSource(Protocol):
 
     def link(self, chunk: Chunk) -> str:
         """Return the URL the source gave for *chunk*."""
+        ...
+
+    def credit_of(self, path: Path) -> str:
+        """Return the credit the source gave for the texts of *path*, or ""."""
         ...
 
     def kind_of(self, chunk: Chunk) -> str:

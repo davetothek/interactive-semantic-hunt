@@ -98,6 +98,8 @@ test("an entry of _meta is read as a result with its summary", () => {
 });
 
 test("an entry with an empty summary or no score still reads", () => {
+  assert.equal(parseEntry({ ...ENTRY, credit: "Example Wiki" })?.credit, "Example Wiki");
+  assert.equal(parseEntry({ ...ENTRY, credit: 7 })?.credit, undefined);
   const result = parseEntry({ ...ENTRY, summary: "", score: undefined });
   assert.equal(result?.summary, undefined);
   assert.equal(result?.score, 0);

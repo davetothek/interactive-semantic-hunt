@@ -15,6 +15,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   such as `wiki+https://` then reads a tree through the package. A URL with
   an unknown name before `+` is an error of `sources`. Before, only the
   refresh of that tree failed. `ish doctor` lists what each package gives.
+- A `[[sources]]` table takes `credit`, one line that names whom the texts of
+  the source come from and their license. ish shows it once wherever it shows
+  a text of that source: in the terminal, the window, a copy, an export, the
+  replies of the MCP tools, and the editor clients. A package of `extensions`
+  can give the credit of its sources, and a server gives it to `ish remote`.
 
 ### Changed
 
@@ -71,6 +76,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A git URL of `sources` with a user name, such as `https://me@host/fw.git`,
   works, and the name chooses the login. Before, ish could not reach the
   server.
+- A low preview in the picker opens with the first line of the result in view.
+  Before, the three lines of the file above it could fill the preview.
 
 ## 0.28.0 - 2026-12-25
 

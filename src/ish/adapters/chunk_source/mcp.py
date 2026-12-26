@@ -22,6 +22,7 @@ from ish.application.ports.chunk_source import (
     ChunkText,
     Found,
     Sources,
+    credit_in,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
@@ -84,6 +85,7 @@ class McpChunkSource:
         self.host = self._client.host
         self._links: dict[Chunk, str] = {}
         self._types: dict[Chunk, str] = {}
+        self._credits: dict[Path, str] = {}
 
     @property
     def version(self) -> str:
@@ -218,12 +220,19 @@ class McpChunkSource:
         """
         return self._links.get(chunk, "")
 
+    def credit_of(self, path: Path) -> str:
+        """Return the credit the server gave for *path*, or an empty text.
+
+        A server of an older release gives none.
+        """
+        return self._credits.get(path, "")
+
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*, or an empty text."""
         return self._types.get(chunk, "")
 
     def _chunk(self, entry: Mapping[str, Any]) -> Chunk:
-        """Return the chunk *entry* describes, and keep its link and type.
+        """Return the chunk *entry* describes, and keep its link, type, and credit.
 
         The text stays empty. A chunk is the place of a text, and the
         text travels beside it. Keep a place that is not lines, such as
@@ -249,6 +258,7 @@ class McpChunkSource:
         link = str(entry["url"])
         self._links[chunk] = link if link.lower().startswith(WEB_LINKS) else ""
         self._types[chunk] = str(entry["type"])
+        self._credits[chunk.path] = credit_in(entry)
         return chunk
 
 
@@ -273,6 +283,9 @@ def _entries(sent: Any, count: int) -> tuple[Mapping[str, Any], ...] | None:
         kept["name"] = entry["name"] if isinstance(entry.get("name"), str) else None
         if not entry["url"].lower().startswith(WEB_LINKS):
             kept["url"] = ""
+        credit = credit_in(entry)
+        if credit:
+            kept["credit"] = credit
         entries.append(kept)
     return tuple(entries)
 

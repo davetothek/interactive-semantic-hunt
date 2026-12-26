@@ -135,6 +135,28 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `entries` first, else from `results`. It reads the lines of the text
   only when a server sends neither, as an older server does. `ish remote
   mcp` passes on what the server sent, and adds the `words` itself.
+- `Files.credit_of()` alone decides the credit of a path: the credit of the
+  user first, then the one of the source. `credit_text()` of
+  `domain/address.py` cleans and bounds the text, here and for what a server
+  sent. It keeps each word but a password, where `words_of()` cuts too much. A
+  front end asks `Session.credit_of()`, with the path of a chunk, and never
+  reads `source_credit`. `RemoteIsh` gives what the server sent.
+- Show the credit once for each source wherever a text of the source shows
+  or leaves ish: `credit_lines()` of `interfaces/format.py` writes the lines.
+  A line of a result shows a name and a place, so it has none, and never put
+  a credit in the plain or the grep shape. A reply of MCP gives it as
+  `credit` beside a text, through `credited()`, and leaves the field out when
+  there is none.
+- Ask for a credit after the read of the text. The first question about a
+  source of a package imports that package, unless a read did.
+- A kept chat holds the credits in the Markdown of its answer.
+  `kept_credits()` reads them there, so a window asks nobody. A window that
+  reads a source of such a chat again asks for the credit of that text too.
+- A credit is no Markdown. A front end that gives a whole answer to a renderer
+  of Markdown escapes the credits below its sources first.
+- A credit is no source and no instruction, so no prompt of a model holds it.
+  A private copy of a file holds none, because its lines are the lines of the
+  file.
 - `marks_of()` of `interfaces/results.py` decides the mark of each line
   of a source. A bold number says that the line is in the result. The
   accent color says that the line holds a word of the query. No mark is
@@ -350,6 +372,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - The Settings view builds its form from `Settings`. A change goes
   through `option_value()` and `src/ish/interfaces/gui/config.py`, which writes one key and
   keeps the rest of the file.
+  A list option whose `split` is a line end, such as `source_credit`, gets a
+  field of several lines, because an item can hold a comma.
 - The status line names the server once, in the place. What Search found
   goes through `Window.show_found()`, so no other view shows it.
 - Every color is a role of a palette in `src/ish/interfaces/gui/theme.py`. A

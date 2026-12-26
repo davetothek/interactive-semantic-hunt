@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -139,6 +139,32 @@ def cut_left(text: str, width: int) -> str:
     if 0 < slash < len(kept) - 1:
         kept = kept[slash:]
     return f"…{kept}"
+
+
+# Gives the credit of a path, "" for none: ``Session.credit_of``.
+CreditOf = Callable[[Path], str]
+
+# What the line of a credit starts with, in every front end.
+CREDIT = "Credit: "
+
+
+def credit_lines(paths: Iterable[Path], credit_of: CreditOf | None) -> list[str]:
+    """Return one line for each different credit of *paths*, in their order.
+
+    A front end shows the lines once below the texts of *paths*, and
+    nothing when no path has a credit.
+    """
+    if credit_of is None:
+        return []
+    found = dict.fromkeys(credit_of(path) for path in dict.fromkeys(paths))
+    return [plain_line(f"{CREDIT}{credit}") for credit in found if credit]
+
+
+def with_credits(text: str, credits: Sequence[str]) -> str:
+    """Return *text*, which leaves ish, with each line of *credits* below it."""
+    if not credits:
+        return text
+    return "\n".join([text.rstrip("\n"), "", *credits, ""])
 
 
 def symbol_of(chunk: Chunk) -> str:
@@ -776,13 +802,16 @@ def format_answer(
     base: Path | None = None,
     kind_of: Callable[[Chunk], str] | None = None,
     files: Files | None = None,
+    credit_of: CreditOf | None = None,
 ) -> str:
     """Format an answer as Markdown that a person reads from the top down.
 
     See ``answer_text``, which also returns the sources in the order of
     their numbers.
     """
-    return answer_text(answer, question, link, base, kind_of, files=files)[0]
+    return answer_text(
+        answer, question, link, base, kind_of, files=files, credit_of=credit_of
+    )[0]
 
 
 def answer_text(
@@ -795,6 +824,7 @@ def answer_text(
     footnotes: bool = True,
     files: Files | None = None,
     sources: bool = True,
+    credit_of: CreditOf | None = None,
 ) -> tuple[str, list[Chunk]]:
     """Return an answer as Markdown, and its sources in the order of their numbers.
 
@@ -805,7 +835,8 @@ def answer_text(
     link, and a directory stay whole. List each source as a link with its
     file name and lines, and below it what kind of file it is, its
     heading, and its directory. Name the acronyms the answer uses, and
-    what each stands for, before the sources. For a question the
+    what each stands for, before the sources. End the list with each credit
+    that *credit_of* gives of a source. For a question the
     documents do not cover, list the closest sources. With *footnotes*
     False, mark a citation as `` [n]`` and list the sources as a numbered
     list, as a chat shows them.
@@ -830,6 +861,7 @@ def answer_text(
         footnotes=footnotes,
         files=files,
         sources=sources,
+        credit_of=credit_of,
     )
     return "\n".join(lines + tail), cited
 
@@ -877,12 +909,15 @@ def answer_tail(
     footnotes: bool = True,
     files: Files | None = None,
     sources: bool = True,
+    credit_of: CreditOf | None = None,
 ) -> tuple[list[str], list[Chunk]]:
     """Return the lines after the text of an answer, and its sources by number.
 
     Name the acronyms and list the sources of a covered answer, with the
     numbers its text gave them in *numbers*. For a question the documents
-    do not cover, list the closest sources. End with the follow-up searches.
+    do not cover, list the closest sources. Give each credit that
+    *credit_of* knows of a source once, as a paragraph below the list. End
+    with the follow-up searches.
     With *sources* False, leave the lists of sources out, for a window
     that shows them beside the answer. The sources are still returned.
     """
@@ -920,10 +955,21 @@ def answer_tail(
             chunk.path.parent, base, files, openable=False
         ).as_posix()
         lines.append(f"{indent}{directory}/")
+    if sources:
+        lines += _credit_paragraphs(cited, credit_of)
     if answer.searches:
         lines += ["", "## Follow-up searches", ""]
         lines += [_fill(query, "- ", "  ") for query in answer.searches]
     return lines, cited
+
+
+def _credit_paragraphs(cited: Sequence[Chunk], credit_of: CreditOf | None) -> list[str]:
+    """Return each credit of *cited* as a paragraph of Markdown below a list.
+
+    Do not wrap it, so its URL pastes whole.
+    """
+    credits = credit_lines((chunk.path for chunk in cited), credit_of)
+    return [line for credit in credits for line in ("", credit)]
 
 
 def format_brief(answer: Answer) -> str:
@@ -953,6 +999,7 @@ def format_chat(
     kind_of: Callable[[Chunk], str] | None = None,
     files: Files | None = None,
     sources: bool = True,
+    credit_of: CreditOf | None = None,
 ) -> tuple[str, list[Chunk]]:
     """Return one reply of a chat as Markdown, and its sources by number.
 
@@ -961,7 +1008,8 @@ def format_chat(
 
     Mark a citation as `` [n]``, and list the sources as a numbered list
     of links. A brief reply is the short answer and one item for each
-    source it cites, so a short reply stays checkable. A full reply is
+    source it cites, so a short reply stays checkable, with the credits of
+    these sources. A full reply is
     the answer as ``answer_text`` writes it. A question the sources do
     not cover says so in one line.
     """
@@ -977,6 +1025,7 @@ def format_chat(
             footnotes=False,
             files=files,
             sources=sources,
+            credit_of=credit_of,
         )
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
@@ -990,6 +1039,7 @@ def format_chat(
             shown = display_path(c.path, files=files, openable=False)
             place = f"{shown}{c.location.render()}"
             lines.append(f"{n}. {_linked(place, link(c))}")
+        lines += _credit_paragraphs(cited, credit_of)
     return "\n".join(lines), cited
 
 
@@ -1089,11 +1139,13 @@ class SourceList:
     """The sources of one answer, in the order of their numbers.
 
     *cited* is False for the closest sources of a question that the
-    documents do not answer.
+    documents do not answer. *credits* holds the line of each credit that
+    the sources ask for, once.
     """
 
     cited: bool
     lines: tuple[SourceLine, ...]
+    credits: tuple[str, ...] = ()
 
 
 def source_list(
@@ -1103,6 +1155,7 @@ def source_list(
     kind_of: Callable[[Chunk], str] | None = None,
     files: Files | None = None,
     base: Path | None = None,
+    credit_of: CreditOf | None = None,
 ) -> SourceList:
     """Return *sources*, numbered from 1, as the lines of a terminal name them.
 
@@ -1125,7 +1178,8 @@ def source_list(
                 url=plain_line(link(chunk)),
             )
         )
-    return SourceList(covered, tuple(lines))
+    credits = credit_lines((chunk.path for chunk in sources), credit_of)
+    return SourceList(covered, tuple(lines), tuple(credits))
 
 
 def _cost(cost: float | None) -> str:
@@ -1461,8 +1515,8 @@ def _one_line(text: str) -> str:
 def listing_lines(entries: Sequence[Mapping[str, object]]) -> list[str]:
     """Return each source, label, or type of a listing as one line of columns.
 
-    Write the name, then the count of chunks. A source adds where it is
-    and its labels. Pad each column to its widest cell.
+    Write the name, then the count of chunks. A source adds where it is,
+    its labels, and its credit. Pad each column to its widest cell.
     """
     rows = [
         [
@@ -1486,11 +1540,19 @@ def listing_lines(entries: Sequence[Mapping[str, object]]) -> list[str]:
 
 
 def _source_cells(entry: Mapping[str, object]) -> list[str]:
-    """Return where a source is and its labels, or nothing for a label or a type."""
+    """Return where a source is, its labels, and its credit, or nothing.
+
+    A label and a type have none of the three.
+    """
     if "server" not in entry:
         return []
     where = f"{entry['server']} {entry.get('where', '')}".rstrip()
     if entry.get("revision"):
         where += f"@{entry['revision']}"
     labels = entry.get("labels")
-    return [where, ",".join(map(str, labels)) if isinstance(labels, list) else ""]
+    credit = entry.get("credit")
+    return [
+        where,
+        ",".join(map(str, labels)) if isinstance(labels, list) else "",
+        f"{CREDIT}{credit}" if credit else "",
+    ]

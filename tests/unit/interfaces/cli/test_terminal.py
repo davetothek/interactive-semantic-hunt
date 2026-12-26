@@ -823,3 +823,45 @@ class TestNumbers:
     )
     def test_a_run_of_numbers_shows_its_ends(self, numbers, shown) -> None:
         assert term._numbers(numbers) == shown
+
+
+class TestTheCreditOfTheSources:
+    """The credit of a source is grey below the list, and no Markdown."""
+
+    CREDIT = "Example *Wiki* [1], https://example.com/a_b_c"
+
+    def _answer(self) -> Answer:
+        return _cited(_chunk("wiki/a.md", "A"), _chunk("wiki/b.md", "B"))
+
+    def test_the_compact_form_wraps_it_in_grey(self) -> None:
+        answer = self._answer()
+        sources = fmt.source_list(
+            True, answer.sources, lambda c: "", credit_of=lambda path: self.CREDIT
+        )
+        shown = term.compact("Text", width=40, color=False, sources=sources)
+        assert shown.split("\n")[-2:] == [
+            "Credit: Example *Wiki* [1],",
+            "https://example.com/a_b_c",
+        ]
+        grey = term.compact("Text", width=80, color=True, sources=sources)
+        assert grey.split("\n")[-1] == f"\x1b[90mCredit: {self.CREDIT}\x1b[0m"
+
+    def test_a_reply_of_a_chat_shows_it_as_it_is(self) -> None:
+        text, _cites = fmt.format_chat(
+            self._answer(),
+            "q",
+            lambda c: "https://example.com/p",
+            brief=True,
+            credit_of=lambda path: self.CREDIT,
+        )
+        assert text.endswith(f"\n\nCredit: {self.CREDIT}")
+        shown = term.rendered(text, width=80, color=False)
+        assert shown.split("\n")[-1] == f"Credit: {self.CREDIT}"
+        grey = term.rendered(text, width=80, color=True, grey_sources=True)
+        assert grey.split("\n")[-1] == f"\x1b[90mCredit: {self.CREDIT}\x1b[0m"
+
+    def test_a_paragraph_of_an_answer_with_the_same_start_keeps_its_marks(
+        self,
+    ) -> None:
+        shown = term.rendered("Credit: *you*", width=80, color=False)
+        assert shown == "Credit: you"

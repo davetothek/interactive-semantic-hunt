@@ -33,8 +33,9 @@ from ish.application.beneath import (
     open_regular,
     real_path,
 )
-from ish.application.ports.file_source import FileSource
+from ish.application.ports.file_source import Credited, FileSource
 from ish.application.ports.parser import MAX_FILE_BYTES
+from ish.domain.address import credit_text
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,7 @@ class Files:
         base: Path | None = None,
         places: Mapping[Path, str] | None = None,
         labels: Mapping[Path, Sequence[str]] | None = None,
+        credits: Mapping[Path, str] | None = None,
     ) -> None:
         """Read each source of *mounts* under its root.
 
@@ -181,7 +183,8 @@ class Files:
         is the directory that holds every root. With none, it is the
         directory that holds the parent of each root. *places* names
         each directory on the disk that has a name. *labels* gives the
-        labels of a root of a source or of a place.
+        labels of a root of a source or of a place, and *credits* the
+        credit that the user wrote for one.
         """
         self._mounts = dict(mounts or {})
         self._indexed = indexed
@@ -193,6 +196,7 @@ class Files:
         self._labels = {
             root: frozenset(given) for root, given in (labels or {}).items()
         }
+        self._credits = dict(credits or {})
         names = {root: root.relative_to(self._base).as_posix() for root in self._mounts}
         self._names = names | self._places
         # Where each name would sit under the base, and the root it names.
@@ -280,6 +284,10 @@ class Files:
             return None
         return (Path(self._names[root]) / path.relative_to(root)).as_posix()
 
+    def root_of(self, name: str) -> Path | None:
+        """Return the root of the source or the place called *name*, or None."""
+        return self._spots.get(self._base / name)
+
     def locate(self, named: Path) -> Path | None:
         """Return the path that *named* gives, or None for a path with no name.
 
@@ -323,6 +331,29 @@ class Files:
             if path == root or root in path.parents:
                 found |= labels
         return found
+
+    def credit_of(self, path: Path) -> str:
+        """Return the credit that a text of *path* asks for, or "" for none.
+
+        It is one line that is safe to show: ``credit_text()`` cleans it,
+        bounds it, and takes the password of a URL out. The credit of the user
+        wins over the credit that the source itself gives. Asking a source of a
+        package can import that package.
+
+        A place inside another place with a credit has the credit of the inner
+        one, when it has one. A source on a server is in no place, although
+        its root can be in the directory of one.
+        """
+        mount = self.mount_of(path)
+        if mount in self._credits:
+            return credit_text(self._credits[mount])
+        if mount is not None:
+            source = self._mounts[mount]
+            return credit_text(source.credit) if isinstance(source, Credited) else ""
+        holding = [r for r in self._credits if path == r or r in path.parents]
+        if not holding:
+            return ""
+        return credit_text(self._credits[max(holding, key=lambda r: len(r.parts))])
 
     def _place_of(self, path: Path) -> Path | None:
         """Return the innermost place on the disk that holds *path*, or None."""

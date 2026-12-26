@@ -12,6 +12,9 @@ the URL and the revision of the ``sources`` entry:
         def prepare(self, paths, stamps=None) -> None: ...
         def prefetch(self, paths, stamps=None) -> None: ...
 
+A source whose texts ask for a credit has a ``credit`` too, the
+``Credited`` port. The guard passes the one of a package on.
+
 To add a server to ish:
 
 1. Write the class in a new module in this package, beside the others.
