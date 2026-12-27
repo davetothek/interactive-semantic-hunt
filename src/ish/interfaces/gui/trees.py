@@ -352,6 +352,8 @@ class TreesView:
         # its end: the one of the open tree, and each Refresh of another
         # tree that waits for another program.
         self._behind: dict[Path, tuple[Refresher, asyncio.Event]] = {}
+        # How often a person asked for a Refresh of the open tree.
+        self._asked = 0
         # The other trees whose Refresh runs or waits, so a second click
         # starts no second one.
         self._indexing: set[Path] = set()
@@ -1287,14 +1289,24 @@ class TreesView:
                 unread = bool(failed) and isinstance(failed[0], StoreUnreadable)
                 left = left or reached[0].left is not None
                 self._keep_end(path, refreshed=not left, left=left and not unread)
+                if left:
+                    # The index is not up to date. The note says why.
+                    home.note = reached[0].notice
                 if build and not left:
                     await self._show_indexed(path, held[0])
                 elif stepped or left:
+                    asked = self._asked
+                    await home.search_again()
+                    await self.show_tree_status()
                     # Another program can repair an index during the refresh.
                     # Read the note after the status, which a tick compares.
-                    await self.show_tree_status()
-                    home.note = await self._note(reached[0].left)
-                    await home.search_again()
+                    note = await self._note(reached[0].left)
+                    if session is not home.session or asked != self._asked:
+                        # A newer Refresh, or another tree, shows its own end.
+                        return
+                    if note != home.note:
+                        home.note = note
+                        await home.search_again()
                 elif self._status and self._keepers is not None:
                     self._show_open(self._keepers)
                 if unread:
@@ -1362,6 +1374,7 @@ class TreesView:
         if not home.remote_on and home.session.refreshing:
             home.status.set_text(REFRESHING_NOW)
             return
+        self._asked += 1
         if not home.remote_on:
             loop = asyncio.get_running_loop()
             session, path = home.session, home.session.path

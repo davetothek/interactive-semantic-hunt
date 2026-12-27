@@ -7091,6 +7091,58 @@ class TestARefreshBesideAnotherProgram:
             goes_on.set()
             session.close()
 
+    def test_the_end_of_a_refresh_keeps_the_text_of_a_newer_one(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], monkeypatch
+    ) -> None:
+        """The older one searched again, and wrote "The search failed" over it."""
+        from ish import bootstrap
+        from tests.paused_refresh import StubEmbedder
+
+        settings, (tree, _other) = pair
+        (tree / "late.py").write_text("def late():\n    return 2\n")
+        file = bootstrap.catalog(settings).path_for(tree)
+        session = Ish(tree, settings=settings)
+        ended, goes_on = asyncio.Event(), threading.Event()
+
+        class Waits(StubEmbedder):
+            def embed_documents(self, texts, *args, **kwargs):
+                assert goes_on.wait(20)
+                return super().embed_documents(texts, *args, **kwargs)
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Waits())
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.trees_view
+            read = view._note
+
+            async def note(left: str | None = None) -> str | None:
+                self.new_tables(file)
+                await view.refresh()
+                asyncio.get_running_loop().call_soon(ended.set)
+                return "another note"
+
+            view._note = note  # type: ignore[method-assign]
+            goes_on.set()
+            await asyncio.wait_for(ended.wait(), 20)
+            view._note = read  # type: ignore[method-assign]
+            await window.search_view._searcher.submit(
+                asyncio.get_running_loop(), lambda: None
+            )
+            await asyncio.sleep(0)
+            assert window.status.text == str(StoreTooNew(tree))
+            assert window.note != "another note"
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            goes_on.set()
+            session.close()
+
     def test_a_row_does_not_count_the_chunks_of_a_source(
         self, tmp_path: Path, pair: tuple[Settings, list[Path]], with_source: Settings
     ) -> None:
