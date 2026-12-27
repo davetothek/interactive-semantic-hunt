@@ -24,6 +24,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ish.domain.release import newer
+
 
 class Phase(StrEnum):
     """What the daemon does with one index now."""
@@ -176,6 +178,20 @@ class Absence(StrEnum):
     ELSEWHERE = "elsewhere"
     """*index*, *own*: the daemon writes other indexes than this program reads."""
 
+    NEWER = "newer"
+    """*pid*, *version*, *this*: a newer ish runs the daemon, with other messages.
+
+    *version* is the one of the daemon, and *this* the one of this program.
+    """
+
+    OLD_SERVICE = "old service"
+    """The fields of ``NEWER``: the service starts an older ish, with other messages."""
+
+    UNLIKE = "unlike"
+    """The fields of ``NEWER``: the daemon has other messages for another reason.
+
+    It is older and this program replaces none, or nobody can order the two."""
+
     STOPPING = "stopping"
     """*reason*: the daemon said that it ends."""
 
@@ -258,7 +274,20 @@ class Daemon(Protocol):
         ...
 
     def stop(self, reason: StopReason) -> None:
-        """Ask the daemon to end now, for one of ``REASONS_TO_ASK``."""
+        """Ask the daemon to end now, for one of ``REASONS_TO_ASK``.
+
+        A daemon of each release takes this call.
+        """
+        ...
+
+    @property
+    def old_service(self) -> str | None:
+        """Return the version of the daemon when its service starts an older ish.
+
+        Return None for any other daemon that gave the last answer, and before
+        the first one. The answer counts all the same. ``freshness.old_service()``
+        gives the text.
+        """
         ...
 
     def close(self) -> None:
@@ -272,8 +301,62 @@ class Daemon(Protocol):
 CONTROL = 1
 """The number of the messages, which the daemon gives in ``_meta`` of the handshake.
 
-A new field keeps the number, and a new meaning changes it.
+A new field keeps the number, and a new meaning changes it. The handshake and
+``stop`` have one form under every number, so an ish of each release can end any
+daemon.
 """
+
+
+@dataclass(frozen=True, slots=True)
+class Greeting:
+    """What the daemon says of itself in the handshake."""
+
+    version: str
+    control: int
+    index: Path
+    started_by: str
+
+
+class Fit(StrEnum):
+    """How a program goes on with the daemon that it found."""
+
+    USE = "use"
+    OLD_SERVICE = "old service"
+    """Use it, and say that the service starts an older ish."""
+    REPLACE = "replace"
+    """End it, and start the one of this program."""
+
+
+def fit_of(
+    daemon: Greeting,
+    version: str,
+    index: Path | None,
+    *,
+    replaces: bool,
+    to_stop: bool = False,
+) -> Fit | Absence:
+    """Decide how a program of *version* goes on, or why it leaves *daemon* alone.
+
+    With *index*, the program takes only the daemon that writes there. A program
+    that *replaces* may end a daemon and start its own. It does so for an older
+    daemon alone, so two installs never replace each other in turn. No program
+    replaces the daemon of the service, because the service starts the same one
+    again. A call *to_stop* the daemon fits each release.
+    """
+    if index is not None and daemon.index != index:
+        return Absence.ELSEWHERE
+    if to_stop:
+        return Fit.USE
+    talks = daemon.control == CONTROL
+    if newer(version, daemon.version):
+        if daemon.started_by == "service":
+            return Fit.OLD_SERVICE if talks else Absence.OLD_SERVICE
+        if replaces:
+            return Fit.REPLACE
+    if talks:
+        return Fit.USE
+    return Absence.NEWER if newer(daemon.version, version) else Absence.UNLIKE
+
 
 FULL = -32001
 """The code of the one error that a daemon with no free connection sends.
@@ -307,6 +390,17 @@ With hundreds of trees that wait, the states otherwise pass the limit of a line.
 
 Line = Mapping[str, Any]
 """A message or a part of one, as the object that JSON holds."""
+
+
+def greeting_of(hello: Line) -> Greeting:
+    """Return what the reply to ``initialize`` says of the daemon."""
+    meta = hello["_meta"]
+    return Greeting(
+        version=hello["serverInfo"]["version"],
+        control=meta["control"],
+        index=Path(meta["index"]),
+        started_by=meta["started_by"],
+    )
 
 
 def state_line(state: TreeState, text_of: Callable[[Problem], str]) -> Line:

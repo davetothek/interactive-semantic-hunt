@@ -372,6 +372,17 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the head and the body of the reply.
 - Run an update only when a person asks: `ish update`, or the button of
   the window. Show the command before it runs.
+- `ish update` holds the lock of the daemon while the tool runs, so no program
+  starts a daemon from an install that is half new. It builds the starter and the
+  service manager before the tool changes the files. It starts a daemon again on
+  each way out when one ran before. A fault of the daemon never stops an update. With
+  `daemon = "never"` and no service, nothing starts the next daemon, so it leaves the
+  one that runs alone.
+- `ish update` runs under `not_terminated()` of `interfaces/signals.py`, not under
+  `terminated_as_interrupt()`. An interrupt makes `subprocess.run` kill the tool, and
+  that leaves a broken install. Do not ignore SIGHUP there, because the tool takes
+  that over, and then dies at its first write to the closed terminal, in the middle
+  of its work. The guard is around the end of the daemon as well.
 - Run a command only for a tool that installed ish from PyPI. For any
   other install, say what is out and run nothing.
 
@@ -564,7 +575,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   asks the daemon first, and asks `processes.daemon_has()` before each signal,
   because another program can have the pid by then. It is False for each process of
   Windows, so ish sends no signal there. It also ends a daemon that
-  waited for the lock and took it. A free lock is the proof that
+  waited for the lock and took it. `ish update` ends the daemon through it too. A
+  free lock is the proof that
   the daemon writes no more. Its process can live a moment longer, so `ish daemon
   restart` calls `restart()` of the `ServiceManager` for a daemon of the service. A
   `start()` of a service that still runs does nothing.

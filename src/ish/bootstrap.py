@@ -989,14 +989,29 @@ def build_daemon(
     With *settings*, each call raises ``NoDaemon`` when the daemon writes the
     indexes in another directory than *settings* name. With None, take the
     daemon that runs, whatever directory it writes. With *starter*, a call that
-    finds no daemon starts one. A program that only looks gives none.
+    finds no daemon starts one, and a call that finds one of an older ish replaces
+    it, unless the option ``daemon`` is ``never``. A program that only looks gives
+    none.
+
+    The program keeps the version that the disk held at its first call of this
+    function. So a program that stays open makes that call as it starts, before an
+    update can change the disk.
     """
+    from ish.adapters._mcp import VERSION
     from ish.adapters.daemon.mcp import McpDaemon
 
     runs = build_daemon_lock().taken
     index = None if settings is None else index_dir(settings).resolve()
     start = None if starter is None else starter.start
-    return McpDaemon(read_daemon, build_channel, runs, index, start=start)
+    return McpDaemon(
+        read_daemon,
+        build_channel,
+        runs,
+        index,
+        start=start,
+        version=VERSION,
+        replaces=starter is not None and starter.allowed,
+    )
 
 
 SERVICE_SECONDS = 2.0

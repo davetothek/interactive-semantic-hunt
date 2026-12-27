@@ -4,13 +4,16 @@ import itertools
 import json
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future
 from dataclasses import replace
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from ish import bootstrap
+from ish.adapters import _mcp
 from ish.adapters.daemon import mcp
 from ish.adapters.daemon.mcp import McpDaemon
 from ish.application.ports import daemon as messages
@@ -18,6 +21,7 @@ from ish.application.ports.channel import (
     ChannelClosed,
     DaemonRecord,
     LineTooLong,
+    StartedBy,
     Unreachable,
 )
 from ish.application.ports.daemon import (
@@ -59,7 +63,19 @@ def state(tree: Path = ONE, **fields: Any) -> dict[str, Any]:
     return dict(state_line(TreeState(tree, **fields), text_of))
 
 
-HELLO = reply(1, {"_meta": {"index": "/data/ish", "pid": 42}})
+OLD, NEW = "0.29.0", "0.30.0"
+
+
+def hello(
+    version: str = "1.2.3", by: str = "host", control: int = messages.CONTROL
+) -> Said:
+    """Return the handshake of a daemon of *version*."""
+    index = str(RECORD.index)
+    meta = {"control": control, "index": index, "pid": 42, "started_by": by}
+    return reply(1, {"serverInfo": {"version": version}, "_meta": meta})
+
+
+HELLO = hello()
 DONE = reply(2, {"isError": False, "_meta": {"trees": [state()]}})
 STEP = told(messages.PROGRESS, _meta={"state": state(done=1)})
 STOPPING = told(messages.STOPPING, reason="asked")
@@ -113,6 +129,7 @@ class World:
         # What starts a daemon, and how often it did.
         self.start: Callable[[], object] | None = None
         self.starts = 0
+        self.version = ""
 
     def begin(self) -> None:
         assert self.start is not None
@@ -154,6 +171,8 @@ class World:
             self.runs,
             index,
             start=None if self.start is None else self.begin,
+            version=self.version,
+            replaces=self.start is not None,
             clock=lambda: self.now,
             pause=self.pause,
         )
@@ -567,6 +586,133 @@ class TestTheStart:
         assert [absent.kind for absent in found] == [Absence.CLOSED]
 
 
+class TestAnOlderDaemon:
+    """A newer program replaces it once, and an older program never does."""
+
+    STOPPED = reply(2, {"isError": False, "_meta": {}})
+    REPLACED = told(messages.STOPPING, reason="replaced")
+
+    @pytest.fixture(autouse=True)
+    def older(self, world) -> None:
+        """The daemon ends at once after a stop, and the next one is of this ish."""
+        world.version = NEW
+        world.records = [replace(RECORD, version=OLD)]
+        world.answers = [[hello(OLD), self.STOPPED]]
+        world.start = self.come(world, NEW)
+
+        def ends() -> None:
+            if not world.starts:
+                world.held = False
+
+        world.at_look = ends
+
+    @staticmethod
+    def come(world: World, version: str) -> Callable[[], None]:
+        def start() -> None:
+            world.come()
+            world.records = [replace(NEXT, version=version)]
+            world.answers = [[hello(version), DONE]]
+
+        return start
+
+    def test_a_newer_program_replaces_it(self, world) -> None:
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert (world.starts, world.calls()) == (1, ["stop", "watch"])
+        stop = world.channels[0].sent[-1]["params"]["arguments"]
+        assert stop == {"reason": "replaced"}
+
+    def test_other_messages_do_not_hold_it(self, world) -> None:
+        world.answers = [[hello(OLD, control=0), self.STOPPED]]
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert world.calls() == ["stop", "watch"]
+
+    @pytest.mark.parametrize(
+        "line", [[REPLACED], [hello(OLD), REPLACED], [hello(OLD), END]]
+    )
+    def test_another_program_was_faster(self, world, line) -> None:
+        """The daemon of that program answers this one too."""
+        world.answers = [line]
+        world.at_look = self.come(world, NEW)
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert (world.starts, world.calls()[-1]) == (0, "watch")
+
+    def test_the_next_daemon_is_used_also_when_it_is_old(self, world) -> None:
+        """An older program can start its own daemon first."""
+        world.start = self.come(world, OLD)
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert (world.starts, world.calls()) == (1, ["stop", "watch"])
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_one_that_does_not_end_gets_no_other_harm(self, world, deleted) -> None:
+        """It can delete its record long before it ends, and the program names it."""
+        world.at_look = lambda: None
+        if deleted:
+            world.records.append(None)
+        absent = world.absence()
+        assert absent.kind is Absence.UNREACHABLE
+        assert absent.fields == {"pid": "42"}
+        assert (world.starts, world.calls()) == (0, ["stop"])
+        assert mcp.REPLACE_SECONDS <= world.now < mcp.REPLACE_SECONDS + 1
+
+    def test_a_start_that_fails_after_it_says_why(self, world) -> None:
+        def fails() -> None:
+            raise NoDaemon(Absence.UNSTARTED, {"said": "no memory"})
+
+        world.start = fails
+        assert world.absence().fields == {"said": "no memory"}
+
+    def test_a_program_that_starts_none_replaces_none(self, world) -> None:
+        world.start, world.answers = None, [[hello(OLD), DONE]]
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert world.calls() == ["watch"]
+
+    def test_a_program_that_starts_none_waits_for_no_next_one(self, world) -> None:
+        """Another program replaces the daemon, and can fail to start its own."""
+        world.start, world.answers = None, [[hello(OLD), self.REPLACED]]
+        assert world.absence().kind is Absence.STOPPING
+        assert (world.looks, world.now) == (1, 0.0)
+
+    @pytest.mark.parametrize("version", [OLD, "0.28.0", "unknown"])
+    def test_a_program_that_is_not_newer_goes_with_its_daemon(
+        self, world, version: str
+    ) -> None:
+        """It starts none of its own beside the program that replaces."""
+        world.version, world.answers = version, [[hello(OLD), self.REPLACED]]
+        absent = world.absence()
+        assert absent.kind is Absence.STOPPING
+        assert (world.starts, world.calls()) == (0, ["watch"])
+
+    @pytest.mark.parametrize(
+        ("greeting", "kind"),
+        [
+            (hello("0.31.0", control=2), Absence.NEWER),
+            (hello(OLD, by="service", control=0), Absence.OLD_SERVICE),
+            (hello(NEW, control=2), Absence.UNLIKE),
+        ],
+    )
+    def test_a_daemon_that_it_cannot_use_and_only_a_stop_reaches(
+        self, world, greeting, kind: Absence
+    ) -> None:
+        world.answers = [[greeting, self.STOPPED]]
+        absent = world.absence()
+        version = greeting["result"]["serverInfo"]["version"]
+        assert absent.kind is kind
+        assert absent.fields == {"pid": "42", "version": version, "this": NEW}
+        assert (world.starts, world.calls()) == (0, [])
+        world.daemon().stop(StopReason.ASKED)
+        assert world.calls() == ["stop"]
+
+    def test_an_old_service_answers_and_shows(self, world) -> None:
+        world.answers = [[hello(OLD, by="service"), DONE]]
+        daemon = world.daemon()
+        assert daemon.old_service is None
+        assert daemon.watch([ONE]) == [TreeState(ONE)]
+        assert (daemon.old_service, world.calls()) == (OLD, ["watch"])
+        self.come(world, NEW)()
+        daemon.watch([ONE])
+        assert daemon.old_service is None
+
+
 class TestTheStop:
     def test_a_daemon_that_ends_already_needs_no_stop(self, world) -> None:
         world.answers = [[STOPPING, END]]
@@ -883,6 +1029,110 @@ class TestTheStatesOfAWatch:
             thread.join(SOON)
 
 
+class Releases:
+    """Daemons on a real socket and a real lock, one after another."""
+
+    def __init__(self) -> None:
+        self.daemons: list[Talking] = []
+        self.stops: list[StopReason] = []
+        self._ends: list[threading.Thread] = []
+
+    def start(self, version: str, by: StartedBy = "host") -> None:
+        """Start a daemon, unless another one holds the lock."""
+        pid = 100 + len(self.daemons)
+        record = replace(RECORD, version=version, started_by=by, pid=pid)
+        daemon = Talking(record)
+        if not daemon.lock.take():
+            return
+        self.daemons.append(daemon)
+        end = daemon.keeping.end
+
+        def ends(reason: StopReason = StopReason.ASKED) -> None:
+            self.stops.append(reason)
+            end(reason)
+
+        daemon.keeping.end = ends
+        daemon.start()
+
+        def close() -> None:
+            daemon.loop.join()
+            daemon.keeping.end = end
+            daemon.close()
+
+        self._ends.append(threading.Thread(target=close, daemon=True))
+        self._ends[-1].start()
+
+    def close(self) -> None:
+        for daemon in self.daemons:
+            daemon.keeping.end()
+        for thread in self._ends:
+            thread.join(SOON)
+            assert not thread.is_alive()
+
+
+@pytest.fixture()
+def releases(short_runtime_dir, monkeypatch) -> Iterator[Releases]:
+    limits = ("FIND", "REPLACE", "START", "HANDSHAKE", "CALL")
+    for limit in limits:
+        monkeypatch.setattr(mcp, f"{limit}_SECONDS", float(SOON))
+    made = Releases()
+    yield made
+    made.close()
+
+
+def _at_once(calls: Sequence[Callable[[], object]]) -> None:
+    """Make each of *calls* on a thread of its own, all at one moment."""
+    together = threading.Barrier(len(calls))
+    done: list[Future[None]] = [Future() for _call in calls]
+
+    def run(call: Callable[[], object], end: Future[None]) -> None:
+        together.wait(SOON)
+        try:
+            call()
+        except BaseException as exc:
+            end.set_exception(exc)
+        else:
+            end.set_result(None)
+
+    for call, end in zip(calls, done, strict=True):
+        threading.Thread(target=run, args=[call, end], daemon=True).start()
+    for end in done:
+        end.result(2 * SOON)
+
+
+class TestTwoReleases:
+    """Programs of two releases beside a real channel and a real lock."""
+
+    def program(self, releases: Releases, version: str) -> McpDaemon:
+        return McpDaemon(
+            bootstrap.read_daemon,
+            bootstrap.build_channel,
+            bootstrap.build_daemon_lock().taken,
+            start=lambda: releases.start(version),
+            version=version,
+            replaces=True,
+        )
+
+    def test_four_open_programs_give_one_replacement(self, releases) -> None:
+        releases.start(OLD)
+        programs = [self.program(releases, NEW) for _program in range(4)]
+        old = self.program(releases, OLD)
+        assert old.status().version == OLD
+        _at_once([program.status for program in programs])
+        for program in (*programs, old):
+            assert program.status().version == NEW
+        assert len(releases.daemons) == 2
+        assert set(releases.stops) == {StopReason.REPLACED}
+
+    def test_an_old_service_answers_each_of_twenty_programs(self, releases) -> None:
+        releases.start(OLD, by="service")
+        for _search in range(20):
+            program = self.program(releases, NEW)
+            assert program.status().version == OLD
+            assert program.old_service == OLD
+        assert (len(releases.daemons), releases.stops) == (1, [])
+
+
 class TestTheDaemonOfTheUser:
     """Verify what ``bootstrap.build_daemon()`` finds, with a real lock."""
 
@@ -912,6 +1162,57 @@ class TestTheDaemonOfTheUser:
         link = tmp_path / "link"
         link.symlink_to(RECORD.index)
         assert build_daemon(Settings(cache_dir=str(link))).status().pid == 42
+
+    @pytest.mark.parametrize(
+        ("option", "version"), [("auto", "9999.0.0"), ("never", OLD)]
+    )
+    def test_the_option_never_replaces_no_daemon(
+        self, releases, build_daemon, monkeypatch, option: str, version: str
+    ) -> None:
+        class Starter:
+            allowed = option != "never"
+
+            def start(self) -> None:
+                releases.start("9999.0.0")
+
+        monkeypatch.setattr(_mcp, "VERSION", "9999.0.0")
+        releases.start(OLD)
+        assert build_daemon(starter=Starter()).status().version == version
+        # A program that only looks replaces none either.
+        assert build_daemon().status().version == version
+
+    def test_an_update_does_not_change_the_version_of_an_open_program(
+        self, releases, build_daemon, monkeypatch
+    ) -> None:
+        """A window builds a client for each tree, also after the update.
+
+        Its code is the older one, so it goes with the older daemon.
+        """
+
+        class Starter:
+            allowed = True
+
+            def start(self) -> None:
+                releases.start(NEW)
+
+        monkeypatch.setattr(_mcp, "VERSION", OLD)
+        monkeypatch.setattr(_mcp, "version", lambda _name: NEW)
+        releases.start(OLD)
+        assert build_daemon(starter=Starter()).status().version == OLD
+        assert releases.stops == []
+        assert _mcp.opening()["clientInfo"]["version"] == OLD
+
+    @pytest.mark.parametrize("found", [None, PackageNotFoundError("ish")])
+    def test_a_program_with_no_install_has_no_version(self, monkeypatch, found) -> None:
+        """Python 3.12 gives None for metadata that a tool has half written."""
+
+        def version(_name: str) -> str | None:
+            if found is not None:
+                raise found
+            return None
+
+        monkeypatch.setattr(_mcp, "version", version)
+        assert _mcp.installed_version() == "unknown"
 
     def test_a_held_lock_and_a_free_one(self, build_daemon, monkeypatch) -> None:
         monkeypatch.setattr(mcp, "FIND_SECONDS", 0.0)

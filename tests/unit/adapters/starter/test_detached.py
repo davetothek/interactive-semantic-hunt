@@ -228,6 +228,7 @@ def _host(starter: str) -> str:
         "bootstrap.build_service_manager = lambda **_named: NoService()\n"
         f"mcp.START_SECONDS = {SOON}\n"
         f"starter = {starter}\n"
+        "starter.allowed = True\n"
         "print(bootstrap.build_daemon(starter=starter).status().pid, flush=True)\n"
         "sys.stdin.read()\n"
     )

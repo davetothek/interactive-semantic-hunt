@@ -19,7 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ish import bootstrap
-from ish.application.freshness import END_BY_HAND, ago, last_check, no_daemon
+from ish.application.freshness import (
+    END_BY_HAND,
+    HELD,
+    ago,
+    last_check,
+    no_daemon,
+    old_service,
+)
 from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.daemon import (
     Absence,
@@ -35,6 +42,7 @@ from ish.application.progress import Progress
 from ish.application.stored import named_trees
 from ish.interfaces import processes
 from ish.interfaces.cli.watch import HOW_TO_START
+from ish.interfaces.installed import version
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.vocabulary import index_words, state_in_daemon
@@ -85,6 +93,10 @@ ish index PATH
 
 class CannotStop(Exception):
     """Report a daemon that still runs. The text says why."""
+
+
+FAILURES = (NoDaemon, Unreachable, CannotStop, ConfigError, ServiceError)
+"""What stops a program that ends or starts the daemon. ``reason_of()`` says why."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,15 +151,17 @@ def main(argv: list[str] | None = None) -> int:
     act = {"status": _status, "stop": _stop, "restart": _restart}[args.action]
     try:
         return act()
-    except NoDaemon as exc:
-        said = no_daemon(exc)
-    except Unreachable as exc:
-        fields = {"obstacle": exc.kind, "path": str(exc.path)}
-        said = no_daemon(NoDaemon(Absence.BLOCKED, fields))
-    except (CannotStop, ConfigError, ServiceError) as exc:
-        said = str(exc)
-    print(plain_line(f"ish daemon: {said}"), file=sys.stderr)
-    return 1
+    except FAILURES as exc:
+        print(plain_line(f"ish daemon: {reason_of(exc)}"), file=sys.stderr)
+        return 1
+
+
+def reason_of(failure: Exception) -> str:
+    """Return the text of one of ``FAILURES`` for a person."""
+    if isinstance(failure, Unreachable):
+        fields = {"obstacle": failure.kind, "path": str(failure.path)}
+        failure = NoDaemon(Absence.BLOCKED, fields)
+    return no_daemon(failure) if isinstance(failure, NoDaemon) else str(failure)
 
 
 def _status() -> int:
@@ -155,14 +169,17 @@ def _status() -> int:
 
     Exit 3 has another meaning in ish: an answer that is partial.
     """
+    daemon = bootstrap.build_daemon()
     try:
-        state = bootstrap.build_daemon().status()
+        state = daemon.status()
     except NoDaemon as exc:
         if exc.kind is not Absence.NONE:
             raise
         print(HOW_TO_START)
         return 1
     print("\n".join(status_lines(state, time.time())))
+    if daemon.old_service is not None:
+        print(plain_line(f"  {old_service(daemon.old_service, version())}"))
     return 0
 
 
@@ -264,7 +281,7 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
     start one at the same time. End that one too when it holds the lock at a look. It
     can also take the lock just after this function found it free, and then it goes
     on. Raise ``CannotStop`` when one still runs, and ``NoDaemon`` when nobody can
-    tell whether one runs.
+    tell which one, or whether one runs.
     """
     lock = bootstrap.build_daemon_lock()
 
@@ -291,6 +308,7 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
     record = named()
     pid = None if record is None else record.pid
     seconds = STOP_SECONDS
+    nameless: Exception = CannotStop(HELD)
     try:
         bootstrap.build_daemon().stop(reason)
     except NoDaemon as exc:
@@ -298,7 +316,7 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
             return None
         if exc.kind is Absence.BLOCKED:
             raise
-        seconds = 0.0
+        seconds, nameless = 0.0, exc
     started_by = "" if record is None else record.started_by
     index = None if record is None else record.index
     if ends(seconds):
@@ -312,9 +330,10 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
             os.kill(pid, getattr(signal, by))
         if ends(seconds):
             return Ended(pid, index, started_by, by)
-    process = "names no process" if pid is None else f"names the process {pid}"
+    if pid is None:
+        raise nameless
     raise CannotStop(
-        f"An ish daemon still runs, and ish cannot end it. Its daemon.json {process}. "
-        f"ish signals only a process that is an ish daemon of yours. {END_BY_HAND}"
-        f"{TASK_MANAGER if on_windows() else ''}"
+        "An ish daemon still runs, and ish cannot end it. Its daemon.json names the "
+        f"process {pid}. ish signals only a process that is an ish daemon of yours. "
+        f"{END_BY_HAND}{TASK_MANAGER if on_windows() else ''}"
     )

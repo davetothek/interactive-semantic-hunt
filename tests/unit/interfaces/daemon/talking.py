@@ -36,18 +36,18 @@ class Held:
 class Talking:
     """What ``main()`` builds, with the loop on a thread and a fake indexer."""
 
-    def __init__(self) -> None:
+    def __init__(self, record: DaemonRecord = RECORD) -> None:
         self.indexer = FakeIndexer()
         self.board = Board()
         self.keeping = Keeping([self.indexer] * 2, self.board, FakeWatchList())
         self.lock = bootstrap.build_daemon_lock()
-        self.serving = Serving(self.keeping, self.board, RECORD)
+        self.serving = Serving(self.keeping, self.board, record)
         self.entrance = Entrance(
             partial(
                 _enter,
                 partial(bootstrap.build_doorway, self.lock),
                 self.lock.held,
-                RECORD,
+                record,
             ),
             self.serving.admit,
             lambda: None,

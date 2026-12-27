@@ -16,7 +16,6 @@ window.
 """
 
 import json
-import re
 import sys
 import time
 from collections.abc import Callable, Mapping
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ish import paths, programs
+from ish.domain.release import newer
 from ish.interfaces.installed import (
     MISE,
     PACKAGE,
@@ -48,10 +48,6 @@ TIMEOUT_SECONDS = 3.0
 MAX_REPLY_BYTES = 4 * 1024 * 1024
 
 STATE_FILE = "update.json"
-
-# A version that ish compares: three numbers. A pre-release or a local
-# version compares as nothing, so it never gives a notice.
-_RELEASE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 Run = Callable[..., Any]
 
@@ -77,14 +73,6 @@ class Update:
         if self.pinned:
             return f"ish is pinned to {self.pinned}, so ish update leaves it."
         return "Update ish the way you installed it."
-
-
-def newer(latest: str, current: str) -> bool:
-    """Say whether *latest* is a release after *current*."""
-    new, old = _RELEASE.match(latest), _RELEASE.match(current)
-    if new is None or old is None:
-        return False
-    return tuple(map(int, new.groups())) > tuple(map(int, old.groups()))
 
 
 def pinned(found: Installed) -> str:

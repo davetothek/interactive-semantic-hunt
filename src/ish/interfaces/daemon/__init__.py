@@ -147,7 +147,9 @@ def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
     except Unreachable as exc:
         log.warning("Cannot lock %s. Start no second ish daemon.", exc.path)
         return None
-    return "Another ish daemon runs, and one daemon keeps all trees."
+    return (
+        "Another ish daemon runs, or ish update does, and one daemon keeps all trees."
+    )
 
 
 def _enter(

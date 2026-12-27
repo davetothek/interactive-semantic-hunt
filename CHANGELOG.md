@@ -39,6 +39,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   another `cache_dir`. The exit code is 75, so systemd and launchd start it again.
   In a terminal and on Windows, start it again yourself. One line says why it
   ended.
+- `ish update` ends the daemon first, lets no program start one during the update,
+  and then starts the service, or a daemon in the background when one ran before.
+  It does so after an update that fails too. SIGTERM does not end the update in the
+  middle. With
+  `daemon = "never"` and no service, it leaves the daemon alone. That daemon ends by
+  itself after an update that works, and you start the next one.
+- `ish daemon status` says when the service starts an older ish than this one, and
+  how to change that. `ish daemon stop` ends a daemon of each version.
 - `ish daemon --detached` writes the log to `daemon.log` in the state directory,
   for a program that starts the daemon and leaves. For an error that ish did not
   raise, the file shows the type, the place, and the reason of the system.
