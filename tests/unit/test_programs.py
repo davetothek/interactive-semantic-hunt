@@ -15,11 +15,11 @@ from typing import ClassVar
 
 import pytest
 
-from ish import programs
+from ish import bootstrap, programs
 from ish.adapters.file_source import svn
 from ish.adapters.file_source.git import _transport as transport
 from ish.adapters.vcs import git
-from ish.interfaces import clipboard, editor, extras, launcher, service, updates
+from ish.interfaces import clipboard, editor, extras, launcher, updates
 from tests.unit.imports import SRC
 
 
@@ -123,6 +123,14 @@ class TestAProgramOfTheSystemDirectory:
         assert programs.find("clip") is None
 
 
+class TestThePythonThatRunsIsh:
+    def test_windows_runs_pythonw_when_it_is_there(self, tmp_path: Path) -> None:
+        python = tmp_path / "python.exe"
+        assert programs.python("win32", str(python)) == str(python)
+        (tmp_path / "pythonw.exe").touch()
+        assert programs.python("win32", str(python)) == str(tmp_path / "pythonw.exe")
+
+
 class TestAProgramOfPath:
     def test_windows_starts_no_command_file_for_a_name(
         self, monkeypatch, windows_tree: Path, tmp_path: Path, marker
@@ -153,7 +161,10 @@ CALLERS: dict[str, tuple[str, Callable[[Path], object]]] = {
         lambda _tree: transport.git_credentials("https://git.example.invalid/x"),
     ),
     "a tree of svn": ("svn", lambda _tree: svn._run(["svn", "info"], 5)),
-    "the service": ("schtasks", lambda _tree: service.manager("win32").start()),
+    "the service": (
+        "schtasks",
+        lambda _tree: bootstrap.build_service_manager("win32").start(),
+    ),
     "the clipboard": ("clip", lambda _tree: clipboard.copy("text", platform="win32")),
     "a launcher": (
         "powershell",

@@ -20,6 +20,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from ish import programs
 from ish.adapters.embedder import EMBEDDERS
 from ish.adapters.language_model import LANGUAGE_MODELS
 from ish.adapters.language_model._calls import CallOptions
@@ -99,12 +100,13 @@ from ish.settings import (
 
 if TYPE_CHECKING:
     # For the type checker alone. A local search loads no authentication code,
-    # no channel, and no indexer.
+    # no channel, no indexer, and no service manager.
     from ish.adapters.channel._daemon_lock import DaemonLock
     from ish.application.access import Access
     from ish.application.ports.channel import Channel, DaemonRecord, Doorway
     from ish.application.ports.indexer import Indexer
     from ish.application.ports.login import Login
+    from ish.application.ports.service_manager import ServiceManager
 
 log = logging.getLogger(__name__)
 
@@ -939,6 +941,31 @@ def write_daemon(record: "DaemonRecord") -> None:
     from ish.adapters.channel._daemon_file import write_record
 
     write_record(data_dir() / DAEMON_FILE, record)
+
+
+# The program that the service of the user runs.
+DAEMON = "ish.interfaces.daemon"
+
+
+def daemon_command(platform: str = sys.platform) -> list[str]:
+    """Return the command line of the service.
+
+    ``--service`` keeps the trees of ``serve_trees`` alone. A service
+    starts in the home directory, which it must never keep. ``-P`` runs
+    no module of that directory.
+    """
+    return [programs.python(platform), "-P", "-m", DAEMON, "--service"]
+
+
+def build_service_manager(platform: str = sys.platform) -> "ServiceManager":
+    """Construct the manager of the service on *platform*. Call no program.
+
+    A system with no manager of its own gets the one of Linux.
+    """
+    from ish.adapters.service_manager import SERVICE_MANAGERS
+
+    chosen = SERVICE_MANAGERS.get(platform, SERVICE_MANAGERS["linux"])
+    return chosen(daemon_command(platform))
 
 
 def build_documents(settings: Settings) -> frozenset[str]:

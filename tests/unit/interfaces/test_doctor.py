@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
+from ish import bootstrap
 from ish.application.freshness import no_index
+from ish.application.ports.service_manager import ServiceState
 from ish.interfaces import doctor, heartbeat, processes
 from ish.interfaces import install as installs
 from ish.settings import Settings
@@ -594,16 +596,12 @@ class TestService:
         ],
     )
     def test_the_service_and_its_trees(self, home: Path, state, level) -> None:
-        from ish.interfaces import service as services
-
-        (check,) = doctor.check_service(self.Manager(services.State(*state)))
+        (check,) = doctor.check_service(self.Manager(ServiceState(*state)))
         assert check.level == level
         assert "serve_trees" in check.detail or check.level == doctor.INFO
 
     def test_a_disabled_service_says_how_to_enable_it(self, home: Path) -> None:
-        from ish.interfaces import service as services
-
-        (check,) = doctor.check_service(self.Manager(services.State(True, False, True)))
+        (check,) = doctor.check_service(self.Manager(ServiceState(True, False, True)))
         assert check.level == doctor.WARN
         assert check.fix == "Run: ish install service"
 
@@ -611,7 +609,7 @@ class TestService:
         from ish.interfaces import service as services
 
         monkeypatch.setattr(services, "served", lambda: [Path("/a"), Path("/b")])
-        (check,) = doctor.check_service(self.Manager(services.State(True, True, True)))
+        (check,) = doctor.check_service(self.Manager(ServiceState(True, True, True)))
         assert "2 trees in serve_trees" in check.detail
 
     def test_a_service_that_cannot_be_read_warns(self, home: Path) -> None:
@@ -621,12 +619,10 @@ class TestService:
     def test_the_manager_of_this_system_is_the_default(
         self, home: Path, monkeypatch
     ) -> None:
-        from ish.interfaces import service as services
-
         monkeypatch.setattr(
-            services,
-            "manager",
-            lambda: self.Manager(services.State(False, False, False)),
+            bootstrap,
+            "build_service_manager",
+            lambda: self.Manager(ServiceState(False, False, False)),
         )
         (check,) = doctor.check_service()
         assert check.level == doctor.INFO
@@ -818,16 +814,14 @@ class TestRepair:
     """The Health view could say what was wrong, and could not fix it."""
 
     def test_each_fix_of_one_command_names_its_repair(self, home: Path) -> None:
-        from ish.interfaces import service as services
-
         (embedder,) = doctor.check_embedder(Settings(), lambda _s: Embedder("no"))
         (empty,) = doctor.check_index(Path("/fw"), Session(0))
         (broken,) = doctor.check_index(Path("/fw"), Session(fail="locked"))
         (disabled,) = doctor.check_service(
-            TestService.Manager(services.State(True, False, True))
+            TestService.Manager(ServiceState(True, False, True))
         )
         (stopped,) = doctor.check_service(
-            TestService.Manager(services.State(True, True, False))
+            TestService.Manager(ServiceState(True, True, False))
         )
         (old,) = doctor.check_clients(
             [Client("nvim", installs.State(True, "/data/nvim", current=False))]

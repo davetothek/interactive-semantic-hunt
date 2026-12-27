@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from ish import bootstrap
+from ish.application.ports.service_manager import ServiceError, ServiceState
 from ish.interfaces import install as installs
 from ish.interfaces import launcher
-from ish.interfaces import service as services
 from ish.interfaces.install import (
     CLIENTS,
     Claude,
@@ -620,24 +621,24 @@ class TestNvim:
 
 
 class Manager:
-    def __init__(self, state: services.State | None = None, fail: str = "") -> None:
+    def __init__(self, state: ServiceState | None = None, fail: str = "") -> None:
         self._state = state
         self.fail = fail
         self.calls: list[tuple] = []
 
-    def state(self) -> services.State:
+    def state(self) -> ServiceState:
         if self._state is None:
             raise OSError("no session bus")
         return self._state
 
     def install(self, path: str) -> None:
         if self.fail:
-            raise services.ServiceError(self.fail)
+            raise ServiceError(self.fail)
         self.calls.append(("install", path))
 
     def uninstall(self) -> None:
         if self.fail:
-            raise services.ServiceError(self.fail)
+            raise ServiceError(self.fail)
         self.calls.append(("uninstall",))
 
 
@@ -645,11 +646,11 @@ class TestService:
     @pytest.mark.parametrize(
         ("state", "said"),
         [
-            (services.State(False, False, False), "not installed"),
-            (services.State(True, True, True), "installed, running"),
-            (services.State(True, True, False), "installed, stopped"),
+            (ServiceState(False, False, False), "not installed"),
+            (ServiceState(True, True, True), "installed, running"),
+            (ServiceState(True, True, False), "installed, stopped"),
             (
-                services.State(True, False, False),
+                ServiceState(True, False, False),
                 "installed, does not start at login, not current",
             ),
             (None, "not installed, cannot read the service: no session bus"),
@@ -690,8 +691,8 @@ class TestService:
         assert step.endswith("--service")
 
     def test_the_manager_of_this_system_is_the_default(self, monkeypatch) -> None:
-        manager = Manager(services.State(True, True, True))
-        monkeypatch.setattr(services, "manager", lambda: manager)
+        manager = Manager(ServiceState(True, True, True))
+        monkeypatch.setattr(bootstrap, "build_service_manager", lambda: manager)
         assert Service().state().said() == "installed, running"
 
 

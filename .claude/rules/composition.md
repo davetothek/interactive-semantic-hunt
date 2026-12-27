@@ -9,11 +9,12 @@ paths:
 
 ## bootstrap.py
 
-- This is the composition root. It selects from the five registries,
+- This is the composition root. It selects from the six registries,
   `PARSERS` in `adapters/parser`, `EMBEDDERS` in `adapters/embedder`,
   `LANGUAGE_MODELS` in `adapters/language_model`, `AUTHENTICATORS` in
-  `adapters/authenticator`, and `FILE_SOURCES` in `adapters/file_source`,
-  and wires adapters into use cases. It does not hold a registry itself.
+  `adapters/authenticator`, `FILE_SOURCES` in `adapters/file_source`, and
+  `SERVICE_MANAGERS` in `adapters/service_manager`, and wires adapters into
+  use cases. It does not hold a registry itself.
 - `build_files()` is the one place that builds a file source. Every
   reader of a file in a session goes through the `Files` it returns.
 - Code of a package comes only from the packages that `extensions` names,
@@ -35,6 +36,10 @@ paths:
   They import their adapter inside the function, so a search loads no
   channel. `daemon_socket()` alone decides the name of the socket file,
   and a program reads the address through `read_daemon()`.
+- `daemon_command()` alone makes the command line of the service, and
+  `build_service_manager()` gives it to the manager. So no adapter names an
+  interface. It imports the registry inside the function, so a search loads
+  no service manager.
 - `build_language_model()` builds a backend only when
   `allowed_language_models` names it, and no file in a tree sets that
   option. No default, no fallback. A search

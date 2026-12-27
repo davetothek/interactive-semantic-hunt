@@ -31,13 +31,13 @@ from pygments.lexers import get_lexer_by_name
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
+from ish import bootstrap
 from ish.application import named_servers
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, doctor, editor, launcher, places, updates
 from ish.interfaces import install as installs
-from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.copies import OPENING, Opening
 from ish.interfaces.format import LEXERS, cut_left
@@ -344,7 +344,7 @@ class Window:
             make_login=make_login or _login_desk,
             choose_folder=self._choose_folder,
             open_session=self._open_session,
-            service_manager=service_manager or services.manager(),
+            service_manager=service_manager or bootstrap.build_service_manager(),
             checks=checks or doctor.run,
             repair=repair or doctor.repair,
         )
@@ -1739,8 +1739,6 @@ def _load_settings(path: Path) -> Any:
 
 def _login_desk(settings: Any) -> Any:
     """Return the sign-in of the server that the settings name."""
-    from ish import bootstrap
-
     return bootstrap.build_login(settings)
 
 

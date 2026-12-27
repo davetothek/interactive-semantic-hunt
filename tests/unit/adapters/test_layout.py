@@ -17,6 +17,7 @@ from ish.adapters.embedder import EMBEDDERS
 from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.language_model import LANGUAGE_MODELS
 from ish.adapters.parser import PARSERS
+from ish.adapters.service_manager import SERVICE_MANAGERS
 
 REGISTRIES: dict[str, Iterable[Callable]] = {
     "ish.adapters.parser": [language.build for language in PARSERS.values()],
@@ -24,6 +25,7 @@ REGISTRIES: dict[str, Iterable[Callable]] = {
     "ish.adapters.language_model": LANGUAGE_MODELS.values(),
     "ish.adapters.authenticator": AUTHENTICATORS.values(),
     "ish.adapters.file_source": FILE_SOURCES.values(),
+    "ish.adapters.service_manager": SERVICE_MANAGERS.values(),
 }
 
 

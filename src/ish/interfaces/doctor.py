@@ -530,7 +530,7 @@ def _check_server(
 def check_service(manager: Any = None) -> list[Check]:
     """Say whether ish serve runs as a service, and which trees it keeps."""
     try:
-        state = (manager or services.manager()).state()
+        state = (manager or bootstrap.build_service_manager()).state()
         trees = services.served()
     except Exception as exc:
         return [Check("Service", WARN, f"Cannot read the service: {exc}")]

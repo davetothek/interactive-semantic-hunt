@@ -1,8 +1,9 @@
 """The Service card of the Trees view: ish serve as a service of the user.
 
 The card shows whether the service runs and offers the next step. Its
-dialog installs, starts, and stops the service, and changes the trees
-of ``serve_trees``, through ``interfaces/service.py``.
+dialog installs, starts, and stops the service through the
+``ServiceManager`` of ``bootstrap``. It changes the trees of
+``serve_trees`` through ``interfaces/service.py``.
 """
 
 import asyncio
@@ -14,6 +15,7 @@ from typing import Any
 
 from nicegui import ui
 
+from ish.application.ports.service_manager import ServiceError
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
 from ish.interfaces.format import cut_left
@@ -239,7 +241,7 @@ class ServiceCard:
         arguments = [os.environ.get("PATH", "")] if action == "install" else []
         try:
             await self.home.lister.submit(loop, method, *arguments)
-        except services.ServiceError as exc:
+        except ServiceError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
         await self.show_service()
 
@@ -264,7 +266,7 @@ class ServiceCard:
 
         try:
             trees = await self.home.lister.submit(loop, change)
-        except (ConfigError, services.ServiceError) as exc:
+        except (ConfigError, ServiceError) as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
             changed = False
         else:

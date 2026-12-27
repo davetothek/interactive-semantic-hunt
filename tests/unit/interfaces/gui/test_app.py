@@ -31,6 +31,7 @@ from nicegui.elements.query import QueryElement
 from nicegui.testing.user import User
 from nicegui.testing.user_simulation import user_simulation
 
+from ish import bootstrap
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.categories import by_language
 from ish.application.division import IndexLeft
@@ -40,6 +41,7 @@ from ish.application.freshness import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
+from ish.application.ports.service_manager import ServiceError, ServiceState
 from ish.application.ports.vector_store import StoreTooNew
 from ish.application.preview import Whole
 from ish.application.progress import EMBED, Progress
@@ -345,26 +347,26 @@ class FakeSession:
 class FakeService:
     """Stand in for the manager of services of the system."""
 
-    def __init__(self, state: services.State | None = None, fail: str = "") -> None:
-        self._state = state or services.State(False, False, False)
+    def __init__(self, state: ServiceState | None = None, fail: str = "") -> None:
+        self._state = state or ServiceState(False, False, False)
         self.fail = fail
         self.calls: list[tuple] = []
 
-    def state(self) -> services.State:
+    def state(self) -> ServiceState:
         return self._state
 
     def _step(self, *step) -> None:
         if self.fail:
-            raise services.ServiceError(self.fail)
+            raise ServiceError(self.fail)
         self.calls.append(step)
 
     def install(self, path: str) -> None:
         self._step("install", path)
-        self._state = services.State(True, True, True)
+        self._state = ServiceState(True, True, True)
 
     def uninstall(self) -> None:
         self._step("uninstall")
-        self._state = services.State(False, False, False)
+        self._state = ServiceState(False, False, False)
 
     def start(self) -> None:
         self._step("start")
@@ -3392,7 +3394,7 @@ class TestService:
 
     def test_install_enables_a_disabled_service(self, home: Path) -> None:
         """Install stayed off for a disabled unit, which never started at login."""
-        manager = FakeService(services.State(True, False, True))
+        manager = FakeService(ServiceState(True, False, True))
 
         async def test(user: User, window: app.Window) -> None:
             with user:
@@ -3405,7 +3407,7 @@ class TestService:
         simulate(FakeSession(), test, home, service_manager=manager)
 
     def test_a_stopped_service_offers_start(self, home: Path) -> None:
-        manager = FakeService(services.State(True, True, False))
+        manager = FakeService(ServiceState(True, True, False))
 
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
@@ -3426,7 +3428,7 @@ class TestService:
 
     def test_a_service_that_cannot_be_read_says_so(self, home: Path) -> None:
         class Broken(FakeService):
-            def state(self) -> services.State:
+            def state(self) -> ServiceState:
                 raise RuntimeError("no systemctl")
 
         async def test(user: User, window: app.Window) -> None:
@@ -3436,7 +3438,7 @@ class TestService:
         simulate(FakeSession(), test, home, service_manager=Broken())
 
     def test_trees_are_added_refreshed_and_removed(self, home: Path) -> None:
-        manager = FakeService(services.State(True, True, True))
+        manager = FakeService(ServiceState(True, True, True))
         session = FakeSession()
         session.path = home / "fw"
 
@@ -3518,7 +3520,7 @@ class TestService:
         reads: list[int] = []
 
         class Counted(FakeService):
-            def state(self) -> services.State:
+            def state(self) -> ServiceState:
                 reads.append(1)
                 return super().state()
 
@@ -3535,7 +3537,7 @@ class TestService:
     def test_the_manager_of_this_system_is_the_default(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        monkeypatch.setattr(services, "manager", lambda: "the manager")
+        monkeypatch.setattr(bootstrap, "build_service_manager", lambda: "the manager")
         window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
         assert window.trees_view.service._services == "the manager"
 
@@ -4930,14 +4932,14 @@ class TestServiceCard:
     @pytest.mark.parametrize(
         ("state", "title", "step"),
         [
-            (services.State(True, True, True), "ish serve is running", "restart"),
-            (services.State(True, True, False), "ish serve is stopped", "start"),
-            (services.State(True, False, True), "ish serve is running", "install"),
-            (services.State(False, False, False), "not installed", "install"),
+            (ServiceState(True, True, True), "ish serve is running", "restart"),
+            (ServiceState(True, True, False), "ish serve is stopped", "start"),
+            (ServiceState(True, False, True), "ish serve is running", "install"),
+            (ServiceState(False, False, False), "not installed", "install"),
         ],
     )
     def test_the_card_says_how_the_service_stands(
-        self, tmp_path: Path, state: services.State, title: str, step: str
+        self, tmp_path: Path, state: ServiceState, title: str, step: str
     ) -> None:
         manager = FakeService(state)
 
@@ -4954,7 +4956,7 @@ class TestServiceCard:
     def test_the_next_step_runs_and_manage_opens_the_dialog(
         self, tmp_path: Path
     ) -> None:
-        manager = FakeService(services.State(True, True, True))
+        manager = FakeService(ServiceState(True, True, True))
 
         async def test(user: User, window: app.Window) -> None:
             card = window.trees_view.service
@@ -4973,7 +4975,7 @@ class TestServiceCard:
         self, tmp_path: Path
     ) -> None:
         class Broken(FakeService):
-            def state(self) -> services.State:
+            def state(self) -> ServiceState:
                 raise RuntimeError("no systemctl")
 
         async def test(user: User, window: app.Window) -> None:

@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ish import programs
+from ish import bootstrap, programs
+from ish.application.ports.service_manager import ServiceError
 from ish.interfaces import service as services
 
 CLIENTS = Path(__file__).parent / "clients"
@@ -386,7 +387,7 @@ class Service(Target):
         self._environ = os.environ if environ is None else environ
 
     def _manager(self) -> Any:
-        return self._given or services.manager()
+        return self._given or bootstrap.build_service_manager()
 
     def state(self) -> State:
         try:
@@ -402,7 +403,7 @@ class Service(Target):
     def steps(self) -> list[str]:
         return [
             "install the service, and start it now and at each login: "
-            + " ".join(services.command())
+            + " ".join(bootstrap.daemon_command())
         ]
 
     def install(self) -> list[str]:
@@ -413,14 +414,14 @@ class Service(Target):
             )
         try:
             self._manager().install(self._environ.get("PATH", ""))
-        except services.ServiceError as exc:
+        except ServiceError as exc:
             raise InstallError(str(exc)) from exc
         return ["Installed. The service starts now, and at each login."]
 
     def uninstall(self) -> list[str]:
         try:
             self._manager().uninstall()
-        except services.ServiceError as exc:
+        except ServiceError as exc:
             raise InstallError(str(exc)) from exc
         return ["Removed the service."]
 

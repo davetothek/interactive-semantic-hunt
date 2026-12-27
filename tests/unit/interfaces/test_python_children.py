@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.interfaces import doctor, extras, launcher, service, updates
+from ish.interfaces import doctor, extras, launcher, updates
 from ish.interfaces.cli import gui
 
 # Modules of the standard library that each command imports, and pip.
@@ -53,7 +53,7 @@ class TestAModuleOfTheTreeIsNotRun:
         assert (done.returncode, marker.exists()) == (0, False)
 
     def test_the_service(self, marker: Path) -> None:
-        done = _run([*service.command("linux"), "--help"])
+        done = _run([*bootstrap.daemon_command("linux"), "--help"])
         assert (done.returncode, marker.exists()) == (0, False)
 
     def test_the_indexer(self, marker: Path) -> None:
