@@ -20,8 +20,9 @@ import pytest
 from ish import bootstrap
 from ish.adapters.vector_store.sqlite._lock import writing
 from ish.application.ports import indexer as lines
-from ish.application.ports.indexer import Indexer, Job, Owner
+from ish.application.ports.indexer import Attempt, Indexer, IndexerStopped, Job, Owner
 from ish.application.progress import EMBED, FAILED, HELD, READ, Progress
+from ish.domain.stamp import FileStamp
 from ish.interfaces import indexer
 from ish.interfaces.indexer import InProcess
 from ish.interfaces.python.api import Ish
@@ -196,6 +197,49 @@ class TestTheProgram:
         assert "ish-daemon" in capsys.readouterr().out
 
 
+class TestTheParses:
+    """A parser of C code can end the process, and then only a name is left."""
+
+    def parses(self, child: Child, tree: Path, monkeypatch, **more) -> list[Any]:
+        """Refresh *tree*. Return each parse that the program tells of."""
+        (tree / "b.py").write_text("def b():\n    pass\n")
+        take(monkeypatch, 1)
+        job = Job(Owner(tree), create=True, **more)
+        child.ask(lines.job_request(job), plan(tree))
+        _code, events = child.run()
+        child.close()
+        return [lines.parse_of(event) for event in events if "parse" in event]
+
+    def test_it_names_none_unless_the_job_asks(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        assert self.parses(child, tree, monkeypatch) == []
+
+    def test_it_names_each_one_before_it_and_ends_it_after(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        told = self.parses(child, tree, monkeypatch, names=True)
+        assert [parse and parse.path.name for parse in told] == [
+            "a.py",
+            None,
+            "b.py",
+            None,
+        ]
+        assert told[0].chunking == bootstrap.chunking_stamp(Settings())
+
+    def test_it_reads_no_file_that_the_job_leaves(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        state = (tree / "a.py").stat()
+        bad = Attempt(
+            tree / "a.py",
+            FileStamp(state.st_mtime_ns, state.st_size),
+            bootstrap.chunking_stamp(Settings()),
+        )
+        told = self.parses(child, tree, monkeypatch, names=True, leave=(bad,))
+        assert [parse and parse.path.name for parse in told] == ["b.py", None]
+
+
 class TestAFailure:
     """A problem has a kind and facts, and no text that ish did not write."""
 
@@ -312,6 +356,11 @@ class TestTheEndOfTheInput:
 
 
 class TestInProcess:
+    def test_it_ends_at_a_step_when_the_caller_wants_no_more(self, tree: Path) -> None:
+        job = Job(Owner(tree), create=True)
+        with pytest.raises(IndexerStopped):
+            InProcess().refresh(job, lambda _step: None, lambda: True)
+
     def test_it_is_an_indexer(self) -> None:
         made = InProcess()
         assert isinstance(made, Indexer)

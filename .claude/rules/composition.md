@@ -101,7 +101,7 @@ paths:
   live server keeps. `build_stores()` takes the same set, and warns only
   of the other trees it reads.
 
-- `build_indexer()` makes the command line of the child that refreshes for
+- `build_indexer()` makes the command line of a child that refreshes for
   `ish-daemon`. So the adapter that starts it names no interface.
 
 ## settings.py

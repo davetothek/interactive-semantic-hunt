@@ -118,10 +118,10 @@ def plan(
 
     Visit only the indexes that are stored, unless *create* asks: a tree
     with no index is not visited otherwise. With *create*, add the owner
-    of *resolved* when nothing below it is stored, or when *resolved* has a
-    config file of its own: such a tree is a tree, not a folder of
-    indexes. With no index above it, it gets an index of its own beside
-    those below it.
+    of *resolved* when nothing below it is stored, also when another
+    checkout is, or when *resolved* has a config file of its own: such a
+    tree is a tree, not a folder of indexes. With no index above it, it
+    gets an index of its own beside those below it.
 
     *unnamed* tells the tree of a source that the user file does not name.
     Take such a tree as not stored, so it does not count as an index below
@@ -157,7 +157,7 @@ def plan(
         return above.tree
 
     owner = owner_of(resolved, lambda: identity)
-    if create and (not local or (resolved not in local and has_own_config(resolved))):
+    if create and (not below or (resolved not in local and has_own_config(resolved))):
         local = sorted({owner, *local})
     elif not below and owner != resolved:
         # An index of another checkout is no index of this folder.

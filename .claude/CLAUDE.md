@@ -138,7 +138,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
-| Port | `src/ish/application/ports/indexer.py` | `Indexer` Protocol, `Owner`, `Plan`, `Job`, and `IndexerFailed`: plan a refresh, and refresh one index at a time. The lines of JSON between a program and the process of its indexer |
+| Port | `src/ish/application/ports/indexer.py` | `Indexer` Protocol, `Owner`, `Plan`, `Job`, `Attempt`, one parse of one version of a file, `IndexerFailed`, and `IndexerStopped`: plan a refresh, and refresh one index at a time, until the caller wants no more. How long an indexer may give no sign. The lines of JSON between a program and the process of its indexer |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree, and whether it holds a file |
 | Port | `src/ish/application/ports/channel.py` | `Channel` and `Doorway` Protocols: one line of text between a program and the daemon, its limits, and the errors with a kind and no sentence. `DaemonRecord`, where a program finds the daemon |
 | Port | `src/ish/application/ports/daemon.py` | `Daemon` Protocol, what a front end asks of the one process that writes the indexes, with `TreeState`, `DaemonState`, `Problem`, and `NoDaemon`. No program uses it yet |
@@ -172,13 +172,15 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each |
 | Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round |
-| Application | `src/ish/application/keeping.py` | `Keeping`: the loop of `ish daemon`. It reads the watch list again, takes the plan or the round that is due, runs it on an `Indexer`, and posts what happens to the `Board` |
+| Application | `src/ish/application/keeping.py` | `Keeping`: the loop of `ish daemon`. It reads the watch list again, starts the plan or the round that comes next on a free `Indexer`, notes how each one ended, and posts what happens to the `Board` |
+| Application | `src/ish/application/slots.py` | `Slots`: which work gets the next free `Indexer`, which round must stop for others, and the queue of the long rounds |
+| Application | `src/ish/application/attempts.py` | `Attempts`: the parses that a run leaves, because each one ended the process of its parser, and who gets the name of each other parse |
 | Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it |
 | Application | `src/ish/application/problems.py` | `problem_of()` and `text_of()`: what stopped a refresh, with a text only for an error that ish wrote for a person |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
 | Adapter | `src/ish/adapters/_extensions.py` | The entry points of the installed packages that the `extensions` option names, for the parsers and the file sources |
 | Adapter | `src/ish/adapters/_file_lock.py` | Take and free the lock of an open file, on POSIX and on Windows. The lock of an index and the lock of the daemon both use it |
-| Adapter | `src/ish/adapters/indexer/process.py` | `ChildIndexer`: refresh each index in a child process, and end it |
+| Adapter | `src/ish/adapters/indexer/process.py` | `ChildIndexer`: refresh each index in a child process, end it when it gives no sign for too long, and say which parse it died in |
 | Adapter | `src/ish/adapters/watch_list/config_file.py` | `ConfigFileList`, the watch list as `watch_trees` of the config file of the user |
 | Adapter | `src/ish/adapters/service_manager/__init__.py` | `SERVICE_MANAGERS` — the manager of the service for each system, and the recipe for adding one |
 | Adapter | `src/ish/adapters/service_manager/systemd.py`, `launchd.py`, `task_scheduler.py` | The service as a unit of systemd, a LaunchAgent, or a task of the Task Scheduler, on `Manager` of `_manager.py` |
@@ -252,7 +254,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-daemon`, with the step of a refresh as text and as numbers, and the nudge beside it |
 | Interface | `src/ish/interfaces/daemon/__init__.py`, `__main__.py` | `ish-daemon`, the one process that keeps the indexes of `watch_trees` current, until ctrl+c or SIGTERM |
 | Interface | `src/ish/interfaces/daemon/_files.py` | `StatusFiles`: the status file of each path that `ish-daemon` keeps, and the nudges of the clients |
-| Interface | `src/ish/interfaces/indexer.py` | The child of `ish-daemon`, which refreshes one index at a time and leaves after a change |
+| Interface | `src/ish/interfaces/indexer.py` | A child of `ish-daemon`, which refreshes one index at a time and leaves after a change |
 | Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-daemon`, its indexer, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the picker and the chat give the terminal back |
 | Interface | `src/ish/interfaces/threads.py` | `cap_blas_threads()`, the count of OpenBLAS threads that numpy starts with. `rules/interfaces.md` names each caller |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
@@ -1662,6 +1664,26 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   against 0.37. With its child, 0.91 s against 0.94. With an interval of 5 s,
   the row of a new file came 3.8 s after the save, median of 7, against 3.9.
   Hence `keeping.py` with no I/O.
+- One child held each other tree for a first index of hours. A stub of Ollama
+  that serves one request at a time, 20 ms a text, 10 chunks a file,
+  `refresh_seconds` of 30, one run each. A first index of 3,000 chunks took 67 s
+  alone. Two of them, started as one, ended at 95 and 132 s, because they share
+  the slot of the backend. Beside two first indexes of 9,000 chunks, a save in a
+  tree of 50 chunks reached its row after 57.5 s when both had just started, and
+  after 30.3 and 30.2 s once one of the two waited in the long queue. A stop of
+  the daemon with two children, one of them stopped by a signal, took 5.6 s.
+  After SIGKILL of the daemon, both children were gone in 0.05 s. Hence
+  `slots.py`.
+- Two checkouts of one repository share one vectors store. With a round of each
+  at the same time, both embedded the same texts. The same stub, a main checkout
+  and a worktree of 3,500 texts, both under a new model, `refresh_seconds` of 0,
+  one run each: 6,553 texts and 136 s. With one round after the other, 3,500
+  texts and 79 s. Hence `Keeping._share_vectors()`.
+- With no turns, three folders of a main checkout whose rounds overlapped held a
+  worktree back. Each folder got new text every 12 s, 50 ms a text,
+  `refresh_seconds` of 5: a save in the worktree had no row after 150 s, one run.
+  With turns, 16 saves in two runs had one after 46.7 s, median, and 50.3 s at
+  most. Hence the order in `Slots._line()`.
 - A daemon has no status file before its first plan, so the status files do not
   stop a second one that starts at that time. On a tree of 20 files, two that
   started 0 to 0.8 s apart both stayed. With a lock held from the start, one

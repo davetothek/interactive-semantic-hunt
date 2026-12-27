@@ -39,6 +39,7 @@ from ish.adapters.parser import (
 )
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import named_servers, stored
+from ish.application.attempts import Attempts
 from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.division import reason_to_leave
 from ish.application.files import (
@@ -1512,6 +1513,7 @@ def build_search(
     served: Callable[[Path], bool] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
     on_change: Callable[[], None] = lambda: None,
+    attempts: Attempts | None = None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1531,7 +1533,7 @@ def build_search(
     HTTP, a read gives only a chunk of a path that the gate passes.
     *on_unread* gets the error of each index that the search leaves out.
     *on_change* is called after an index run that changed the index, before
-    the search closes.
+    the search closes. *attempts* says which files such a run leaves.
 
     The includes of an index run stay in the tree of the index that it
     writes, and in the sources. That index can belong to a tree above
@@ -1616,6 +1618,7 @@ def build_search(
             windowed=windowed(settings),
             holds=lambda path: settings.no_cache or storable(str(path)) == str(path),
             after_refresh=_after_refresh(settings, on_change),
+            attempts=attempts,
         )
     return Search(
         embedder=embedder,
@@ -1781,11 +1784,13 @@ def refresh_index(
     *,
     create: bool = False,
     on_change: Callable[[], None] = lambda: None,
+    attempts: Attempts | None = None,
 ) -> Progress | None:
     """Bring the index of *tree*, one of ``plan_refresh()``, up to date.
 
     Return None, or the step that says why the index stays as it is. Call
-    *on_change* once the refresh changed the index. The rest is as
+    *on_change* once the refresh changed the index. *attempts* says which files
+    the refresh leaves, and who gets the name of each file. The rest is as
     ``refresh_indexes()`` does it for one tree of several.
     """
     from ish.application import refresh
@@ -1795,7 +1800,7 @@ def refresh_index(
         tree,
         files,
         lambda: _open_to_refresh(
-            settings, tree, identity, files, None, create, on_change
+            settings, tree, identity, files, None, create, on_change, attempts
         ),
         on_progress,
     )
@@ -1819,6 +1824,7 @@ def _open_to_refresh(
     overrides: Mapping[str, Any] | None,
     create: bool,
     on_change: Callable[[], None] = lambda: None,
+    attempts: Attempts | None = None,
 ) -> Search:
     """Open the search that refreshes the index of *tree* alone.
 
@@ -1842,14 +1848,24 @@ def _open_to_refresh(
                 # It holds no file now, so a refresh would drop each chunk.
                 raise ValueError("it is not a directory.")
             return build_search(
-                per_tree, tree, identity=identity, create=create, on_change=on_change
+                per_tree,
+                tree,
+                identity=identity,
+                create=create,
+                on_change=on_change,
+                attempts=attempts,
             )
         from ish.adapters.vector_store.sqlite import make_directory
 
         make_directory(index_dir(per_tree))
         tree.mkdir(parents=True, exist_ok=True)
         return build_search(
-            per_tree, tree, files=files, create=create, on_change=on_change
+            per_tree,
+            tree,
+            files=files,
+            create=create,
+            on_change=on_change,
+            attempts=attempts,
         )
     except ValueError as exc:
         # An option that a file holds and that nobody can use, such as a

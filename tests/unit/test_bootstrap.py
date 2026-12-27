@@ -23,10 +23,12 @@ from ish.adapters.parser import PARSERS
 from ish.adapters.parser.python import PythonParser
 from ish.adapters.service_manager import SERVICE_MANAGERS
 from ish.application import stored
+from ish.application.attempts import Attempts
 from ish.application.files import Confined, Files, Within, includes_within
 from ish.application.filters import Filters
 from ish.application.globs import SourceGlobs
 from ish.application.ports.channel import DaemonRecord, Unreachable
+from ish.application.ports.indexer import Attempt
 from ish.application.ports.parser import Parser
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
@@ -1838,6 +1840,28 @@ class TestARefreshTakesTheIndexFromTheFiles:
         done = bootstrap.refresh_indexes(given, tree, create=True)
         assert done == list(bootstrap.source_roots(given))
         assert len(caplog.messages) == 1
+
+    def test_a_refresh_of_a_source_names_each_file_it_parses(
+        self, tree, models, monkeypatch
+    ) -> None:
+        """A file of a server can end its parser too."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        source = FakeSource({"a.py": b"def a():\n    pass\n"})
+        monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: source)
+        given = of_the_user(Settings(sources=("specs=svn://svn.example.invalid/hw",)))
+        [root] = bootstrap.source_roots(given)
+        told: list[Attempt | None] = []
+        bootstrap.refresh_index(
+            given,
+            root,
+            None,
+            lambda _step: None,
+            create=True,
+            attempts=Attempts(tell=told.append),
+        )
+        assert [parse and parse.path for parse in told] == [root / "a.py", None]
 
     def test_an_option_of_the_session_still_counts(
         self, tree, tmp_path, models, monkeypatch

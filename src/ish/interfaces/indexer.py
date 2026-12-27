@@ -6,12 +6,12 @@ process leaves after a refresh that changed an index, and the server stays
 small. It stays after a refresh that changed nothing, because a start costs
 more than such a refresh.
 
-It reads each request from its standard input. The port
-gives the form of the lines. It leaves when that input closes, so it never
-outlives the server: an interrupt ends a refresh, and after
-``GRACE_SECONDS`` the process ends itself. Each file that the refresh wrote
-stays, and the system frees the lock of the index. On Windows the process
-ends at once, as a kill ends it.
+It reads each request from its standard input. The port gives the form of the
+lines. It leaves when that input closes, so it does not outlive the server: an
+interrupt ends a refresh, and after ``GRACE_SECONDS`` the process ends itself. A
+parser that lets no other thread run delays both, and only a kill ends the
+process then. Each file that the refresh wrote stays, and the system frees the
+lock of the index. On Windows the process ends at once, as a kill ends it.
 """
 
 import argparse
@@ -24,10 +24,20 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 
 from ish import bootstrap, programs
+from ish.application.attempts import Attempts, tell_nobody
 from ish.application.ports import indexer as lines
 from ish.application.ports.daemon import Problem
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.indexer import Indexer, Job, Owner, Plan
+from ish.application.ports.indexer import (
+    Attempt,
+    Indexer,
+    IndexerStopped,
+    Job,
+    Owner,
+    Plan,
+    Stops,
+    never,
+)
 from ish.application.problems import problem_of, text_of
 from ish.application.progress import EMBED, Progress, ProgressCallback
 from ish.application.refresh import Misconfigured
@@ -75,9 +85,13 @@ def _to_leave(settings: Settings, trees: Collection[Path]) -> dict[Path, str]:
 
 
 class InProcess:
-    """The ``Indexer`` that works in this process."""
+    """The ``Indexer`` that works in this process.
 
-    def __init__(self) -> None:
+    It gives *tell* each parse of a job that asks for names, and None after it.
+    """
+
+    def __init__(self, tell: Callable[[Attempt | None], None] = tell_nobody) -> None:
+        self._tell = tell
         self.changed = False
         """Whether a refresh changed an index, or tried to."""
         self._version = version()
@@ -90,7 +104,12 @@ class InProcess:
         return version() != self._version or bootstrap.extensions_outdated()
 
     def plan(
-        self, path: Path, *, create: bool = False, checkouts: bool = False
+        self,
+        path: Path,
+        *,
+        create: bool = False,
+        checkouts: bool = False,
+        stops: Stops = never,
     ) -> Plan | None:
         """Return what a refresh of *path* means, or None when it is no directory."""
         if not path.is_dir():
@@ -116,10 +135,14 @@ class InProcess:
             left=_to_leave(settings, trees),
         )
 
-    def refresh(self, job: Job, on_step: ProgressCallback) -> None:
+    def refresh(
+        self, job: Job, on_step: ProgressCallback, stops: Stops = never
+    ) -> None:
         """Refresh one index, and keep its model warm when *job* asks."""
 
         def note(step: Progress) -> None:
+            if stops():
+                raise IndexerStopped
             if step.stage == EMBED:
                 # A backend that runs the model here loads numpy next.
                 self._change()
@@ -133,6 +156,7 @@ class InProcess:
             note,
             create=job.create,
             on_change=self._change,
+            attempts=Attempts(job.leave, self._tell if job.names else tell_nobody),
         )
         if left_out is not None:
             on_step(left_out)
@@ -141,6 +165,8 @@ class InProcess:
 
     def stop(self) -> None:
         """Do nothing, because no other process works here."""
+
+    kill = stop
 
     def _change(self) -> None:
         """Note the change, and load numpy with few threads for what follows it."""
@@ -319,7 +345,8 @@ def main(
     with terminated_as_interrupt():
         requests = _Requests(given)
         try:
-            _serve(requests, sender.send, InProcess())
+            indexer = InProcess(lambda parse: sender.send(lines.parse_event(parse)))
+            _serve(requests, sender.send, indexer)
         except KeyboardInterrupt:
             return 1
         finally:

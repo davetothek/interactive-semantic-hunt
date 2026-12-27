@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
+from ish.application.attempts import Attempts
 from ish.application.files import Files
 from ish.application.index import (
     Index,
@@ -18,9 +19,10 @@ from ish.application.index import (
     window_texts,
 )
 from ish.application.ports.file_source import FileSourceError
+from ish.application.ports.indexer import Attempt
 from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.ports.vector_store import STALE, StoreBusy
-from ish.application.progress import EMBED
+from ish.application.progress import EMBED, READ
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
@@ -2727,6 +2729,7 @@ class TestTheBusyLineCountsNoParseAsEmbedding:
 
         assert shown == [
             "Looking for source files",
+            "Reading 1 of 3 files",
             "Embedding 10 chunks (0 reused)",
             "Embedded 10 of 10 chunks, 100.0 chunks/s, about 1 s left",
             "Reading 2 of 3 files",
@@ -2810,3 +2813,136 @@ class TestTheStoreGivesPathsAsText:
         )
         index.refresh(tmp_path)
         assert told == [(tmp_path, [tmp_path / "a.py"])]
+
+
+class Died(BaseException):
+    """End a run as the end of its process does: no ``except`` of ish sees it."""
+
+
+class KillingParser(LineParser):
+    """Die in the parse of a text with a word of *kills*."""
+
+    def __init__(self, *kills: str) -> None:
+        self.kills = kills
+        self.read: list[str] = []
+
+    def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+        self.read.append(path.name)
+        if any(word in source for word in self.kills):
+            raise Died
+        return super().parse(path, source)
+
+
+class TestAFileThatKillsItsProcess:
+    """The daemon gives the parse that ended two processes to each later run."""
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.py").write_text(f"{name}1\n")
+        return tmp_path
+
+    def refresh(self, store, tree: Path, parser, leave=(), chunking: str = "1"):
+        """Refresh *tree*. Return what the run said of each parse."""
+        told: list[Attempt | None] = []
+        index = Index(
+            scan=Scan(parsers=[parser]),
+            embedder=RecordingEmbedder(),
+            vector_store=store,
+            chunking=chunking,
+            attempts=Attempts(leave, told.append),
+        )
+        try:
+            index.refresh(tree)
+        except Died:
+            pass
+        return told
+
+    def symbols(self, store) -> set[str]:
+        return {chunk.symbol for chunk in store.chunks()}
+
+    def test_the_last_name_is_the_file_and_none_follows_another_parse(
+        self, store, tree: Path
+    ) -> None:
+        (tree / "b.py").write_text("KILL\n")
+        told = self.refresh(store, tree, KillingParser("KILL"))
+        assert [None if a is None else a.path.name for a in told] == [
+            "a.py",
+            None,
+            "b.py",
+        ]
+
+    def test_it_keeps_its_chunks_and_stays_stale_and_the_others_come(
+        self, store, tree: Path, caplog
+    ) -> None:
+        self.refresh(store, tree, LineParser())
+        for name in ("b", "c"):
+            (tree / f"{name}.py").write_text("KILL 2\n" if name == "b" else "c22\n")
+        parser = KillingParser("KILL")
+        bad = self.refresh(store, tree, parser)[-1]
+        assert bad is not None
+        with caplog.at_level("INFO", "ish"):
+            self.refresh(store, tree, parser, [bad])
+        assert self.symbols(store) == {"a1", "b1", "c22"}
+        assert store.file_stamps()[str(tree / "b.py")] != bad.stamp
+        assert f"Leave {tree / 'b.py'}: " in caplog.text
+
+    def test_a_changed_file_and_other_parsers_try_it_again(
+        self, store, tree: Path
+    ) -> None:
+        (tree / "b.py").write_text("KILL\n")
+        bad = self.refresh(store, tree, KillingParser("KILL"))[-1]
+        assert bad is not None
+        # A parser of the user gives another stamp when somebody corrects it.
+        fixed = KillingParser()
+        self.refresh(store, tree, fixed, [bad], chunking="2")
+        assert fixed.read == ["a.py", "b.py", "c.py"]
+        (tree / "b.py").write_text("b is correct\n")
+        changed = KillingParser("KILL")
+        self.refresh(store, tree, changed, [bad], chunking="2")
+        assert changed.read == ["b.py"]
+
+    def test_it_holds_no_new_chunking_back(self, store, tree: Path) -> None:
+        """Each later refresh read every file of the tree again."""
+        self.refresh(store, tree, LineParser())
+        killer = KillingParser("b1")
+        bad = self.refresh(store, tree, killer, chunking="2")[-1]
+        assert bad is not None
+        self.refresh(store, tree, killer, [bad], chunking="2")
+        assert store.chunking() == "2"
+        assert store.file_stamps()[str(tree / "b.py")] == STALE
+        killer.read.clear()
+        self.refresh(store, tree, killer, [bad], chunking="2")
+        assert killer.read == []
+        assert self.symbols(store) == {"a1", "b1", "c1"}
+
+
+class TestARunGivesASign:
+    """A program that follows a run takes a long silence for a run that hangs."""
+
+    def test_each_slow_parse_starts_with_a_step(
+        self, embedder, store, tmp_path: Path
+    ) -> None:
+        """A run of files that nobody could read gave no step for all of them."""
+        clock = FakeClock()
+
+        class Unread(SlowParser):
+            def parse(self, path: Path, source: str) -> Sequence[Chunk]:
+                super().parse(path, source)
+                raise OSError("not now")
+
+        for name in "abc":
+            (tmp_path / f"{name}.py").write_text("x\n")
+        steps: list[tuple[str, int, float]] = []
+        Index(
+            scan=Scan(parsers=[Unread(clock, 4000, [])]),
+            embedder=embedder,
+            vector_store=store,
+            clock=clock,
+        ).refresh(tmp_path, lambda s: steps.append((s.stage, s.done, clock.now)))
+        start = steps[0][2]
+        assert [(done, at - start) for stage, done, at in steps if stage == READ] == [
+            (1, 0),
+            (2, 4000),
+            (3, 8000),
+        ]

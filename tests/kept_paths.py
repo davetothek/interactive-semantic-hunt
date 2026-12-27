@@ -1,6 +1,6 @@
 """The daemon with no loop and no thread, for a test that does each round itself."""
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from ish import bootstrap
@@ -11,6 +11,12 @@ from ish.interfaces import heartbeat
 from ish.interfaces.daemon._files import StatusFiles
 from ish.interfaces.indexer import InProcess
 from ish.settings import load_settings
+
+
+def at_once(work: Callable[[], None]) -> Callable[[], None]:
+    """Do *work* here, in place of a thread, so nothing is left to wait for."""
+    work()
+    return lambda: None
 
 
 class KeptPaths:
@@ -24,10 +30,11 @@ class KeptPaths:
         self.paths: Collection[Path] = paths
         self.board = Board()
         self.keeping = Keeping(
-            indexer or InProcess(),
+            [indexer or InProcess()],
             self.board,
             bootstrap.build_watch_list(),
             clock=lambda: self.now,
+            start=at_once,
         )
         index = bootstrap.index_dir(load_settings(projects=False)).resolve()
         self.files = StatusFiles(

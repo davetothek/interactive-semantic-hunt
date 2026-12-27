@@ -90,6 +90,26 @@ class TestAStatus:
         assert after.refreshing is None
         assert (after.stage, after.done, after.total) == (None, 0, 0)
 
+    def test_it_stays_with_one_of_two_rounds_until_that_round_ends(self) -> None:
+        """A bar jumped between two indexes, and the pace belonged to neither."""
+        kept = Planned(planned(ONE, ONE, SUB))
+        kept.plan()
+
+        def said(**done: int) -> tuple[Path | None, int]:
+            for tree, count in ((ONE, done.get("one")), (SUB, done.get("sub"))):
+                state = TreeState(tree)
+                if count is not None:
+                    state = TreeState(tree, Phase.REFRESHING, READ, count, 9)
+                kept.board.post(state)
+            kept.write()
+            status = kept.status()
+            return status.step_tree, status.done
+
+        assert said(sub=3) == (SUB, 3)
+        assert said(one=1, sub=4) == (SUB, 4)
+        assert said(one=2) == (ONE, 2)
+        assert said() == (None, 0)
+
     def test_it_counts_the_chunks_that_need_no_vector(self) -> None:
         kept = Planned(planned(ONE))
         status = kept.during(ONE, Progress(EMBED, 0, 9, reused=4))
