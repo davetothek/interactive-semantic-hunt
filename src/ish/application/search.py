@@ -2,6 +2,7 @@
 
 import logging
 import math
+import weakref
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from ish.application.ports.vector_store import (
     ResultFilter,
     StoreReplaced,
     StoreTooNew,
+    StoreUnwritable,
     VectorReader,
     file_test,
 )
@@ -56,6 +58,7 @@ class Search:
         hybrid: bool = True,
         keep: ResultFilter = None,
         scope: Callable[[Path], bool] | None = None,
+        unwritable: str | None = None,
     ) -> None:
         """Search what *reader* holds, refreshed by *index* when there is one.
 
@@ -67,22 +70,35 @@ class Search:
         each path that a read may give, such as the paths under the tree
         when the index of a tree above it holds more. The scope holds
         for every read, whatever filter a call gives.
+
+        *unwritable* says why this process may not write the index that a
+        refresh of the tree writes. The search reads that index. It is a text,
+        because the traceback of an error holds the reader, which then stays open.
         """
-        self._embedder = embedder
+        self.embedder = embedder
         self._reader = reader
         self._index = index
         self._hybrid = hybrid
         self._keep = keep
         self._scope = scope
+        self.unwritable = unwritable
 
     @property
     def writes(self) -> bool:
-        """Return True when this search has an index of its own to refresh."""
-        return self._index is not None
+        """Return True when this search has an index of its own to refresh.
+
+        It has one too when this process may not write it. ``build_index()``
+        then says so.
+        """
+        return self._index is not None or self.unwritable is not None
 
     def close(self) -> None:
         """Release the store."""
         self._reader.close()
+
+    def close_unused(self) -> None:
+        """Release the store once nobody holds this search any more."""
+        weakref.finalize(self, self._reader.close)
 
     def build_index(
         self,
@@ -96,11 +112,14 @@ class Search:
         Raise ``StoreBusy`` when another program refreshes the index, or
         wait for it with *wait*, as ``Index.refresh()`` does. Raise
         ``IndexLeft`` when this ish must not divide the files of the index
-        again. The index is then as it was, and a search still reads it.
+        again. The index is then as it was, and a search still reads it. Raise
+        ``StoreUnwritable`` when this process may not write the index.
 
         Count rather than list, so a query does not read every stored
         chunk on its way to the few it will return.
         """
+        if self.unwritable is not None:
+            raise StoreUnwritable(self.unwritable)
         if self._index is None:
             log.info("Searching stored indexes without refreshing")
         else:
@@ -148,7 +167,7 @@ class Search:
         same failure and names it to the person waiting.
         """
         try:
-            self._embedder.embed_query(WARM_QUERY)
+            self.embedder.embed_query(WARM_QUERY)
         except Exception as exc:  # noqa: BLE001 - the first query reports it
             log.info("Cannot warm the backend: %s", exc)
 
@@ -188,7 +207,7 @@ class Search:
         stored = self._reader.vectors([digest for _window, digest in pairs])
         if not stored:
             return None
-        query_vector = self._embedder.embed_query(query)
+        query_vector = self.embedder.embed_query(query)
         scored = [
             (_cosine(query_vector, stored[digest]), window)
             for window, digest in pairs
@@ -209,7 +228,7 @@ class Search:
         can narrow one search without rebuilding anything.
         """
         log.info("Embedding search query...")
-        query_vector = self._embedder.embed_query(query)
+        query_vector = self.embedder.embed_query(query)
         if not query_vector:
             return []
 

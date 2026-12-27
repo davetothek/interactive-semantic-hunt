@@ -148,6 +148,22 @@ class TestWriting:
         finally:
             reader.close()
 
+    def test_a_store_whose_index_was_built_again_leaves_the_file_of_the_new_one(
+        self, db_path: Path, matrix_path: Path
+    ) -> None:
+        """The two can have one stamp, and a search then read the wrong vectors."""
+        old = filled(db_path)
+        for suffix in ("", "-wal", "-shm"):
+            db_path.with_name(db_path.name + suffix).unlink()
+        with SqliteVectorStore(db_path, model_id="model-a", ranker=rank) as new:
+            new.add_vectors({"h1": TOWARD_G, "h2": TOWARD_F})
+            chunks = [(make_chunk("f"), "h1"), (make_chunk("g", line=5), "h2")]
+            new.set_file(Path("a.py"), STAMP, chunks)
+            assert new._stamp() == old._stamp()
+        written = matrix_path.read_bytes()
+        old.close()
+        assert matrix_path.read_bytes() == written
+
     def test_a_file_that_cannot_be_written_is_skipped(
         self, db_path: Path, matrix_path: Path, monkeypatch
     ) -> None:

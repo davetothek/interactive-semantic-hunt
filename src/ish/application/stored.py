@@ -17,7 +17,11 @@ from ish.application.ports.index_catalog import (
     IndexEntry,
     RepositoryCheckout,
 )
-from ish.application.ports.vector_store import StoreTooNew, StoreUnreadable
+from ish.application.ports.vector_store import (
+    StoreTooNew,
+    StoreTooOld,
+    StoreUnreadable,
+)
 from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
@@ -37,16 +41,17 @@ def named_trees(trees: Sequence[Path]) -> str:
 def together(each: Sequence[StoreUnreadable]) -> StoreUnreadable:
     """Return one error for *each* index that a search cannot read.
 
-    Name the indexes of a newer ish in one sentence. There can be many, and the
-    way out is the same.
+    Name the indexes of a newer ish in one sentence, and those of an older ish in
+    another. There can be many, and the way out is the same.
     """
     if len(each) == 1:
         return each[0]
-    newer = [exc for exc in each if isinstance(exc, StoreTooNew)]
-    said = [exc for exc in each if exc not in newer]
-    if newer:
-        one = StoreTooNew(named_trees([t for exc in newer for t in exc.reasons]))
-        said.insert(0, one)
+    said: list[StoreUnreadable] = []
+    for kind in (StoreTooNew, StoreTooOld):
+        trees = [t for exc in each if isinstance(exc, kind) for t in exc.reasons]
+        if trees:
+            said.append(kind(named_trees(trees)))
+    said += [e for e in each if not isinstance(e, StoreTooNew | StoreTooOld)]
     found = said[0]
     if len(said) > 1:
         found = StoreUnreadable(" ".join(str(exc) for exc in said), {})

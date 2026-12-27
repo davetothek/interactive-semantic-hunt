@@ -21,6 +21,7 @@ from ish.application.ports.vector_store import (
     StoreBusy,
     Stores,
     StoreUnreadable,
+    StoreUnwritable,
     VectorReader,
     VectorStore,
 )
@@ -50,6 +51,7 @@ def select_stores(
     refreshed: bool,
     known: Sequence[IndexEntry] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
+    on_unwritable: Callable[[StoreUnwritable], None] = lambda _exc: None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Open what a search of *resolved* reads, and what a refresh of it writes.
 
@@ -57,6 +59,12 @@ def select_stores(
     may be written, beside the reader a search consults. The reader
     holds the writable index too when there is one, so closing the
     reader releases everything.
+
+    Open to write only the index that a refresh of *resolved* writes: its own,
+    or the one that covers it. Open each other index to read. When this process
+    may not write that one index, read it too, and give *on_unwritable* the
+    error, so its refresh can say why it changes nothing. With *create*, raise
+    the error, because the caller asks for the refresh.
 
     List the catalog once, unless the caller gives *known*, a
     listing it already holds. *identity* is the repository and the
@@ -104,20 +112,24 @@ def select_stores(
             return identity_of(tree)
         return recorded_scope(entry, identity_of)
 
-    def open_index(path: Path, tree: Path) -> VectorStore:
+    def shared_of(tree: Path) -> Path | None:
         # The vectors of a repository live in one shared store, which
-        # every index of the repository attaches, and a sweep of that
-        # store asks every sibling index before it deletes anything.
+        # every index of the repository attaches.
         if tree not in scopes:
             scopes[tree] = scope_of(tree)
         repository, _checkout = scopes[tree]
-        shared = None
-        siblings: list[Path] = []
-        if repository is not None:
-            shared = catalog.shared_store_for(repository)
-            siblings = [
-                e.path for e in known if e.repository == repository and e.path != path
-            ]
+        return None if repository is None else catalog.shared_store_for(repository)
+
+    def open_to_write(path: Path, tree: Path) -> VectorStore:
+        # A sweep of the shared store asks every sibling index before it
+        # deletes anything.
+        shared = shared_of(tree)
+        repository, _checkout = scopes[tree]
+        siblings = [
+            e.path
+            for e in known
+            if repository is not None and e.repository == repository and e.path != path
+        ]
         return stores.open(path, tree, scopes[tree], shared, siblings)
 
     unread: list[StoreUnreadable] = []
@@ -131,7 +143,10 @@ def select_stores(
             raise together(unread)
         for exc in unread:
             note_not_ours(exc)
-            on_unread(exc)
+            # A caller keeps the error. The traceback of it, or of the error
+            # that led to it, holds the readers of this search open.
+            exc.__cause__ = exc.__context__ = None
+            on_unread(exc.with_traceback(None))
         return readers
 
     def opened(places: Mapping[Path, Path]) -> list[tuple[Path, VectorReader]]:
@@ -141,23 +156,32 @@ def select_stores(
         found: list[tuple[Path, VectorReader]] = []
         for tree, db in places.items():
             try:
-                found.append((tree, open_index(db, tree)))
+                found.append((tree, stores.read(db, tree, shared_of(tree))))
             except StoreBusy as exc:
                 log.warning("%s Leaving it out of this search.", exc)
             except StoreUnreadable as exc:
                 unread.append(exc)
         return found
 
-    def opened_to_write(path: Path, tree: Path) -> VectorStore | None:
-        # Return None for an index that nobody here can read. The indexes that
-        # a search reads with it can still answer.
+    def opened_to_write(
+        path: Path, tree: Path
+    ) -> tuple[VectorStore | None, list[tuple[Path, VectorReader]]]:
+        # Return what a refresh writes, and what a search reads of it. Both are
+        # empty for an index that nobody here can read. The indexes that a
+        # search reads with it can still answer.
         try:
-            return open_index(path, tree)
+            store = open_to_write(path, tree)
         except StoreUnreadable as exc:
             if create:
                 raise
             unread.append(exc)
-            return None
+            return None, []
+        except StoreUnwritable as exc:
+            if create:
+                raise
+            on_unwritable(exc)
+            return None, opened({tree: path})
+        return store, [(tree, store)]
 
     def joined(
         readers: Sequence[tuple[Path, VectorReader]], *, federated: bool = False
@@ -178,7 +202,7 @@ def select_stores(
     # about a parent of several indexes reads them rather than starting
     # a new one. A folder of names is no tree, so it has no index of its
     # own.
-    primary = None
+    primary, mine = None, []
     folder = files.virtual(resolved) and files.mount_of(resolved) is None
     if folder and not existing and not beside:
         # Nothing in the folder holds an index yet. Say so, as an
@@ -193,16 +217,15 @@ def select_stores(
                 cover.tree,
                 resolved,
             )
-            store = opened_to_write(cover.path, cover.tree)
-            above = [] if store is None else [(cover.tree, store)]
+            store, above = opened_to_write(cover.path, cover.tree)
             return store, joined(checked([*above, *opened(beside)]))
         own = catalog.path_for(resolved)
         if create or own.exists():
-            primary = opened_to_write(own, resolved)
+            primary, mine = opened_to_write(own, resolved)
 
     others = opened({t: db for t, db in existing.items() if t != resolved})
     others += opened(beside) if folder else []
-    if primary is None and not others and (existing or folder) and not unread:
+    if not mine and not others and (existing or folder) and not unread:
         # Every index this search was going to read is held.
         raise StoreBusy(f"Another process holds every index under {resolved}.")
     stale = [tree for tree, _reader in others if tree not in kept]
@@ -215,7 +238,6 @@ def select_stores(
         places = {**existing, **beside}
         checks = {tree: catalog.checked(places[tree]) for tree in stale}
         log.warning("%s", not_kept(resolved, checks, time.time()))
-    mine = [] if primary is None else [(resolved, primary)]
     readers = checked([*mine, *others, *([] if folder else opened(beside))])
     if others:
         log.info(

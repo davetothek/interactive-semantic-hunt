@@ -1201,16 +1201,17 @@ class TestFederatedWiring:
 
     def _listings(self, monkeypatch) -> list[int]:
         """Count how often a store lists its chunks."""
-        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+        from ish.adapters.vector_store.sqlite import SqliteReader, SqliteVectorStore
 
         listed: list[int] = []
-        original = SqliteVectorStore.chunks
+        for kind in (SqliteReader, SqliteVectorStore):
+            original = kind.chunks
 
-        def watched(store):
-            listed.append(1)
-            return original(store)
+            def watched(store, original=original):
+                listed.append(1)
+                return original(store)
 
-        monkeypatch.setattr(SqliteVectorStore, "chunks", watched)
+            monkeypatch.setattr(kind, "chunks", watched)
         return listed
 
     def test_sibling_indexes_count_without_listing(self, tmp_path, monkeypatch) -> None:
@@ -1292,17 +1293,18 @@ class TestBusyIndexes:
 
     def _hold(self, monkeypatch, busy):
         """Make opening each index in *busy* report a writer."""
-        from ish.adapters.vector_store.sqlite import SqliteVectorStore
+        from ish.adapters.vector_store import sqlite
         from ish.application.ports.vector_store import StoreBusy
 
-        def open_or_report(path, *, model_id, root, **identity):
-            if path in busy:
-                raise StoreBusy(f"Another process holds the index {path}.")
-            return SqliteVectorStore(path, model_id=model_id, root=root, **identity)
+        for name in ("SqliteReader", "SqliteVectorStore"):
+            real = getattr(sqlite, name)
 
-        monkeypatch.setattr(
-            "ish.adapters.vector_store.sqlite.SqliteVectorStore", open_or_report
-        )
+            def open_or_report(path, real=real, **identity):
+                if path in busy:
+                    raise StoreBusy(f"Another process holds the index {path}.")
+                return real(path, **identity)
+
+            monkeypatch.setattr(sqlite, name, open_or_report)
 
     def test_a_held_index_is_left_out_and_named(self, tmp_path, monkeypatch, caplog):
         settings, project, held = self._project(tmp_path, ["one", "two"])
@@ -3470,14 +3472,14 @@ class TestTreesOnAServer:
 
         settings = self.settings()
         bootstrap.refresh_indexes(settings, project, create=True)
-        real = sqlite.SqliteVectorStore
+        real = sqlite.SqliteReader
 
         def held(path, *args, root=None, **kwargs):
             if root == self.root():
                 raise StoreBusy(f"Another process holds {path}.")
             return real(path, *args, root=root, **kwargs)
 
-        monkeypatch.setattr(sqlite, "SqliteVectorStore", held)
+        monkeypatch.setattr(sqlite, "SqliteReader", held)
         with caplog.at_level("WARNING"):
             search = bootstrap.build_search(settings, project, create=True)
             paths = {m.chunk.path for m in search.search("watchdog", limit=10)}

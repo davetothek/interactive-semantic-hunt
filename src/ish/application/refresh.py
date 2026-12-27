@@ -262,10 +262,11 @@ def _visited(
     wait: bool,
     alone: bool,
 ) -> Progress | None:
-    """Refresh the index of *tree*, and leave it out when its model is not there.
+    """Refresh the index of *tree*, and leave it out with no model or no lock.
 
     Return None, or the step that says why the index stays as it is. Raise
     the error of its model for a tree *alone*, because no other tree waits.
+    With *wait*, raise the error of a lock.
     """
     try:
         return _refreshed(tree, files, open_search, on_progress, wait)
@@ -273,6 +274,12 @@ def _visited(
         if alone:
             raise
         note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
+        return Progress(FAILED)
+    except LockFailed as exc:
+        # The open raises it too, for an index that this process may not write.
+        if wait:
+            raise
+        note_left_out(tree, str(exc))
         return Progress(FAILED)
 
 
@@ -307,11 +314,6 @@ def _refreshed(
     except StoreBusy as exc:
         log.info("%s", exc)
         return Progress(HELD)
-    except LockFailed as exc:
-        if wait:
-            raise
-        note_left_out(tree, str(exc))
-        return Progress(FAILED)
     except (IndexLeft, StoreUnreadable) as exc:
         return _not_ours(exc)
     except OSError as exc:

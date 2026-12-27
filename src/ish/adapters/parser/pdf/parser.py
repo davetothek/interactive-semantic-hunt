@@ -177,14 +177,21 @@ class PdfParser:
         """Return the outline and the docling document of *data*.
 
         Take the kept document when there is one. Convert the PDF only
-        when this parser converts.
+        when this parser converts. One that does not answers a question, so
+        it also records nothing about the document that it reads.
         """
         import hashlib
 
         from ish.adapters.parser.pdf._convert import DOCLING_LIMITS
 
         digest = hashlib.sha256(data).hexdigest()
-        raw = self.kept.claim(path, digest) if self.kept is not None else None
+        raw = None
+        if self.kept is not None:
+            raw = (
+                self.kept.claim(path, digest)
+                if self.converts
+                else self.kept.load(digest)
+            )
         if raw is None:
             if not self.converts:
                 log.debug(

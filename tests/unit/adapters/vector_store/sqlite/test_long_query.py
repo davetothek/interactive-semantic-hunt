@@ -20,9 +20,8 @@ from types import FrameType
 
 import pytest
 
-from ish.adapters.vector_store.sqlite import SqliteVectorStore
-from ish.adapters.vector_store.sqlite import store as store_module
-from ish.adapters.vector_store.sqlite.store import (
+from ish.adapters.vector_store.sqlite import SqliteVectorStore, _queries
+from ish.adapters.vector_store.sqlite._queries import (
     JOINED_WORDS,
     MAX_REPEATS,
     _fts_query,
@@ -361,7 +360,7 @@ class TestALongQueryAsksOnceForEachStem:
         self, store: SqliteVectorStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """SQLite limits the variables of a statement, whatever the limit is."""
-        monkeypatch.setattr(store_module, "ROW_BATCH", 7)
+        monkeypatch.setattr(_queries, "ROW_BATCH", 7)
         order = expected(store, LONG)
         found: list[Chunk] = []
         seen = statements(store, lambda: found.extend(store._lexical(LONG, limit=ALL)))

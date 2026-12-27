@@ -219,7 +219,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/channel/_daemon_file.py` | Write and read the record of the daemon that runs, a JSON file in the data directory |
 | Adapter | `src/ish/adapters/channel/_parts.py` | `part_of()`: the name of a file of the daemon before its rename, and the delete of the parts that a kill left |
 | Adapter | `src/ish/adapters/channel/_errors.py` | An error of the system as an error of the channel port |
-| Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py`, the lock of its writer in `_lock.py`, the time of its last complete check in `_checked.py` |
+| Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): the writer in `store.py`, the reader in `reader.py`, the queries of both in `_queries.py`, how a file opens to read in `_open.py`, the tables in `_schema.py`, its matrix file in `_matrix.py`, the lock of its writer in `_lock.py`, the time of its last complete check in `_checked.py` |
 | Adapter | `src/ish/adapters/vector_store/sqlite/_lock.py` | `writing()`: the lock file beside an index, which lets one writer in at a time, across processes and threads. `sweeping()`: the lock of the vectors store that indexes share |
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
@@ -1402,6 +1402,31 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   20.3 against 20.4 ms. Hence `updated()` in `_matrix.py`. A hash names
   one vector only while no prune and no new table come between, so
   `add_vectors` keeps a stored vector, and `_proof()` reads both.
+- A search of a parent opened each index to write, converted its tables, and
+  wrote its matrix file. With a reader for each, on 70,000 chunks of 768
+  dimensions in 7 indexes, a stub embedder, in turns: a cold search took
+  57.0 ms against 56.6, median of 41, a warm one 6.6 against 6.6, median of 165,
+  and the first one after a write 9.5 against 9.8, median of 45. For one tree
+  of 10,000 chunks, 36.4 against 36.5 ms cold, and 0.88 against 0.87 warm. With no
+  matrix file, a cold search of the parent took 361 ms against 429, median of
+  9. A second one then took 60 ms before, and a reader takes 361 again, until
+  a search of each tree or a refresh that changes it writes the file.
+- SQLite cannot open a file in WAL mode with `mode=ro` in a directory of mode
+  555, unless its WAL files are there. `immutable=1` opens it, and beside a
+  `-wal` file it missed each commit that waited there. Hence a choice for
+  each file alone, in `_open.py`.
+- A session kept each search that it replaced open. While another program
+  forgot and built one index again, its descriptors went from 17 to 210 in 16
+  turns. With each one closed once no thread reads it: 17. Hence
+  `Ish._drop()`. The error of an index that a search leaves out held the
+  readers of that search. In a directory that takes no new file, with three
+  trees beside, one of them of such an index, 300 questions took a session to
+  245 descriptors. With no traceback and no context in the error: 17.
+- A session of a parent searched for 20 s while another program committed,
+  vacuumed, forgot, and built one index below it again, 1,352 changes. At the
+  end it gave 1 name of 27, because it had looked between the file of the index
+  and the tree in it. With such a file asked again: 27 of 27 after 2,318
+  changes in 30 s, and no error. Hence `IndexCatalog.unnamed()`.
 - The matrix file of format 2 first took the name of format 1. An older
   release beside it read the file as damaged, and so did the new one: each
   read every blob and wrote its own file, 435 to 470 ms for a first query

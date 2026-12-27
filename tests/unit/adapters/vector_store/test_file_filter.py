@@ -15,8 +15,7 @@ import pytest
 
 from ish.adapters.vector_store.federated import FederatedReader
 from ish.adapters.vector_store.pure_python import PurePythonVectorStore
-from ish.adapters.vector_store.sqlite import SqliteVectorStore
-from ish.adapters.vector_store.sqlite import store as store_module
+from ish.adapters.vector_store.sqlite import SqliteVectorStore, _queries
 from ish.application.categories import category_of
 from ish.application.filters import build_result_filter, parse_query
 from ish.application.ports.vector_store import (
@@ -306,13 +305,13 @@ class TestMoreFilesThanOneStatementNames:
         words: str,
         most_pass: bool,
     ) -> None:
-        monkeypatch.setattr(store_module, "FILE_BATCH", 7)
+        monkeypatch.setattr(_queries, "FILE_BATCH", 7)
         store = stores["sqlite"]
         keep = filter_of(words)
         assert isinstance(keep, FileFilter)
         answers = Counter(keep.file(path) for path in store.indexed_paths())
         assert (answers[True] > answers[False]) is most_pass
-        assert min(answers.values()) > 5 * store_module.FILE_BATCH
+        assert min(answers.values()) > 5 * _queries.FILE_BATCH
 
         asked: list[Chunk] = []
 
