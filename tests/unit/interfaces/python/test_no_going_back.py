@@ -24,6 +24,7 @@ from ish.application.division import IndexLeft
 from ish.application.ports.vector_store import (
     StoreDamaged,
     StoreTooNew,
+    StoreTooOld,
     StoreUnreadable,
 )
 from ish.application.progress import LEFT, Progress
@@ -114,6 +115,10 @@ def names(results) -> set[str]:
 
 def too_new(*trees: Path) -> str:
     return str(StoreTooNew(", ".join(str(tree) for tree in trees)))
+
+
+def too_old(tree: Path) -> str:
+    return str(StoreTooOld(tree))
 
 
 @pytest.fixture()
@@ -759,15 +764,17 @@ class TestAnIndexThatIsDamaged:
     def test_the_other_indexes_of_a_search_still_answer(
         self, tmp_path, tree, beside, capsys, options
     ) -> None:
+        """A reader sees the older tables, and the refresh the damage."""
         text = damage(tree)
         before = index_of(tree).read_bytes()
         assert main([*options, "alone", str(tmp_path)]) == 0
         shown = capsys.readouterr()
         assert "alone" in shown.out
-        assert shown.err.count(text) == 1
+        assert shown.err.count(text) == (1 if options else 0)
+        assert shown.err.count(too_old(tree)) == 1
         with Ish(tmp_path) as ish:
             assert names(ish.search("alone")) == {"alone"}
-            assert ish.reach().unread == ish.reach().gaps == text
+            assert ish.reach().unread == ish.reach().gaps == too_old(tree)
         assert index_of(tree).read_bytes() == before
 
     @pytest.mark.parametrize(
@@ -794,8 +801,10 @@ class TestAnIndexThatIsDamaged:
         with Ish(tree) as ish:
             ish.index()
         damage(tree)
+        with Ish(tree) as own, pytest.raises(StoreDamaged) as raised:
+            own.unread()
         with Ish(tmp_path) as ish:
-            with pytest.raises(StoreDamaged) as raised:
+            with pytest.raises(StoreTooOld):
                 ish.unread()
             command = str(raised.value).partition("run: ")[2].partition(" This")[0]
             assert main(shlex.split(command)[1:]) == 0
@@ -852,13 +861,14 @@ class TestAnIndexThatIsDamaged:
                 doctor.Check("Index", doctor.FAIL, text)
             ]
 
-    @pytest.mark.parametrize("why", ["newer", "damaged"])
+    @pytest.mark.parametrize("why", ["newer", "older"])
     def test_the_doctor_names_it_beside_an_index_that_answers(
         self, tmp_path, tree, beside, why
     ) -> None:
         """The other index gave an OK, and no line named this one."""
-        if why == "damaged":
-            text = damage(tree)
+        if why == "older":
+            set_meta(tree, "schema_version", "4")
+            text = too_old(tree)
         else:
             set_meta(tree, "schema_version", "99")
             text = too_new(tree)
@@ -870,7 +880,8 @@ class TestAnIndexThatIsDamaged:
         ]
 
     def test_a_reply_carries_the_note(self, tmp_path, tree, beside) -> None:
-        text = damage(tree)
+        damage(tree)
+        text = too_old(tree)
         for over_http in (False, True):
             tools = IshTools(Settings(refresh_seconds=0), tmp_path, over_http=over_http)
             try:

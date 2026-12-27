@@ -100,6 +100,14 @@ class LockFailed(Exception):
     """
 
 
+class StoreUnwritable(LockFailed):
+    """Raise for an index that this process may not write, before a change.
+
+    The process can lack the right, or the disk can be read-only. A search can
+    still read the index.
+    """
+
+
 class StoreReplaced(Exception):
     """Raise when the index of an open store is no longer the one in its place.
 
@@ -130,6 +138,21 @@ class StoreTooNew(StoreUnreadable):
 
     def __init__(self, tree: Path | str) -> None:
         why = f"A newer ish wrote the index of {tree}. Update ish to read it."
+        super().__init__(why, {Path(tree): why})
+
+
+class StoreTooOld(StoreUnreadable):
+    """Raise for a reader of an index with the tables of an older ish.
+
+    Only a refresh makes the tables of this ish, because a reader changes
+    nothing. *tree* is as for ``StoreTooNew``.
+    """
+
+    def __init__(self, tree: Path | str) -> None:
+        why = (
+            f"An older ish wrote the index of {tree}. "
+            "Refresh it before you read it, for example with --refresh."
+        )
         super().__init__(why, {Path(tree): why})
 
 
@@ -361,13 +384,24 @@ class Stores(Protocol):
         shared: Path | None,
         siblings: Sequence[Path],
     ) -> VectorStore:
-        """Open the index file *path* of *tree*.
+        """Open the index file *path* of *tree* to write it.
 
         *scope* is the repository and the checkout of *tree*. *shared*
         is the store of the vectors of that repository, and *siblings*
         are the other indexes a sweep of it asks first. Raise
-        ``StoreBusy`` when another process holds the index, and
+        ``StoreBusy`` when another process holds the index,
+        ``StoreUnwritable`` when this process may not write it, and
         ``StoreTooNew`` when a newer ish wrote it.
+        """
+        ...
+
+    def read(self, path: Path, tree: Path, shared: Path | None) -> VectorReader:
+        """Open the index file *path* of *tree* to read it, and change nothing.
+
+        Make, convert, and drop no table, and write no file. So the process
+        needs no right to write. *shared* is as for ``open()``. Raise
+        ``StoreTooOld`` for an index whose tables a writer must convert first,
+        and ``StoreBusy`` and ``StoreTooNew`` as ``open()`` does.
         """
         ...
 

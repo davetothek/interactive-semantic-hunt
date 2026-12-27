@@ -22,6 +22,7 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 import logging
 import re
 import threading
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import replace
@@ -340,6 +341,7 @@ class Ish:
         self._search: Search | None = None
         # Whether the search may build the index of this tree.
         self._creates = False
+        self._opened_with: Settings | None = None
         # The stamp of the catalog when the search was built: the name
         # and the inode of each index file. A file that appears, goes,
         # or is built again in place changes it, and the search is then
@@ -347,11 +349,11 @@ class Ish:
         self._stamp: frozenset[str] = frozenset()
         # Why the open search leaves out each index that this ish cannot read.
         self._unread: list[StoreUnreadable] = []
-        # The mark of each of those index files, from before the search opened.
+        # The mark of each of those index files, and of each index file that
+        # named no tree yet, from before the search opened.
         self._unread_marks: dict[Path, str | None] = {}
-        # Searches a new index replaced. Another thread can still read
-        # one, so each stays open until the session closes.
-        self._retired: list[Search] = []
+        # The searches out of use that another thread still reads.
+        self._dropped: weakref.WeakSet[Search] = weakref.WeakSet()
         self._building = threading.Lock()
         # The listing of the catalog that one call of this thread shares.
         self._call = threading.local()
@@ -557,9 +559,8 @@ class Ish:
             if self._search is not None:
                 self._search.close()
                 self._search = None
-            for search in self._retired:
+            for search in list(self._dropped):
                 search.close()
-            self._retired.clear()
 
     @property
     def _words(self) -> bootstrap.Vocabulary:
@@ -650,7 +651,7 @@ class Ish:
         """Return the use case that reads, building it on first use."""
         return self._opened(create=False)
 
-    def _opened(self, *, create: bool) -> Search:
+    def _opened(self, *, create: bool, to_write: bool = False) -> Search:
         """Return the use case, building it on first use.
 
         Build it again when ``_outdated()`` says that the indexes changed
@@ -662,6 +663,9 @@ class Ish:
         tree is stored. A read opens every index that is stored, so only
         a missing one needs the build, and one that this ish cannot read. The
         build then raises ``StoreUnreadable`` in place of a silent read.
+        With *to_write*, open the indexes again also when this process could
+        not write the index at the last open, because it can have the right by
+        now.
         """
         self._compared.clear()
         with self._building:
@@ -673,8 +677,16 @@ class Ish:
                 and not self._given.no_cache
                 and (not self.stored() or self._unread)
             ):
-                self._retired.append(self._search)
-                self._search = None
+                self._drop(self._search)
+            embedder = None
+            if to_write and self._search is not None and self._search.unwritable:
+                # Each question can come here, and a backend can load its model
+                # as ish builds it. So keep the embedder, but only for the
+                # settings that built it, because the index names each vector
+                # after the settings.
+                if self._opened_with == self.settings:
+                    embedder = self._search.embedder
+                self._drop(self._search)
             if self._search is None:
                 # An index in memory holds the text of each chunk, and only
                 # this session reads it, so its run keeps to the guard.
@@ -682,7 +694,8 @@ class Ish:
                 if not in_memory:
                     self._warn_of_unheeded()
                 self._unread, self._unread_marks = [], {}
-                # List them before the open, so a repair during it is seen.
+                # Look before the open, so a change during it is seen.
+                stamp = self._catalog_stamp()
                 entries = None if in_memory else self._entries()
                 self._search = bootstrap.build_search(
                     self.settings,
@@ -692,6 +705,7 @@ class Ish:
                     files=self.files if in_memory else self._index_files,
                     create=create,
                     entries=entries,
+                    embedder=embedder,
                     served=self._served,
                     on_unread=self._unread.append,
                 )
@@ -699,12 +713,16 @@ class Ish:
                 self._unread_marks = {
                     e.path: e.mark for e in entries or () if e.tree in trees
                 }
+                if entries is not None:
+                    indexes = bootstrap.catalog(self._given)
+                    self._unread_marks |= dict.fromkeys(indexes.unnamed(entries))
                 self._creates = create
+                self._opened_with = self.settings
                 with self._listing_trees:
                     self._text_trees = None
                 # A search that may create the index of this tree makes
                 # its file.
-                self._stamp = self._catalog_stamp()
+                self._stamp = self._catalog_stamp() if create else stamp
             return self._search
 
     def _notice_new_indexes(self) -> None:
@@ -715,8 +733,7 @@ class Ish:
         stamp = self._catalog_stamp()
         if self._search is not None and self._outdated(self._search, stamp):
             log.info("The stored indexes changed. Opening them again.")
-            self._retired.append(self._search)
-            self._search = None
+            self._drop(self._search)
         if self._decided is not None and stamp != self._decided_on:
             self._decide_again(self._decided[0])
 
@@ -744,7 +761,7 @@ class Ish:
         with self._building:
             self._notice_new_indexes()
         if not create or self.owner == self.path:
-            search = self._opened(create=create)
+            search = self._opened(create=create, to_write=True)
             try:
                 yield search, self.path
             except (StoreReplaced, StoreUnreadable):
@@ -1132,8 +1149,18 @@ class Ish:
         """Take *search* out of use, so the next call opens the indexes again."""
         with self._building:
             if self._search is search:
-                self._retired.append(search)
-                self._search = None
+                self._drop(search)
+
+    def _drop(self, search: Search) -> None:
+        """Take the open *search* out of use. The caller holds ``_building``.
+
+        Another thread can still read it. So it closes once that thread lets
+        go, or with the session. A session can stay open for days while other
+        programs build indexes again, so it must not keep each one open.
+        """
+        search.close_unused()
+        self._dropped.add(search)
+        self._search = None
 
     def held(self) -> int:
         """Return how many chunks the index of this tree holds, without refreshing.

@@ -1,5 +1,7 @@
 """The tables of an index and of the shared vector store of a repository."""
 
+from collections.abc import Mapping
+
 # Bump when the tables change. An index of another schema is built again
 # from its files, and keeps its vectors while VECTORS_VERSION stays, so
 # the rebuild costs parsing and not embedding. No release opens an index of
@@ -42,6 +44,17 @@ def higher(stored: str | None, own: str) -> bool:
     if stored is None or not (stored.isdecimal() and own.isdecimal()):
         return False
     return int(stored) > int(own)
+
+
+def too_new(meta: Mapping[str, str]) -> bool:
+    """Return True when a newer ish wrote the index that holds *meta*.
+
+    Its tables can have another form, or its vectors another meaning. A
+    store that opened it would drop the first and mix the second.
+    """
+    return higher(meta.get("schema_version"), SCHEMA_VERSION) or higher(
+        meta.get("vectors_version"), VECTORS_VERSION
+    )
 
 
 def shared_name(digest: str, version: str = "") -> str:
@@ -138,6 +151,12 @@ CREATE TABLE IF NOT EXISTS main.windows (
 );
 CREATE INDEX IF NOT EXISTS main.windows_by_chunk ON windows(chunk_id);
 CREATE INDEX IF NOT EXISTS main.windows_by_hash ON windows(content_hash);
+"""
+
+# Name each part that an index of this schema gets later, when a writer
+# opens it. SQLite refuses the statement for an index that lacks one.
+EVERY_PART = """
+SELECT place, version, chunk_id FROM main.chunks, main.files, main.windows LIMIT 0
 """
 
 # The vectors, keyed by the text they stand for and the model that made

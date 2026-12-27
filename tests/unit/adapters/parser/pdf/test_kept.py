@@ -16,6 +16,8 @@ import pytest
 from ish.adapters.parser.pdf import PdfParser, _kept
 from ish.adapters.parser.pdf import _convert as convert_module
 from ish.adapters.parser.pdf._kept import STALE_SECONDS, KeptDocuments
+from ish.application.ports.parser import ParseError
+from tests.read_only import contents
 from tests.unit.adapters.parser.pdf.docling_files import Document
 from tests.unit.adapters.parser.pdf.pdf_files import pdf
 
@@ -178,6 +180,22 @@ class TestPrune:
         monkeypatch.setattr(Path, "unlink", raced)
         assert kept.prune(tmp_path, []) == 0
 
+    def test_a_document_that_an_answer_reads_stays_until_the_next_prune(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Windows deletes no file that another process reads."""
+        kept, tree = KeptDocuments(tmp_path), tmp_path / "tree"
+        kept.keep(tree / "a.pdf", "one", b"x")
+
+        def refuse(self: Path) -> None:
+            raise PermissionError("in use")
+
+        with monkeypatch.context() as reading:
+            reading.setattr(Path, "unlink", refuse)
+            assert kept.prune(tree, []) == 0
+        assert kept.load("one") == b"x"
+        assert kept.prune(tree, []) == 1
+
     def test_a_temporary_file_a_stopped_keep_left_is_deleted(
         self, tmp_path: Path
     ) -> None:
@@ -315,6 +333,27 @@ class TestTheParserKeepsWhatDoclingMade:
         parser.kept.prune(tmp_path / "tree", [])
         parser.parse_bytes(path, data)
         assert len(conversions) == 2
+
+    def test_an_answer_reads_the_document_and_records_nothing(
+        self, tmp_path: Path, conversions: list[bytes]
+    ) -> None:
+        """An answer over a disk that takes no write failed, or read it as text."""
+        folder = tmp_path / "docling"
+        data = pdf([["1 Scope", "text"]])
+        path = tmp_path / "tree" / "a.pdf"
+        first = self._parser(folder).parse_bytes(path, data)
+        before = contents(folder)
+        parser = self._parser(folder)
+        parser.converts = False
+        # A path that no index run recorded, which a claim would add.
+        again = parser.parse_bytes(tmp_path / "tree" / "b.pdf", data)
+        assert [c.text for c in again] == [c.text for c in first]
+        assert contents(folder) == before
+        assert not list(folder.glob("*-wal"))
+        with pytest.raises(ParseError):
+            parser.parse_bytes(path, pdf([["another document"]]))
+        assert contents(folder) == before
+        assert conversions == [data]
 
     def test_a_parser_with_no_store_converts_each_time(
         self, conversions: list[bytes]

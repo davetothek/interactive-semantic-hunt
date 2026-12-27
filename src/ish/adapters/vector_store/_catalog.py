@@ -11,13 +11,14 @@ checkout the tree belongs to, when git could name them.
 import hashlib
 import logging
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
     CHECKED_SUFFIX,
     MATRIX_SUFFIXES,
+    SHARED_PREFIX,
     SqliteVectorStore,
     holds_below,
     holds_chunk,
@@ -163,6 +164,21 @@ class IndexCatalog:
             return []
         read = (_entry(Path(e.path)) for e in _index_files(self.directory))
         return [entry for entry in read if entry is not None]
+
+    def unnamed(self, entries: Iterable[IndexEntry]) -> list[Path]:
+        """Return each index file that *entries* leaves out, as it names no tree.
+
+        A program that makes an index makes the file first, and names the tree
+        in it after that. The stamp then stays, so compare ``mark()`` too.
+        """
+        named = {entry.path.name for entry in entries}
+        if not self.directory.is_dir():
+            return []
+        return [
+            Path(file.path)
+            for file in _index_files(self.directory)
+            if file.name not in named and not file.name.startswith(SHARED_PREFIX)
+        ]
 
     def entry(self, tree: Path) -> IndexEntry | None:
         """Return the index of *tree*, or None. Read that one file alone."""

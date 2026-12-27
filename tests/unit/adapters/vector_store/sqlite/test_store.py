@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ish.adapters.vector_store.sqlite import SCHEMA_VERSION, SqliteVectorStore
-from ish.adapters.vector_store.sqlite.store import _fts_query
+from ish.adapters.vector_store.sqlite._queries import _fts_query
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
@@ -417,10 +417,12 @@ class TestASchemaChangeKeepsTheVectors:
         db.close()
 
     def _reopened(self, db_path, monkeypatch, shared=None, vectors="1"):
+        from ish.adapters.vector_store.sqlite import _schema
         from ish.adapters.vector_store.sqlite import store as module
 
-        monkeypatch.setattr(module, "SCHEMA_VERSION", "6")
-        monkeypatch.setattr(module, "VECTORS_VERSION", vectors)
+        for one in (_schema, module):
+            monkeypatch.setattr(one, "SCHEMA_VERSION", "6")
+            monkeypatch.setattr(one, "VECTORS_VERSION", vectors)
         return SqliteVectorStore(db_path, model_id="m", shared=shared, ranker=rank)
 
     def _meta(self, db_path: Path, key: str) -> str | None:
@@ -612,7 +614,8 @@ class TestPacking:
     """Verify the float32 encoding preserves direction."""
 
     def test_round_trip_preserves_unit_direction(self) -> None:
-        from ish.adapters.vector_store.sqlite.store import _pack, _unpack
+        from ish.adapters.vector_store.sqlite._queries import _unpack
+        from ish.adapters.vector_store.sqlite.store import _pack
 
         values = _unpack(_pack([3.0, 4.0]))
         assert math.isclose(values[0], 0.6, abs_tol=1e-6)
@@ -1346,10 +1349,10 @@ class TestBusyIndex:
 
     def test_another_error_stays_what_it_was(self) -> None:
         """Only a lock means busy. Everything else is reported as it is."""
-        from ish.adapters.vector_store.sqlite.store import _busy
+        from ish.adapters.vector_store.sqlite._open import busy
 
         original = sqlite3.OperationalError("no such table: chunks")
-        assert _busy(Path("x.db"), original) is original
+        assert busy(Path("x.db"), original) is original
 
 
 class TestWindows:

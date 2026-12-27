@@ -18,7 +18,9 @@ from ish.application.ports.vector_store import (
     StoreDamaged,
     Stores,
     StoreTooNew,
+    StoreTooOld,
     StoreUnreadable,
+    StoreUnwritable,
 )
 from ish.application.select_stores import nests, select_stores
 from tests.unit.application.fake_source import FakeSource
@@ -45,6 +47,13 @@ class FakeStore:
         self.shared, self.siblings = shared, list(siblings)
 
 
+class FakeReader:
+    """Stand for one index opened to read alone."""
+
+    def __init__(self, path, tree, shared) -> None:
+        self.path, self.tree, self.shared = path, tree, shared
+
+
 class Federated:
     """Stand for a reader of several indexes as one."""
 
@@ -59,31 +68,49 @@ class Federated:
 class FakeStores:
     """Open fake stores, and hold the trees of *busy* as another process would.
 
-    A newer ish wrote the index of each tree of *newer*, and that of each tree
-    of *damaged* is damaged.
+    A newer ish wrote the index of each tree of *newer*, an older one that of
+    each tree of *older*, and that of each tree of *damaged* is damaged. This
+    process may write no index of *fixed*.
     """
 
     def __init__(
         self,
         *busy: Path,
         newer: Sequence[Path] = (),
+        older: Sequence[Path] = (),
         damaged: Sequence[Path] = (),
+        fixed: Sequence[Path] = (),
     ) -> None:
         self.busy = set(busy)
         self.newer = newer
+        self.older = older
         self.damaged = damaged
-        self.opened: list[FakeStore] = []
+        self.fixed = fixed
+        self.opened: list[FakeStore | FakeReader] = []
 
-    def open(self, path, tree, scope, shared, siblings):
+    def _check(self, tree: Path) -> None:
         if tree in self.busy:
             raise StoreBusy(f"Another process holds the index of {tree}.")
         if tree in self.newer:
             raise StoreTooNew(tree)
+
+    def open(self, path, tree, scope, shared, siblings):
+        self._check(tree)
+        if tree in self.fixed:
+            raise StoreUnwritable(f"Cannot write the index of {tree}.")
         if tree in self.damaged:
             raise StoreDamaged(f"{tree} is damaged.", tree)
         store = FakeStore(path, tree, scope, shared, siblings)
         self.opened.append(store)
         return store
+
+    def read(self, path, tree, shared):
+        self._check(tree)
+        if tree in self.older:
+            raise StoreTooOld(tree)
+        reader = FakeReader(path, tree, shared)
+        self.opened.append(reader)
+        return reader
 
     def federate(self, readers, scopes, *, disjoint):
         return Federated(readers, scopes, disjoint)
@@ -354,10 +381,13 @@ class TestAnotherCheckout:
 
     def test_an_index_shares_the_store_of_its_repository(self) -> None:
         stores = FakeStores()
-        select(FakeCatalog(*self.entries()), REPO, stores, identity=(GIT, REPO))
-        (store,) = stores.opened
+        catalog = FakeCatalog(*self.entries())
+        for path in (REPO, REPO / "src" / "deep"):
+            select(catalog, path, stores, identity=(GIT, REPO))
+        reader, store = stores.opened
+        assert reader.shared == store.shared == Path("/tmp/idx/shared-.git.db")
+        assert isinstance(store, FakeStore)
         assert store.scope == (GIT, REPO)
-        assert store.shared == Path("/tmp/idx/shared-.git.db")
         assert store.siblings == [Path("/tmp/idx/wt-src.db")]
 
     def test_git_is_asked_only_for_a_tree_that_records_nothing(self) -> None:
@@ -366,7 +396,8 @@ class TestAnotherCheckout:
         catalog = FakeCatalog(at(REPO / "old"), *self.entries())
         select(catalog, REPO, stores, asked=asked)
         assert asked.paths == [REPO, REPO / "old"]
-        assert [s.scope for s in stores.opened] == [(GIT, REPO), (GIT, REPO)]
+        shared = Path("/tmp/idx/shared-.git.db")
+        assert [s.shared for s in stores.opened] == [shared, shared]
 
 
 def test_nests() -> None:
@@ -383,7 +414,7 @@ class TestAnIndexThatThisIshCannotRead:
         """Each reason shows once in a process, also over two tests."""
         monkeypatch.setattr(refresh, "_LEFT_OUT", {})
 
-    @pytest.mark.parametrize("why", ["newer", "damaged"])
+    @pytest.mark.parametrize("why", ["newer", "older"])
     def test_it_is_left_out_and_named(self, caplog, why: str) -> None:
         catalog = FakeCatalog(at(REPO / "a"), at(REPO / "b"))
         stores = FakeStores(**{why: [REPO / "a"]})
@@ -404,18 +435,21 @@ class TestAnIndexThatThisIshCannotRead:
             select(catalog, REPO, FakeStores(newer=trees))
         assert caplog.text == ""
 
-    def test_one_error_names_the_newer_and_the_damaged_ones(self, caplog) -> None:
-        trees = [REPO / "a", REPO / "b", REPO / "c"]
-        catalog = FakeCatalog(*(at(tree) for tree in trees))
-        stores = FakeStores(newer=trees[:2], damaged=trees[2:])
+    def test_one_error_names_each_kind_once(self, tmp_path, caplog) -> None:
+        a, b, c, d = (REPO / name for name in "abcd")
+        catalog = FakeCatalog(*map(at, (REPO, a, b, c, d)), directory=tmp_path)
+        catalog.path_for(REPO).touch()
+        stores = FakeStores(damaged=[REPO], older=[a, c], newer=[b, d])
         with pytest.raises(StoreUnreadable) as raised:
             select(catalog, REPO, stores)
-        newer = StoreTooNew(f"{trees[0]}, {trees[1]}")
-        assert str(raised.value) == f"{newer} {trees[2]} is damaged."
+        newer, older = StoreTooNew(f"{b}, {d}"), StoreTooOld(f"{a}, {c}")
+        assert str(raised.value) == f"{newer} {older} {REPO} is damaged."
         assert raised.value.reasons == {
-            trees[0]: str(StoreTooNew(trees[0])),
-            trees[1]: str(StoreTooNew(trees[1])),
-            trees[2]: f"{trees[2]} is damaged.",
+            REPO: f"{REPO} is damaged.",
+            a: str(StoreTooOld(a)),
+            b: str(StoreTooNew(b)),
+            c: str(StoreTooOld(c)),
+            d: str(StoreTooNew(d)),
         }
         assert caplog.text == ""
 
@@ -438,8 +472,36 @@ class TestAnIndexThatThisIshCannotRead:
         catalog = FakeCatalog(at(REPO), at(SPECS))
         primary, reader = select(catalog, REPO / "a", stores, files)
         assert primary is None
-        assert isinstance(reader, FakeStore) and reader.tree == SPECS
+        assert isinstance(reader, FakeReader) and reader.tree == SPECS
         with pytest.raises(StoreTooNew):
             select(FakeCatalog(at(REPO)), REPO / "a", stores, files)
         with pytest.raises(StoreTooNew):
             select(catalog, REPO / "a", stores, files, create=True)
+
+
+class TestWhatIsWritten:
+    """A search writes the one index that its refresh writes, and reads the rest."""
+
+    def test_the_tree_is_written_and_the_others_are_read(self, tmp_path) -> None:
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        below = REPO / "a"
+        catalog = FakeCatalog(at(REPO), at(below), at(SPECS), directory=tmp_path)
+        catalog.path_for(REPO).touch()
+        stores = FakeStores()
+        primary, _reader = select(catalog, REPO, stores, files)
+        kinds = {store.tree: type(store) for store in stores.opened}
+        assert kinds == {REPO: FakeStore, below: FakeReader, SPECS: FakeReader}
+        assert isinstance(primary, FakeStore) and primary.tree == REPO
+
+    @pytest.mark.parametrize("path", [REPO, REPO / "src"])
+    def test_an_index_that_nobody_here_may_write_is_read(self, tmp_path, path) -> None:
+        catalog = FakeCatalog(at(REPO), directory=tmp_path)
+        catalog.path_for(REPO).touch()
+        stores = FakeStores(fixed=[REPO])
+        said: list[StoreUnwritable] = []
+        primary, reader = select(catalog, path, stores, on_unwritable=said.append)
+        assert primary is None
+        assert isinstance(reader, FakeReader) and reader.tree == REPO
+        assert [str(exc) for exc in said] == [f"Cannot write the index of {REPO}."]
+        with pytest.raises(StoreUnwritable):
+            select(catalog, path, stores, create=True)

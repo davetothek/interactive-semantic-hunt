@@ -48,7 +48,10 @@ paths:
   `None` when a search reads several indexes and may write to none, and the
   reader a search consults. `select_stores.select_stores()` decides which
   indexes it opens. `bootstrap` gives it the catalog and the `Stores`
-  over SQLite. A federated reader never sees a write. It
+  over SQLite. It opens the one index that a refresh of the path writes
+  through `Stores.open()`, and every other index through `Stores.read()`.
+  When this process may not write that one index, it reads it too, and
+  `Search.build_index()` raises the `StoreUnwritable`. It
   opens the index of the named tree only when that index exists, unless
   the caller passes `create`. Only `Ish.index()` and `refresh_indexes()`
   pass it.

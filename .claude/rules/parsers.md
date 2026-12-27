@@ -222,7 +222,9 @@ The `add-language` skill walks through it.
   child a reader rests for `BACKOFF_SECONDS` and starts no child.
 - A parser that answers a question never runs docling. `build_reader()`
   builds it with `answering=True`, and a chunk with no kept document
-  reads the text of its pages through `read_place()`.
+  reads the text of its pages through `read_place()`. It takes a kept
+  document through `load()`, which locks and records nothing. Only an index
+  run calls `claim()`.
 - `pdf/_kept.py` keeps each docling document by the SHA-256 of the PDF.
   A keep and a prune hold the write lock of its database, and a keep
   records the path before the file is renamed into place. `bootstrap`

@@ -417,7 +417,7 @@ class TestPassage:
         search, chunk, _pairs = self._search()
         assert search.passage(chunk, "  ") is None
         empty = Search(
-            embedder=search._embedder, reader=PurePythonVectorStore(ranker=rank)
+            embedder=search.embedder, reader=PurePythonVectorStore(ranker=rank)
         )
         assert empty.passage(chunk, "a question") is None
 

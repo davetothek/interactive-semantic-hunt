@@ -73,6 +73,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the older one, or take the index with `ish index --reindex PATH`. This release is
   the first with the rule, so start each `ish serve` and `ish mcp` again after
   the update.
+- A search of a parent, and of the sources beside a tree, only reads their
+  indexes. It makes, changes, and drops no table, and writes no matrix file. An
+  index with the tables of an older ish stays out of such a search, with a
+  warning that names it. A refresh, such as `ish --refresh PARENT`, brings the
+  index to the tables of this ish. Before, the search did so itself.
 
 ### Fixed
 
@@ -81,6 +86,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   such a byte ended the command with a traceback.
 - ctrl+c in the walk of a tree always ends `ish index`. Before, the run could go
   on.
+- A search, a listing, and a status answer from an index in a directory that
+  the user may not write. A search of the tree itself warns that its refresh
+  failed. Before, each of them could fail with an error of SQLite.
+- An open picker, window, or `ish mcp` closes an index that another program
+  built again. Before, it kept each old file open until it ended.
+- An open session of a parent reads an index that another program was making as
+  the session looked. Before, it could leave that index out until it ended.
+- A program that closes an index that another program built again leaves the matrix
+  file of the new index alone. Before, it could write its old vectors there, and a
+  search then ranked with them.
+- An answer from a PDF that docling read writes nothing beside the index.
 - Ctrl-C ends `ish-gui` with one line and exit 130, as it ends `ish gui`.
   It printed a traceback.
 - An error about the Ollama daemon shows no user, no password, and no query of

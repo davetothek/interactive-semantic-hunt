@@ -13,7 +13,8 @@ names. A document a path names in another tree stays.
 
 A keep and a prune hold the write lock of the database of the store,
 so a prune never deletes a document that another process keeps at the
-same time. A document holds the text of its PDF. The folder and each
+same time. An answer reads a document through ``load()``, takes no lock,
+and records nothing. A document holds the text of its PDF. The folder and each
 file in it are readable by the user alone.
 """
 
@@ -163,10 +164,14 @@ def _record(db: sqlite3.Connection, path: Path, digest: str) -> None:
 
 
 def _unlink(file: Path) -> bool:
-    """Delete *file*. Return False when another process deleted it first."""
+    """Delete *file*. Return False when it is gone, or when it must stay.
+
+    Windows deletes no file that another process reads, such as one for an
+    answer, which takes no lock. A later prune deletes that file.
+    """
     try:
         file.unlink()
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
         return False
     return True
 

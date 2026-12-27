@@ -77,9 +77,9 @@ UPDATE = ("update",)
 
 
 def _way_out(exc: StoreUnreadable) -> str:
-    """Return the fix of an index that this ish cannot read. No refresh is one.
+    """Return the fix of an index that this ish cannot read.
 
-    The text of a damaged index names its own command.
+    The text of an older or a damaged index names its own way out.
     """
     return "Run: ish update" if isinstance(exc, StoreTooNew) else ""
 

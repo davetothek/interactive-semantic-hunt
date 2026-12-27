@@ -251,18 +251,48 @@ paths:
   of its own, because SQLite writes nothing in a transaction that met damage.
 - Damage that stops the change of the tables raises `StoreDamaged`, with the
   file and what a person can do. Never delete a damaged file on your own.
-- `StoreUnreadable` is the base of `StoreTooNew` and `StoreDamaged`: an index
-  that this ish cannot read. Catch the base. Only two places name a subclass. A
-  refresh leaves a damaged tree out as `FAILED`, because no client can refresh
-  it either. `ish doctor` names `ish update` for `StoreTooNew` alone.
+- `StoreUnreadable` is the base of `StoreTooNew`, `StoreTooOld`, and
+  `StoreDamaged`: an index that this ish cannot read. Catch the base. Only
+  three places name a subclass. A refresh leaves a damaged tree out as
+  `FAILED`, because no client can refresh it either. `ish doctor` names
+  `ish update` for `StoreTooNew` alone. `together()` names the trees of each
+  version in one sentence.
+- `SqliteReader` makes, converts, and drops no table, and writes no matrix
+  file. A new query goes into `_queries.py`, which the reader and the writer
+  share. Never give the reader a statement that writes. It raises
+  `StoreTooOld` for older tables, because only a refresh may convert them. It
+  raises `StoreUnreadable` for a file with no tables yet, because another program
+  can be making it. Never raise `StoreBusy` there. A session looks again only at
+  the mark of an index with a `StoreUnreadable`.
+- `_open.py` alone opens a file to read it, and decides for each file alone.
+  Try `mode=ro` first. Use `immutable=1` only where SQLite cannot make the WAL
+  files and no `-wal` file is there. An immutable file shows no write of
+  another program, so `SqliteReader` looks at it before and after each read,
+  and opens and reads again when it changed.
+- An open to write raises `StoreUnwritable`, a `LockFailed`, when this process
+  may not write the files. Each caller of a refresh handles it as a lock that
+  fails. SQLite can open an index file of mode 444 in a directory that takes new
+  files. The first write of a refresh then fails with an error of SQLite.
+- A session tries that open again at its next refresh, with the embedder of the
+  search that it drops, because a backend can load its model as ish builds it.
+- The traceback of an error holds the readers of a search, and the files then
+  stay open. So `Search` keeps the text of a refused open, never the error.
+  `select_stores()` gives `on_unread` each error with no traceback, no cause, and
+  no context.
 - `select_stores()` leaves such an index out of a search, and raises when no
   other index answers. `Ish.reach()` names it in `unread`. Only an open finds a
   damaged one, so read first, or call `Ish.unread()`.
 - A session does not hold open an index that it leaves out, so a new file can get
   the inode of the old one. `IndexCatalog.stamp()` then stays. So `Ish` compares
   `IndexEntry.mark` of each such index too, in `_outdated()` and in
-  `index_stamp()`. The mark stays while a newer ish writes to its index. An open
-  for each such write would keep one more search open each time.
+  `index_stamp()`. The mark stays while a newer ish writes to its index, so no
+  such write opens the indexes again.
+- A program makes the file of an index before it names the tree in it. So `Ish`
+  compares the mark of each file of `IndexCatalog.unnamed()` too. A search
+  that only reads takes the stamp and the listing before it opens the indexes.
+- A session drops a search through `Ish._drop()`. The search closes once no
+  thread holds it, or with the session. Keep no list that holds it, because a
+  long session then runs out of descriptors.
 - A change to what a vector means bumps `VECTORS_VERSION`. An index then
   drops its vectors, and the shared store takes a new name through
   `shared_name()`. Never mix vectors of two versions.
@@ -286,8 +316,10 @@ paths:
   older release is not counted.
 - Every write transaction goes through `_mark_written()`, which bumps the
   `generation` row in `meta`. The matrix file beside the index is stamped
-  with that generation and the chunk count, and a file whose stamp differs
-  is read past and written again.
+  with that generation and the chunk count. A search reads past a file whose
+  stamp differs, and only a writer writes it again. An index that another program
+  built again can reach the same stamp. So a store writes no matrix file as it
+  closes when its index file no longer has its name.
 - A matrix can lack the row of a chunk or a window with no vector yet. Another
   index of the repository can store that vector, and the generation then
   stays. Look at the commits to the store of vectors before you trust such a

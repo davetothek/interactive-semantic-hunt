@@ -8,8 +8,11 @@ text is embedded. A renamed file re-embeds nothing.
 
 Beside each index file, a `-matrix-v2` file holds the vectors of the model in
 use. A search maps that file into memory instead of reading every vector out
-of SQLite, which is what a fresh process used to pay first. A file older than
-the index is read past and written again, so it can be deleted at any time.
+of SQLite, which takes longer for each new process. A search reads past a file
+older than the index, so you can delete it at any time. A search of the tree
+itself writes the file again, and so does a refresh that changes the index. A
+search of a parent does not. Until then, each new process that searches the
+parent reads the vectors out of SQLite.
 
 A search builds the index of its tree before it answers. `ish index`
 builds it, or brings it up to date, with no search, and says how many
@@ -43,8 +46,12 @@ index reads that file. Until then a search finds its old chunks. Parsing a
 10,000-file tree costs seconds. Embedding it costs hours, and a vector is
 keyed by its text, so none of that is paid twice.
 
-Searching a parent never rewrites an index below it. Pass `--no-federate` to use
+Searching a parent never writes to an index below it. Pass `--no-federate` to use
 only the index of the exact path.
+
+A search needs no right to write the directory of the index. A search of the tree
+itself tries to refresh the index first. When it may not write there, it warns,
+and answers from what is stored. `ish index` stops with an error.
 
 ## How old an index is
 
@@ -131,6 +138,11 @@ and the window say why it stays as it is, and show its results when they can rea
 it. `ish serve` and `ish mcp` go on with their other trees. Update the older ish
 to end each case, or install the package that is not there. `ish --version` gives
 the release.
+
+After an update, an index can have the tables of an older ish. A search of a
+parent leaves such an index out and names it, because the search changes nothing.
+The next refresh of the tree brings the index to the tables of this ish. So run
+`ish --refresh PARENT` once, or search the tree itself.
 
 An `ish-serve` that leaves an index says so in its status, before it refreshes
 its first tree. Each client of this release then refreshes that index itself,
