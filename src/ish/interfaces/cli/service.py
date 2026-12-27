@@ -17,9 +17,10 @@ import sys
 import time
 from pathlib import Path
 
+from ish import bootstrap
+from ish.application.ports.service_manager import ServiceError, ServiceManager
 from ish.interfaces import heartbeat
 from ish.interfaces import install as installs
-from ish.interfaces import service as services
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.service import change_trees, describe, kept, served
@@ -28,7 +29,7 @@ from ish.settings import ConfigError
 ACTIONS = ("status", "install", "uninstall", "start", "stop", "restart")
 
 
-def status_lines(manager: services.Manager, color: bool) -> list[str]:
+def status_lines(manager: ServiceManager, color: bool) -> list[str]:
     """Return the report of ``ish service``: the service, then each tree."""
     state = manager.state()
     if state.running:
@@ -66,11 +67,11 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None, manager: services.Manager | None = None) -> int:
+def main(argv: list[str] | None = None, manager: ServiceManager | None = None) -> int:
     """Run ``ish service`` with *argv*. Return an exit code."""
     args = _parser().parse_args(argv)
     setup_logging(color=resolve_color("auto"))
-    manager = manager or services.manager()
+    manager = manager or bootstrap.build_service_manager()
     write = sys.stdout.write
     try:
         if args.action == "status":
@@ -100,7 +101,7 @@ def main(argv: list[str] | None = None, manager: services.Manager | None = None)
             if manager.state().installed:
                 manager.restart()
                 write("The service starts again, and reads the trees.\n")
-    except (services.ServiceError, installs.InstallError, ConfigError) as exc:
+    except (ServiceError, installs.InstallError, ConfigError) as exc:
         sys.stderr.write(f"ish service: {plain(str(exc))}\n")
         return 1
     return 0

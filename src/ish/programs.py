@@ -45,6 +45,15 @@ def outside_every_tree() -> str:
     return Path(sys.prefix).anchor
 
 
+def python(platform: str = sys.platform, executable: str = sys.executable) -> str:
+    """Return the Python that runs ish, with no console window on Windows."""
+    if platform == "win32":
+        quiet = Path(executable).with_name("pythonw.exe")
+        if quiet.is_file():
+            return str(quiet)
+    return executable
+
+
 def find(name: str) -> str | None:
     """Return the path of the program *name*, or None when there is none.
 

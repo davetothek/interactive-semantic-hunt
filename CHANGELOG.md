@@ -76,6 +76,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `ish service`, `ish install`, and the Service card of the window go on when
+  the service program of the system prints a byte that does not decode. Before,
+  such a byte ended the command with a traceback.
 - ctrl+c in the walk of a tree always ends `ish index`. Before, the run could go
   on.
 - Ctrl-C ends `ish-gui` with one line and exit 130, as it ends `ish gui`.

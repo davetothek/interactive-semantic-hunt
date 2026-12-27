@@ -4,24 +4,25 @@ from pathlib import Path
 
 import pytest
 
+from ish import bootstrap
+from ish.application.ports.service_manager import ServiceError, ServiceState
 from ish.interfaces import heartbeat
-from ish.interfaces import service as services
 from ish.interfaces.cli import run
 from ish.interfaces.cli import service as program
 
 
 class Manager:
-    def __init__(self, state: services.State, fail: str = "") -> None:
+    def __init__(self, state: ServiceState, fail: str = "") -> None:
         self._state = state
         self.fail = fail
         self.calls: list[tuple] = []
 
-    def state(self) -> services.State:
+    def state(self) -> ServiceState:
         return self._state
 
     def _record(self, *step) -> None:
         if self.fail:
-            raise services.ServiceError(self.fail)
+            raise ServiceError(self.fail)
         self.calls.append(step)
 
     def install(self, path: str) -> None:
@@ -40,9 +41,9 @@ class Manager:
         self._record("restart")
 
 
-RUNNING = services.State(True, True, True)
-STOPPED = services.State(True, True, False)
-NONE = services.State(False, False, False)
+RUNNING = ServiceState(True, True, True)
+STOPPED = ServiceState(True, True, False)
+NONE = ServiceState(False, False, False)
 
 
 @pytest.fixture()
@@ -73,7 +74,7 @@ class TestStatus:
         self, home, capsys
     ) -> None:
         """A disabled unit read as installed, and nothing said it stays off."""
-        program.main([], Manager(services.State(True, False, True)))
+        program.main([], Manager(ServiceState(True, False, True)))
         assert capsys.readouterr().out.startswith(
             "service: installed, running, does not start at login\n"
         )
@@ -158,7 +159,7 @@ class TestEntry:
         assert seen == [["status"]]
 
     def test_the_manager_of_this_system_is_the_default(self, home, monkeypatch) -> None:
-        monkeypatch.setattr(program.services, "manager", lambda: Manager(NONE))
+        monkeypatch.setattr(bootstrap, "build_service_manager", lambda: Manager(NONE))
         assert program.main(["status"]) == 0
 
 

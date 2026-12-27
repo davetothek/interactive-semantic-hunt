@@ -1,0 +1,47 @@
+"""The service on Windows: a task of the Task Scheduler, at logon."""
+
+from ish.adapters.service_manager._manager import NAME, Manager
+from ish.application.ports.service_manager import ServiceState
+
+
+class TaskScheduler(Manager):
+    """A task of the Task Scheduler of Windows, which runs at logon."""
+
+    def install(self, path: str) -> None:
+        words = " ".join(f'"{word}"' for word in self._command)
+        self._call(
+            [
+                "schtasks",
+                "/Create",
+                "/TN",
+                NAME,
+                "/TR",
+                words,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "LIMITED",
+                "/F",
+            ]
+        )
+        self.start()
+
+    def uninstall(self) -> None:
+        self._call(["schtasks", "/End", "/TN", NAME], check=False)
+        self._call(["schtasks", "/Delete", "/TN", NAME, "/F"])
+
+    def start(self) -> None:
+        self._call(["schtasks", "/Run", "/TN", NAME])
+
+    def stop(self) -> None:
+        self._call(["schtasks", "/End", "/TN", NAME])
+
+    def state(self) -> ServiceState:
+        said = self._call(
+            ["schtasks", "/Query", "/TN", NAME, "/FO", "LIST"], check=False
+        )
+        return ServiceState(
+            installed=bool(said),
+            enabled=bool(said) and "Disabled" not in said,
+            running="Running" in said,
+        )

@@ -29,7 +29,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ish.interfaces.icons import ICNS, ICO, ICON
-from ish.programs import find
+from ish.programs import find, python
 from ish.programs import run as run_program
 
 # The module a Windows shortcut runs, as python -m runs it.
@@ -202,8 +202,6 @@ def install_for(
     Windows, run the module of the GUI with ``pythonw.exe``. Raise
     ``LauncherError`` when the system refuses.
     """
-    from ish.interfaces.service import python
-
     environ = os.environ if environ is None else environ
     home = home or Path.home()
     menu, data = _places(platform, environ, home)

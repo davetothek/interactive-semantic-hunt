@@ -17,10 +17,11 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from ish import bootstrap
+from ish import bootstrap, programs
 from ish.adapters import _http
 from ish.adapters.parser import PARSERS
 from ish.adapters.parser.python import PythonParser
+from ish.adapters.service_manager import SERVICE_MANAGERS
 from ish.application import stored
 from ish.application.files import Confined, Files, Within, includes_within
 from ish.application.filters import Filters
@@ -3887,3 +3888,37 @@ class TestTheChannelToTheDaemon:
                 reach()
             assert said.value.kind == "platform"
         assert not lock.taken()
+
+
+class TestTheServiceOfTheUser:
+    def test_the_service_runs_the_module_of_the_server(self) -> None:
+        assert bootstrap.daemon_command(
+            "linux",
+        )[1:] == ["-P", "-m", "ish.interfaces.daemon", "--service"]
+
+    def test_each_system_has_its_manager(self, monkeypatch) -> None:
+        """Each manager runs the Python of its own system."""
+        monkeypatch.setattr(programs, "python", lambda platform="none": platform)
+        for platform, manager in SERVICE_MANAGERS.items():
+            built = bootstrap.build_service_manager(platform)
+            assert isinstance(built, manager)
+            assert built._command == bootstrap.daemon_command(platform)
+            assert built._command[0] == platform
+
+    def test_another_system_gets_the_manager_of_linux(self) -> None:
+        built = bootstrap.build_service_manager("freebsd14")
+        assert isinstance(built, SERVICE_MANAGERS["linux"])
+
+    def test_no_interface_is_imported_to_start_it(self) -> None:
+        code = (
+            "import sys\n"
+            "from ish import bootstrap\n"
+            "adapters = 'ish.adapters.service_manager'\n"
+            "assert not [m for m in sys.modules if m.startswith(adapters)]\n"
+            "assert callable(bootstrap.build_service_manager().start)\n"
+            "print(*(m for m in sys.modules if m.startswith('ish.interfaces')))"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert done.stdout.split() == []

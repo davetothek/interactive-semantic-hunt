@@ -300,9 +300,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 ## Service
 
 - `ish service` and the Service card of the GUI manage one service,
-  `ish-serve`, through `src/ish/interfaces/service.py`. It runs the
-  module of the server with no tree, so it keeps `serve_trees`. No step
-  needs the rights of an administrator.
+  `ish-serve`, through the `ServiceManager` of
+  `bootstrap.build_service_manager()`. It runs the module of the server
+  with no tree, so it keeps `serve_trees`. No step needs the rights of an
+  administrator. `src/ish/interfaces/service.py` adds and removes the
+  trees of `serve_trees`, and says what keeps each one.
 - Whether the service is installed comes from the system. Whether a
   server runs comes from the status files.
 
