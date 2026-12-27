@@ -12,6 +12,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -28,6 +29,7 @@ from ish.interfaces import heartbeat
 from ish.interfaces.python.api import Ish
 from tests.kept_paths import at_once
 from tests.stub_ollama import StubOllama
+from tests.unit.interfaces.daemon.talking import Program
 
 posix = pytest.mark.skipif(os.name != "posix", reason="Windows has no such signal")
 FILES = EMBED_BATCH + 6
@@ -259,6 +261,8 @@ class Serving:
     With *at_once*, it waits for no time before it starts its second child.
     """
 
+    started: ClassVar[list[subprocess.Popen[str]]] = []
+
     AT_ONCE = (
         "from ish.application import slots\n"
         "slots.SECOND_SECONDS = 0\n"
@@ -274,6 +278,7 @@ class Serving:
             stderr=subprocess.PIPE,
             text=True,
         )
+        self.started.append(self.process)
         tree = trees[0]
         self.status = heartbeat.status_for(tree)
 
@@ -295,6 +300,48 @@ class Serving:
 @posix
 class TestTheServer:
     """Its child holds the refresh, so a signal does not wait for one."""
+
+    @pytest.fixture(autouse=True)
+    def _runs(self, short_runtime_dir: Path) -> Iterator[None]:
+        """Give each server a socket, and leave none after a test that fails."""
+        yield
+        for process in Serving.started:
+            if process.poll() is None:
+                process.kill()
+                process.wait(30)
+        Serving.started.clear()
+
+    @pytest.mark.parametrize("end", ["SIGTERM", "stop"])
+    def test_each_program_hears_the_end_in_a_long_batch(
+        self, tree: Path, ollama, monkeypatch, end: str
+    ) -> None:
+        """One program reads nothing, and it holds neither the end nor the others."""
+        stub = ollama(EMBED_BATCH)
+        serving = Serving(tree, monkeypatch=monkeypatch)
+        assert stub.holding.wait(30)
+        wait_until(lambda: bootstrap.read_daemon() is not None)
+        record = bootstrap.read_daemon()
+        assert record is not None
+        programs = [
+            Program(bootstrap.build_channel(record.address)) for _one in range(3)
+        ]
+        for program in programs:
+            program.ask("initialize", {})
+        silent, listens, asks = programs
+        # The reply is longer than the room between two processes.
+        silent.start("status", trees=[f"/p/{number}" for number in range(4000)])
+        began = time.monotonic()
+        if end == "stop":
+            assert asks.call("stop", reason="update") == {}
+        else:
+            serving.process.send_signal(signal.SIGTERM)
+        reason = "update" if end == "stop" else "asked"
+        assert listens.rest()[-1]["params"] == {"reason": reason}
+        assert serving.end() == (0, "")
+        assert time.monotonic() - began < 7
+        assert bootstrap.read_daemon() is None
+        for program in programs:
+            program.channel.close()
 
     @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
     def test_a_signal_while_the_model_embeds_ends_both_processes(

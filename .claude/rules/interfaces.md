@@ -466,7 +466,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   when ish or an extension on the disk changed. It ends when its input closes.
   It sends a failure as a `Problem` of `application/problems.py`, with no
   traceback, and with a text only for an error that ish wrote for a person.
-- `ish-daemon` fills the index and answers nothing. It keeps the paths of
+- `ish-daemon` fills the index and answers no search. It keeps the paths of
   `watch_trees`, and takes no path on its line. `Keeping` reads the list
   again every `LIST_SECONDS`, and keeps the last one when it does not read.
   An empty list ends no daemon that runs. `Keeping` of
@@ -477,6 +477,24 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the package `interfaces/daemon/` ask the disk nothing about a path of a
   tree: no stat, no resolve. The `Plan` of the `Indexer` gives the resolved
   path, its repository, and each interval. A test fails on each such call.
+- A program calls `ish-daemon` over its channel: `watch`, `unwatch`, `index`,
+  `status`, and `stop` of `interfaces/daemon/tools.py`. A call asks `Keeping` or
+  reads the `Board`, and no more. `application/ports/daemon.py` alone writes and
+  reads the parts of a message. A new field keeps `CONTROL`, and each end passes
+  over a field that it does not know.
+- `Keeping.use()`, `end_use()`, and `refresh()` hand their work to the thread of
+  `Keeping.run()`. A tree in use that no path means has a plan of its own, and
+  no status file. `refresh()` ends with a state for each tree, also when no index
+  can be there. A round that `Slots` stops does not end it.
+- No thread of a connection holds the loop, a round, or the end of the daemon.
+  Each limit of a connection is one constant of `interfaces/daemon/serving.py`,
+  `interfaces/daemon/tools.py`, or the channel port.
+- `ish-daemon` gives no text of an error that ish did not write, on the socket or
+  in its log. Its threads start through `on_a_thread()` of
+  `interfaces/daemon/_threads.py`, and its `Server` gets `told()`.
+- `interfaces/protocol.py` alone turns a message into its reply, for `ish-mcp`
+  and `ish-daemon`. It imports no transport and no front end.
+- A daemon whose doorway does not open keeps its trees, and says so once.
 - `Slots` of `application/slots.py` alone decides which work runs in the two
   children, and which must stop. A plan comes first, then the first round of
   the long queue when no other round is long, then the other rounds. The
@@ -512,8 +530,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   files, one for each path with a plan, and takes the nudges. It reads the
   states of the `Board`. A path that is gone loses its status and stays in
   the list. `last_finished` is the check of the index that waits longest, and
-  `last_round` is the newest end of a round. Nothing connects a client to the
-  daemon.
+  `last_round` is the newest end of a round. No client of ish calls the
+  daemon yet.
 - One daemon runs for each data directory. It holds the lock of
   `bootstrap.build_daemon_lock()` for its life. The status files alone cannot
   decide it, because a daemon has none before its first plan.

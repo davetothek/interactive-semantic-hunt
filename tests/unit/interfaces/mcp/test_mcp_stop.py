@@ -26,7 +26,7 @@ from pathlib import Path
 
 import ish.interfaces.mcp.server as server
 from ish.adapters.language_model.claude_cli import run_whole
-from ish.interfaces.mcp.protocol import Tool
+from ish.interfaces.protocol import Tool
 
 told, closed = int(sys.argv[1]), Path(sys.argv[2])
 started = subprocess.Popen

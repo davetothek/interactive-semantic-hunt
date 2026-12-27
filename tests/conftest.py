@@ -4,7 +4,10 @@ import functools
 import logging
 import os
 import sys
+import tempfile
 import threading
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -75,6 +78,14 @@ def isolated_config(tmp_path_factory, monkeypatch):
 
     monkeypatch.setattr(settings, "_UNHEEDED", set())
     monkeypatch.setattr(settings, "_UNKNOWN", set())
+
+
+@pytest.fixture()
+def short_runtime_dir(monkeypatch) -> Iterator[Path]:
+    """Give a runtime directory with a short path, because a socket needs one."""
+    with tempfile.TemporaryDirectory(prefix="ish-", dir="/tmp") as name:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", name)
+        yield Path(name) / "ish"
 
 
 @pytest.fixture(autouse=True)

@@ -1,4 +1,4 @@
-"""Daemon protocol definition.
+"""Daemon protocol definition, and the messages between a program and the daemon.
 
 Satisfied by adapters that talk to the one process of a user that writes
 the indexes. A front end depends on this port alone when it asks for a
@@ -11,13 +11,18 @@ A ``Problem`` and a ``NoDaemon`` say what is wrong as a kind and its
 fields. They hold no sentence, because the application writes the texts
 in one place. They hold no text of an exception, because such a text can
 hold a secret.
+
+A program and the daemon talk MCP over a channel, one JSON message a line. A
+call of a ``Daemon`` is a tool of the same name with the same arguments. Both
+ends make and read the parts of a reply with the functions below, so the two
+forms are always the same.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 class Phase(StrEnum):
@@ -101,7 +106,7 @@ class DaemonState:
     *prefix* is the directory of its Python install. *started* is in
     seconds of the wall clock. *started_by* is ``service``, ``person``, or
     ``host``. *index* is the directory of the indexes it writes, and *log*
-    is its log file.
+    is its log file, or None for a daemon that logs to its standard error.
     """
 
     version: str
@@ -110,7 +115,7 @@ class DaemonState:
     started: float
     started_by: str
     index: Path
-    log: Path
+    log: Path | None
     trees: tuple[TreeState, ...] = ()
 
 
@@ -187,3 +192,112 @@ class Daemon(Protocol):
     def close(self) -> None:
         """Close the connection. A round that runs goes on."""
         ...
+
+
+CONTROL = 1
+"""The number of the messages, which the daemon gives in ``_meta`` of the handshake.
+
+A new field keeps the number, and a new meaning changes it.
+"""
+
+FULL = -32001
+"""The code of the one error that a daemon with no free connection sends.
+
+The error answers no request, so its ``id`` is null.
+"""
+
+PROGRESS = "notifications/progress"
+"""A step of an ``index`` call, with the state of one tree in ``_meta``.
+
+The ``progressToken`` is the one of the call, or null when the call gave none.
+"""
+
+STATE = "notifications/ish/state"
+"""A new ``state`` of a tree that this connection watches."""
+
+REFRESHED = "notifications/ish/refreshed"
+"""The end of a round that succeeded: ``tree``, ``checked``, and ``changed``."""
+
+PROBLEM = "notifications/ish/problem"
+"""The end of a round that failed: ``tree``, ``kind``, and ``text``."""
+
+STOPPING = "notifications/ish/stopping"
+"""The last message of a daemon that ends, with its ``reason``."""
+
+BEHIND_MOST = 10
+"""The most trees of ``TreeState.behind`` in a message, the first to run first.
+
+With hundreds of trees that wait, the states otherwise pass the limit of a line.
+"""
+
+Line = Mapping[str, Any]
+"""A message or a part of one, as the object that JSON holds."""
+
+
+def state_line(state: TreeState, text_of: Callable[[Problem], str]) -> Line:
+    """Return *state* as a message holds it. *text_of* gives the text of a problem."""
+    problem = state.problem
+    return {
+        "tree": str(state.tree),
+        "phase": state.phase.value,
+        "stage": state.stage,
+        "done": state.done,
+        "total": state.total,
+        "reused": state.reused,
+        "checked": state.checked,
+        "chunks_changed": state.chunks_changed,
+        "problem": problem and {"kind": problem.kind.value, "text": text_of(problem)},
+        "behind": [str(tree) for tree in state.behind[:BEHIND_MOST]],
+    }
+
+
+def state_of(line: Line) -> TreeState:
+    """Return the state that ``state_line()`` wrote. Pass over an unknown field.
+
+    The problem has the text as its one field, ``said``. A kind that this ish does
+    not know is ``OTHER``, because a newer daemon can name one.
+    """
+    problem = line["problem"]
+    if problem is not None:
+        known = problem["kind"] in ProblemKind
+        kind = ProblemKind(problem["kind"]) if known else ProblemKind.OTHER
+        problem = Problem(kind, {"said": problem["text"]})
+    return TreeState(
+        tree=Path(line["tree"]),
+        phase=Phase(line["phase"]),
+        stage=line["stage"],
+        done=line["done"],
+        total=line["total"],
+        reused=line["reused"],
+        checked=line["checked"],
+        chunks_changed=line["chunks_changed"],
+        problem=problem,
+        behind=tuple(Path(tree) for tree in line["behind"]),
+    )
+
+
+def daemon_line(daemon: DaemonState) -> Line:
+    """Return *daemon* as the reply to ``status`` holds it, without its trees."""
+    return {
+        "version": daemon.version,
+        "pid": daemon.pid,
+        "prefix": str(daemon.prefix),
+        "started": daemon.started,
+        "started_by": daemon.started_by,
+        "index": str(daemon.index),
+        "log": daemon.log and str(daemon.log),
+    }
+
+
+def daemon_of(line: Line, trees: Sequence[TreeState]) -> DaemonState:
+    """Return the daemon that ``daemon_line()`` wrote, with the states of *trees*."""
+    return DaemonState(
+        version=line["version"],
+        pid=line["pid"],
+        prefix=Path(line["prefix"]),
+        started=line["started"],
+        started_by=line["started_by"],
+        index=Path(line["index"]),
+        log=line["log"] and Path(line["log"]),
+        trees=tuple(trees),
+    )

@@ -26,7 +26,7 @@ from ish.domain.stamp import FileStamp
 from ish.interfaces import indexer
 from ish.interfaces.indexer import InProcess
 from ish.interfaces.python.api import Ish
-from ish.settings import Settings, user_config_path
+from ish.settings import Settings, load_settings, user_config_path
 from tests.unit.interfaces.daemon.stub import StubEmbedder
 
 SECRET = "hunter2"
@@ -133,6 +133,18 @@ class TestTheProgram:
         child.close()
         assert code == 0
         assert answers(events) == [{"leaves": False}, {"leaves": False}]
+
+    @pytest.mark.parametrize("reindex", [False, True])
+    def test_it_reads_each_file_again_only_for_a_reindex(
+        self, tree: Path, reindex: bool
+    ) -> None:
+        steps: list[Progress] = []
+        made = InProcess()
+        made.refresh(Job(Owner(tree), create=True), lambda _step: None)
+        made.refresh(Job(Owner(tree), reindex=reindex), steps.append)
+        assert [step.total for step in steps if step.stage == READ][-1:] == [1] * (
+            reindex
+        )
 
     def test_it_leaves_when_no_request_comes(self, child: Child, monkeypatch) -> None:
         monkeypatch.setattr(indexer, "IDLE_SECONDS", 0.001)
@@ -305,6 +317,18 @@ class TestAFailure:
         with caplog.at_level(logging.INFO, "ish"):
             made._warm(tree)
         assert "Cannot warm the backend: The file is no TOML." in caplog.text
+
+
+def test_a_source_gets_a_plan_before_its_first_index(tree: Path) -> None:
+    """Its directory comes with the index, so the disk does not know it yet."""
+    config = user_config_path()
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('sources = ["lib = https://host.invalid/x"]\n')
+    (root,) = bootstrap.source_roots(load_settings(projects=False))
+    made = InProcess().plan(root, create=True)
+    assert made is not None and [owner.tree for owner in made.owners] == [root]
+    assert not root.exists()
+    assert InProcess().plan(root.with_name("other"), create=True) is None
 
 
 def event(*, happened: bool) -> threading.Event:

@@ -73,10 +73,10 @@ class Slots:
         # stays here while its round of the long queue runs.
         self._long: list[Path] = []
 
-    def keep(self, paths: Collection[Path], trees: Collection[Path]) -> None:
-        """Stop each plan of a path not in *paths*, and each round not in *trees*."""
+    def drop(self, paths: Collection[Path], trees: Collection[Path]) -> None:
+        """Stop each plan of one of *paths*, and each round of one of *trees*."""
         for work in self._running:
-            if work.tree not in (paths if work.is_plan else trees):
+            if work.tree in (paths if work.is_plan else trees):
                 work.gone = True
 
     def next(self, plans: Sequence[Path], rounds: Sequence[Path]) -> Work | None:

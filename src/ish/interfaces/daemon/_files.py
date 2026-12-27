@@ -25,6 +25,7 @@ from ish.application.ports.indexer import Plan
 from ish.application.progress import Progress
 from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
+from ish.interfaces.daemon._threads import on_a_thread
 
 log = logging.getLogger(__name__)
 
@@ -92,18 +93,16 @@ class StatusFiles:
         self._files: dict[Path, _File] = {}
         # When the last round of each index ended.
         self._ends: dict[Path, float] = {}
-        self._thread = threading.Thread(
-            target=self._run, name="ish-status-files", daemon=True
-        )
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         """Write the files on a thread from now on."""
-        self._thread.start()
+        self._thread = on_a_thread("ish-status-files", self._run)
 
     def close(self) -> None:
         """Stop the thread, and take each status file away."""
         self._listener.close()
-        if self._thread.is_alive():
+        if self._thread is not None:
             self._thread.join(timeout=STOP_SECONDS)
         for tree in self._files:
             heartbeat.remove(heartbeat.named(tree, heartbeat.STATUS_SUFFIX))

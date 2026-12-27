@@ -35,7 +35,8 @@ paths:
   between a program and the daemon. They raise `Unreachable` on Windows.
   They import their adapter inside the function, so a search loads no
   channel. `daemon_socket()` alone decides the name of the socket file,
-  and a program reads the address through `read_daemon()`.
+  and a program reads the address through `read_daemon()`. The daemon deletes
+  its record with `forget_daemon()`, which takes the lock that it holds.
 - `daemon_command()` alone makes the command line of the service, and
   `build_service_manager()` gives it to the manager. So no adapter names an
   interface. It imports the registry inside the function, so a search loads

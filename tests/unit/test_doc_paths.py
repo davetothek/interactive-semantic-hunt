@@ -31,6 +31,7 @@ SKIP = {
 OUTSIDE = {
     ".claude/worktrees/": "created at run time by a worktree",
     ".ish/config.toml": "the configuration of a tree a user indexes",
+    "daemon.json": "written by a daemon while it runs",
     "ish.toml": "the flat form of that configuration",
     "lua/utils/ish.lua": "a copy of the Neovim picker in the config of a user",
     "spec.md": "written by /spec-interview while a design is under way",

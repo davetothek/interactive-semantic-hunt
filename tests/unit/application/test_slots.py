@@ -415,7 +415,7 @@ def test_one_slot_and_no_work_that_can_stop() -> None:
 
 @pytest.mark.parametrize(
     ("paths", "trees", "goes_on"),
-    [((ONE,), (TWO,), [True, True]), ((TWO,), (ONE,), [False, False])],
+    [((TWO,), (ONE,), [True, True]), ((ONE,), (TWO,), [False, False])],
 )
 def test_work_that_nothing_needs_stops(
     clocked: Clocked, paths: tuple[Path], trees: tuple[Path], goes_on: list[bool]
@@ -425,5 +425,5 @@ def test_work_that_nothing_needs_stops(
     clocked.now += SECOND_SECONDS
     work = clocked.start(TWO)
     assert plan is not None and work is not None
-    clocked.slots.keep(paths, trees)
+    clocked.slots.drop(paths, trees)
     assert [not clocked.slots.must_stop(one) for one in (plan, work)] == goes_on

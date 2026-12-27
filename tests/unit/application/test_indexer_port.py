@@ -26,7 +26,7 @@ def sent(line: lines.Line) -> lines.Line:
     [
         Job(Owner(TREE)),
         Job(Owner(TREE, (TREE / ".git", TREE)), create=True, warm=TREE),
-        Job(Owner(TREE, (None, TREE))),
+        Job(Owner(TREE, (None, TREE)), reindex=True),
         Job(Owner(TREE), names=True, leave=(PARSE, Attempt(TREE, FileStamp(1, 2)))),
     ],
 )

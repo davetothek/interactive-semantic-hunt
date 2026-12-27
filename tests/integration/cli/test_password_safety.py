@@ -24,8 +24,8 @@ from ish.application.access import MAX_FAILURES
 from ish.application.ports.login import LoginError
 from ish.interfaces.cli import run
 from ish.interfaces.mcp import server as server_module
-from ish.interfaces.mcp.protocol import Server
 from ish.interfaces.mcp.transport import HttpTransport
+from ish.interfaces.protocol import Server
 from ish.settings import MCP_TOKEN_ENV_VAR, REMOTE_ENV_VAR, Settings, option_names
 from tests.integration.cli.test_cli_ask import FakeEmbedder
 from tests.unit.adapters.authenticator import fake_ldap

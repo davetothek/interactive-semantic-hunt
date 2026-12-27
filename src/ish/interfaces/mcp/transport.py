@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from ipaddress import IPv4Network, IPv6Address, IPv6Network
-from typing import Any, Protocol, TextIO, runtime_checkable
+from typing import Any, Protocol, TextIO
 
 from ish.application.ports.authenticator import (
     Identity,
@@ -28,21 +28,10 @@ from ish.application.ports.authenticator import (
     SignInRefused,
     SignInUnavailable,
 )
+from ish.interfaces.protocol import Handler, printable
 from ish.settings import MCP_TOKEN_ENV_VAR
 
 log = logging.getLogger(__name__)
-
-
-class Handler(Protocol):
-    """What a transport hands each message to."""
-
-    def handle_line(self, line: str, who: str = "") -> dict[str, Any] | None:
-        """Handle one raw message. Return the reply, or None to stay quiet.
-
-        *who* is the user a transport admitted the message for, or empty
-        when the transport admits nobody, as stdio does.
-        """
-        ...
 
 
 class Granted(Protocol):
@@ -67,15 +56,6 @@ class Desk(Protocol):
 
     def sign_in(self, method: str, user: str, password: str) -> Granted:
         """Return a login token for *user*, or raise."""
-        ...
-
-
-@runtime_checkable
-class Transport(Protocol):
-    """Contract for moving MCP messages to and from a client."""
-
-    def serve(self, server: Handler) -> None:
-        """Serve messages until the client goes away."""
         ...
 
 
@@ -498,15 +478,6 @@ class HttpTransport:
 # What a client reads when the server failed. The log of the server
 # names the type of the error, and never its text.
 SERVER_FAILED = "The server failed. Its log names the type of the error."
-
-
-def printable(text: str) -> str:
-    """Return *text* with each character that is not printable escaped.
-
-    A name a client sends goes into a log line. A line break in it would
-    write a second line that looks like the server wrote it.
-    """
-    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
 
 
 # How a POST to the sign-in path must name the type of its body.

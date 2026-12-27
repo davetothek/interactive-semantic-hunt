@@ -124,6 +124,12 @@ class Watching:
         with self._lock:
             self._index(tree).used = self._clock()
 
+    def in_use(self, tree: Path) -> bool:
+        """Return True while the last use of the index of *tree* still counts."""
+        with self._lock:
+            index = self._indexes.get(tree)
+            return index is not None and self._clock() < index.used + IN_USE_SECONDS
+
     def end_use(self, tree: Path) -> None:
         """End the use of the index of *tree*. A request for a round stays.
 

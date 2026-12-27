@@ -62,8 +62,8 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.log import setup_logging
 from ish.interfaces.mcp.chats import ACTIONS, MAX_CHATS, Chats, Outcome
-from ish.interfaces.mcp.protocol import Reply, Server, Tool
-from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
+from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport, StdioTransport
+from ish.interfaces.protocol import Reply, Server, Tool
 from ish.interfaces.python.api import LISTINGS, Ish
 from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.results import query_words
@@ -2721,7 +2721,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
                 # A server busy with an answer reads no end of its input,
                 # so it also ends when its editor goes away.
                 with parent_watched():
-                    server.serve(sys.stdin, sys.stdout)
+                    server.serve_on(StdioTransport(sys.stdin, sys.stdout))
         except KeyboardInterrupt:
             log.info("Interrupted")
         finally:

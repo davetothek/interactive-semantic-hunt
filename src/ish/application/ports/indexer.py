@@ -109,7 +109,8 @@ class Job:
     """One refresh of the index of *owner*.
 
     With *create*, build an index that is not there. *warm* names a tree whose
-    model must stay loaded: embed a short query with it after the refresh.
+    model must stay loaded: embed a short query with it after the refresh. With
+    *reindex*, read every file again.
 
     With *names*, say which file each parse reads, so a process that dies in a
     parse leaves the name. Parse no file of *leave*, and keep its chunks.
@@ -120,6 +121,7 @@ class Job:
     warm: Path | None = None
     names: bool = False
     leave: tuple[Attempt, ...] = ()
+    reindex: bool = False
 
 
 class IndexerFailed(Exception):
@@ -217,6 +219,7 @@ def job_request(job: Job) -> Line:
         "warm": _text(job.warm),
         "names": job.names,
         "leave": [_attempt_line(attempt) for attempt in job.leave],
+        "reindex": job.reindex,
     }
 
 
@@ -228,6 +231,7 @@ def job_of(line: Line) -> Job:
         warm=_path(line["warm"]),
         names=line["names"],
         leave=tuple(_attempt_of(entry) for entry in line["leave"]),
+        reindex=line["reindex"],
     )
 
 

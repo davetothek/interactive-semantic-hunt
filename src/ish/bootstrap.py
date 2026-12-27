@@ -946,6 +946,14 @@ def write_daemon(record: "DaemonRecord") -> None:
     write_record(data_dir() / DAEMON_FILE, record)
 
 
+def forget_daemon(lock: "DaemonLock") -> None:
+    """Delete the record of the daemon that holds *lock*, and no other record."""
+    from ish.adapters.channel._daemon_file import delete_record
+
+    if lock.held():
+        delete_record(data_dir() / DAEMON_FILE)
+
+
 # The program that the service of the user runs.
 DAEMON = "ish.interfaces.daemon"
 
@@ -1783,6 +1791,7 @@ def refresh_index(
     on_progress: ProgressCallback,
     *,
     create: bool = False,
+    reindex: bool = False,
     on_change: Callable[[], None] = lambda: None,
     attempts: Attempts | None = None,
 ) -> Progress | None:
@@ -1790,17 +1799,20 @@ def refresh_index(
 
     Return None, or the step that says why the index stays as it is. Call
     *on_change* once the refresh changed the index. *attempts* says which files
-    the refresh leaves, and who gets the name of each file. The rest is as
-    ``refresh_indexes()`` does it for one tree of several.
+    the refresh leaves, and who gets the name of each file. With *reindex*, read
+    every file again. The rest is as ``refresh_indexes()`` does it for one tree of
+    several.
     """
     from ish.application import refresh
+
+    overrides = {"reindex": True} if reindex else None
 
     files = _files_to_refresh(index_settings(settings, None))
     return refresh.refresh_tree(
         tree,
         files,
         lambda: _open_to_refresh(
-            settings, tree, identity, files, None, create, on_change, attempts
+            settings, tree, identity, files, overrides, create, on_change, attempts
         ),
         on_progress,
     )

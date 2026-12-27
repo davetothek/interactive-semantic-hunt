@@ -541,7 +541,6 @@ def mcp(settings: Settings) -> int:
     Import the server here, so a search of a server loads none of it.
     Keep stdout for the protocol. Return an exit code.
     """
-    from ish.interfaces.mcp.protocol import Server
     from ish.interfaces.mcp.remote import RemoteTools
     from ish.interfaces.mcp.server import (
         AGENT_INSTRUCTIONS,
@@ -549,6 +548,8 @@ def mcp(settings: Settings) -> int:
         client_meta,
         installed_version,
     )
+    from ish.interfaces.mcp.transport import StdioTransport
+    from ish.interfaces.protocol import Server
     from ish.interfaces.signals import terminated_as_interrupt
     from ish.programs import parent_watched
 
@@ -569,7 +570,7 @@ def mcp(settings: Settings) -> int:
     with terminated_as_interrupt():
         try:
             with parent_watched():
-                server.serve(sys.stdin, sys.stdout)
+                server.serve_on(StdioTransport(sys.stdin, sys.stdout))
         except KeyboardInterrupt:
             log.info("Interrupted")
     return 0

@@ -4,7 +4,7 @@
 does so on a thread of its own. One tree with an editor, an agent, and a shell
 gets three processes walking the same files and embedding the same text, and
 nothing runs at all until one of them asks. ``ish daemon`` is the one process
-that fills the index, and it answers no query.
+that fills the index. It answers no search.
 
 ``Keeping`` reads the list again while it runs, so ``ish watch`` needs no new
 start. It decides what runs now. The work runs in at most ``CHILDREN`` child
@@ -17,19 +17,35 @@ trees current while the first one works for hours.
 Every client reads the index itself. It finds the status file that
 ``StatusFiles`` keeps written, and leaves the refreshing to the daemon. With no
 daemon, each client refreshes what it reads.
+
+A program can also call the daemon over a private socket, for a refresh or for
+the state of an index. ``Entrance`` keeps the socket open, and ``Serving`` answers
+each program through ``ControlTools``. A daemon with no socket keeps its trees.
 """
 
 import argparse
+import contextlib
 import logging
+import os
 import sys
+import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from ish import bootstrap
 from ish.application.board import Board
 from ish.application.keeping import Keeping
-from ish.application.ports.channel import Unreachable
+from ish.application.ports.channel import (
+    DaemonRecord,
+    Doorway,
+    StartedBy,
+    Unreachable,
+)
+from ish.application.problems import problem_of, text_of
 from ish.interfaces.daemon._files import StatusFiles, running_beside
+from ish.interfaces.daemon.serving import Entrance, Serving
+from ish.interfaces.installed import version
 from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.signals import terminated_as_interrupt
@@ -68,8 +84,23 @@ def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
     return "Another ish daemon runs, and one daemon keeps all trees."
 
 
-def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
-    """Run the daemon until ctrl+c or SIGTERM. Return an exit code.
+def _enter(open_doorway: Callable[[], Doorway], record: DaemonRecord) -> Doorway:
+    """Open the doorway, and write *record*, where each program finds it."""
+    doorway = open_doorway()
+    try:
+        bootstrap.write_daemon(record)
+    except Unreachable:
+        doorway.close()
+        raise
+    return doorway
+
+
+def main(
+    argv: list[str] | None = None,
+    prog: str = "ish-daemon",
+    started_by: StartedBy = "person",
+) -> int:
+    """Run the daemon until ctrl+c, SIGTERM, or a ``stop`` call. Return an exit code.
 
     *prog* is the name the usage line shows, because ``ish daemon`` starts this
     program as well.
@@ -115,17 +146,39 @@ def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
     indexers = [bootstrap.build_indexer(verbosity) for _child in range(CHILDREN)]
     keeping = Keeping(indexers, board, watch_list)
     files = StatusFiles(keeping, board, index)
+    record = DaemonRecord(
+        address=str(bootstrap.daemon_socket()),
+        pid=os.getpid(),
+        version=version(),
+        prefix=sys.prefix,
+        index=index,
+        started=time.time(),
+        started_by=started_by,
+    )
+    serving = Serving(keeping, board, record)
+    entrance = Entrance(
+        partial(_enter, partial(bootstrap.build_doorway, lock), record),
+        serving.admit,
+        partial(bootstrap.forget_daemon, lock),
+    )
     # SIGTERM leaves as an interrupt does, so the status files go too.
     with terminated_as_interrupt():
         try:
-            files.start()
-            keeping.keep(paths)
-            log.info("Keeping %d paths current", len(paths))
-            keeping.run()
+            # The last one here ends first. A second ctrl+c can end the wait for the
+            # children, and kills them.
+            with contextlib.ExitStack() as ends:
+                ends.callback(lock.free)
+                ends.callback(serving.close)
+                ends.callback(entrance.close)
+                ends.callback(files.close)
+                files.start()
+                keeping.keep(paths)
+                entrance.open()
+                log.info("Keeping %d paths current", len(paths))
+                keeping.run(serving.leave)
         except KeyboardInterrupt:
             log.info("Stopping")
-        finally:
-            # A second ctrl+c can end the wait for the children, and kills them.
-            files.close()
-            lock.free()
+        except Exception as exc:  # noqa: BLE001 - the text can hold a secret
+            log.error("The ish daemon ends: %s", text_of(problem_of(exc)))
+            return 1
     return 0

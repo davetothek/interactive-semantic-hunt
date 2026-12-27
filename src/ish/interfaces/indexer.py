@@ -112,9 +112,11 @@ class InProcess:
         stops: Stops = never,
     ) -> Plan | None:
         """Return what a refresh of *path* means, or None when it is no directory."""
-        if not path.is_dir():
+        settings = settings_of(path)
+        # The directory of a source comes with its first index.
+        if not path.is_dir() and path not in bootstrap.source_roots(settings):
             return None
-        settings, resolved = settings_of(path), path.resolve()
+        resolved = path.resolve()
         trees, identities = bootstrap.plan_refresh(
             settings, resolved, checkouts=checkouts, create=create
         )
@@ -156,6 +158,7 @@ class InProcess:
             note,
             create=job.create,
             on_change=self._change,
+            reindex=job.reindex,
             attempts=Attempts(job.leave, self._tell if job.names else tell_nobody),
         )
         if left_out is not None:

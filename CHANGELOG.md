@@ -22,6 +22,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   removes them, and `ish watch` shows each one with what the daemon does with it.
   A daemon that runs takes a change within 30 seconds. The switch Keep current of the window does the same. Before, a change
   started the service again, which ended a refresh.
+- A program of yours can call `ish daemon` over a private socket on Linux and
+  macOS, for a refresh with its progress, for the state of an index, or for the
+  end of the daemon. `ish` itself does not use the socket yet. When the socket
+  does not open, the log of the daemon says so once, and the daemon goes on.
 - ish records when the last complete check of an index ended, in a `.checked`
   file beside the index. `index_status` of `ish-mcp` gives the age in the line
   `checked`, and the warning of a search over several indexes gives the age of

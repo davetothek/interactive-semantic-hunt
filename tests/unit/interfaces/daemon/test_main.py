@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 
@@ -19,11 +20,13 @@ import pytest
 from ish import bootstrap
 from ish.adapters.channel import _daemon_lock
 from ish.application.keeping import LIST_SECONDS, Keeping
+from ish.application.ports.channel import DaemonRecord, StartedBy, Unreachable
 from ish.application.ports.indexer import Owner, Plan, StepCallback
 from ish.interfaces import daemon, heartbeat, signals
 from ish.settings import user_config_path
 from tests.kept_paths import at_once
 from tests.unit.application.test_keeping import FakeIndexer
+from tests.unit.interfaces.daemon.talking import SOON, Program
 
 
 def interrupted(*_given) -> None:
@@ -281,6 +284,198 @@ class TestAnotherDaemon:
         assert daemon.main([]) == 0
         assert indexer.visited == [tmp_path]
         assert "Start no second ish daemon." in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
+class TestThePrograms:
+    """A program finds the daemon in ``daemon.json``, and calls it."""
+
+    @pytest.fixture()
+    def beside(
+        self, short_runtime_dir, tmp_path: Path, monkeypatch
+    ) -> Callable[..., Future]:
+        """Run a function on a thread, once the daemon wrote its record."""
+        indexer = FakeIndexer()
+        indexer.plans[tmp_path] = Plan(tmp_path, (Owner(tmp_path, None, 30.0),))
+        monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: indexer)
+        monkeypatch.setenv("ISH_WATCH_TREES", str(tmp_path))
+        written = threading.Event()
+        write = bootstrap.write_daemon
+
+        def wrote(record: DaemonRecord) -> None:
+            write(record)
+            written.set()
+
+        monkeypatch.setattr(bootstrap, "write_daemon", wrote)
+
+        def start(work: Callable[[], object]) -> Future:
+            done: Future = Future()
+
+            def run() -> None:
+                assert written.wait(SOON)
+                try:
+                    done.set_result(work())
+                except BaseException as exc:
+                    done.set_exception(exc)
+                    raise
+
+            threading.Thread(target=run, daemon=True).start()
+            return done
+
+        return start
+
+    def program(self) -> Program:
+        record = bootstrap.read_daemon()
+        assert record is not None
+        made = Program(bootstrap.build_channel(record.address))
+        made.hello = made.ask("initialize", {})["result"]
+        return made
+
+    @pytest.mark.parametrize("by", ["person", "service"])
+    def test_a_stop_ends_it_and_leaves_no_file(self, beside, by: StartedBy) -> None:
+        def talk() -> list[dict]:
+            program = self.program()
+            assert program.call("stop", reason="replaced") == {}
+            return [program.hello["_meta"], *program.rest()]
+
+        done = beside(talk)
+        assert daemon.main([], started_by=by) == 0
+        hello, last = done.result(SOON)
+        assert (hello["pid"], hello["started_by"]) == (os.getpid(), by)
+        assert last["params"] == {"reason": "replaced"}
+        assert bootstrap.read_daemon() is None
+        assert not bootstrap.daemon_socket().exists()
+        assert not (bootstrap.data_dir() / "daemon.json").exists()
+
+    def test_an_interrupt_says_that_it_ends(self, beside, monkeypatch) -> None:
+        connected = threading.Event()
+
+        def talk() -> list[dict]:
+            program = self.program()
+            connected.set()
+            return program.rest()
+
+        def turn(_keeping: Keeping) -> bool:
+            assert connected.wait(SOON)
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(Keeping, "turn", turn)
+        done = beside(talk)
+        assert daemon.main([]) == 0
+        (last,) = done.result(SOON)
+        assert last["params"] == {"reason": "asked"}
+
+    def test_no_secret_leaves_it(
+        self, beside, tmp_path: Path, monkeypatch, capfd
+    ) -> None:
+        """Each byte on the socket, in the record, in the log, and on stderr."""
+        secret = "hunter2"
+        url = f"https://user:{secret}@host.example/x"
+        monkeypatch.setenv("ISH_MCP_TOKEN", secret)
+        monkeypatch.setenv("SOME_PASSWORD", secret)
+        user_config_path().parent.mkdir(parents=True, exist_ok=True)
+        user_config_path().write_text(f'sources = ["lib = {url}"]\n')
+        plans, rounds = tmp_path / "plans", tmp_path / "rounds"
+        indexer = bootstrap.build_indexer()
+        assert isinstance(indexer, FakeIndexer)
+        indexer.plans |= {
+            plans: ValueError(url),
+            rounds: Plan(rounds, (Owner(rounds, None, 30.0),), interval=30.0),
+        }
+
+        def fails(_on_step: StepCallback) -> None:
+            raise OSError(5, "Input/output error", url)
+
+        indexer.refreshes[rounds] = fails
+        states = Keeping.states
+
+        def broken(keeping: Keeping, trees=None) -> list:
+            if trees is None:
+                raise ValueError(url)
+            return states(keeping, trees)
+
+        monkeypatch.setattr(Keeping, "states", broken)
+        kept: list[str] = []
+
+        def talk() -> None:
+            program = self.program()
+            receive = program.channel.receive
+
+            def note(seconds: float | None) -> str | None:
+                line = receive(seconds)
+                kept.append(line or "")
+                return line
+
+            monkeypatch.setattr(program.channel, "receive", note)
+            kept.append((bootstrap.data_dir() / "daemon.json").read_text())
+            named = [str(plans), str(rounds)]
+            program.call("watch", trees=named)
+            (one, two) = program.call("index", trees=named)["trees"]
+            assert one["problem"] and two["problem"]
+            for name, given in [("status", {}), ("stop", {"reason": secret})]:
+                asked = {"name": name, "arguments": given}
+                result = program.ask("tools/call", asked)["result"]
+                assert result["isError"] and result["content"][0]["text"]
+            program.channel.send(f'{{"id": 1, "{secret}": ' + "1" * 5000 + "}")
+            program.next()
+            program.call("stop")
+            program.rest()
+
+        done = beside(talk)
+        assert daemon.main(["-vv"]) == 0
+        done.result(SOON)
+        said = capfd.readouterr()
+        assert "Tool status failed: ValueError" in said.err
+        assert len(kept) > 8
+        assert secret not in "".join(kept) + said.out + said.err
+
+    def test_a_crash_gives_no_text_and_no_reason(
+        self, beside, monkeypatch, capfd
+    ) -> None:
+        connected = threading.Event()
+
+        def talk() -> list[dict]:
+            program = self.program()
+            connected.set()
+            return program.rest()
+
+        def turn(_keeping: Keeping) -> bool:
+            assert connected.wait(SOON)
+            raise ValueError("hunter2")
+
+        monkeypatch.setattr(Keeping, "turn", turn)
+        done = beside(talk)
+        assert daemon.main([]) == 1
+        assert done.result(SOON) == []
+        said = capfd.readouterr().err
+        assert "The ish daemon ends: ValueError" in said
+        assert "hunter2" not in said
+
+
+class TestNoDoorway:
+    def test_it_keeps_its_trees_and_says_so_once(
+        self, serve, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / ("long" * 40)))
+        indexer = serve(tmp_path)
+        assert daemon.main([]) == 0
+        assert indexer.visited == [tmp_path]
+        assert capsys.readouterr().err.count("No program can call this") == 1
+
+    @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
+    def test_a_record_that_nobody_can_write_closes_the_doorway(
+        self, serve, tmp_path: Path, short_runtime_dir, monkeypatch, capsys
+    ) -> None:
+        def full(record: DaemonRecord) -> None:
+            assert bootstrap.daemon_socket().exists()
+            raise Unreachable("full", record.index)
+
+        monkeypatch.setattr(bootstrap, "write_daemon", full)
+        indexer = serve(tmp_path)
+        assert daemon.main([]) == 0
+        assert indexer.visited == [tmp_path]
+        assert "No program can call this ish daemon (full: " in capsys.readouterr().err
+        assert not bootstrap.daemon_socket().exists()
 
 
 FILE_CALLS = [
