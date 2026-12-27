@@ -6,9 +6,8 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import urllib.error
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -1862,6 +1861,27 @@ class TestARefreshTakesTheIndexFromTheFiles:
             attempts=Attempts(tell=told.append),
         )
         assert [parse and parse.path for parse in told] == [root / "a.py", None]
+
+    def test_a_refresh_can_read_every_file_again(self, tree, models) -> None:
+        told: list[Attempt | None] = []
+
+        def refresh(reindex: bool) -> int:
+            told.clear()
+            settings = of_the_user(Settings())
+            attempts = Attempts(tell=told.append)
+            bootstrap.refresh_index(
+                settings,
+                tree,
+                None,
+                lambda _step: None,
+                create=True,
+                reindex=reindex,
+                attempts=attempts,
+            )
+            return len([parse for parse in told if parse])
+
+        first = refresh(False)
+        assert first and [refresh(False), refresh(True)] == [0, first]
 
     def test_an_option_of_the_session_still_counts(
         self, tree, tmp_path, models, monkeypatch
@@ -3836,16 +3856,8 @@ class TestUnderReadsAPathFromTheTopOfTheTree:
         assert self.kept("src", "src/a.py", "lib/a.py") == ["src/a.py"]
 
 
-@pytest.fixture()
-def short_runtime_dir(monkeypatch) -> Iterator[Path]:
-    """Give a runtime directory with a short path, because a socket needs one."""
-    with tempfile.TemporaryDirectory(prefix="ish-", dir="/tmp") as name:
-        monkeypatch.setenv("XDG_RUNTIME_DIR", name)
-        yield Path(name) / "ish"
-
-
 class TestTheChannelToTheDaemon:
-    """No command uses it, so these tests are its only caller."""
+    """Verify how a program finds the daemon, and how each end opens."""
 
     def _record(self, address: Path) -> DaemonRecord:
         return DaemonRecord(
@@ -3888,6 +3900,20 @@ class TestTheChannelToTheDaemon:
         lock.free()
         names = {path.name for path in bootstrap.data_dir().iterdir()}
         assert names == {"daemon.lock", "daemon.json"}
+
+    def test_only_the_daemon_that_holds_the_lock_deletes_the_record(self) -> None:
+        """The record of the next daemon has the same name."""
+        lock = bootstrap.build_daemon_lock()
+        assert lock.take()
+        bootstrap.write_daemon(self._record(bootstrap.daemon_socket()))
+        lock.free()
+        bootstrap.forget_daemon(lock)
+        assert (bootstrap.data_dir() / "daemon.json").exists()
+        assert lock.take()
+        for _again in range(2):
+            bootstrap.forget_daemon(lock)
+            assert not (bootstrap.data_dir() / "daemon.json").exists()
+        lock.free()
 
     def test_each_data_directory_has_a_socket_of_its_own(
         self, tmp_path: Path, monkeypatch

@@ -520,10 +520,10 @@ class TestInterrupt:
         monkeypatch.setattr(sys, "stdin", io.StringIO(""))
         monkeypatch.setattr(sys, "stdout", io.StringIO())
 
-        def interrupted(self, stream_in, stream_out):
+        def interrupted(self, transport):
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(module.Server, "serve", interrupted)
+        monkeypatch.setattr(module.Server, "serve_on", interrupted)
         assert module.main([]) == 0
 
 
@@ -1885,7 +1885,7 @@ class TestChat:
     ) -> None:
         import json
 
-        from ish.interfaces.mcp.protocol import Reply
+        from ish.interfaces.protocol import Reply
 
         reply = tools.chat({"question": "where is the config loaded?"})
         assert isinstance(reply, Reply)
@@ -2711,7 +2711,7 @@ class TestATreeBesideAnIndexedPlace:
     def test_the_call_reply_carries_the_note(self, world) -> None:
         """The note reaches a client as ``_meta`` of the tool result."""
         from ish.application.freshness import no_index
-        from ish.interfaces.mcp.protocol import Server
+        from ish.interfaces.protocol import Server
 
         tools, tree, _index = world
         server = Server("ish", "0", tools.tools())

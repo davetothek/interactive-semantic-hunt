@@ -7,6 +7,10 @@ below the path then joins. The rounds of the indexes have a schedule of their
 own. Each plan and each round runs on one ``Indexer``, and ``Slots`` decides
 which work gets the next one that is free.
 
+A program can use the index of a tree that no path means. That tree has a plan of
+its own while the use lasts, which gives that index alone. The plan says whether
+the index is there, and of which checkout it is.
+
 One thread, the one of ``run()``, holds the schedule and starts the work. The
 work waits for its indexer on a thread of its own, posts each step, and leaves
 its end in a queue for the thread of ``run()``.
@@ -75,6 +79,10 @@ KILLED = "-9"
 That can happen in the parse of any file, so the next round can end the same way.
 """
 
+NO_DIRECTORY = "It is not a directory."
+NOT_ITS_OWN = "The indexes of other trees hold its files."
+"""Why a tree that a program named gets no index."""
+
 SLOW_PLAN = "The look at its folders takes too long while other work waits."
 
 type Start = Callable[[Callable[[], None]], Callable[[], None]]
@@ -88,6 +96,35 @@ def on_a_thread(work: Callable[[], None]) -> Callable[[], None]:
     return thread.join
 
 
+class Request:
+    """The round of each of some trees that one caller waits for.
+
+    The loop writes it. Any thread can read it.
+    """
+
+    def __init__(self, trees: Sequence[Path], *, create: bool, reindex: bool) -> None:
+        self.trees = tuple(dict.fromkeys(trees))
+        self.create = create
+        self.reindex = reindex
+        # The number of the plan that each tree waits for, and then of its round.
+        self.plans: dict[Path, int] = {}
+        self.rounds: dict[Path, int] = {}
+        self._ends: dict[Path, TreeState] = {}
+
+    def end(self, state: TreeState) -> None:
+        """Take *state* as the end of the round of its tree."""
+        self._ends[state.tree] = state
+
+    @property
+    def waiting(self) -> list[Path]:
+        """Return each tree whose round did not end."""
+        return [tree for tree in self.trees if tree not in self._ends]
+
+    def ends(self) -> list[TreeState]:
+        """Return the state at the end of each round, once none is waiting."""
+        return [self._ends[tree] for tree in self.trees]
+
+
 class Keeping:
     """Do each plan and each round that is due, on one of *indexers*.
 
@@ -95,7 +132,8 @@ class Keeping:
     check of an index comes from another program, so its age needs *wall*.
 
     Work that *start* runs uses one of *indexers*, and no other work uses that
-    one meanwhile. Any thread can call ``ask()`` and ``plans()``.
+    one meanwhile. Any thread can call ``ask()``, ``plans()``, ``states()``,
+    ``use()``, ``end_use()``, ``refresh()``, and ``end()``.
     """
 
     def __init__(
@@ -116,18 +154,26 @@ class Keeping:
         self._wall = wall
         self._start = start
         self._wake = threading.Event()
+        self._over = False
         self._stopping = False
+        # What other threads want the thread of ``run()`` to do.
+        self._calls: SimpleQueue[Callable[[], None]] = SimpleQueue()
         self._slots = Slots(len(indexers), clock, self._share_vectors)
         # What waits for the end of each work, and the work that ended.
         self._joins: dict[Work, Callable[[], None]] = {}
         self._ended: SimpleQueue[tuple[Work, Indexer, Callable[[], None]]] = (
             SimpleQueue()
         )
-        # When each path needs a plan, and when each index needs a round.
+        # When each path needs a plan, when each tree in use needs one, and when
+        # each index needs a round.
         self._paths = Watching(clock)
+        self._trees = Watching(clock)
         self._indexes = Watching(clock)
         self._plans: Mapping[Path, Plan] = {}
-        # The repository and the checkout of each index of the plans.
+        # The last plan of each tree that a program used, with its own index alone.
+        self._used: Mapping[Path, Plan] = {}
+        self._requests: list[Request] = []
+        # The repository and the checkout of each index of these plans.
         self._identities: Mapping[Path, RepositoryCheckout] = {}
         # The paths of the last ``keep()``, and those that need a plan of their own.
         self._given: set[Path] = set()
@@ -149,19 +195,20 @@ class Keeping:
         self._leave: dict[Path, dict[Path, Attempt]] = {}
 
     def keep(self, paths: Collection[Path]) -> None:
-        """Keep each index of *paths* current from now on, and no other one.
+        """Keep each index of *paths* current from now on, beside those in use.
 
         Refresh each path with no plan now. That is a new path, and one that the
         list had inside another path, which can be gone from the list now. Stop
         the work that only a path that left needs. A person can delete its index,
         and a round that goes on then builds it again.
         """
+        left = {path for path in self._given.difference(paths) if not self._needs(path)}
         self._given, self._listed = set(paths), set(paths)
         self._paths.keep(paths)
         plans = {path: plan for path, plan in self._plans.items() if path in paths}
-        self._watch(plans)
+        trees = self._watch(plans)
         self._take_plans(plans)
-        self._slots.keep(paths, self._identities)
+        self._slots.drop(left, trees)
         for path in paths:
             if path not in plans:
                 self.ask(path)
@@ -179,15 +226,103 @@ class Keeping:
         """Return the last plan of each path, without a path that is no directory."""
         return self._plans
 
-    def run(self) -> None:
-        """Do what is due until an interrupt ends the wait. End each indexer then."""
+    def states(self, trees: Sequence[Path] | None = None) -> list[TreeState]:
+        """Return the state of each of *trees*, or of each index that a plan means.
+
+        A plan knows of a check that no round of this program made.
+        """
+        plans = [*self._plans.values(), *self._used.values()]
+        checks = {owner.tree: owner.checked for plan in plans for owner in plan.owners}
+        return [
+            replace(state, checked=state.checked or checks.get(state.tree))
+            for state in self._board.states(list(checks) if trees is None else trees)
+        ]
+
+    def use(self, trees: Sequence[Path]) -> None:
+        """Keep the index of each of *trees* current for a time from now on.
+
+        Build no index, and end no wait after a failure.
+        """
+        self._call(lambda: self._use(trees))
+
+    def end_use(self, trees: Sequence[Path]) -> None:
+        """End the use of *trees*, and read the watch list again."""
+        self._call(lambda: self._end_use(trees))
+
+    def refresh(
+        self, trees: Sequence[Path], *, create: bool = True, reindex: bool = False
+    ) -> Request:
+        """Ask for a round of each of *trees* that begins after this call.
+
+        With *create*, build an index that is not there. With *reindex*, read every
+        file again. The board gets a state after each round of the request ends, so
+        a caller that listens hears of it.
+        """
+        request = Request(trees, create=create, reindex=reindex)
+        self._call(lambda: self._take_request(request))
+        return request
+
+    def end(self) -> None:
+        """End ``run()``."""
+        self._over = True
+        self._wake.set()
+
+    def _call(self, call: Callable[[], None]) -> None:
+        self._calls.put(call)
+        self._wake.set()
+
+    def _take_calls(self) -> None:
+        while not self._calls.empty():
+            self._calls.get()()
+
+    def _use(self, trees: Sequence[Path]) -> None:
+        for tree in trees:
+            self._trees.use(tree)
+            # The plan of a tree that no plan means says first whether it has one.
+            if tree in self._identities:
+                self._indexes.use(tree)
+
+    def _end_use(self, trees: Sequence[Path]) -> None:
+        """End the use of *trees*, and the work that only this use needs."""
+        for tree in trees:
+            self._trees.end_use(tree)
+            self._indexes.end_use(tree)
+        self._list_read = -math.inf
+        self._read_list()
+        gone = {tree for tree in trees if not self._needs(tree)}
+        self._used = {at: plan for at, plan in self._used.items() if at not in gone}
+        self._take_plans(self._plans)
+        self._slots.drop(gone - self._given, gone.difference(self._identities))
+
+    def _take_request(self, request: Request) -> None:
+        self._requests.append(request)
+        for tree in request.trees:
+            # The plan finds the index, or says that nothing builds one there.
+            request.plans[tree] = self._trees.ask(tree, create=request.create)
+
+    def _needs(self, tree: Path) -> bool:
+        """Return True while a program uses the index of *tree*, or waits for it."""
+        return self._trees.in_use(tree) or any(
+            tree in request.waiting for request in self._requests
+        )
+
+    def run(self, leaving: Callable[[], None] = lambda: None) -> None:
+        """Do what is due until ``end()`` or an interrupt. End each indexer then.
+
+        Call *leaving* first at such an end. The end of the work can take seconds.
+        """
         try:
-            while True:
-                # Clear it before the look, so no call of ``ask()`` is lost.
-                self._wake.clear()
-                self._read_list()
-                if not self.turn():
-                    self._wake.wait(self._pause())
+            try:
+                while not self._over:
+                    # Clear it before the look, so no call of another thread is lost.
+                    self._wake.clear()
+                    self._read_list()
+                    if not self.turn() and not self._over:
+                        self._wake.wait(self._pause())
+            except KeyboardInterrupt:
+                leaving()
+                raise
+            leaving()
         finally:
             self._stop()
 
@@ -217,14 +352,23 @@ class Keeping:
 
     def turn(self) -> bool:
         """Start one plan, or else one round. Return False when nothing can start."""
+        self._take_calls()
         self._take_ended()
-        plans, rounds = self._paths.due(), self._indexes.due()
+        paths, trees = self._paths.due(), self._trees.due()
+        # Only the plan of a path says that the list builds its index. So that plan
+        # comes before the plan of the same tree in use.
+        first = [tree for tree in trees if tree in paths]
+        used = [tree for tree in trees if tree not in paths]
+        # Somebody waits for a tree in use, so both come before the other paths.
+        plans, rounds = [*first, *used, *paths], self._indexes.due()
         self._slots.make_room(plans, rounds)
         self._line_up(rounds)
         work = self._slots.next(plans, rounds)
         if work is None:
             return False
-        if work.is_plan:
+        if work.is_plan and work.tree in used:
+            self._plan_tree(work)
+        elif work.is_plan:
             self._plan(work)
         else:
             self._refresh(work)
@@ -233,7 +377,8 @@ class Keeping:
 
     def _pause(self) -> float:
         """Return the seconds until the next look. Work that is due has no slot now."""
-        times = (self._paths.seconds_until_due(), self._indexes.seconds_until_due())
+        schedules = (self._trees, self._paths, self._indexes)
+        times = [schedule.seconds_until_due() for schedule in schedules]
         until = min((at for at in times if at is not None), default=math.inf)
         return min(LOOK_SECONDS, until) if until > 0 else LOOK_SECONDS
 
@@ -335,7 +480,7 @@ class Keeping:
     ) -> None:
         """Take what is known of each index of a plan, or the error of the plan."""
         path = begun.tree
-        if work.gone:
+        if work.gone or path not in self._listed:
             # A path that is in the list again has a request of its own.
             self._paths.succeeded(begun, LIST_SECONDS)
             return
@@ -357,13 +502,7 @@ class Keeping:
         plans = self._outermost({at: of for at, of in found.items() if of is not None})
         self._watch(plans)
         for owner in plans[path].owners if path in plans else ():
-            if owner.checked is None:
-                age = None
-                self._unbuilt.add(owner.tree)
-            else:
-                age = self._wall() - owner.checked
-                self._unbuilt.discard(owner.tree)
-            self._indexes.learn(owner.tree, interval=owner.interval, age=age)
+            self._learn(owner)
             if asked:
                 self._indexes.ask(owner.tree, create=False)
         # Post the states first, so a reader of the plan sees what waits.
@@ -376,6 +515,105 @@ class Keeping:
             return
         self._cold.add(path)
         self._paths.succeeded(begun, plan.interval)
+
+    def _learn(self, owner: Owner) -> None:
+        """Take the interval and the last check of an index from its plan."""
+        if owner.checked is None:
+            age = None
+            self._unbuilt.add(owner.tree)
+        else:
+            age = self._wall() - owner.checked
+            self._unbuilt.discard(owner.tree)
+        self._indexes.learn(owner.tree, interval=owner.interval, age=age)
+
+    def _plan_tree(self, work: Work) -> None:
+        """Ask what is known of the index of a tree that a program uses."""
+        begun = self._trees.begin(work.tree)
+        self._launch(
+            work,
+            lambda indexer: indexer.plan(
+                work.tree, create=begun.create, stops=lambda: self._must_stop(work)
+            ),
+            lambda plan, error: self._tree_planned(work, begun, plan, error),
+        )
+
+    def _tree_planned(
+        self, work: Work, begun: Round, plan: Plan | None, error: Exception | None
+    ) -> None:
+        """Take the index of a tree in use, or say why it gets no round."""
+        tree = begun.tree
+        if work.gone:
+            self._trees.succeeded(begun, LIST_SECONDS)
+            return
+        if error is not None:
+            if isinstance(error, IndexerStopped):
+                # A plan takes a second, so one that others wait for hangs.
+                error = IndexerFailed.hung(self._clock() - work.since)
+            problem = problem_of(error)
+            log.warning("Cannot refresh %s: %s", tree, text_of(problem))
+            hangs = problem.kind is ProblemKind.HANGS
+            self._trees.failed(begun, PARKED_SECONDS if hangs else None)
+            (state,) = self._board.states([tree])
+            self._end(self._planned_for(begun), replace(state, problem=problem))
+            return
+        owners = () if plan is None else plan.owners
+        owner = next((owner for owner in owners if owner.tree == tree), None)
+        if plan is None or owner is None:
+            self._used = {at: of for at, of in self._used.items() if at != tree}
+            self._take_plans(self._plans)
+            self._indexes.end_use(tree)
+            if plan is None:
+                self._trees.failed(begun)
+                state = TreeState(tree, problem=_said(NO_DIRECTORY))
+            elif begun.create:
+                self._trees.succeeded(begun, plan.interval)
+                state = TreeState(tree, problem=_said(NOT_ITS_OWN))
+            else:
+                self._trees.succeeded(begun, plan.interval)
+                if tree in self._identities and tree in self._unbuilt:
+                    # A path of the list means an index that is not built yet. The
+                    # round that builds it answers. No round builds a deleted one.
+                    self._ask_round(begun)
+                    return
+                state = TreeState(tree)
+            self._end(self._planned_for(begun), state)
+            return
+        self._used = {**self._used, tree: replace(plan, owners=(owner,))}
+        self._take_plans(self._plans)
+        self._learn(owner)
+        if self._trees.in_use(tree) and not self._indexes.in_use(tree):
+            self._indexes.use(tree)
+        self._cold.add(tree)
+        self._trees.succeeded(begun, plan.interval)
+        self._ask_round(begun)
+        (state,) = self._board.states([tree])
+        if state.problem is None and state.checked is None and owner.checked:
+            # A program that listens hears that the index has a check.
+            self._board.post(replace(state, checked=owner.checked))
+
+    def _ask_round(self, begun: Round) -> None:
+        """Ask for the round of each request that waited for the plan *begun*."""
+        for request in self._planned_for(begun):
+            request.rounds[begun.tree] = self._indexes.ask(
+                begun.tree, create=request.create, reindex=request.reindex
+            )
+
+    def _planned_for(self, begun: Round) -> list[Request]:
+        """Return each request that waited for the plan *begun*. It waits no more."""
+        tree = begun.tree
+        found = [
+            r for r in self._requests if r.plans.get(tree, math.inf) <= begun.number
+        ]
+        for request in found:
+            del request.plans[tree]
+        return found
+
+    def _end(self, requests: Sequence[Request], state: TreeState) -> None:
+        """End the wait of *requests* for the tree of *state*, and then post it."""
+        for request in requests:
+            request.end(state)
+        self._requests = [request for request in self._requests if request.waiting]
+        self._board.post(state)
 
     def _outermost(self, plans: dict[Path, Plan]) -> dict[Path, Plan]:
         """Return *plans* without a path inside the tree of another one.
@@ -408,7 +646,7 @@ class Keeping:
         for it is its tree then, and the plan says where the path is.
         """
         found: dict[Path, RepositoryCheckout] = {}
-        for plan in plans.values():
+        for plan in [*plans.values(), *self._used.values()]:
             for owner in plan.owners:
                 own = plan.identity if owner.tree == plan.tree else (None, None)
                 found.setdefault(owner.tree, owner.identity or own)
@@ -418,15 +656,16 @@ class Keeping:
         if asked:
             self._asked.add(path)
 
-    def _watch(self, plans: Mapping[Path, Plan]) -> None:
-        """Keep each index of *plans*, and no other one."""
+    def _watch(self, plans: Mapping[Path, Plan]) -> set[Path]:
+        """Keep each index of *plans*. Return those that nothing needs any more."""
         # Of two indexes that are due since one moment, the first one here runs.
         trees = [owner.tree for plan in plans.values() for owner in plan.owners]
-        for plan in self._plans.values():
-            for owner in plan.owners:
-                if owner.tree not in trees:
-                    self._indexes.end_use(owner.tree)
+        before = {owner.tree for plan in self._plans.values() for owner in plan.owners}
+        left = {tree for tree in before.difference(trees) if not self._needs(tree)}
+        for tree in left:
+            self._indexes.end_use(tree)
         self._indexes.keep(trees)
+        return left
 
     def _line_up(self, due: Sequence[Path]) -> None:
         """Post that each index of *due* waits, and which ones run before it."""
@@ -484,6 +723,7 @@ class Keeping:
             warm=warm,
             names=tree in self._died,
             leave=tuple(self._leave.get(tree, {}).values()),
+            reindex=begun.reindex,
         )
         self._launch(
             work,
@@ -535,7 +775,10 @@ class Keeping:
         else:
             self._indexes.failed(begun, rest)
         self._correct(tree, problem is None, left)
-        self._board.post(TreeState(tree, checked=checked, problem=problem))
+        ended = [
+            r for r in self._requests if r.rounds.get(tree, math.inf) <= begun.number
+        ]
+        self._end(ended, TreeState(tree, checked=checked, problem=problem))
 
     def _note_failure(self, tree: Path, error: Exception) -> float | None:
         """Return how long to wait after *error*, or None for the usual wait.
@@ -572,7 +815,7 @@ class Keeping:
         A path can lose an index that somebody asked for just before. Such an
         index has no path, and gets one last round that builds nothing.
         """
-        for path, plan in self._plans.items():
+        for path, plan in [*self._plans.items(), *self._used.items()]:
             for owner in plan.owners:
                 if owner.tree == tree:
                     return path, owner
@@ -614,4 +857,8 @@ def _are_checkouts(one: RepositoryCheckout, other: RepositoryCheckout) -> bool:
 def _problem_in(left: Progress) -> Problem:
     """Return why a round left its index as it is. The log says more."""
     kind = ProblemKind.LOCK if left.stage == HELD else ProblemKind.OTHER
-    return Problem(kind, {"said": " ".join(left.left.values()) or str(left)})
+    return _said(" ".join(left.left.values()) or str(left), kind)
+
+
+def _said(text: str, kind: ProblemKind = ProblemKind.OTHER) -> Problem:
+    return Problem(kind, {"said": text})

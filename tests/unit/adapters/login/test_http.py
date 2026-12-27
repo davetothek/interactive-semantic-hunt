@@ -16,8 +16,8 @@ from ish.adapters.login import HttpLogin
 from ish.adapters.login import http as login_http
 from ish.adapters.login.http import login_url
 from ish.application.ports.login import Login, LoginError, SignedIn
-from ish.interfaces.mcp.protocol import Server
 from ish.interfaces.mcp.transport import HttpTransport
+from ish.interfaces.protocol import Server
 from tests.unit.adapters.test_http import MANY_HEADERS, replying
 from tests.unit.interfaces.mcp.test_mcp_http import ADMIT, PASSWORD, Desk
 

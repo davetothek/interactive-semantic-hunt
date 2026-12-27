@@ -299,12 +299,12 @@ class TestMcp:
         assert capsys.readouterr().out == ""
 
     def test_ctrl_c_stops_the_server(self, built: list[str], monkeypatch) -> None:
-        from ish.interfaces.mcp.protocol import Server
+        from ish.interfaces.protocol import Server
 
-        def interrupted(self, stream_in, stream_out):
+        def interrupted(self, transport):
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(Server, "serve", interrupted)
+        monkeypatch.setattr(Server, "serve_on", interrupted)
         assert run(["remote", "mcp", "--url", NOWHERE]) == 0
 
 

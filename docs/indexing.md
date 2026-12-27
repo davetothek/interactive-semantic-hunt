@@ -277,7 +277,7 @@ ish service start
 
 The daemon refreshes each index in a child process. The child leaves after a
 refresh that changed an index, and gives its memory back. The daemon itself keeps
-about 30 MB, and asks the disk nothing about a tree. The list of processes shows
+about 32 MB, and asks the disk nothing about a tree. The list of processes shows
 each child as `python -P -m ish.interfaces.indexer`.
 
 A stop ends the refresh, and each file that the refresh wrote stays in the
@@ -392,6 +392,14 @@ first keystroke costs 45 ms, since Ollama reads a long text in pieces
 and the query slips in between them. One text a request costs the daemon about
 a fifth of its throughput on small chunks and nothing on large ones, and
 changes no vector.
+
+On Linux and macOS, the daemon also opens a socket in the
+[directory for run-time files](configuration.md#where-ish-keeps-its-files),
+which only you can use. While it runs, `daemon.json` in the data directory of
+ish names the socket. No command of ish uses it yet. When the socket does not open,
+such as in a directory that others can enter, the log says so once. The daemon
+keeps your trees all the same, and tries again every 30 seconds. On Windows it
+opens no socket, and its log says so.
 
 Without a daemon everything works as before: `ish` brings the index up to
 date in front of the answer, behind a line that shows what it is doing, and

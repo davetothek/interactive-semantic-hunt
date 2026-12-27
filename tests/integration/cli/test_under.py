@@ -15,7 +15,7 @@ import pytest
 from ish import bootstrap
 from ish.interfaces.cli.main import main
 from ish.interfaces.mcp import server as server_module
-from ish.interfaces.mcp.protocol import Server
+from ish.interfaces.protocol import Server
 from ish.settings import Settings
 from tests.integration.cli.test_cli_ask import FakeEmbedder
 from tests.unit.interfaces.mcp.test_mcp_http import Running, call_tool

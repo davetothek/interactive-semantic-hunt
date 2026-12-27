@@ -1,12 +1,15 @@
-"""Test the stdio JSON-RPC layer of the MCP interface."""
+"""Test the JSON-RPC layer that the MCP server and the daemon share."""
 
 import io
 import json
+import logging
 
-from ish.interfaces.mcp.protocol import (
+from ish.interfaces.mcp.transport import StdioTransport
+from ish.interfaces.protocol import (
     DEFAULT_VERSION,
     METHOD_NOT_FOUND,
     PARSE_ERROR,
+    Arguments,
     Reply,
     Server,
     Tool,
@@ -165,7 +168,7 @@ class TestTransport:
             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         ]
         out = io.StringIO()
-        build().serve(io.StringIO("\n".join(lines) + "\n"), out)
+        build().serve_on(StdioTransport(io.StringIO("\n".join(lines) + "\n"), out))
 
         replies = [json.loads(line) for line in out.getvalue().splitlines()]
         # The notification produced nothing, so two replies for three messages.
@@ -174,7 +177,7 @@ class TestTransport:
     def test_blank_lines_are_skipped(self) -> None:
         out = io.StringIO()
         message = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-        build().serve(io.StringIO(f"\n\n{message}\n\n"), out)
+        build().serve_on(StdioTransport(io.StringIO(f"\n\n{message}\n\n"), out))
         assert len(out.getvalue().splitlines()) == 1
 
     def test_each_reply_is_one_line(self) -> None:
@@ -183,7 +186,7 @@ class TestTransport:
         messages = "\n".join(
             json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"}) for i in range(3)
         )
-        build().serve(io.StringIO(messages + "\n"), out)
+        build().serve_on(StdioTransport(io.StringIO(messages + "\n"), out))
         assert len(out.getvalue().strip().splitlines()) == 3
 
 
@@ -191,7 +194,7 @@ class TestInternalFailure:
     """Verify that a crash inside dispatch becomes a JSON-RPC error."""
 
     def test_dispatch_failure_is_reported(self, monkeypatch) -> None:
-        from ish.interfaces.mcp import protocol
+        from ish.interfaces import protocol
 
         server = build()
 
@@ -275,3 +278,66 @@ class TestNoForgedLogLine:
         with caplog.at_level("DEBUG", logger="ish"):
             build().handle({"jsonrpc": "2.0", "method": "a\nforged"})
         assert "a\\x0aforged" in caplog.text
+
+
+class TestTheErrorsOfAServer:
+    """A server on a machine shows an error in full, and the daemon must not."""
+
+    def failing(self, **given) -> Server:
+        def boom(args):
+            raise ValueError("hunter2")
+
+        return Server("ish", "1", [Tool("bad", "Fails.", SCHEMA, boom)], **given)
+
+    def test_it_gives_and_logs_the_text_by_default(self, caplog) -> None:
+        reply = call(self.failing(), "tools/call", {"name": "bad"})
+        assert reply == {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "content": [{"type": "text", "text": "hunter2"}],
+                "isError": True,
+            },
+        }
+        (record,) = caplog.records
+        assert record.getMessage() == "Tool bad failed"
+        assert record.exc_info is not None and record.levelno == logging.ERROR
+
+    def test_a_server_can_decide_what_each_one_hears(self, monkeypatch, caplog) -> None:
+        heard: list[str] = []
+
+        def on_failure(what: str, exc: Exception) -> str:
+            heard.append(what)
+            return type(exc).__name__
+
+        server = self.failing(on_failure=on_failure)
+        reply = call(server, "tools/call", {"name": "bad"})
+        assert reply["result"]["content"][0]["text"] == "ValueError"
+
+        def broken(*_given):
+            raise KeyError("hunter2")
+
+        monkeypatch.setattr(server, "_dispatch", broken)
+        assert call(server, "ping")["error"]["message"] == "KeyError"
+        assert heard == ["Tool bad failed", "Failed to handle ping"]
+        assert caplog.records == []
+
+
+class TestTheMetaOfACall:
+    def test_a_handler_can_read_it_apart_from_the_arguments(self) -> None:
+        seen: list[tuple[dict, object]] = []
+
+        def note(args) -> str:
+            assert isinstance(args, Arguments)
+            seen.append((dict(args), args.meta))
+            return ""
+
+        server = build(Tool("note", "Note.", SCHEMA, note))
+        for meta in ({"progressToken": 7}, None, "no object"):
+            params = {"name": "note", "arguments": {"x": "1"}, "_meta": meta}
+            call(server, "tools/call", params)
+        assert seen == [
+            ({"x": "1"}, {"progressToken": 7}),
+            ({"x": "1"}, {}),
+            ({"x": "1"}, {}),
+        ]

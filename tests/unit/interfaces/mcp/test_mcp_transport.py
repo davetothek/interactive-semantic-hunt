@@ -3,8 +3,8 @@
 import io
 import json
 
-from ish.interfaces.mcp.protocol import Server, Tool
-from ish.interfaces.mcp.transport import StdioTransport, Transport
+from ish.interfaces.mcp.transport import StdioTransport
+from ish.interfaces.protocol import Server, Tool, Transport
 
 
 class Echo:

@@ -2,4 +2,5 @@
 
 from ish.interfaces.daemon import main
 
-raise SystemExit(main())
+# The service of the user runs this module. A person runs ``ish daemon``.
+raise SystemExit(main(started_by="service"))

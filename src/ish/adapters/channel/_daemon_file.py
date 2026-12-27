@@ -5,6 +5,7 @@ environment, such as a cron job with no ``XDG_RUNTIME_DIR``, finds the
 same daemon. The daemon that holds the lock is the only writer.
 """
 
+import contextlib
 import json
 import logging
 import math
@@ -37,6 +38,12 @@ def write_record(path: Path, record: DaemonRecord) -> None:
             os.replace(part, path)
     except OSError as exc:
         raise unreachable(exc, path) from exc
+
+
+def delete_record(path: Path) -> None:
+    """Delete the record at *path*. A record that stays names a daemon that is gone."""
+    with contextlib.suppress(OSError):
+        path.unlink()
 
 
 def read_record(path: Path) -> DaemonRecord | None:

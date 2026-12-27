@@ -2,16 +2,14 @@
 
 MCP carries JSON-RPC 2.0 messages. That is small enough to implement
 directly, which keeps ish free of a protocol dependency. How a message
-travels is the business of a transport in ``transport.py``. This module
-only turns one message into its reply.
+travels is the business of a ``Transport``. This module only turns one
+message into its reply, for ``ish-mcp`` and for ``ish-daemon``.
 """
 
 import json
 import logging
 from collections.abc import Callable, Mapping
-from typing import Any, TextIO
-
-from ish.interfaces.mcp.transport import StdioTransport, Transport, printable
+from typing import Any, Protocol, runtime_checkable
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +27,45 @@ INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INTERNAL_ERROR = -32603
 
+Failure = Callable[[str, Exception], str]
+"""Log an error under what failed, and return the text that the client gets."""
+
+
+def in_full(what: str, exc: Exception) -> str:
+    """Log *exc* with its traceback, and give the client its text."""
+    log.exception("%s", what)
+    return str(exc)
+
+
+class Handler(Protocol):
+    """What a transport hands each message to."""
+
+    def handle_line(self, line: str, who: str = "") -> dict[str, Any] | None:
+        """Handle one raw message. Return the reply, or None to stay quiet.
+
+        *who* is the user a transport admitted the message for, or empty
+        when the transport admits nobody, as stdio does.
+        """
+        ...
+
+
+@runtime_checkable
+class Transport(Protocol):
+    """Contract for moving MCP messages to and from a client."""
+
+    def serve(self, server: Handler) -> None:
+        """Serve messages until the client goes away."""
+        ...
+
+
+def printable(text: str) -> str:
+    """Return *text* with each character that is not printable escaped.
+
+    A name a client sends goes into a log line. A line break in it would
+    write a second line that looks like the server wrote it.
+    """
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
+
 
 class Reply(str):
     """The text of a tool result, with the ``_meta`` a client reads apart from it.
@@ -44,6 +81,14 @@ class Reply(str):
         reply = super().__new__(cls, text)
         reply.meta = dict(meta)
         return reply
+
+
+class Arguments(dict[str, Any]):
+    """The arguments of a call, with the ``_meta`` of its request apart from them."""
+
+    def __init__(self, given: Mapping[str, Any], meta: object) -> None:
+        super().__init__(given)
+        self.meta: Mapping[str, Any] = meta if isinstance(meta, dict) else {}
 
 
 class Tool:
@@ -80,21 +125,22 @@ class Server:
         tools: list[Tool],
         instructions: str = "",
         meta: Mapping[str, Any] | None = None,
+        on_failure: Failure = in_full,
     ) -> None:
-        """Serve *tools*. A client reads *meta* as ``_meta`` of the handshake."""
+        """Serve *tools*. A client reads *meta* as ``_meta`` of the handshake.
+
+        *on_failure* decides what the log and the client hear of an error.
+        """
         self._name = name
         self._version = version
         self._tools = {tool.name: tool for tool in tools}
         self._instructions = instructions
         self._meta = dict(meta or {})
+        self._on_failure = on_failure
 
     # ------------------------------------------------------------------
     # Transport
     # ------------------------------------------------------------------
-
-    def serve(self, stream_in: TextIO, stream_out: TextIO) -> None:
-        """Serve messages one per line on two streams, until input closes."""
-        self.serve_on(StdioTransport(stream_in, stream_out))
 
     def serve_on(self, transport: Transport) -> None:
         """Serve messages over *transport* until its client goes away."""
@@ -110,10 +156,10 @@ class Server:
         try:
             message = json.loads(line)
         except json.JSONDecodeError as exc:
-            return _error(None, PARSE_ERROR, f"Cannot parse the message: {exc}")
+            return error_reply(None, PARSE_ERROR, f"Cannot parse the message: {exc}")
 
         if not isinstance(message, dict):
-            return _error(None, INVALID_REQUEST, "Expected a JSON object.")
+            return error_reply(None, INVALID_REQUEST, "Expected a JSON object.")
 
         return self.handle(message, who)
 
@@ -132,10 +178,12 @@ class Server:
         try:
             result = self._dispatch(str(method), message.get("params") or {}, who)
         except _MethodNotFound:
-            return _error(request_id, METHOD_NOT_FOUND, f"Unknown method: {method}")
+            return error_reply(
+                request_id, METHOD_NOT_FOUND, f"Unknown method: {method}"
+            )
         except Exception as exc:
-            log.exception("Failed to handle %s", method)
-            return _error(request_id, INTERNAL_ERROR, str(exc))
+            text = self._on_failure(f"Failed to handle {method}", exc)
+            return error_reply(request_id, INTERNAL_ERROR, text)
 
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
@@ -195,11 +243,13 @@ class Server:
         if tool is None:
             return _tool_error(f"Unknown tool: {name}")
 
+        arguments = params.get("arguments") or {}
+        if isinstance(arguments, dict):
+            arguments = Arguments(arguments, params.get("_meta"))
         try:
-            text = tool.handler(params.get("arguments") or {})
+            text = tool.handler(arguments)
         except Exception as exc:
-            log.exception("Tool %s failed", name)
-            return _tool_error(str(exc))
+            return _tool_error(self._on_failure(f"Tool {name} failed", exc))
 
         result: dict[str, Any] = {
             "content": [{"type": "text", "text": str(text)}],
@@ -214,7 +264,7 @@ class _MethodNotFound(Exception):
     """Raise for a JSON-RPC method this server does not implement."""
 
 
-def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
+def error_reply(request_id: Any, code: int, message: str) -> dict[str, Any]:
     """Build a JSON-RPC error reply."""
     return {
         "jsonrpc": "2.0",

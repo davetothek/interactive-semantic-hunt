@@ -11,7 +11,7 @@ from ish import bootstrap
 from ish.adapters.chunk_source.mcp import McpChunkSource
 from ish.application.ports.chunk_source import ChunkSource, ChunkSourceError, Found
 from ish.interfaces.mcp import server as server_module
-from ish.interfaces.mcp.protocol import Reply, Tool
+from ish.interfaces.protocol import Reply, Tool
 from ish.settings import MCP_TOKEN_ENV_VAR, Settings
 from tests.unit.interfaces.mcp.test_mcp_http import TOKEN, Running
 

@@ -15,13 +15,12 @@ import pytest
 
 from ish.adapters.authenticator.token import StaticToken
 from ish.interfaces.mcp import server as server_module
-from ish.interfaces.mcp.protocol import Server, Tool
 from ish.interfaces.mcp.transport import (
     MAX_BODY_BYTES,
     TOKEN_VARIABLE,
     HttpTransport,
-    Transport,
 )
+from ish.interfaces.protocol import Server, Tool, Transport
 from ish.settings import Settings
 from tests.config_files import of_the_user
 

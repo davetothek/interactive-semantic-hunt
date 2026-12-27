@@ -9,7 +9,7 @@ from ish.application.ports.language_model import Passage, Reply
 from ish.interfaces.cli import remote as program
 from ish.interfaces.cli import run
 from ish.interfaces.cli.args import installed_version
-from ish.interfaces.mcp.protocol import Tool
+from ish.interfaces.protocol import Tool
 from ish.settings import (
     CONFIG_FILENAME,
     MCP_TOKEN_ENV_VAR,

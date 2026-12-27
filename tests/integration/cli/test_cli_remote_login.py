@@ -19,8 +19,8 @@ from ish.adapters import authenticator
 from ish.application.ports.authenticator import Identity, SignInRefused
 from ish.interfaces.cli import run
 from ish.interfaces.mcp import server as server_module
-from ish.interfaces.mcp.protocol import Server
 from ish.interfaces.mcp.transport import HttpTransport
+from ish.interfaces.protocol import Server
 from ish.settings import MCP_TOKEN_ENV_VAR, REMOTE_ENV_VAR, Settings
 from tests.integration.cli.test_cli_ask import FakeEmbedder
 

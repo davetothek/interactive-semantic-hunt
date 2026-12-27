@@ -20,7 +20,6 @@ from typing import Any
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.domain.chunk import Chunk
 from ish.interfaces.mcp.chats import Chats
-from ish.interfaces.mcp.protocol import Reply, Tool
 from ish.interfaces.mcp.server import (
     NO_PATH,
     NO_RESULTS,
@@ -44,6 +43,7 @@ from ish.interfaces.mcp.server import (
     status_tool,
     turns_of,
 )
+from ish.interfaces.protocol import Reply, Tool
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.results import query_words
 from ish.settings import Settings

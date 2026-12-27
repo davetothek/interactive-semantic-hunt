@@ -16,7 +16,7 @@ from ish.adapters.chunk_source._client import RemoteClient
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.interfaces.mcp import transport
-from ish.interfaces.mcp.protocol import Tool
+from ish.interfaces.protocol import Tool
 from ish.settings import MCP_TOKEN_ENV_VAR
 from tests.unit.adapters.test_http import MANY_HEADERS, replying
 from tests.unit.interfaces.mcp.test_mcp_http import TOKEN, Running
