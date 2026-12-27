@@ -296,8 +296,8 @@ def steps(
     environ: Mapping[str, str] | None = None,
 ) -> list[Step]:
     """Return the steps, in the order a person takes them, writing to *path*."""
-    from ish import bootstrap
-    from ish.interfaces import config_file, doctor
+    from ish import bootstrap, config_file
+    from ish.interfaces import doctor
 
     write = write or config_file.write
     remove = remove or config_file.remove

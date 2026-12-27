@@ -229,7 +229,16 @@ class TestHelpSections:
         from ish.interfaces.cli.args import build_parser
 
         text = build_parser().format_help()
-        for word in ("gui", "install", "uninstall", "service", "doctor", "remote"):
+        for word in (
+            "gui",
+            "install",
+            "uninstall",
+            "watch",
+            "unwatch",
+            "service",
+            "doctor",
+            "remote",
+        ):
             assert f"\n  {word} " in text, word
 
 

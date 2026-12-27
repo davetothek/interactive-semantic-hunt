@@ -802,11 +802,11 @@ class Settings:
             metavar="SECONDS",
         ),
     )
-    serve_trees: tuple[str, ...] = field(
+    watch_trees: tuple[str, ...] = field(
         default=(),
         metadata=_opt(
             STORAGE,
-            "Trees that ish daemon keeps current.",
+            "Paths that ish daemon keeps current. ish watch changes them.",
             tree=False,
             nargs="+",
             metavar="TREE",

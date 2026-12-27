@@ -70,7 +70,7 @@ that concerns your machine, and not the one tree, is yours too:
 | `cache_dir` | the stored index that a search and an answer read |
 | `ask_trace` | the file that gets the text of each prompt |
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
-| `serve_trees` | which folders `ish daemon` reads and keeps an index of |
+| `watch_trees` | which folders `ish daemon` reads and keeps an index of. [`ish watch`](indexing.md#keep-the-index-current) changes it |
 | `ollama_pull`, `check_updates`, `plugins` | whether ish pulls a model, asks PyPI for a newer version, and loads your parsers |
 | `extensions` | the installed packages whose code ish runs |
 

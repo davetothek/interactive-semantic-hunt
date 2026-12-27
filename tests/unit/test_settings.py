@@ -720,19 +720,19 @@ class TestAFileInATreeChoosesNoReader:
 class TestAFileInATreeSetsNothingOfTheMachine:
     """These options concern the machine of the user, and not one tree.
 
-    ``serve_trees`` names the trees that ``ish daemon`` reads, and each can
+    ``watch_trees`` names the trees that ``ish daemon`` reads, and each can
     be a folder outside the tree that names it.
     """
 
     SET = (
-        'serve_trees = ["/elsewhere"]\nollama_pull = false\n'
+        'watch_trees = ["/elsewhere"]\nollama_pull = false\n'
         'check_updates = false\nplugins = false\nextensions = ["ish-wiki"]\n'
     )
 
     @staticmethod
     def _of_the_machine(settings: Settings) -> tuple:
         return (
-            settings.serve_trees,
+            settings.watch_trees,
             settings.ollama_pull,
             settings.check_updates,
             settings.plugins,
@@ -749,7 +749,7 @@ class TestAFileInATreeSetsNothingOfTheMachine:
         _write(user_config_path(), self.SET)
         _write(
             tmp_path / CONFIG_FILENAME,
-            "serve_trees = []\nollama_pull = true\n"
+            "watch_trees = []\nollama_pull = true\n"
             "check_updates = true\nplugins = true\nextensions = []\n",
         )
         settings = load_settings(start=tmp_path, environ={})

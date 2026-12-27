@@ -178,28 +178,56 @@ on its next refresh.
 `ish daemon` keeps the indexes of your trees current, for every client that
 reads them. It refreshes each tree as soon as it starts, then every
 `refresh_seconds`, 30 by default, or when a client asks, and it answers no
-query. It keeps the trees that `serve_trees` names. Add them once, then start
-it:
+query. It keeps the folders that `watch_trees` names. Add them once with
+`ish watch`, then start it:
 
 ```sh
-ish service add ~/src/firmware ~/src/specs
+ish watch ~/src/firmware ~/src/specs
 ish daemon
 ```
 
 It runs in the terminal until ctrl+c or `SIGTERM`. To start it at login in
-place of that, [run it as a service](#run-it-as-a-service). `ish service add`
-writes the trees to the config file of the user, and you can write them there
-yourself:
+place of that, [run it as a service](#run-it-as-a-service).
+
+| Command | What it does |
+|---|---|
+| `ish watch PATH...` | adds folders to the list. It refuses a path that is no folder |
+| `ish unwatch PATH...` | removes paths from the list, also when the folder is gone. Each index stays |
+| `ish watch` | shows each path of the list, and what the daemon does with it |
+
+A daemon that runs reads the list again every 30 seconds, so a change needs no
+restart. A refresh that runs ends first. The daemon refreshes a new path at once,
+and keeps the others as they are. With an empty list it goes on and waits for the
+next path. A start with an empty list ends at once, and says how to add a path.
+
+To delete an index too, wait until the daemon has read the list after
+`ish unwatch PATH`, then run `ish --forget PATH`. Before that, the daemon can build
+the deleted index again.
+
+The list is `watch_trees` in the config file of the user. You can write it there
+yourself, and `ish watch` keeps your comments. The exception is a comment line
+after a last path with no comma. A new path then removes the comments inside the
+list. So write a comma after the last path too:
 
 ```toml
-serve_trees = ["~/src/firmware", "~/src/specs"]
+watch_trees = [
+  "~/src/firmware",
+  "~/src/specs",  # the standards
+]
 ```
 
-A container or a script can name them in a variable, separated by commas:
+When the daemon cannot read that file, such as in the middle of an edit, it warns
+once and keeps the last list. A config file in a tree cannot set `watch_trees`.
+
+A container or a script can name the folders in a variable, separated by commas:
 
 ```sh
-ISH_SERVE_TREES=/srv/docs ish daemon
+ISH_WATCH_TREES=/srv/docs ish daemon
 ```
+
+The variable wins over the file. While your shell has it, `ish watch` shows its
+paths, and `ish watch PATH` and `ish unwatch PATH` change nothing and say so. A
+daemon with the variable keeps those paths until it stops.
 
 To refresh a tree once, such as in a cron job or a hook, run `ish index PATH`.
 To refresh each index below a path too, and its trees on a server, run
@@ -211,9 +239,7 @@ embedding backend in turn and not against each other. A second `ish daemon` of
 the same user says so and exits. So a shell hook may start one without checking
 first. A lock file in the data directory of the user decides which one stays.
 Where the disk has no file locks, the daemon warns, and a second one that starts
-before the first has written a status file stays too. The daemon reads
-`serve_trees` as it starts, so start it again after you change the list in the
-file.
+before the first has written a status file stays too.
 
 Each tree keeps a status file of its own, and reads its own config. The
 config files alone decide
@@ -225,10 +251,13 @@ after 1, 5, and 30 minutes. A client that asks for a refresh ends the wait.
 
 A path can hold several indexes, and one above it can hold its files. The daemon
 keeps each of them, and those of every other checkout of the repository, such as
-a worktree, wherever it is on the disk. A path inside another path of the list
-is kept with it, unless it is a link that leads out of that path. When a path is
-gone, the daemon warns, removes its status, and leaves its index as it is. It
-looks again after the same waits, so a disk that comes back is kept again.
+a worktree, wherever it is on the disk. For a path inside another path of the
+list, the daemon builds no index of its own, unless it is a link that leads out
+of that path. The index of the outer path holds the folder, unless git or an
+option leaves it out. When a path is gone, the daemon warns, removes its status,
+and leaves its index as it is. The path stays in the list, and the other paths go
+on. The daemon looks again after the same waits, so a disk that comes back is
+kept again.
 
 Each index is refreshed on the `refresh_seconds` of its own tree. With 0, it is
 refreshed as the daemon starts and when a client asks. Every client leaves the
@@ -262,10 +291,10 @@ index. The next refresh goes on from there:
 ### Run it as a service
 
 `ish service` runs `ish daemon` as a service of the user, which starts at
-login and keeps the trees of `serve_trees` current:
+login and keeps the folders of `watch_trees` current:
 
 ```sh
-ish service add ~/src/firmware ~/src/specs
+ish watch ~/src/firmware ~/src/specs
 ish install service
 ish service
 ```
@@ -276,8 +305,7 @@ service: installed, running
   ~/src/specs  ish-daemon 4242, waiting, last refresh 3 min ago
 ```
 
-`add` and `remove` change `serve_trees` and start a running service
-again. `refresh` asks the trees for a refresh now. `start`, `stop`,
+`ish service refresh` asks for a refresh of each tree now. `start`, `stop`,
 and `restart` do what they say. `ish uninstall service` stops the service
 and removes it. No step needs the rights of an administrator:
 
@@ -298,7 +326,7 @@ names an option that is gone, so it ends with an error after the update. Run
 `ish uninstall service` removes both.
 
 The Service card in Trees of `ish gui` does the same, and the switch
-Keep current of each tree adds it to `serve_trees`. `ish doctor` says
+Keep current of each tree adds it to `watch_trees`. `ish doctor` says
 whether the service runs.
 
 The daemon writes a status file for each path of the list under `$XDG_RUNTIME_DIR/ish/`, named after

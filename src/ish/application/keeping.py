@@ -6,6 +6,10 @@ of the other checkouts of its repository. So each path has a plan, which the
 below the path then joins. The rounds of the indexes have a schedule of their
 own. A plan that is due runs before a round.
 
+The list comes from a ``WatchList``, which the loop reads again while it runs. So
+a person changes the paths of a program that never stops. An empty list ends
+nothing: the next path of the list then needs no new start.
+
 This module touches no file and no tree. A network disk that does not answer
 holds the ``Indexer`` alone, and the program can still say what runs.
 """
@@ -21,15 +25,20 @@ from pathlib import Path
 from ish.application.board import Board
 from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
 from ish.application.ports.indexer import Indexer, Job, Owner, Plan
+from ish.application.ports.watch_list import WatchList
 from ish.application.problems import problem_of, text_of
 from ish.application.progress import HELD, REFRESH, Progress
 from ish.application.refresh import next_look
 from ish.application.watching import Watching
+from ish.domain.address import words_of
 
 log = logging.getLogger(__name__)
 
 POST_SECONDS = 0.5
 """The least time between two posts of one stage. Embedding reports each batch."""
+
+LIST_SECONDS = 30.0
+"""The time between two reads of the watch list. A round that runs ends first."""
 
 LOOK_SECONDS = 1.0
 """The longest wait for a round. On Windows, ctrl+c ends no wait before its end."""
@@ -49,12 +58,14 @@ class Keeping:
         self,
         indexer: Indexer,
         board: Board,
+        watch_list: WatchList,
         *,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
         self._indexer = indexer
         self._board = board
+        self._watch_list = watch_list
         self._clock = clock
         self._wall = wall
         self._wake = threading.Event()
@@ -62,8 +73,11 @@ class Keeping:
         self._paths = Watching(clock)
         self._indexes = Watching(clock)
         self._plans: Mapping[Path, Plan] = {}
-        # Each path that needs a plan of its own.
+        # The paths of the last ``keep()``, and those that need a plan of their own.
+        self._given: set[Path] = set()
         self._listed: set[Path] = set()
+        self._list_read = clock()
+        self._list_fails = False
         # The indexes with no check on record at their last plan or round. Only a
         # round of one of them builds it, so no other round makes a deleted index.
         self._unbuilt: set[Path] = set()
@@ -75,11 +89,19 @@ class Keeping:
         self._looks: dict[Path, float] = {}
 
     def keep(self, paths: Collection[Path]) -> None:
-        """Keep each index of *paths* current from now on, and refresh each now."""
-        self._listed = set(paths)
+        """Keep each index of *paths* current from now on, and no other one.
+
+        Refresh each path with no plan now. That is a new path, and one that the
+        list had inside another path, which can be gone from the list now.
+        """
+        self._given, self._listed = set(paths), set(paths)
         self._paths.keep(paths)
+        plans = {path: plan for path, plan in self._plans.items() if path in paths}
+        self._watch(plans)
+        self._plans = plans
         for path in paths:
-            self.ask(path)
+            if path not in plans:
+                self.ask(path)
 
     def ask(self, path: Path) -> None:
         """Plan *path* again, and refresh each of its indexes, as soon as possible.
@@ -99,8 +121,33 @@ class Keeping:
         while True:
             # Clear it before the look, so no call of ``ask()`` is lost.
             self._wake.clear()
+            self._read_list()
             if not self.turn():
                 self._wake.wait(min(LOOK_SECONDS, self._seconds_until_due()))
+
+    def _read_list(self) -> None:
+        """Take a change of the watch list, at most once each ``LIST_SECONDS``.
+
+        A list that does not read, such as a file with a mistake, changes
+        nothing. Say so once, until it reads again.
+        """
+        if self._clock() < self._list_read + LIST_SECONDS:
+            return
+        self._list_read = self._clock()
+        try:
+            paths = self._watch_list.trees()
+        except Exception as exc:  # noqa: BLE001 - the program outlives a mistake
+            if not self._list_fails:
+                log.warning(
+                    "Cannot read the watch list, so the paths stay as they were: %s",
+                    words_of(str(exc)),
+                )
+            self._list_fails = True
+            return
+        self._list_fails = False
+        if set(paths) != self._given:
+            log.info("The watch list names %d paths now", len(paths))
+            self.keep(paths)
 
     def turn(self) -> bool:
         """Do one plan, or else one round. Return False when nothing is due."""
@@ -124,6 +171,10 @@ class Keeping:
         asked = path in self._asked
         # A request from now on needs one more plan, so take this one now.
         self._asked.discard(path)
+        if path not in self._listed:
+            # The path left the list after somebody asked for it.
+            self._paths.succeeded(begun, LIST_SECONDS)
+            return
         try:
             plan = self._indexer.plan(path, create=True, checkouts=True)
         except Exception as exc:  # noqa: BLE001 - the program outlives one bad plan
@@ -169,7 +220,7 @@ class Keeping:
             if not trees.isdisjoint(plan.tree.parents)
         }
         for path in inner:
-            log.info("%s is kept with the path above it", path)
+            log.info("%s is inside another path of the list, so it gets no plan.", path)
             self._paths.end_use(path)
         self._listed -= inner
         self._paths.keep(self._listed)

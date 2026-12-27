@@ -1193,10 +1193,10 @@ class Window:
         """Return an action for each tree of this machine, and for the server.
 
         The trees are those that Trees and the empty query of Search list:
-        the trees opened last, then the trees that ``serve_trees`` names.
+        the trees opened last, then the trees that ``watch_trees`` names.
         """
         settings = self.server_settings
-        kept = [Path(t).expanduser() for t in settings.serve_trees]
+        kept = [Path(t).expanduser() for t in settings.watch_trees]
         actions = []
         shown = places.Place(settings.remote if self.remote_on else self.session.place)
         trees = places.listed(self.trees, kept, [])

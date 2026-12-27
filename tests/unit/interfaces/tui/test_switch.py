@@ -362,7 +362,7 @@ class TestTheListOfThePlaces:
 
     def test_it_says_why_a_tree_of_the_service_is_missing(self, tmp_path) -> None:
         machine = Machine(tmp_path, remote="")
-        machine.known = Known(unread="The list has no tree of serve_trees: [bad]")
+        machine.known = Known(unread="The list has no tree of watch_trees: [bad]")
 
         async def act(app: Any, pilot: Any) -> None:
             await pilot.press("ctrl+r")

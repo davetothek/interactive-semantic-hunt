@@ -239,7 +239,7 @@ class ThemeKeeper:
         theme = self.app.theme
         if self.first is None or theme == self.first or self._setter() is not None:
             return ""
-        from ish.interfaces import config_file
+        from ish import config_file
         from ish.settings import ConfigError, user_config_path
 
         try:

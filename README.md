@@ -168,7 +168,7 @@ To keep the indexes of large trees current in the background, name them once
 and let a service of the user start `ish daemon` at login:
 
 ```sh
-ish service add ~/src/firmware ~/src/specs
+ish watch ~/src/firmware ~/src/specs
 ish install service
 ```
 

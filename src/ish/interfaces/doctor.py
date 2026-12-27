@@ -324,7 +324,7 @@ def check_servers(
                 "Servers",
                 INFO,
                 "No ish-daemon runs. A client refreshes the index itself.",
-                "Run: ish service add PATH, then ish install service",
+                "Run: ish watch PATH, then ish install service",
             )
         ]
     count = held or _held
@@ -435,9 +435,9 @@ def check_mcp(
             continue
         named = processes.shown(tree)
         fix = (
-            f"Run: ish service add {shlex.quote(named)}, then ish install service"
+            f"Run: ish watch {shlex.quote(named)}, then ish install service"
             if named == str(tree)
-            else "Add the tree with ish service add, then run: ish install service"
+            else "Add the tree with ish watch, then run: ish install service"
         )
         report.append(
             Check(
@@ -528,13 +528,13 @@ def _check_server(
 
 
 def check_service(manager: Any = None) -> list[Check]:
-    """Say whether ish daemon runs as a service, and which trees it keeps."""
+    """Say whether ish daemon runs as a service, and which paths it keeps."""
     try:
         state = (manager or bootstrap.build_service_manager()).state()
-        trees = services.served()
+        trees = services.watched()
     except Exception as exc:
         return [Check("Service", WARN, f"Cannot read the service: {exc}")]
-    named = f"{len(trees)} trees in serve_trees" if trees else "no tree in serve_trees"
+    named = f"{len(trees)} paths in watch_trees" if trees else "no path in watch_trees"
     if state.installed and not state.enabled:
         return [
             Check(
@@ -553,8 +553,10 @@ def check_service(manager: Any = None) -> list[Check]:
                 "Service",
                 WARN,
                 f"The service is installed and stopped, {named}.",
-                "Run: ish service start",
-                ("service", "start"),
+                "Run: ish service start"
+                if trees
+                else "Run: ish watch PATH, then ish service start",
+                ("service", "start") if trees else (),
             )
         ]
     return [
@@ -562,7 +564,7 @@ def check_service(manager: Any = None) -> list[Check]:
             "Service",
             INFO,
             "ish daemon does not run as a service.",
-            "Run: ish service add PATH, then ish install service",
+            "Run: ish watch PATH, then ish install service",
         )
     ]
 

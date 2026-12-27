@@ -676,7 +676,7 @@ class SearchView:
             if home.remote_on:
                 return
             ui.label("Trees").classes("ish-caps pt-4")
-            kept = [Path(t).expanduser() for t in home.session.settings.serve_trees]
+            kept = [Path(t).expanduser() for t in home.session.settings.watch_trees]
             for tree in listed(home.trees, kept, []):
                 self._tree_row(tree, kept=tree in kept)
 

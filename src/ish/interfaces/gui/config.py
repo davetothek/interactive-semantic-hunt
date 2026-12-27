@@ -1,12 +1,12 @@
 """The options the Settings view of the GUI edits, and how a field shows one.
 
-The view writes a change through ``ish.interfaces.config_file``.
+The view writes a change through ``ish.config_file``.
 """
 
 from dataclasses import fields
 from typing import Any
 
-from ish.interfaces.config_file import overridden_by, remove, write
+from ish.config_file import overridden_by, remove, write
 from ish.settings import Settings
 
 __all__ = ["editable", "items", "overridden_by", "remove", "shown", "write"]

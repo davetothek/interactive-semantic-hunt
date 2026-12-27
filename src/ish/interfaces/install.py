@@ -371,7 +371,7 @@ class Nvim(Files):
 
 
 class Service(Target):
-    """ish daemon as a service of the user, which keeps ``serve_trees`` current."""
+    """ish daemon as a service of the user, which keeps ``watch_trees`` current."""
 
     name = "service"
     summary = "ish daemon as a service of the user, which starts at login"
@@ -379,7 +379,7 @@ class Service(Target):
     def __init__(
         self,
         manager: Any = None,
-        trees: Callable[[], Sequence[Path]] = services.served,
+        trees: Callable[[], Sequence[Path]] = services.watched,
         environ: Mapping[str, str] | None = None,
     ) -> None:
         self._given = manager
@@ -409,8 +409,7 @@ class Service(Target):
     def install(self) -> list[str]:
         if not self._trees():
             raise InstallError(
-                "Add a tree first, which the service keeps current: "
-                "ish service add PATH"
+                "Add a folder first, which the service keeps current: ish watch PATH"
             )
         try:
             self._manager().install(self._environ.get("PATH", ""))

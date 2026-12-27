@@ -1198,14 +1198,20 @@ class Ish:
         above it. An indexed source beside the tree is not an index of
         the tree, so a search that reads only such a source still gets
         the text. A run that keeps no index on disk always has one.
-        Name the ``ish-daemon`` that keeps the tree, because it builds
-        the index now.
+        Name the ``ish-daemon`` that keeps the tree, because ``ish index``
+        leaves the tree to it.
         """
         if self._has_index():
             return None
         on_a_server = self._on_a_server
-        building = not on_a_server and self.kept_by() is not None
-        return no_index(self.path, on_a_server=on_a_server, building=building)
+        server = None if on_a_server else self.kept_by()
+        if server is None:
+            return no_index(self.path, on_a_server=on_a_server)
+        # A daemon builds the index of a path of its list, and no other one
+        # below that path or in another checkout.
+        holds = server.tree == self.path or server.tree in self.path.parents
+        building = holds and not stored.below(self._entries(), server.tree)
+        return no_index(self.path, building=building, keeper=server.tree)
 
     @_one_listing
     def checks(self) -> dict[Path, float | None]:

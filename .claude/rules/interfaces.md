@@ -302,9 +302,14 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `ish service` and the Service card of the GUI manage one service,
   `ish-daemon`, through the `ServiceManager` of
   `bootstrap.build_service_manager()`. It runs the package
-  `interfaces/daemon/`, which keeps `serve_trees`. No step needs the rights of an
-  administrator. `src/ish/interfaces/service.py` adds and removes the
-  trees of `serve_trees`, and says what keeps each one.
+  `interfaces/daemon/`, which keeps `watch_trees`. No step needs the rights of an
+  administrator.
+- `ish watch`, `ish unwatch`, and the window change `watch_trees` through
+  the `WatchList` of `bootstrap.build_watch_list()` alone. It refuses a
+  change while a variable or a named config file sets the option. No change
+  restarts a daemon that runs. A path that the window adds starts an
+  installed service that is stopped, when no daemon runs. `src/ish/interfaces/service.py` says what keeps
+  each path, and whether a daemon runs.
 - Whether the service is installed comes from the system. Whether a
   server runs comes from the status files.
 - `install()` and `uninstall()` of each manager remove the service
@@ -462,7 +467,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   It sends a failure as a `Problem` of `application/problems.py`, with no
   traceback, and with a text only for an error that ish wrote for a person.
 - `ish-daemon` fills the index and answers nothing. It keeps the paths of
-  `serve_trees`, and takes no path on its line. `Keeping` of
+  `watch_trees`, and takes no path on its line. `Keeping` reads the list
+  again every `LIST_SECONDS`, and keeps the last one when it does not read.
+  An empty list ends no daemon that runs. `Keeping` of
   `application/keeping.py` alone decides what runs next: a plan of each path,
   then one round of each index that it means, from the start, on the
   interval of each, or when nudged. A path means the indexes below it, the

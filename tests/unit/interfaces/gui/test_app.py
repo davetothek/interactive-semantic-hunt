@@ -9,6 +9,7 @@ import ast
 import asyncio
 import contextlib
 import functools
+import gc
 import inspect
 import json
 import os
@@ -3320,14 +3321,14 @@ class TestSetup:
         )
 
     def test_a_target_that_refuses_says_why(self, tmp_path: Path) -> None:
-        service = FakeTarget("service", fail="Add a tree first: ish service add PATH")
+        service = FakeTarget("service", fail="Add a folder first: ish watch PATH")
 
         async def test(user: User, window: app.Window) -> None:
             await window.setup_view.show_setup()
             window.setup_view._setup_said["service"] = ["what an earlier step said"]
             with user:
                 await window.setup_view.setup_action(service)
-            await user.should_see("Add a tree first")
+            await user.should_see("Add a folder first")
             await user.should_see("not installed", marker="setup-state-service")
             await user.should_not_see(marker="setup-said-service")
 
@@ -3449,7 +3450,8 @@ class TestService:
                     add=[str(window.session.path)]
                 )
             await user.should_see("not kept current", marker="served-state")
-            assert manager.calls == [("restart",)]
+            # The daemon reads the list again by itself.
+            assert manager.calls == []
             user.find(marker="served-refresh").click()
             for _ in range(50):
                 if heartbeat.nudge_for(home / "fw").exists():
@@ -3458,12 +3460,78 @@ class TestService:
             assert heartbeat.nudge_for(home / "fw").exists()
             user.find(marker="served-remove").click()
             for _ in range(50):
-                if not services.served():
+                if not services.watched():
                     break
                 await asyncio.sleep(0.02)
-            assert services.served() == []
+            assert services.watched() == []
 
         simulate(session, test, home, service_manager=manager)
+
+    @pytest.mark.parametrize(
+        ("state", "daemon", "calls"),
+        [
+            (ServiceState(True, True, False), False, [("start",)]),
+            (ServiceState(True, True, False), True, []),
+            (ServiceState(True, True, True), False, []),
+            (ServiceState(False, False, False), False, []),
+        ],
+    )
+    def test_a_new_path_starts_a_stopped_service_alone(
+        self, home: Path, state: ServiceState, daemon: bool, calls: list[tuple]
+    ) -> None:
+        """A service with no path at login ended, and the next path kept it so."""
+        manager = FakeService(state)
+        lock = bootstrap.build_daemon_lock()
+        assert not daemon or lock.take()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.trees_view.keep(home / "fw", True)
+                assert manager.calls == calls
+                await window.trees_view.keep(home / "fw", False)
+                await window.trees_view.keep(home / "gone", True)
+            assert services.watched() == []
+            # A path that goes needs no daemon, and neither does one refused.
+            assert manager.calls == calls
+
+        simulate(FakeSession(), test, home, service_manager=manager)
+        lock.free()
+
+    def test_a_stopped_service_that_does_not_start_says_why(self, home: Path) -> None:
+        manager = FakeService(ServiceState(True, True, False), fail="no systemd")
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.trees_view.keep(home / "fw", True)
+            await user.should_see("no systemd")
+            assert services.watched() == [home / "fw"]
+
+        simulate(FakeSession(), test, home, service_manager=manager)
+
+    @pytest.mark.parametrize(
+        ("folder", "said"), [("fw", services.TAKES_IT), ("gone", "is no folder")]
+    )
+    def test_a_change_from_a_row_that_a_tick_deletes_is_told(
+        self, home: Path, folder: str, said: str
+    ) -> None:
+        lock = bootstrap.build_daemon_lock()
+        assert lock.take()
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                row = ui.row()
+                slot = row.default_slot
+                row.delete()
+                # A slot holds its element with a weak reference.
+                del row
+                gc.collect()
+                with slot:
+                    card = window.trees_view.service
+                    await card.change_served(add=[str(home / folder)])
+            await user.should_see(said)
+
+        simulate(FakeSession(), test, home)
+        lock.free()
 
     def test_a_typed_folder_is_added_and_a_wrong_one_refused(self, home: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
@@ -3478,7 +3546,7 @@ class TestService:
             window.trees_view.service.serve_path.set_value(str(home / "fw"))
             with user:
                 await window.trees_view.service._serve_typed()
-            assert services.served() == [home / "fw"]
+            assert services.watched() == [home / "fw"]
 
         simulate(FakeSession(), test, home)
 
@@ -3507,10 +3575,10 @@ class TestService:
             await self.shown(user, window)
             user.find(marker="serve-browse").click()
             for _ in range(50):
-                if services.served():
+                if services.watched():
                     break
                 await asyncio.sleep(0.02)
-            assert services.served() == [home / "fw"]
+            assert services.watched() == [home / "fw"]
             with user:
                 await window.trees_view.service._serve_browse()
 
@@ -5237,13 +5305,13 @@ class TestTreeRows:
             assert [s.value for s in switches] == [False, False]
             with user:
                 await window.trees_view.keep(trees["kept"], True)
-            assert services.served() == [trees["kept"]]
+            assert services.watched() == [trees["kept"]]
             switches = sorted(user.find(marker="keep").elements, key=lambda e: e.id)
             assert [s.value for s in switches] == [False, True]
-            assert window.settings_view._texts["serve_trees"] == str(trees["kept"])
+            assert window.settings_view._texts["watch_trees"] == str(trees["kept"])
             with user:
                 await window.trees_view.keep(trees["kept"], False)
-            assert services.served() == []
+            assert services.watched() == []
 
         simulate(
             FakeSession(),
@@ -6226,7 +6294,7 @@ class TestRemoveATree:
 
         simulate(session, test, tmp_path)
 
-    def test_a_tree_that_serve_trees_names_refuses_the_delete(
+    def test_a_tree_that_watch_trees_names_refuses_the_delete(
         self, tmp_path: Path
     ) -> None:
         session = FakeSession()
@@ -6275,7 +6343,7 @@ class TestRemoveATree:
 
         simulate(FakeSession(), test, tmp_path, open_session=open_session)
 
-    def test_a_tree_that_serve_trees_names_stops_being_kept_when_removed(
+    def test_a_tree_that_watch_trees_names_stops_being_kept_when_removed(
         self, tmp_path: Path
     ) -> None:
         other = tmp_path / "other"
@@ -6291,10 +6359,10 @@ class TestRemoveATree:
             window.tabs.set_value("trees")
             with user:
                 await window.trees_view.keep(other, True)
-            assert services.served() == [other]
+            assert services.watched() == [other]
             with user:
                 await window.trees_view.remove_tree(other)
-            assert services.served() == []
+            assert services.watched() == []
             assert str(other) not in window.trees
 
         simulate(FakeSession(), test, tmp_path, open_session=open_session)
@@ -6523,7 +6591,7 @@ class TestRemoveATree:
         other = tmp_path / "other"
         other.mkdir()
 
-        def refuse(add, remove):
+        def refuse():
             raise ConfigError("The config directory is read-only.")
 
         async def test(user: User, window: app.Window) -> None:
@@ -6531,16 +6599,41 @@ class TestRemoveATree:
             window.tabs.set_value("trees")
             with user:
                 await window.trees_view.keep(other, True)
-            assert services.served() == [other]
-            monkeypatch.setattr(services, "change_trees", refuse)
-            with user:
+            assert services.watched() == [other]
+            with monkeypatch.context() as patch, user:
+                patch.setattr(bootstrap, "build_watch_list", refuse)
                 await window.trees_view.remove_tree(other)
             await user.should_see("The config directory is read-only.")
             await user.should_see(f"{other.name} stays in the list")
             await user.should_not_see(f"Removed {other.name} from the list.")
-            assert services.served() == [other]
+            assert services.watched() == [other]
 
         simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
+
+    def test_a_daemon_that_runs_keeps_the_row_until_it_reads_the_list(
+        self, tmp_path: Path
+    ) -> None:
+        """The notice asked for a stop of the daemon, which reads the list itself."""
+        other = tmp_path / "other"
+        other.mkdir()
+        lock = bootstrap.build_daemon_lock()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            view = window.trees_view
+            assert lock.take()
+            with user:
+                await view.keep(other, True)
+            await user.should_see(services.TAKES_IT)
+            serve(other, last_finished=time.time())
+            with user:
+                await view.remove_tree(other)
+            await user.should_see("until it reads its list again")
+            assert services.watched() == []
+
+        simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
+        lock.free()
 
     def test_a_server_from_a_shell_keeps_the_row_in_the_list(
         self, tmp_path: Path

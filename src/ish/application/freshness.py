@@ -16,16 +16,30 @@ from pathlib import Path
 from ish.application.stored import named_trees
 
 
-def no_index(tree: Path, *, on_a_server: bool = False, building: bool = False) -> str:
+def no_index(
+    tree: Path,
+    *,
+    on_a_server: bool = False,
+    building: bool = False,
+    keeper: Path | None = None,
+) -> str:
     """Return what a read of *tree* says when no index of it is stored.
 
     Every interface shows this text, so a search, a listing, and a check
     name the same command. Only a refresh reads a tree *on_a_server*.
     With *building*, an ``ish-daemon`` builds the index now, so the text
-    asks for no second build.
+    asks for no second build. *keeper* is a path that a daemon keeps, and that
+    reaches *tree*, but the daemon builds no index of *tree*. ``ish index``
+    leaves the tree to it all the same.
     """
     if building:
         return f"{tree} has no index yet. ish-daemon is building it."
+    if keeper is not None:
+        return (
+            f"{tree} has no index yet. ish-daemon keeps {keeper} and builds no index "
+            f"for another folder. Stop the daemon, run ish index {tree}, and start the "
+            "daemon again."
+        )
     command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
     return f"{tree} has no index yet. Run {command} to make one."
 

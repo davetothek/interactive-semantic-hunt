@@ -24,7 +24,10 @@ class KeptPaths:
         self.paths: Collection[Path] = paths
         self.board = Board()
         self.keeping = Keeping(
-            indexer or InProcess(), self.board, clock=lambda: self.now
+            indexer or InProcess(),
+            self.board,
+            bootstrap.build_watch_list(),
+            clock=lambda: self.now,
         )
         index = bootstrap.index_dir(load_settings(projects=False)).resolve()
         self.files = StatusFiles(
