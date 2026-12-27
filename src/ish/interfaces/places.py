@@ -432,7 +432,7 @@ def _known_trees() -> Known:
     try:
         live = [kept.tree for kept in service.kept(served) if kept.status]
     except (OSError, ValueError) as exc:
-        unread.append(plain_line(f"The list has no tree of ish-serve: {exc}"))
+        unread.append(plain_line(f"The list has no tree of ish-daemon: {exc}"))
     return Known(served, live, "\n".join(unread))
 
 

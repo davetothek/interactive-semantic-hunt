@@ -992,7 +992,7 @@ def _until(ready, seconds: float = 5.0) -> bool:
 
 
 class TestBesideAServer:
-    """Verify the server leaves the refresh to ish-serve when one keeps the tree.
+    """Verify the server leaves the refresh to ish-daemon when one keeps the tree.
 
     A thread here would walk and embed the same files beside it, and
     the embedding of one would hold the queries of the other.
@@ -1041,7 +1041,7 @@ class TestBesideAServer:
         self, tools: IshTools, stub_backend, project: Path, kept
     ) -> None:
         said = tools.refresh({"path": str(project)})
-        assert "ish-serve" in said
+        assert "ish-daemon" in said
         assert "background" in said
         assert heartbeat.nudge_for(project).exists()
         assert tools._watched == {}
@@ -1051,7 +1051,7 @@ class TestBesideAServer:
     ) -> None:
         out = tools.index_status({"path": str(project)})
         assert "refreshing: Embedded 8 of 16 chunks" in out
-        assert f"kept by  : ish-serve 4242 for {project.resolve()}" in out
+        assert f"kept by  : ish-daemon 4242 for {project.resolve()}" in out
 
     def test_the_breakdown_is_counted_once_while_nothing_changes(
         self, tools: IshTools, stub_backend, project: Path, kept, monkeypatch
@@ -1198,7 +1198,7 @@ class TestBesideServersOfTheTreesBelow:
         monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [])
         root = project.resolve()
         said = tools.refresh({"path": str(project)})
-        assert f"Asked ish-serve to refresh {root / 'a'} in the background." in said
+        assert f"Asked ish-daemon to refresh {root / 'a'} in the background." in said
         assert f"Refreshing {root} in the background." in said
         assert heartbeat.nudge_for(root / "a").exists()
         assert not heartbeat.nudge_for(root / "b").exists()

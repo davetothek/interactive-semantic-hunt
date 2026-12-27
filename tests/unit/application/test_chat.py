@@ -501,7 +501,7 @@ class TestReach:
     ) -> None:
         """A tree with no index answered from the sources beside it.
 
-        An index that ish-serve finishes after the search changes nothing
+        An index that ish-daemon finishes after the search changes nothing
         about what the turn read, so the turn keeps its note.
         """
         notes = iter(["beside the tree", None])

@@ -308,7 +308,7 @@ def check_servers(
     clock: Callable[[], float] = time.time,
     held: Callable[[Path], int] | None = None,
 ) -> list[Check]:
-    """Name each ish-serve that runs, what it does, and when it last finished.
+    """Name each ish-daemon that runs, what it does, and when it last finished.
 
     Warn for a tree whose last refresh finished with no chunk stored. A
     server that finds nothing to index still reads as alive, so only the
@@ -323,8 +323,8 @@ def check_servers(
             Check(
                 "Servers",
                 INFO,
-                "No ish-serve runs. A client refreshes the index itself.",
-                "Run: ish serve PATH, to keep a tree current.",
+                "No ish-daemon runs. A client refreshes the index itself.",
+                "Run: ish service add PATH, then ish install service",
             )
         ]
     count = held or _held
@@ -336,7 +336,7 @@ def check_servers(
             if status.last_finished
             else ""
         )
-        named = f"ish-serve {status.pid}: {status.tree}"
+        named = f"ish-daemon {status.pid}: {status.tree}"
         try:
             empty = (
                 status.last_finished
@@ -363,9 +363,9 @@ def check_servers(
                     "Servers",
                     WARN,
                     f"{named}, {doing}. It leaves an index as it is, and each "
-                    f"client refreshes that index itself. The server says: "
+                    f"client refreshes that index itself. The daemon says: "
                     f"{' '.join(status.left.values())}",
-                    "Stop the server, and start it again from an ish that is not "
+                    "Stop the daemon, and start it again from an ish that is not "
                     "older and has each package of extensions.",
                 )
             )
@@ -377,8 +377,8 @@ def check_servers(
                     INFO,
                     f"{named}, {doing}{last}. "
                     "Its last round did not refresh each index.",
-                    "Another program writes the index, or the server cannot "
-                    "refresh it. Read the log of the server.",
+                    "Another program writes the index, or the daemon cannot "
+                    "refresh it. Read the log of the daemon.",
                 )
             )
             continue
@@ -399,7 +399,7 @@ def check_mcp(
     """Name each ish-mcp of the user: its host, its age, and its memory.
 
     Warn for one whose host is gone: nothing will stop it. When two or
-    more read one tree that exists and that no ish-serve keeps, each
+    more read one tree that exists and that no ish-daemon keeps, each
     walks the tree on its own, so suggest the service. Show each path
     so that any output takes it, and quote it in a command.
     """
@@ -443,7 +443,7 @@ def check_mcp(
             Check(
                 MCP,
                 INFO,
-                f"{count} ish-mcp read {named}, and no ish-serve keeps it, "
+                f"{count} ish-mcp read {named}, and no ish-daemon keeps it, "
                 "so each of them refreshes it.",
                 fix,
             )
@@ -465,7 +465,7 @@ def _described(server: processes.McpProcess) -> str:
 
 
 def _kept(tree: Path) -> bool:
-    """Return True when a live ish-serve keeps *tree* current."""
+    """Return True when a live ish-daemon keeps *tree* current."""
     repository, _checkout = bootstrap.repository_identity(tree)
     return heartbeat.find(tree, repository) is not None
 
@@ -528,7 +528,7 @@ def _check_server(
 
 
 def check_service(manager: Any = None) -> list[Check]:
-    """Say whether ish serve runs as a service, and which trees it keeps."""
+    """Say whether ish daemon runs as a service, and which trees it keeps."""
     try:
         state = (manager or bootstrap.build_service_manager()).state()
         trees = services.served()
@@ -546,7 +546,7 @@ def check_service(manager: Any = None) -> list[Check]:
             )
         ]
     if state.running:
-        return [Check("Service", OK, f"ish-serve runs as a service, {named}.")]
+        return [Check("Service", OK, f"ish-daemon runs as a service, {named}.")]
     if state.installed:
         return [
             Check(
@@ -561,7 +561,7 @@ def check_service(manager: Any = None) -> list[Check]:
         Check(
             "Service",
             INFO,
-            "ish serve does not run as a service.",
+            "ish daemon does not run as a service.",
             "Run: ish service add PATH, then ish install service",
         )
     ]

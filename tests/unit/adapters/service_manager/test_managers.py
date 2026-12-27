@@ -16,7 +16,7 @@ from ish.application.ports.service_manager import (
 )
 from ish.application.ports.starter import CannotStart, Starter
 
-COMMAND = ("/usr/bin/python", "-P", "-m", "ish.interfaces.daemon", "--service")
+COMMAND = ("/usr/bin/python", "-P", "-m", "ish.interfaces.daemon")
 
 Manager = partial(_manager.Manager, COMMAND)
 Systemd = partial(SERVICE_MANAGERS["linux"], COMMAND)
@@ -92,9 +92,9 @@ class TestSystemd:
         manager.install("/opt/mise/bin:/usr/bin")
         text = manager.unit.read_text()
         assert (
-            manager.unit == home / "config" / "systemd" / "user" / "ish-serve.service"
+            manager.unit == home / "config" / "systemd" / "user" / "ish-daemon.service"
         )
-        assert '"-P" "-m" "ish.interfaces.daemon" "--service"' in text
+        assert '"-P" "-m" "ish.interfaces.daemon"\n' in text
         assert 'Environment="PATH=/opt/mise/bin:/usr/bin"' in text
         assert "Restart=on-failure" in text
         assert system.calls[-1] == [
@@ -102,7 +102,7 @@ class TestSystemd:
             "--user",
             "enable",
             "--now",
-            "ish-serve.service",
+            "ish-daemon.service",
         ]
 
     def test_uninstall_disables_and_removes_the_unit(self, home: Path) -> None:
@@ -143,7 +143,6 @@ class TestLaunchd:
             "-P",
             "-m",
             "ish.interfaces.daemon",
-            "--service",
         ]
         assert agent["EnvironmentVariables"] == {"PATH": "/usr/bin"}
         assert system.calls[0][:2] == ["launchctl", "bootstrap"]
@@ -165,10 +164,10 @@ class TestTaskScheduler:
     def test_install_creates_a_task_at_logon_and_runs_it(self) -> None:
         system = System()
         TaskScheduler(system).install("ignored")
-        create = system.calls[0]
-        assert create[:4] == ["schtasks", "/Create", "/TN", "ish-serve"]
+        create = system.calls[2]
+        assert create[:4] == ["schtasks", "/Create", "/TN", "ish-daemon"]
         assert "ONLOGON" in create
-        assert system.calls[1] == ["schtasks", "/Run", "/TN", "ish-serve"]
+        assert system.calls[3] == ["schtasks", "/Run", "/TN", "ish-daemon"]
 
     def test_the_steps_and_the_state(self) -> None:
         system = System({"/Query": (0, "Status: Running\n")})
@@ -180,6 +179,47 @@ class TestTaskScheduler:
         assert TaskScheduler(System({"/Query": (1, "")})).state() == (
             ServiceState(False, False, False)
         )
+
+
+class TestTheServiceOfAnEarlierRelease:
+    """Both services started at login, and the old one ended with an error."""
+
+    @pytest.mark.parametrize("step", ["install", "uninstall"])
+    def test_systemd_removes_it_first(self, home: Path, step: str) -> None:
+        system = System()
+        manager = Systemd(system, home)
+        old = manager.unit.with_name("ish-serve.service")
+        old.parent.mkdir(parents=True)
+        old.write_text("[Unit]\n")
+        manager.install("") if step == "install" else manager.uninstall()
+        assert not old.exists()
+        assert manager.unit.exists() is (step == "install")
+        assert system.calls[0][2:] == ["disable", "--now", "ish-serve.service"]
+
+    @pytest.mark.parametrize("step", ["install", "uninstall"])
+    def test_launchd_removes_it_first(self, home: Path, step: str) -> None:
+        system = System()
+        manager = Launchd(system, home)
+        old = manager.plist.with_name("io.github.davetothek.ish.serve.plist")
+        old.parent.mkdir(parents=True)
+        old.write_text("")
+        manager.install("") if step == "install" else manager.uninstall()
+        assert not old.exists()
+        assert manager.plist.name == "io.github.davetothek.ish.daemon.plist"
+        assert manager.plist.exists() is (step == "install")
+        assert system.calls[0][1] == "bootout"
+        assert system.calls[0][2].endswith("/io.github.davetothek.ish.serve")
+
+    @pytest.mark.parametrize("step", ["install", "uninstall"])
+    def test_the_task_scheduler_removes_it_first(self, step: str) -> None:
+        """No file says that the task is there, so a refusal ends nothing."""
+        system = System({"ish-serve": (1, "")})
+        manager = TaskScheduler(system)
+        manager.install("") if step == "install" else manager.uninstall()
+        assert system.calls[:2] == [
+            ["schtasks", "/End", "/TN", "ish-serve"],
+            ["schtasks", "/Delete", "/TN", "ish-serve", "/F"],
+        ]
 
 
 def _refuses(words, **_kwargs) -> subprocess.CompletedProcess:

@@ -688,7 +688,7 @@ class TestService:
 
     def test_the_steps_name_the_command_of_the_service(self) -> None:
         (step,) = Service(Manager()).steps()
-        assert step.endswith("--service")
+        assert step.endswith("-P -m ish.interfaces.daemon")
 
     def test_the_manager_of_this_system_is_the_default(self, monkeypatch) -> None:
         manager = Manager(ServiceState(True, True, True))

@@ -1,7 +1,7 @@
 """The trees of ``serve_trees``, which the service of the user keeps current.
 
-The service is ``ish-serve``. It runs ``ish serve`` with no tree, so it keeps
-the trees that ``serve_trees`` names. ``bootstrap.build_service_manager()``
+The service is ``ish-daemon``. It runs ``ish daemon``, which keeps the trees
+that ``serve_trees`` names. ``bootstrap.build_service_manager()``
 gives the manager of the service.
 
 Whether the service is installed comes from the system. Whether a server
@@ -58,7 +58,7 @@ def describe(item: Kept, now: float) -> str:
         last = f", last refresh {ago(now - item.status.last_finished)} ago"
     if item.status.left:
         last += ", leaves an index as it is"
-    return f"{item.tree}  ish-serve {item.status.pid}, {doing}{last}"
+    return f"{item.tree}  ish-daemon {item.status.pid}, {doing}{last}"
 
 
 def change_trees(add: Sequence[str] = (), remove: Sequence[str] = ()) -> list[Path]:

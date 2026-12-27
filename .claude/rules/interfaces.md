@@ -27,7 +27,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - A program that loads numpy for a search or an index calls
   `cap_blas_threads()` of `interfaces/threads.py` first. The callers are:
   - `ish-mcp`.
-  - `interfaces/indexer.py`, the child of `ish-serve`, once a refresh embeds
+  - `interfaces/indexer.py`, the child of `ish-daemon`, once a refresh embeds
     or changes an index. A refresh with no change loads no numpy. The server
     itself loads none.
   - `ish index`, `ish list sources|labels|types`, and `ish --sweep`.
@@ -101,9 +101,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   other fragment is a document, which goes to `vim.ui.open`. It keeps
   no list of extensions.
 - `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
-  `ish-serve` ask a server.
+  `ish-daemon` ask a server.
 - A read builds no index and writes no file for a tree with no index.
-  Only `ish index`, `--refresh`, `ish-serve`, the Refresh of the GUI,
+  Only `ish index`, `--refresh`, `ish-daemon`, the Refresh of the GUI,
   and the `refresh_index` tool build one, through `Ish.index()`,
   `Ish.refresh_all()`, or `bootstrap.refresh_indexes()`. A read calls
   `Ish.refresh()`, which refreshes a stored index alone.
@@ -216,7 +216,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Write the refresh line to stderr, rewritten in place and cleared at the
   end. stdout holds only results. The line lives in `interfaces/busy.py`,
   the one place a step is rendered with a rate and a time left, and
-  `ish-serve` writes the same text into its status.
+  `ish-daemon` writes the same text into its status.
 - Count skipped files in one line at WARNING. Name them at `-v`.
 - `--color` decides color for each stream apart: `auto` colors a terminal
   unless `NO_COLOR` is set.
@@ -300,13 +300,15 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 ## Service
 
 - `ish service` and the Service card of the GUI manage one service,
-  `ish-serve`, through the `ServiceManager` of
-  `bootstrap.build_service_manager()`. It runs the module of the server
-  with no tree, so it keeps `serve_trees`. No step needs the rights of an
+  `ish-daemon`, through the `ServiceManager` of
+  `bootstrap.build_service_manager()`. It runs the package
+  `interfaces/daemon/`, which keeps `serve_trees`. No step needs the rights of an
   administrator. `src/ish/interfaces/service.py` adds and removes the
   trees of `serve_trees`, and says what keeps each one.
 - Whether the service is installed comes from the system. Whether a
   server runs comes from the status files.
+- `install()` and `uninstall()` of each manager remove the service
+  `ish-serve` of a release up to 0.29.0 too, so no two services start.
 
 ## Install
 
@@ -453,19 +455,36 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   That is a store that does not open. The lock of a writer stops no read:
   see "One writer at a time" in `indexing.md`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
-- `ish-serve` refreshes no index itself. It gives each one to the `Indexer`
+- `ish-daemon` refreshes no index itself. It gives each one to the `Indexer`
   of `bootstrap.build_indexer()`, which runs `interfaces/indexer.py` in a
   child. The child leaves after a refresh that changed an index or failed, and
   when ish or an extension on the disk changed. It ends when its input closes.
   It sends a failure as a `Problem` of `application/problems.py`, with no
   traceback, and with a text only for an error that ish wrote for a person.
-- `ish-serve` fills the index and answers nothing. It keeps each tree it
-  names, or that `serve_trees` names, one refresh at a time on one thread.
-  It refreshes each tree and every index of its repository in any
-  checkout, from the start, then on the interval or when nudged. It writes its status under the runtime
-  directory every few seconds, steps aside when a live server already
-  reaches its tree, and stops when its tree is gone. Nothing connects a
-  client to it.
+- `ish-daemon` fills the index and answers nothing. It keeps the paths of
+  `serve_trees`, and takes no path on its line. `Keeping` of
+  `application/keeping.py` alone decides what runs next: a plan of each path,
+  then one round of each index that it means, from the start, on the
+  interval of each, or when nudged. A path means the indexes below it, the
+  one above it, and those of its repository in any checkout. `Keeping` and
+  the package `interfaces/daemon/` ask the disk nothing about a path of a
+  tree: no stat, no resolve. The `Plan` of the `Indexer` gives the resolved
+  path, its repository, and each interval. A test fails on each such call.
+- `StatusFiles` of `interfaces/daemon/_files.py` alone writes the status
+  files, one for each path with a plan, and takes the nudges. It reads the
+  states of the `Board`. A path that is gone loses its status and stays in
+  the list. `last_finished` is the check of the index that waits longest, and
+  `last_round` is the newest end of a round. Nothing connects a client to the
+  daemon.
+- One daemon runs for each data directory. It holds the lock of
+  `bootstrap.build_daemon_lock()` for its life. The status files alone cannot
+  decide it, because a daemon has none before its first plan.
+- `Keeping` builds an index only when the last plan found no check of it on
+  record. So an index below a path stays deleted when a person deletes it. A
+  path of the list gets its index again when it has a config file of its own,
+  or when no other index below it or of its repository is stored. `Keeping`
+  compares the paths of the list by the resolved tree of each plan, and drops
+  one inside another.
 - `Ish.keepers()` alone decides who refreshes. It gives the live server
   of each stored tree that a search of the path reads, or of the path
   itself when none is stored, through `heartbeat.keepers()`. A parent is
@@ -477,11 +496,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   index records. A status nobody has written for `STALE_SECONDS`
   is a dead server, and the client refreshes itself again. A server keeps
   no index that `Status.left` names: one that it must not write. The client
-  refreshes that index itself, or says why it cannot. `ish-serve` looks at
-  the stamp of each index that its status covers, and of the index above its
-  tree, through `bootstrap.indexes_to_leave()`: as it starts, and before and
-  after each round. A client then does not wait for the round to reach the
-  index.
+  refreshes that index itself, or says why it cannot. Each plan looks at
+  the stamp of each index that it means, through
+  `bootstrap.indexes_to_leave()`, and each round corrects it. A client then
+  does not wait for the round to reach the index.
 - The warning of a search of several indexes names only the trees that
   no server keeps, and stays quiet when every tree is kept.
 - A refresh nudges the server of each kept tree through
@@ -490,8 +508,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `refresh_index` tool, and the Refresh of the GUI. A read nudges
   nothing. `IshTools` starts a watch thread only when a tree below the
   root is not kept, and each round skips the kept trees. The tree status
-  of the GUI shows the same answer. `ish-serve` itself steps aside when
-  a live server reaches its tree, and nudges nobody. Editor clients know
+  of the GUI shows the same answer. `ish-daemon` nudges nobody. Editor clients know
   nothing of the status file.
 - `ish-mcp` serves stdio by default. `ish-mcp --http HOST:PORT` serves the
   same tools over MCP Streamable HTTP at `/mcp`. Each request carries a
@@ -526,7 +543,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   of the server reads through it: the scope of its search, its scan,
   and the directories that `complete_filter` offers. The path of each
   chunk in a reply passes the gate, and each count counts only such
-  chunks. A reply names the index file, or the tree of an `ish-serve`
+  chunks. A reply names the index file, or the tree of an `ish-daemon`
   in its kept line and its step, only when the gate passes it. `about`
   and `list` leave out where each source is.
 - An include of a served file reads only what the gate passes. The

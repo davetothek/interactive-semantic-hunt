@@ -281,30 +281,31 @@ class TestServers:
         ]
         checks = doctor.check_servers(lambda: live, lambda: 1000.0, lambda _t: 5)
         assert [c.detail for c in checks] == [
-            "ish-serve 7: /fw, embedding, last refresh 40 s ago",
-            "ish-serve 8: /fw, waiting, last refresh 10 min ago",
-            "ish-serve 9: /fw, waiting, last refresh 2 h ago",
-            "ish-serve 10: /fw, waiting",
+            "ish-daemon 7: /fw, embedding, last refresh 40 s ago",
+            "ish-daemon 8: /fw, waiting, last refresh 10 min ago",
+            "ish-daemon 9: /fw, waiting, last refresh 2 h ago",
+            "ish-daemon 10: /fw, waiting",
         ]
 
     def test_a_server_whose_last_round_left_an_index_out_says_so(self) -> None:
         """Its clients leave the refresh to it, and see no error."""
         live = [
-            self.status(last_finished=960.0, last_round=990.0),
-            self.status(pid=8, last_round=990.0),
-            self.status(pid=9, last_finished=990.0, last_round=990.0),
+            self.status(last_finished=960.0, last_round=990.0, incomplete=True),
+            self.status(pid=8, last_round=990.0, incomplete=True),
+            # The other index of this one has a longer interval.
+            self.status(pid=9, last_finished=960.0, last_round=990.0),
         ]
         checks = doctor.check_servers(lambda: live, lambda: 1000.0, lambda _t: 5)
         said = "Its last round did not refresh each index."
         assert [(c.level, c.detail) for c in checks] == [
-            (doctor.INFO, f"ish-serve 7: /fw, waiting, last refresh 40 s ago. {said}"),
-            (doctor.INFO, f"ish-serve 8: /fw, waiting. {said}"),
-            (doctor.OK, "ish-serve 9: /fw, waiting, last refresh 10 s ago"),
+            (doctor.INFO, f"ish-daemon 7: /fw, waiting, last refresh 40 s ago. {said}"),
+            (doctor.INFO, f"ish-daemon 8: /fw, waiting. {said}"),
+            (doctor.OK, "ish-daemon 9: /fw, waiting, last refresh 40 s ago"),
         ]
-        assert "Read the log of the server." in checks[0].fix
+        assert "Read the log of the daemon." in checks[0].fix
 
     def test_a_tree_with_no_chunk_after_a_refresh_warns(self) -> None:
-        """ish-serve refreshed a tree to nothing for days, and read as ok."""
+        """ish-daemon refreshed a tree to nothing for days, and read as ok."""
         live = [
             self.status(tree=Path("/empty"), last_finished=990.0),
             self.status(pid=8, tree=Path("/full"), last_finished=990.0),
@@ -313,7 +314,7 @@ class TestServers:
         checks = doctor.check_servers(lambda: live, lambda: 1000.0, counts.__getitem__)
         assert [c.level for c in checks] == [doctor.WARN, doctor.OK]
         assert checks[0].detail == (
-            "ish-serve 7: /empty holds no chunk after its last refresh."
+            "ish-daemon 7: /empty holds no chunk after its last refresh."
         )
         assert "ish list chunks /empty" in checks[0].fix
 
@@ -469,7 +470,7 @@ class TestMcpServers:
         assert checks[-1] == doctor.Check(
             doctor.MCP,
             doctor.INFO,
-            f"3 ish-mcp read {tmp_path}, and no ish-serve keeps it, so each of "
+            f"3 ish-mcp read {tmp_path}, and no ish-daemon keeps it, so each of "
             "them refreshes it.",
             f"Run: ish service add {tmp_path}, then ish install service",
         )

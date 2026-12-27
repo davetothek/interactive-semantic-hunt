@@ -951,11 +951,9 @@ DAEMON = "ish.interfaces.daemon"
 def daemon_command(platform: str = sys.platform) -> list[str]:
     """Return the command line of the service.
 
-    ``--service`` keeps the trees of ``serve_trees`` alone. A service
-    starts in the home directory, which it must never keep. ``-P`` runs
-    no module of that directory.
+    ``-P`` runs no module of the directory that the service starts in.
     """
-    return [programs.python(platform), "-P", "-m", DAEMON, "--service"]
+    return [programs.python(platform), "-P", "-m", DAEMON]
 
 
 def build_service_manager(platform: str = sys.platform) -> "ServiceManager":
@@ -1748,7 +1746,6 @@ def refresh_index(
     on_progress: ProgressCallback,
     *,
     create: bool = False,
-    wait: bool = False,
     on_change: Callable[[], None] = lambda: None,
 ) -> Progress | None:
     """Bring the index of *tree*, one of ``plan_refresh()``, up to date.
@@ -1767,7 +1764,6 @@ def refresh_index(
             settings, tree, identity, files, None, create, on_change
         ),
         on_progress,
-        wait=wait,
     )
 
 
@@ -1808,6 +1804,9 @@ def _open_to_refresh(
     )
     try:
         if files.mount_of(tree) is None:
+            if not tree.is_dir():
+                # It holds no file now, so a refresh would drop each chunk.
+                raise ValueError("it is not a directory.")
             return build_search(
                 per_tree, tree, identity=identity, create=create, on_change=on_change
             )

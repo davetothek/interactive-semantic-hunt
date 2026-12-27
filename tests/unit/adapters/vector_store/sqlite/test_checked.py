@@ -73,6 +73,16 @@ def test_a_store_records_it_and_the_catalog_gives_it(index: Path) -> None:
     assert catalog.checked(index) == 1_800_000_000.0
 
 
+def test_an_index_that_is_gone_has_no_check(index: Path) -> None:
+    """The time of an index that a person deleted by hand can stay."""
+    store = opened(index)
+    store.record_check(ENDED)
+    store.close()
+    index.unlink()
+    assert checked_file(index).exists()
+    assert IndexCatalog(index.parent).checked(index) is None
+
+
 def test_a_store_that_opens_keeps_it(index: Path) -> None:
     opened(index).close()
     write_checked(index, ENDED)

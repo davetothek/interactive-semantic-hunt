@@ -80,7 +80,7 @@ list is not in use. `/release` runs it before the release commit.
 | MCP | `ish-mcp` | resident, ~58 ms a call, for an agent or an editor |
 | Python | `from ish.interfaces.python.api import Ish` | holds the index open |
 
-`ish-complete` and `ish-serve` are two more entry points, not interfaces.
+`ish-complete` and `ish-daemon` are two more entry points, not interfaces.
 The first finishes a filter word rather than searching. The second keeps
 the indexes of its trees current, one refresh at a time, and answers no
 query: it writes a status file for each tree that the clients read, and
@@ -136,7 +136,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
-| Port | `src/ish/application/ports/indexer.py` | `Indexer` Protocol, `Owner`, `Job`, and `IndexerFailed`: plan a refresh, and refresh one index at a time. The lines of JSON between a program and the process of its indexer |
+| Port | `src/ish/application/ports/indexer.py` | `Indexer` Protocol, `Owner`, `Plan`, `Job`, and `IndexerFailed`: plan a refresh, and refresh one index at a time. The lines of JSON between a program and the process of its indexer |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree, and whether it holds a file |
 | Port | `src/ish/application/ports/channel.py` | `Channel` and `Doorway` Protocols: one line of text between a program and the daemon, its limits, and the errors with a kind and no sentence. `DaemonRecord`, where a program finds the daemon |
 | Port | `src/ish/application/ports/daemon.py` | `Daemon` Protocol, what a front end asks of the one process that writes the indexes, with `TreeState`, `DaemonState`, `Problem`, and `NoDaemon`. No program uses it yet |
@@ -168,8 +168,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. `owner()`: the tree whose index holds a path. The tree that the includes of a text stay in, and the trees whose config reads it, by the index that holds the chunk, the outer one first. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each |
-| Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round. No program uses it yet |
-| Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it. No program uses it yet |
+| Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round |
+| Application | `src/ish/application/keeping.py` | `Keeping`: the loop of `ish daemon`. It takes the plan or the round that is due, runs it on an `Indexer`, and posts what happens to the `Board` |
+| Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it |
 | Application | `src/ish/application/problems.py` | `problem_of()` and `text_of()`: what stopped a refresh, with a text only for an error that ish wrote for a person |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
 | Adapter | `src/ish/adapters/_extensions.py` | The entry points of the installed packages that the `extensions` option names, for the parsers and the file sources |
@@ -244,10 +245,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/plain.py` | `plain()` and `plain_line()`: a text of a file, a file name, or a server with no terminal control character, for every place that writes one to a terminal |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point, and each argument of a log message as one plain line |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
-| Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
-| Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one server that keeps the indexes of its trees current |
-| Interface | `src/ish/interfaces/indexer.py` | The child of `ish-serve`, which refreshes one index at a time and leaves after a change |
-| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, its indexer, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the picker and the chat give the terminal back |
+| Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-daemon`, with the step of a refresh as text and as numbers, and the nudge beside it |
+| Interface | `src/ish/interfaces/daemon/__init__.py`, `__main__.py` | `ish-daemon`, the one process that keeps the indexes of `serve_trees` current, until ctrl+c or SIGTERM |
+| Interface | `src/ish/interfaces/daemon/_files.py` | `StatusFiles`: the status file of each path that `ish-daemon` keeps, and the nudges of the clients |
+| Interface | `src/ish/interfaces/indexer.py` | The child of `ish-daemon`, which refreshes one index at a time and leaves after a change |
+| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-daemon`, its indexer, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the picker and the chat give the terminal back |
 | Interface | `src/ish/interfaces/threads.py` | `cap_blas_threads()`, the count of OpenBLAS threads that numpy starts with. `rules/interfaces.md` names each caller |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
 | Interface | `src/ish/interfaces/cli/args.py` | Argument parsing, derived from `Settings` |
@@ -303,7 +305,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/gui/source_view.py` | The source view that Search and Chat share: the whole file of a result in a dialog, read as `Session.whole()` gives it, in a bounded part around the result, with its lines marked |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view, the one place of the window that asks: the kept chats, the chat with a chip for each citation, and the sources of one answer |
 | Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the cards, each tree of this machine with how fresh it is and whether it is kept, and the sign-in to the server |
-| Interface | `src/ish/interfaces/gui/service.py` | The Service card of Trees: ish serve as a service of the user, and the trees it keeps |
+| Interface | `src/ish/interfaces/gui/service.py` | The Service card of Trees: ish daemon as a service of the user, and the trees it keeps |
 | Interface | `src/ish/interfaces/gui/setup.py` | The Setup flow: the steps of `ish setup`, and the targets of `ish install` |
 | Interface | `src/ish/interfaces/gui/health.py` | The Embedder and Health cards of Trees: the checks of `ish doctor`, and the fix of a finding |
 | Interface | `src/ish/interfaces/gui/palette.py` | The command palette on `ctrl+k`, `cmd+k` on macOS: the actions of the window by group, found by the start of a word with no case or accent, each run through the function the window already uses |
@@ -1647,6 +1649,20 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   125 ms when a new child starts, which a change causes. The first numpy
   import of a round is in the close of a changed index. Hence
   `interfaces/indexer.py`, which leaves after a change alone.
+- `ish-serve` asked the disk about each tree every second, and it resolved each
+  path at its start. A network disk that does not answer then stops the whole
+  program. `ish-daemon` leaves each such call to its child. Trees of 200 files,
+  a stub embedder, the default interval of 30 s, one run of 62 s each: with one
+  tree the program holds 30 MB against 35 for `ish-serve`, and both spend
+  0.05 s of CPU a minute. With seven trees, 30 MB against 35, and 0.16 s
+  against 0.37. With its child, 0.91 s against 0.94. With an interval of 5 s,
+  the row of a new file came 3.8 s after the save, median of 7, against 3.9.
+  Hence `keeping.py` with no I/O.
+- A daemon has no status file before its first plan, so the status files do not
+  stop a second one that starts at that time. On a tree of 20 files, two that
+  started 0 to 0.8 s apart both stayed. With a lock held from the start, one
+  stayed at each of 7 delays up to 1.2 s. Hence `build_daemon_lock()` in
+  `interfaces/daemon/`.
 - SIGKILL, SIGTERM, and SIGINT at 7 moments of a first index, 0.05 to 1.3 s
   after the start, to the server, and SIGKILL to the child: no process stayed,
   and the next refresh completed the 100 files, in 28 of 28 runs. SIGTERM at

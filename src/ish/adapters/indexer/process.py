@@ -26,7 +26,7 @@ from queue import Empty, SimpleQueue
 from typing import IO, Any
 
 from ish.application.ports import indexer as lines
-from ish.application.ports.indexer import IndexerFailed, Job, Owner, StepCallback
+from ish.application.ports.indexer import IndexerFailed, Job, Plan, StepCallback
 
 log = logging.getLogger(__name__)
 
@@ -127,10 +127,10 @@ class ChildIndexer:
 
     def plan(
         self, path: Path, *, create: bool = False, checkouts: bool = False
-    ) -> list[Owner]:
-        """Return each index that a refresh of *path* visits, in order."""
+    ) -> Plan | None:
+        """Return what a refresh of *path* means, or None when it is no directory."""
         request = lines.plan_request(path, create=create, checkouts=checkouts)
-        return lines.owners_of(self._ask(request, ("plan", path), lambda _step: None))
+        return lines.plan_of(self._ask(request, ("plan", path), lambda _step: None))
 
     def refresh(self, job: Job, on_step: StepCallback) -> None:
         """Refresh one index, and give *on_step* each step."""

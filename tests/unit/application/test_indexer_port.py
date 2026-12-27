@@ -7,7 +7,7 @@ import pytest
 
 from ish.application.ports import indexer as lines
 from ish.application.ports.daemon import Problem, ProblemKind
-from ish.application.ports.indexer import Job, Owner
+from ish.application.ports.indexer import Job, Owner, Plan
 from ish.application.progress import Progress
 
 TREE = Path("/tmp/tree")
@@ -22,7 +22,7 @@ def sent(line: lines.Line) -> lines.Line:
     "job",
     [
         Job(Owner(TREE)),
-        Job(Owner(TREE, (TREE / ".git", TREE)), create=True, wait=True, warm=TREE),
+        Job(Owner(TREE, (TREE / ".git", TREE)), create=True, warm=TREE),
         Job(Owner(TREE, (None, TREE))),
     ],
 )
@@ -30,9 +30,22 @@ def test_a_job(job: Job) -> None:
     assert lines.job_of(sent(lines.job_request(job))) == job
 
 
-def test_the_owners_of_a_plan() -> None:
-    owners = [Owner(TREE), Owner(TREE / "sub", (TREE / ".git", None))]
-    assert lines.owners_of(sent(lines.owners_answer(owners))) == owners
+@pytest.mark.parametrize(
+    "plan",
+    [
+        None,
+        Plan(TREE),
+        Plan(
+            TREE,
+            (Owner(TREE), Owner(TREE / "sub", (TREE / ".git", None), 30.0, 1.5)),
+            identity=(TREE / ".git", TREE),
+            interval=2.5,
+            left={TREE / "sub": "why"},
+        ),
+    ],
+)
+def test_a_plan(plan: Plan | None) -> None:
+    assert lines.plan_of(sent(lines.plan_answer(plan))) == plan
 
 
 def test_a_step() -> None:

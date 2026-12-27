@@ -224,7 +224,7 @@ class TestAParentOfSeveralIndexes:
         assert reader.disjoint is True
         assert catalog.listings == 1
         assert (
-            f"Reading 4 stored indexes under {REPO} that no ish-serve keeps current"
+            f"Reading 4 stored indexes under {REPO} that no ish-daemon keeps current"
             in caplog.text
         )
         assert "and 1 more" in caplog.text

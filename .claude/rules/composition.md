@@ -87,10 +87,11 @@ paths:
   error. Take the sources from the user file alone, so the file of
   the root stops no source.
   `plan_refresh()` gives the trees, and `refresh_index()` refreshes one of
-  them. The child of `ish-serve` calls these two, and `refresh_indexes()`
-  shares their parts.
+  them. The child of `ish-daemon` calls these two, and `refresh_indexes()`
+  shares their parts. `refresh_index()` raises for a tree that is no
+  directory, because a refresh of one that is gone would drop each chunk.
   It builds no index and visits no tree without one unless the caller
-  passes `create=True`. Only `ish-serve`, `--refresh`,
+  passes `create=True`. Only `ish-daemon`, `--refresh`,
   `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`
   named pass it.
   It visits no tree of `kept`, the trees that `Ish.keepers()` says a
@@ -98,7 +99,7 @@ paths:
   of the other trees it reads.
 
 - `build_indexer()` makes the command line of the child that refreshes for
-  `ish-serve`. So the adapter that starts it names no interface.
+  `ish-daemon`. So the adapter that starts it names no interface.
 
 ## settings.py
 
@@ -128,8 +129,8 @@ paths:
 - A config file beside a subtree adds to the one above it. Each file settles
   only the keys it names.
 - An unknown key warns and is skipped. A malformed or unreadable file raises
-  `ConfigError` and exits 1. A refresh of several trees, and `ish-serve` at its
-  start, leave out the one tree of such a file. A directory of the config file's name is absent.
+  `ConfigError` and exits 1. A refresh of several trees, and `ish-daemon`,
+  leave out the one tree of such a file. A directory of the config file's name is absent.
 - Every field carries a `scope`. Session scope is the default: how a program
   runs or looks. Query scope (`lang`, `under`, `type`, `label`, `limit`,
   `no_hybrid`, `ask_turns`) may be set per call, and no other scope may.

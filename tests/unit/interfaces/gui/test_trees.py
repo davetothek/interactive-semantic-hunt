@@ -169,10 +169,26 @@ class TestFreshness:
         )
 
     @pytest.mark.parametrize(
+        ("other", "said"), [(NOW - 7200, "9 chunks · 2 h ago"), (None, "9 chunks")]
+    )
+    def test_a_parent_of_kept_trees_tells_of_the_one_that_waits_longest(
+        self, tmp_path: Path, other: float | None, said: str
+    ) -> None:
+        """It told of the newest check, so an old index looked fresh."""
+        a, b = TREE / "a", TREE / "b"
+        keepers = heartbeat.Keepers(
+            {
+                a: written(tmp_path, tree=a, last_finished=NOW - 10),
+                b: written(tmp_path, tree=b, last_finished=other),
+            }
+        )
+        assert trees.freshness(TREE, 9, keepers, NOW).detail == said
+
+    @pytest.mark.parametrize(
         ("served", "said"),
         [
             (False, "the window refreshes it when it opens the tree"),
-            (True, "ish serve does not run"),
+            (True, "ish daemon does not run"),
         ],
     )
     def test_a_tree_no_server_keeps_says_who_refreshes_it(

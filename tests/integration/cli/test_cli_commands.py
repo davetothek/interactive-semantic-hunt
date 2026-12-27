@@ -261,8 +261,8 @@ class TestIndex:
         monkeypatch.setattr(Ish, "kept_by", lambda self: kept)
         assert main(["index", "--cache-dir", str(project / "idx")]) == 0
         assert capsys.readouterr().err.splitlines()[-1] == (
-            # ish-serve does the work, so this run built nothing of its own.
-            f"ish-serve 4242 keeps {project} current, Embedding 3 of 9. "
+            # ish-daemon does the work, so this run built nothing of its own.
+            f"ish-daemon 4242 keeps {project} current, Embedding 3 of 9. "
             "The index holds 0 chunks."
         )
 
@@ -277,7 +277,7 @@ class TestIndex:
         monkeypatch.setattr(Ish, "kept_by", lambda self: kept)
         assert main(["index", "--cache-dir", str(project / "idx")]) == 0
         assert capsys.readouterr().err.splitlines()[-1] == (
-            f"ish-serve 4242 keeps {project} current. The index holds 0 chunks."
+            f"ish-daemon 4242 keeps {project} current. The index holds 0 chunks."
         )
 
     def test_a_search_for_the_word_index_says_search(
@@ -286,7 +286,7 @@ class TestIndex:
         assert main(["index", "--cache-dir", str(project / "idx")]) == 0
         capsys.readouterr()
         assert main(["search", "index", "--cache-dir", str(project / "idx")]) == 0
-        assert "ish-serve" not in capsys.readouterr().err
+        assert "ish-daemon" not in capsys.readouterr().err
 
 
 class TestIndexOfOneChunk:
@@ -787,7 +787,7 @@ class TestRefreshBuilds:
 
 
 class TestRefreshBesideAServer:
-    """ish --refresh walked and embedded a tree beside the ish-serve that keeps it."""
+    """ish --refresh walked and embedded a tree beside the ish-daemon that keeps it."""
 
     @pytest.fixture()
     def parent(self, project: Path) -> tuple[Path, list[str]]:

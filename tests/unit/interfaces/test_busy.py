@@ -39,7 +39,7 @@ class TestTheLine:
         _tty(monkeypatch, False)
         line = ProgressLine()
         line.show(_step())
-        line.note("ish-serve: starting")
+        line.note("ish-daemon: starting")
         line.clear()
         assert capsys.readouterr().err == ""
 
@@ -73,9 +73,9 @@ class TestTheLine:
         _tty(monkeypatch, True)
         line = ProgressLine()
         line.show(_step())
-        line.note("ish-serve: Embedded 8 of 16 chunks")
+        line.note("ish-daemon: Embedded 8 of 16 chunks")
         written = capsys.readouterr().err
-        assert written.endswith(f"{busy.MARK} ish-serve: Embedded 8 of 16 chunks\n")
+        assert written.endswith(f"{busy.MARK} ish-daemon: Embedded 8 of 16 chunks\n")
 
 
 class TestWhatTheTerminalCanShow:

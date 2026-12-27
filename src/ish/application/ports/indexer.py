@@ -7,12 +7,12 @@ no parser and no vectors, and it answers a signal while an index run works.
 Such a process and the program that started it send each other lines, each
 one JSON object. The program sends a request: a plan or a refresh. The other
 process sends each step and each line of its log, and then one answer: the
-owners, a problem, or neither. Both ends make and read the objects with the
+plan, a problem, or neither. Both ends make and read the objects with the
 functions below, so the two forms are always the same.
 """
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -29,25 +29,44 @@ class Owner:
     """A tree whose index a refresh visits, and what that index records.
 
     *identity* is the repository and the checkout of the index, or None when
-    nobody knows them yet.
+    nobody knows them yet. *interval* is ``refresh_seconds`` of the tree.
+    *checked* is the end of the last complete check of the index, in seconds of
+    the wall clock, or None when no such time is on record.
     """
 
     tree: Path
     identity: RepositoryCheckout | None = None
+    interval: float = 0.0
+    checked: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """What a refresh of one path means.
+
+    *tree* is the path with each link and each ``..`` resolved, and *identity*
+    is its own repository and checkout. *owners* holds each index to visit, in
+    order. *interval* is ``refresh_seconds`` of the path. *left* maps the tree
+    of each of these indexes that this ish must not write to the reason.
+    """
+
+    tree: Path
+    owners: tuple[Owner, ...] = ()
+    identity: RepositoryCheckout = (None, None)
+    interval: float = 0.0
+    left: Mapping[Path, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
 class Job:
     """One refresh of the index of *owner*.
 
-    With *create*, build an index that is not there. With *wait*, wait for
-    another program that writes the index. *warm* names a tree whose model
-    must stay loaded: embed a short query with it after the refresh.
+    With *create*, build an index that is not there. *warm* names a tree whose
+    model must stay loaded: embed a short query with it after the refresh.
     """
 
     owner: Owner
     create: bool = False
-    wait: bool = False
     warm: Path | None = None
 
 
@@ -77,8 +96,8 @@ class Indexer(Protocol):
 
     def plan(
         self, path: Path, *, create: bool = False, checkouts: bool = False
-    ) -> Sequence[Owner]:
-        """Return each index that a refresh of *path* visits, in order.
+    ) -> Plan | None:
+        """Return what a refresh of *path* means, or None when it is no directory.
 
         *create* and *checkouts* have the meaning that they have for
         ``application.refresh.plan()``.
@@ -112,26 +131,43 @@ def job_request(job: Job) -> Line:
     return {
         "refresh": _owner_line(job.owner),
         "create": job.create,
-        "wait": job.wait,
         "warm": _text(job.warm),
     }
 
 
 def job_of(line: Line) -> Job:
     """Return the job of a request that ``job_request()`` made."""
-    return Job(
-        _owner_of(line["refresh"]), line["create"], line["wait"], _path(line["warm"])
+    return Job(_owner_of(line["refresh"]), line["create"], _path(line["warm"]))
+
+
+def plan_answer(plan: Plan | None) -> Line:
+    """Return the answer to a request for a plan."""
+    if plan is None:
+        return {"plan": None}
+    return {
+        "plan": {
+            "tree": str(plan.tree),
+            "owners": [_owner_line(owner) for owner in plan.owners],
+            "identity": [_text(path) for path in plan.identity],
+            "interval": plan.interval,
+            "left": {str(tree): why for tree, why in plan.left.items()},
+        }
+    }
+
+
+def plan_of(line: Line) -> Plan | None:
+    """Return the plan of an answer that ``plan_answer()`` made."""
+    plan = line["plan"]
+    if plan is None:
+        return None
+    repository, checkout = plan["identity"]
+    return Plan(
+        tree=Path(plan["tree"]),
+        owners=tuple(_owner_of(entry) for entry in plan["owners"]),
+        identity=(_path(repository), _path(checkout)),
+        interval=plan["interval"],
+        left={Path(tree): why for tree, why in plan["left"].items()},
     )
-
-
-def owners_answer(owners: Sequence[Owner]) -> Line:
-    """Return the answer to a plan."""
-    return {"owners": [_owner_line(owner) for owner in owners]}
-
-
-def owners_of(line: Line) -> list[Owner]:
-    """Return the owners of an answer that ``owners_answer()`` made."""
-    return [_owner_of(entry) for entry in line["owners"]]
 
 
 def step_event(step: Progress) -> Line:
@@ -163,15 +199,17 @@ def _owner_line(owner: Owner) -> Line:
     return {
         "tree": str(owner.tree),
         "identity": None if identity is None else [_text(path) for path in identity],
+        "interval": owner.interval,
+        "checked": owner.checked,
     }
 
 
 def _owner_of(line: Line) -> Owner:
-    tree, identity = Path(line["tree"]), line["identity"]
-    if identity is None:
-        return Owner(tree)
-    repository, checkout = identity
-    return Owner(tree, (_path(repository), _path(checkout)))
+    identity = line["identity"]
+    if identity is not None:
+        repository, checkout = identity
+        identity = _path(repository), _path(checkout)
+    return Owner(Path(line["tree"]), identity, line["interval"], line["checked"])
 
 
 def _text(path: Path | None) -> str | None:

@@ -70,7 +70,7 @@ that concerns your machine, and not the one tree, is yours too:
 | `cache_dir` | the stored index that a search and an answer read |
 | `ask_trace` | the file that gets the text of each prompt |
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
-| `serve_trees` | which folders `ish serve` reads and keeps an index of |
+| `serve_trees` | which folders `ish daemon` reads and keeps an index of |
 | `ollama_pull`, `check_updates`, `plugins` | whether ish pulls a model, asks PyPI for a newer version, and loads your parsers |
 | `extensions` | the installed packages whose code ish runs |
 
@@ -187,7 +187,7 @@ revision = "main"
   names as `HEAD`.
 - Every search reads the index of each tree beside its own, and filters
   its results the same way.
-- `ish --refresh` and `ish-serve` bring each tree up to date after the
+- `ish --refresh` and `ish-daemon` bring each tree up to date after the
   trees of this machine. A server that cannot be reached stops its own
   tree, and the run goes on. A search never asks a server.
 - ish reads each file into memory. Nothing of the text is written to
@@ -223,7 +223,7 @@ path = "~/work/board"
   `revision` and no `link`.
 - Every search reads its index beside its own, as it reads a tree on a
   server. A search of a directory inside it reads only that part.
-- `ish --refresh` and `ish-serve` bring it up to date, after the trees
+- `ish --refresh` and `ish-daemon` bring it up to date, after the trees
   of this machine and before the trees on a server. A directory that is
   gone is left out with a warning.
 - The line and text output name a file of it as `hwe/board/src/a.c`.
@@ -699,7 +699,7 @@ defaults
 |---|---|---|
 | config, user parsers, login tokens | `$XDG_CONFIG_HOME/ish`, else `~/.config/ish` | `%APPDATA%\ish` |
 | indexes, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
-| status of `ish-serve`, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
+| status of `ish-daemon`, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
 
 - An XDG variable that you set wins on every system, Windows too.
 - macOS uses the XDG paths, as uv, gh, and git do.
@@ -734,7 +734,7 @@ Set any option from the environment with the `ISH_` prefix, for example
 ### Options that decide what an index holds
 
 Several programs read and refresh one stored index: a shell, an editor, an
-agent, and `ish serve`. When they divide the files in different ways, each
+agent, and `ish daemon`. When they divide the files in different ways, each
 reads every file again after the other. So the config files of one tree decide
 these options for each read and each refresh of a stored index:
 
@@ -801,7 +801,7 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
 - A config file that ish cannot read, such as one with a syntax error, stops the
   refresh of its own tree. So does a value that ish cannot use, such as a wrong
   regular expression in `exclude`, and an embedding model that is not on the
-  machine. `--refresh`, `ish serve`, and `ish mcp` name the tree in one warning
+  machine. `--refresh`, `ish daemon`, and `ish mcp` name the tree in one warning
   and refresh the other trees.
 
 ## Read more of each chunk
@@ -921,7 +921,7 @@ command.
 The embedder and the `ollama` language model use the same address. The
 language model refuses a daemon that is not on this machine. `ish doctor`
 shows the address with no user and no query. A program that runs, such as
-`ish mcp` or the window, keeps its address until it starts again. `ish serve`
+`ish mcp` or the window, keeps its address until it starts again. `ish daemon`
 reads the option again at each refresh.
 
 ## Pull a missing embedding model

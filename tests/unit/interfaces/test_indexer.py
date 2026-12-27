@@ -1,4 +1,4 @@
-"""Test the program that refreshes one index at a time for ``ish-serve``.
+"""Test the program that refreshes one index at a time for ``ish-daemon``.
 
 The program runs in the process of the test, on pipes. The tests under
 ``tests/integration`` run it as a process.
@@ -12,7 +12,6 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +21,12 @@ from ish import bootstrap
 from ish.adapters.vector_store.sqlite._lock import writing
 from ish.application.ports import indexer as lines
 from ish.application.ports.indexer import Indexer, Job, Owner
-from ish.application.progress import EMBED, HELD, READ, WAIT, Progress
+from ish.application.progress import EMBED, FAILED, HELD, READ, Progress
 from ish.interfaces import indexer
 from ish.interfaces.indexer import InProcess
+from ish.interfaces.python.api import Ish
 from ish.settings import Settings, user_config_path
-from tests.unit.interfaces.test_daemon import StubEmbedder
+from tests.unit.interfaces.daemon.stub import StubEmbedder
 
 SECRET = "hunter2"
 
@@ -114,7 +114,8 @@ class TestTheProgram:
         code, events = child.run()
         assert code == 0
         planned, refreshed = answers(events)
-        assert [owner.tree for owner in lines.owners_of(planned)] == [tree]
+        made = lines.plan_of(planned)
+        assert made is not None and [owner.tree for owner in made.owners] == [tree]
         assert planned["leaves"] is False
         assert refreshed == {"leaves": True}
         steps = [lines.step_of(event) for event in events if "step" in event]
@@ -165,15 +166,15 @@ class TestTheProgram:
     ) -> None:
         """A library that prints would break a line, and a child could read one."""
 
-        def noisy(*_args, **_options) -> list[Owner]:
+        def noisy(*_args, **_options) -> None:
             os.write(child.taken, b"a word of a library\n")
             assert os.read(child.given, 10) == b""
-            return []
+            return None
 
         monkeypatch.setattr(InProcess, "plan", noisy)
         take(monkeypatch, 1)
         child.ask(plan(tree), plan(tree))
-        assert child.run()[1] == [{"owners": [], "leaves": False}]
+        assert child.run()[1] == [{"plan": None, "leaves": False}]
         assert os.read(child.errors_read, 100) == b"a word of a library\n"
         child.close()
 
@@ -192,7 +193,7 @@ class TestTheProgram:
         with pytest.raises(SystemExit) as left:
             runpy.run_module(bootstrap.INDEXER, run_name="__main__")
         assert left.value.code == 0
-        assert "ish-serve" in capsys.readouterr().out
+        assert "ish-daemon" in capsys.readouterr().out
 
 
 class TestAFailure:
@@ -325,27 +326,67 @@ class TestInProcess:
         assert steps[-1].left_out
         assert made.changed is False
 
-    def test_it_waits_for_another_program_when_the_job_says_so(
+    def test_it_passes_an_index_by_that_another_program_writes(
         self, tree: Path
     ) -> None:
-        """``ish serve --once`` waits, and a round goes on without the index."""
         InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
-        (tree / "b.py").write_text("def b():\n    pass\n")
         index = bootstrap.catalog(Settings()).path_for(tree)
         stages: list[str] = []
-        with ExitStack() as other:
-            other.enter_context(writing(index, tree))
+        with writing(index, tree):
+            InProcess().refresh(
+                Job(Owner(tree)), lambda progress: stages.append(progress.stage)
+            )
+        assert stages[-1] == HELD
 
-            def step(progress: Progress) -> None:
-                stages.append(progress.stage)
-                if progress.stage == WAIT:
-                    other.close()
+    def test_a_plan_says_what_a_keeper_must_know(self, tree: Path, monkeypatch) -> None:
+        """The program that asks reads no file of a tree itself."""
+        (tree / "ish.toml").write_text("refresh_seconds = 7\n")
+        inner = tree / "inner"
+        (inner / ".ish").mkdir(parents=True)
+        (inner / ".ish" / "config.toml").write_text("refresh_seconds = 9\n")
+        (inner / "b.py").write_text("def b():\n    pass\n")
+        made = InProcess()
+        beside = tree.parent / "beside"
+        beside.mkdir()
+        for path in (inner, tree, beside):
+            made.refresh(Job(Owner(path), create=True), lambda _step: None)
+        monkeypatch.setattr(
+            bootstrap, "repository_identity", lambda root: (tree / ".git", root)
+        )
+        found = made.plan(tree / "inner" / "..", create=True)
+        assert found is not None
+        assert (found.tree, found.identity) == (tree, (tree / ".git", tree))
+        assert (found.interval, found.left) == (7.0, {})
+        assert {owner.tree: owner.interval for owner in found.owners} == {
+            tree: 7.0,
+            inner: 9.0,
+        }
+        assert all(owner.checked is not None for owner in found.owners)
 
-            InProcess().refresh(Job(Owner(tree)), step)
-            assert stages.pop() == HELD
-            InProcess().refresh(Job(Owner(tree), wait=True), step)
-        assert WAIT in stages
-        assert stages[-1] == EMBED
+    def test_a_plan_gives_no_check_of_an_index_whose_file_is_gone(
+        self, tree: Path
+    ) -> None:
+        """The daemon took it for an index that is there, and never built it again."""
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        bootstrap.catalog(Settings()).path_for(tree).unlink()
+        found = InProcess().plan(tree, create=True)
+        assert found is not None
+        assert [(owner.tree, owner.checked) for owner in found.owners] == [(tree, None)]
+
+    def test_a_path_that_is_no_directory_has_no_plan(self, tree: Path) -> None:
+        assert InProcess().plan(tree / "a.py", create=True) is None
+        assert InProcess().plan(tree / "gone", create=True) is None
+
+    def test_a_tree_that_went_after_its_plan_keeps_its_chunks(self, tree: Path) -> None:
+        """The refresh read it as a tree with no file."""
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        tree.rename(tree.parent / "away")
+        steps: list[Progress] = []
+        InProcess().refresh(Job(Owner(tree), create=True), steps.append)
+        assert steps[-1].stage == FAILED
+        (tree.parent / "away").rename(tree)
+        with Ish(tree) as ish:
+            assert ish.held() == 1
 
     def test_it_asks_git_nothing_that_the_plan_knows(
         self, tree: Path, monkeypatch
@@ -353,7 +394,9 @@ class TestInProcess:
         """Each round of an idle tree would pay for one more process of git."""
         subprocess.run(["git", "init", "-q", str(tree)], check=True)
         InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
-        (owner,) = InProcess().plan(tree)
+        found = InProcess().plan(tree)
+        assert found is not None
+        (owner,) = found.owners
         asked: list[Path] = []
         monkeypatch.setattr(bootstrap, "repository_identity", asked.append)
         InProcess().refresh(Job(owner), lambda _step: None)

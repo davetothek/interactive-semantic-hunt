@@ -33,7 +33,7 @@ class TestTheStateOfAnIndex:
 
     def test_an_index_that_a_server_builds_asks_for_no_second_build(self) -> None:
         assert no_index(TREE, building=True) == (
-            f"{TREE} has no index yet. ish-serve is building it."
+            f"{TREE} has no index yet. ish-daemon is building it."
         )
 
     def test_a_refresh_that_runs(self) -> None:
@@ -88,7 +88,7 @@ class TestTheAgeOfAnIndex:
 class TestIndexesThatNobodyKeeps:
     def test_one(self) -> None:
         assert not_kept(TREE, {TREE / "a": NOW - 3 * HOUR}, NOW) == (
-            f"Reading 1 stored index under {TREE} that no ish-serve keeps current, "
+            f"Reading 1 stored index under {TREE} that no ish-daemon keeps current, "
             f"without refreshing them: {TREE / 'a'}. Last complete check: 3 h ago. "
             "Pass --refresh to bring them up to date first."
         )

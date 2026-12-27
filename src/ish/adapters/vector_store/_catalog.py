@@ -190,8 +190,12 @@ class IndexCatalog:
         return None if found is None else found.mark
 
     def checked(self, index: Path) -> float | None:
-        """Return when the last complete pass over the tree of *index* ended."""
-        return read_checked(index)
+        """Return when the last complete pass over the tree of *index* ended.
+
+        The time is a file of its own, which can outlive an index that a person
+        deletes by hand. It describes nothing then.
+        """
+        return read_checked(index) if os.path.exists(index) else None
 
     def holds(
         self, tree: Path, path: Path, part: Sequence[int | str | None] = ()

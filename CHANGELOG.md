@@ -26,20 +26,45 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `ish serve` refreshes each index in a child process, which leaves after a
-  refresh that changed an index. After the first index of this repository, the
-  server holds 32 MB of memory against 90 before. ctrl+c and `SIGTERM` end the
-  server during a refresh, and each file that the refresh wrote stays.
-- When a refresh of `ish serve` fails with an error that ish has no text for, the
+- `ish daemon` replaces `ish serve`, and `ish-daemon` replaces `ish-serve`. It
+  keeps the trees that `serve_trees` names, and takes no tree on its line. What
+  to run in place of each old command:
+  - `ish serve PATH`: `ish service add PATH` once, then `ish daemon`. A container
+    can run `ISH_SERVE_TREES=PATH ish daemon`.
+  - `ish serve --once PATH`: `ish index PATH`, or `ish --refresh PATH` for each
+    index below it and its trees on a server.
+  - the service: `ish install service`, once after the update. The service of
+    an earlier release ends with an error until then, and each client refreshes
+    what it reads. The command removes the old service and installs the new one,
+    which has the name `ish-daemon`.
+- `ish daemon` waits 30 s after a failed refresh, then 1, 5, and 30 minutes. A
+  client that asks for a refresh ends the wait. Before, it tried again on each
+  interval.
+- `ish daemon` keeps a tree in its list when its folder is gone, and looks again.
+  Its status goes, so each client refreshes itself. Before, the server dropped
+  the tree, or did not start.
+- One `ish daemon` runs for each data directory of a user, and a second one exits.
+  On a disk that has no file locks, a second one that starts before the first has
+  written a status file runs too.
+- `ish daemon` refreshes each index on the `refresh_seconds` of its own tree.
+  Before, one interval held for every index below a path of the list. The last
+  refresh that `ish service`, `ish doctor`, and the window show is the one of the
+  index that waits longest.
+- `ish daemon` refreshes each index in a child process, which leaves after a
+  refresh that changed an index. An idle `ish daemon` holds about 30 MB of
+  memory. `ish serve` held 90 after the first index of this repository. ctrl+c
+  and `SIGTERM` end the daemon during a refresh, and each file that the refresh
+  wrote stays.
+- When a refresh of `ish daemon` fails with an error that ish has no text for, the
   log gives the type and the place of the error. It leaves the text out, because
   the text can hold a secret.
 - The config files alone decide what a stored index holds, through options such
   as `max_chunks`, `exclude`, `model`, and `sources`. An `ISH_*` variable, a
   flag, a keyword of `Ish`, and a file that `--config` or `ISH_CONFIG` names do
   not change these options there. This holds for each search, `ish index`,
-  `--refresh`, `ish serve`, and `ish mcp`. Before, two programs with different variables
-  read every file of one index again in turn. ish warns once for each such
-  option and names the file to set it in. Move the option there before you
+  `--refresh`, `ish daemon`, and `ish mcp`. Before, two programs with different
+  variables read every file of one index again in turn. ish warns once for each
+  such option and names the file to set it in. Move the option there before you
   update a server that sets one, such as `ISH_SOURCES` in a container. With
   `ISH_MODEL` or `ISH_EMBEDDER` left in place, the next refresh embeds the whole
   index again with the model of the files. An index in memory (`--no-cache`)
@@ -71,7 +96,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and a search still answers from the index. Before, an old `ish mcp` or
   `ish serve` and a new one read every file of the index again in turn. Update
   the older one, or take the index with `ish index --reindex PATH`. This release is
-  the first with the rule, so start each `ish serve` and `ish mcp` again after
+  the first with the rule, so start each `ish mcp` again after
   the update.
 - A search of a parent, and of the sources beside a tree, only reads their
   indexes. It makes, changes, and drops no table, and writes no matrix file. An
@@ -104,14 +129,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A refresh after a change of `model` or `embedder` embeds each stored chunk
   with the new model. Before, a search by meaning missed each unchanged file
   until `ish index --reindex`.
-- `--refresh`, `ish serve`, and the refresh of `ish mcp` no longer empty the
+- `--refresh`, `ish daemon`, and the refresh of `ish mcp` no longer empty the
   index of a source that the user config file does not name. Before, a refresh
   of a directory that holds the index directory, such as the home directory,
   did so.
 - A search finds each chunk after another checkout of the repository embeds its
   text. Before, a search during that work saved a matrix file without the
   chunk, and later searches by meaning missed it.
-- An `ish serve` that leaves an index names it in its status, and each client
+- An `ish daemon` that leaves an index names it in its status, and each client
   then refreshes that index itself. `ish doctor` gives the reason.
 - ish keeps the files of a package of `extensions` in an index when the package
   is not installed. Before, two installs, one without the package, removed and
@@ -121,7 +146,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   The other indexes of a search still answer.
 - When a damaged index stops the change to the tables of a new release, ish names
   the file and the command that deletes it. A search leaves the index out with a
-  warning, and `ish serve` goes on with its other trees. An open picker, window,
+  warning, and `ish daemon` goes on with its other trees. An open picker, window,
   or `ish mcp` reads the index again after the repair.
 - `ish index` and a plain search in the directory of a source that the user
   config file does not name no longer empty its index. `ish index` says why it
@@ -130,7 +155,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   files that git ignores there from the index of the folder. The next refresh of
   the folder added them again.
 - A new file of a repository inside an indexed plain folder joins the results
-  while `ish serve` runs on another worktree of that repository. Before, that
+  while `ish daemon` runs on another worktree of that repository. Before, that
   server counted as the one that refreshes the folder, and it never did. A
   server that runs on the repository itself now refreshes the folder too.
 - The errors of the `llama.cpp` and `st` backends name the config file to set

@@ -58,13 +58,9 @@ def test_nothing_starts_before_the_first_request(child: Make) -> None:
     indexer.stop()
 
 
-def test_a_plan_gives_the_owners(child: Make) -> None:
-    indexer = child(
-        "tree = ask()['plan']\n"
-        "say(owners=[{'tree': tree, 'identity': None}], leaves=False)\n"
-        "ask()\n"
-    )
-    assert indexer.plan(TREE) == [Owner(TREE)]
+def test_a_plan_of_no_directory(child: Make) -> None:
+    indexer = child("assert ask()['plan']\nsay(plan=None, leaves=False)\nask()\n")
+    assert indexer.plan(TREE) is None
 
 
 def test_the_steps_come_in_order_and_one_child_takes_each_request(

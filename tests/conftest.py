@@ -60,7 +60,7 @@ def isolated_config(tmp_path_factory, monkeypatch):
     # The index lives under the data directory, so isolate that too or a
     # test writes into the developer's own indexes.
     monkeypatch.setenv("XDG_DATA_HOME", str(base / "data"))
-    # The status of a running ish-serve lives under the runtime
+    # The status of a running ish-daemon lives under the runtime
     # directory, and a test must never read the developer's server.
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(base / "run"))
     # The window and the picker remember state, and the last answer of
@@ -90,7 +90,7 @@ def offline_pypi(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def build_indexer(monkeypatch):
-    """Refresh in the process of the test where ``ish-serve`` starts a child.
+    """Refresh in the process of the test where ``ish-daemon`` starts a child.
 
     The fakes of a test then reach the refresh. A test of the child itself
     takes the real function, which this fixture returns.

@@ -7,7 +7,10 @@ from pathlib import Path
 from ish.adapters.service_manager._manager import Manager
 from ish.application.ports.service_manager import ServiceState
 
-LABEL = "io.github.davetothek.ish.serve"
+LABEL = "io.github.davetothek.ish.daemon"
+
+REPLACED = "io.github.davetothek.ish.serve"
+"""The agent of a release up to 0.29.0, as ``_manager.REPLACED`` says."""
 
 
 class Launchd(Manager):
@@ -16,7 +19,10 @@ class Launchd(Manager):
     @property
     def plist(self) -> Path:
         """Return the file of the agent."""
-        return self._home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+        return self._plist(LABEL)
+
+    def _plist(self, label: str) -> Path:
+        return self._home / "Library" / "LaunchAgents" / f"{label}.plist"
 
     def _domain(self) -> str:
         # Only a Unix defines it.
@@ -35,13 +41,22 @@ class Launchd(Manager):
         )
 
     def install(self, path: str) -> None:
+        self._remove_replaced()
         self.plist.parent.mkdir(parents=True, exist_ok=True)
         self.plist.write_bytes(self.text(path))
         self._call(["launchctl", "bootstrap", self._domain(), str(self.plist)])
 
     def uninstall(self) -> None:
-        self._call(["launchctl", "bootout", f"{self._domain()}/{LABEL}"], check=False)
-        self.plist.unlink(missing_ok=True)
+        self._remove_replaced()
+        self._remove(LABEL)
+
+    def _remove_replaced(self) -> None:
+        if self._plist(REPLACED).is_file():
+            self._remove(REPLACED)
+
+    def _remove(self, label: str) -> None:
+        self._call(["launchctl", "bootout", f"{self._domain()}/{label}"], check=False)
+        self._plist(label).unlink(missing_ok=True)
 
     def start(self) -> None:
         self._call(["launchctl", "kickstart", f"{self._domain()}/{LABEL}"])

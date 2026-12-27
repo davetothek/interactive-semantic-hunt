@@ -593,7 +593,7 @@ class TestRefreshReportsProgress:
 
 
 class TestAQueryBesideAServer:
-    """Verify a query reads what ish-serve wrote, and says when it is still writing.
+    """Verify a query reads what ish-daemon wrote, and says when it is still writing.
 
     A run that refreshed the index itself would walk and embed beside
     the server. One that said nothing would answer from an index that
@@ -655,7 +655,7 @@ class TestAQueryBesideAServer:
         assert main(["config", str(stored)]) == 0
         err = capsys.readouterr().err
         assert walked == []
-        assert "ish-serve: Refreshing 1 of 1: proj, Embedded 8 of 16 chunks" in err
+        assert "ish-daemon: Refreshing 1 of 1: proj, Embedded 8 of 16 chunks" in err
 
     def test_a_server_between_refreshes_is_not_mentioned(
         self, stored: Path, monkeypatch, capsys
@@ -663,7 +663,7 @@ class TestAQueryBesideAServer:
         self._keep(stored, None)
         self._terminal(monkeypatch)
         assert main(["config", str(stored)]) == 0
-        assert "ish-serve" not in capsys.readouterr().err
+        assert "ish-daemon" not in capsys.readouterr().err
 
     def test_without_a_server_the_run_shows_its_own_progress(
         self, project: Path, offline, monkeypatch, capsys
@@ -673,7 +673,7 @@ class TestAQueryBesideAServer:
         captured = capsys.readouterr()
         assert "Looking for source files" in captured.err
         assert "Embedded 4 of 4 chunks" in captured.err
-        assert "ish-serve" not in captured.err
+        assert "ish-daemon" not in captured.err
         assert "load_config" in captured.out
 
     @pytest.mark.parametrize("refreshing", [None, "Embedded 8 of 16 chunks"])
@@ -690,7 +690,7 @@ class TestAQueryBesideAServer:
         assert main(line) == 0
         beside = capsys.readouterr()
         assert beside.out == alone
-        assert "ish-serve" not in beside.err
+        assert "ish-daemon" not in beside.err
 
     @pytest.mark.parametrize("words", [["index"], ["--refresh", "config"]])
     def test_a_run_with_no_cache_asks_nothing_of_the_server(
@@ -702,7 +702,7 @@ class TestAQueryBesideAServer:
         assert main([*words, str(project), "--no-cache"]) == 0
         said = capsys.readouterr()
         assert "4 chunks" in said.err or "load_config" in said.out
-        assert "ish-serve" not in said.err
+        assert "ish-daemon" not in said.err
         assert not heartbeat.nudge_for(project).exists()
 
 

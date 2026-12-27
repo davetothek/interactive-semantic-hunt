@@ -153,9 +153,9 @@ On a terminal, enter opens the result in that terminal instead.
 ### A tree with no index
 
 A search, a question, and a chat read an index, and build none. Run
-`ish index PATH` to build the index of a tree, or `ish serve PATH` to
-keep it current. A search of a tree with no index says so, names the
-command, and exits with 1. When a source or place of `sources` beside
+`ish index PATH` to build the index of a tree. To keep it current, see
+[Keep the index current](indexing.md#keep-the-index-current). A search of a
+tree with no index says so, names the command, and exits with 1. When a source or place of `sources` beside
 the tree has an index, the search answers from it, says that the tree
 itself has no index, and exits with 3.
 
@@ -514,7 +514,7 @@ embedded a file, the chat says "The index is up to date." at its end.
 When the refresh fails, no question refreshes on its way. Each reply
 says why the refresh failed and that the index can be out of date, and
 the next `ish chat` tries again. A model that does not load says
-"Could not load the model" apart. When `ish serve` keeps the tree, the
+"Could not load the model" apart. When `ish daemon` keeps the tree, the
 chat refreshes nothing. A chat of a tree with no index says so, as a search
 does. See [A tree with no index](#a-tree-with-no-index).
 
@@ -654,7 +654,7 @@ ish.example.com   Team server · signed in as sam until 2026-05-01 09:00
 
 The list holds the open tree, the 8 trees you opened last with this
 list, with `/tree`, or in `ish gui`, the trees of `serve_trees`, and the
-trees that an `ish serve` keeps now. The server comes last, when `remote` in your
+trees that `ish daemon` keeps now. The server comes last, when `remote` in your
 user config file or `ISH_REMOTE` names one. With [several
 servers](#give-each-server-a-name), each one has a row with its name.
 
@@ -1493,7 +1493,7 @@ The rail on the left holds three places:
   leaves at its next step, and the status line says so meanwhile. A
   second switch waits for the first, and the window opens the tree
   asked for last. Only Build the index in Trees builds the index of a tree with
-  none. When `ish serve` keeps the tree, the window refreshes nothing.
+  none. When `ish daemon` keeps the tree, the window refreshes nothing.
 - **Chat** answers a question from the tree. It is the one place of
   the window that asks. See [Chat in the window](#chat-in-the-window).
 - **Trees** shows what ish keeps searchable on this machine, and how
@@ -1509,7 +1509,7 @@ The rail on the left holds three places:
 
   Below the cards, each tree of this machine has a row: the trees opened
   last, the trees that `serve_trees` names, and the trees a running
-  `ish serve` keeps. A pill says how fresh the index is: up to date, a
+  `ish daemon` keeps. A pill says how fresh the index is: up to date, a
   refresh with its bar, no index with Build the index, left as it is, cannot
   read, or a folder that is gone. ish leaves an index as it is when [a
   newer ish](indexing.md#two-releases-of-ish-and-one-index) divided its
@@ -1526,8 +1526,8 @@ The rail on the left holds three places:
   list, marked open, until another tree opens. A tree with an index of
   its own also offers Delete the index. It asks first, and names the tree
   and the chunks of that index. It removes the index of that tree alone,
-  never an index below it. It refuses while `ish serve` keeps the tree,
-  because the server would build the index again. The window remembers a
+  never an index below it. It refuses while `ish daemon` keeps the tree,
+  because the daemon would build the index again. The window remembers a
   tree only when it has an index of its own, or when you open or build it
   in the window. A folder that only holds indexed trees, such as a home
   directory, shows while it is open and is not remembered. Add a tree
@@ -1981,7 +1981,7 @@ ish uninstall nvim                # remove it
 
 | Target | What it sets up |
 |---|---|
-| `service` | `ish serve` as a service of the user, as [run it as a service](indexing.md#run-it-as-a-service) says |
+| `service` | `ish daemon` as a service of the user, as [run it as a service](indexing.md#run-it-as-a-service) says |
 | `launcher` | a launcher of the window of a tree in the application menu. `--tree PATH` names the tree |
 | `completion` | the shell finishes a filter word. `--shell zsh` or `--shell bash` names a shell other than yours |
 | `nvim` | the Neovim client, as [use from Neovim](clients.md#use-from-neovim) says |
@@ -2017,23 +2017,23 @@ ish doctor ~/src/firmware
   ok  Embedder: nomic-embed-text at http://localhost:11434 answers a query in 310 ms.
   ok  Language model: claude-cli: sonnet
   ok  Index: ~/src/firmware: 7508 chunks in 335 files.
-  --  Servers: No ish-serve runs. A client refreshes the index itself.
-      Run: ish serve PATH, to keep a tree current.
+  --  Servers: No ish-daemon runs. A client refreshes the index itself.
+      Run: ish service add PATH, then ish install service
   ok  ish-mcp: ish-mcp 41213 of claude, 3 d old, 88 MB, 5.0 s of CPU, in ~/src/firmware
 warn  ish-mcp: ish-mcp 39870 of systemd, 16 d old, 240 MB, 19.0 s of CPU, in ~/src/firmware. Its host is gone.
       Run: kill 39870
-  --  Service: ish serve does not run as a service.
+  --  Service: ish daemon does not run as a service.
       Run: ish service add PATH, then ish install service
   ok  Remote: docs.example.com answers, ish 0.17.0.
 ```
 
 It reads each config file and names a key that no option has. It
-names each ish-serve that runs, and warns of one that leaves an index as
-it is. It says whether a service keeps trees current. It lists each
+names the ish-daemon that runs, with each tree it keeps, and warns of one that
+leaves an index as it is. It says whether a service keeps trees current. It lists each
 `ish-mcp` of the user: the host that started
 it, its age, its memory, its CPU time, and the tree it reads. It warns
 of a server whose host is gone, and suggests the service when two or
-more servers read one tree that no ish-serve keeps. Linux shows all of
+more servers read one tree that no ish-daemon keeps. Linux shows all of
 it, macOS shows no tree, and Windows lists no server. It asks
 the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It lists what each package of
@@ -2071,7 +2071,7 @@ installed it. A wrong tool would break the install. `ish update
 the window runs the same command, and only when you click it. Nothing
 updates by itself.
 
-A window or an `ish serve` that runs keeps the old version until it
-starts again. The child process of `ish serve`, which does each refresh, has the
-new version from the next refresh. Start the server again too, so both have the
+A window or an `ish daemon` that runs keeps the old version until it
+starts again. The child process of `ish daemon`, which does each refresh, has the
+new version from the next refresh. Start the daemon again too, so both have the
 same version.

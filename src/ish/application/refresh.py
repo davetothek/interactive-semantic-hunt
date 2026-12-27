@@ -205,7 +205,7 @@ def refresh_trees(
     """
     left = [tree for tree in trees if tree in kept]
     if left:
-        log.info("ish-serve keeps %s current. Leaving them out.", named_trees(left))
+        log.info("ish-daemon keeps %s current. Leaving them out.", named_trees(left))
         trees = [tree for tree in trees if tree not in kept]
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):

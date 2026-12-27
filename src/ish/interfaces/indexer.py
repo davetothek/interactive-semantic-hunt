@@ -1,6 +1,6 @@
 """Refresh one index at a time for the program that started this process.
 
-``ish-serve`` starts it as ``python -P -m ish.interfaces.indexer``. An index
+``ish-daemon`` starts it as ``python -P -m ish.interfaces.indexer``. An index
 run loads parsers and vectors, and Python keeps most of that memory. So the
 process leaves after a refresh that changed an index, and the server stays
 small. It stays after a refresh that changed nothing, because a start costs
@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from queue import Empty, SimpleQueue
 
@@ -27,7 +27,7 @@ from ish import bootstrap, programs
 from ish.application.ports import indexer as lines
 from ish.application.ports.daemon import Problem
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.indexer import Indexer, Job, Owner
+from ish.application.ports.indexer import Indexer, Job, Owner, Plan
 from ish.application.problems import problem_of, text_of
 from ish.application.progress import EMBED, Progress, ProgressCallback
 from ish.application.refresh import Misconfigured
@@ -62,6 +62,18 @@ def settings_of(tree: Path) -> Settings:
         return load_settings(projects=False)
 
 
+def _to_leave(settings: Settings, trees: Collection[Path]) -> dict[Path, str]:
+    """Return each of *trees* whose index this ish must not write, and why.
+
+    A look that fails stops no plan. The refresh of the index finds the reason.
+    """
+    try:
+        return bootstrap.indexes_to_leave(settings, lambda entry: entry.tree in trees)
+    except Exception as exc:
+        log.warning("Cannot tell which indexes to leave: %s", exc)
+        return {}
+
+
 class InProcess:
     """The ``Indexer`` that works in this process."""
 
@@ -79,12 +91,30 @@ class InProcess:
 
     def plan(
         self, path: Path, *, create: bool = False, checkouts: bool = False
-    ) -> list[Owner]:
-        """Return each index that a refresh of *path* visits, in order."""
+    ) -> Plan | None:
+        """Return what a refresh of *path* means, or None when it is no directory."""
+        if not path.is_dir():
+            return None
+        settings, resolved = settings_of(path), path.resolve()
         trees, identities = bootstrap.plan_refresh(
-            settings_of(path), path, checkouts=checkouts, create=create
+            settings, resolved, checkouts=checkouts, create=create
         )
-        return [Owner(tree, identities.get(tree)) for tree in trees]
+        catalog = bootstrap.catalog(settings)
+        return Plan(
+            tree=resolved,
+            owners=tuple(
+                Owner(
+                    tree,
+                    identities.get(tree),
+                    settings_of(tree).refresh_seconds,
+                    catalog.checked(catalog.path_for(tree)),
+                )
+                for tree in trees
+            ),
+            identity=bootstrap.repository_identity(resolved),
+            interval=settings.refresh_seconds,
+            left=_to_leave(settings, trees),
+        )
 
     def refresh(self, job: Job, on_step: ProgressCallback) -> None:
         """Refresh one index, and keep its model warm when *job* asks."""
@@ -102,7 +132,6 @@ class InProcess:
             job.owner.identity,
             note,
             create=job.create,
-            wait=job.wait,
             on_change=self._change,
         )
         if left_out is not None:
@@ -251,12 +280,12 @@ def _answer(request: lines.Line, indexer: Indexer, send: Send) -> lines.Line:
     """Do what *request* asks, and return the answer. Let no error leave."""
     try:
         if "plan" in request:
-            owners = indexer.plan(
+            plan = indexer.plan(
                 Path(request["plan"]),
                 create=request["create"],
                 checkouts=request["checkouts"],
             )
-            return lines.owners_answer(owners)
+            return lines.plan_answer(plan)
         indexer.refresh(
             lines.job_of(request), lambda step: send(lines.step_event(step))
         )
@@ -279,7 +308,7 @@ def main(
     """
     parser = argparse.ArgumentParser(
         prog=f"python -m {bootstrap.INDEXER}",
-        description="Refresh indexes for ish-serve, which starts this program.",
+        description="Refresh indexes for ish-daemon, which starts this program.",
     )
     parser.add_argument("-v", "--verbose", action="count", default=0)
     args = parser.parse_args(argv)

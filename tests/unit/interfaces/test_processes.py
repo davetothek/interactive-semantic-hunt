@@ -86,7 +86,7 @@ class TestTheCommandLine:
             ["python3"],
             ["uv", "run", "ish-mcp"],
             ["/v/bin/python3", "/v/bin/ish", "remote", "mcp"],
-            ["/v/bin/python3", "/v/bin/ish-serve", "/src"],
+            ["/v/bin/python3", "/v/bin/ish-daemon", "/src"],
             ["nvim", "ish-mcp"],
         ],
     )

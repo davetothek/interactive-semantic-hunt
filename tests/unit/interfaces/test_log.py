@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from ish.interfaces import daemon
 from ish.interfaces.cli import complete, main, remote, setup
 from ish.interfaces.log import _Ansi, _DeltaFormatter, resolve_color, setup_logging
 from ish.interfaces.mcp import server
@@ -90,7 +89,6 @@ PROGRAMS: dict[str, tuple[Callable[[list[str]], int], list[str]]] = {
     "ish remote": (remote.main, ["query"]),
     "ish setup": (setup.main, ["--status"]),
     "ish-complete": (complete.main, ["lang:"]),
-    "ish-serve": (daemon.main, ["no-such-directory"]),
     "ish-mcp": (server.main, ["--http", "no-port"]),
 }
 

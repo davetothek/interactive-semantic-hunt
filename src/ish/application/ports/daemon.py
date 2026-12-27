@@ -70,7 +70,8 @@ class TreeState:
     """The state of the index of *tree*.
 
     *stage* is a stage of ``application.progress``, or None when no round
-    runs. *done* and *total* count what the stage counts.
+    runs. *done* and *total* count what the stage counts, and *reused* the
+    chunks that need no new vector.
 
     *checked* is the end of the last round that succeeded, in seconds of
     the wall clock, or None when the daemon knows of none. *chunks_changed*
@@ -86,6 +87,7 @@ class TreeState:
     stage: str | None = None
     done: int = 0
     total: int = 0
+    reused: int = 0
     checked: float | None = None
     chunks_changed: int = 0
     problem: Problem | None = None

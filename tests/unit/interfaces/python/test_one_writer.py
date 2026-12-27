@@ -293,7 +293,7 @@ class TestARefreshOfAReadDoesNotWait:
             tools.close()
 
     def test_a_round_of_a_server_passes_the_tree_by(self, tree, paused) -> None:
-        """``ish-serve`` and the watch of ``ish-mcp`` refresh through this call."""
+        """``ish-daemon`` and the watch of ``ish-mcp`` refresh through this call."""
         other = paused()
         assert (
             soon(lambda: bootstrap.refresh_indexes(Settings(), tree, create=True)) == []
