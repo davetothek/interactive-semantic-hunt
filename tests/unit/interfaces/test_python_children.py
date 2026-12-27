@@ -57,8 +57,8 @@ class TestAModuleOfTheTreeIsNotRun:
         assert (done.returncode, marker.exists()) == (0, False)
 
     def test_the_indexer(self, marker: Path) -> None:
-        words = bootstrap.indexer_command(2)
-        assert words[3:] == ["ish.interfaces.indexer", "-v", "-v"]
+        words = bootstrap.indexer_command(2, for_a_file=True)
+        assert words[3:] == ["ish.interfaces.indexer", "-v", "-v", "--for-a-file"]
         done = _run([*words, "--help"])
         assert (done.returncode, marker.exists()) == (0, False)
 

@@ -197,8 +197,8 @@ place of that, [run it as a service](#run-it-as-a-service).
 
 A daemon that runs reads the list again every 30 seconds, so a change needs no
 restart. The daemon refreshes a new path as soon as a child is free, and keeps the
-others as they are. It stops a refresh that only a removed path needs. With an empty list it goes on and waits for the
-next path. A start with an empty list ends at once, and says how to add a path.
+others as they are. It stops a refresh that only a removed path needs. With an empty list it says how to add a path, waits for one, and
+[ends after an hour with no use](#when-the-daemon-ends-by-itself).
 
 To delete an index too, wait until the daemon has read the list after
 `ish unwatch PATH`, then run `ish --forget PATH`. Before that, the daemon can build
@@ -321,6 +321,38 @@ changes, when the parsers change, or after the daemon starts again. With several
 such files, the daemon finds one in each try, 30 seconds apart. The tries come
 less often when the system kills the process, as it does when memory is short, or
 when each new version of one file ends the parser.
+
+### When the daemon ends by itself
+
+The daemon writes one line that says why it ends. A service that systemd or
+launchd runs starts again after each exit code but 0.
+
+| When | Exit code | The service |
+|---|---|---|
+| the list is empty, and no program used the daemon for an hour | 0 | stays stopped until the next login, or `ish service start` |
+| the disk holds another version of ish, after an update | 75 | starts again with the new version, about 10 seconds later |
+| the config names another `cache_dir` | 75 | starts again with the new directory, about 10 seconds later |
+
+The daemon looks for the last two before each refresh, and every 30 seconds. A
+refresh that runs then stops, and its next one starts where it left off. In a
+terminal, and as a task on Windows, nothing starts the daemon again: run
+`ish daemon`, or `ish service start`.
+
+A use is a call of a program that names a tree. A connection that is open, or a
+question for the status, is no use. A daemon that runs from a checkout of the
+source or an editable install does not end after a change of the version. While
+a config file has a mistake, a daemon that runs goes on with what it read before.
+
+`ish daemon --detached` is for a program that starts the daemon and leaves. It
+writes the log to `daemon.log` in
+[the state directory](configuration.md#where-ish-keeps-its-files), which only you
+can read, and keeps one old file of at most 1 MB. For an error that ish did not
+raise, the file gives the type, the place, and the reason of the system, such as
+`Permission denied`, and no other text. The text of an error of ish can quote the
+system, a server, or a value of your config. ish takes the user part and the query
+out of each URL in it. Such a daemon also ends with the exit code 1 when a refresh
+failed and none succeeded in the next 10 minutes. When the log cannot open, the
+daemon runs with no log.
 
 ### Run it as a service
 

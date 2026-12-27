@@ -26,7 +26,6 @@ from queue import Empty, SimpleQueue
 from ish import bootstrap, programs
 from ish.application.attempts import Attempts, tell_nobody
 from ish.application.ports import indexer as lines
-from ish.application.ports.daemon import Problem
 from ish.application.ports.embedder import Embedder
 from ish.application.ports.indexer import (
     Attempt,
@@ -38,12 +37,12 @@ from ish.application.ports.indexer import (
     Stops,
     never,
 )
-from ish.application.problems import problem_of, text_of
+from ish.application.problems import text_of
 from ish.application.progress import EMBED, Progress, ProgressCallback
-from ish.application.refresh import Misconfigured
 from ish.application.search import WARM_QUERY
 from ish.interfaces.installed import version
-from ish.interfaces.log import message_of, setup_logging
+from ish.interfaces.log import message_of, on_one_line, setup_logging
+from ish.interfaces.log_file import problem_for_a_person, without_text
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import ConfigError, Settings, load_settings
@@ -193,19 +192,23 @@ class InProcess:
                 self._warmed = decided
             self._embedder.embed_query(WARM_QUERY)
         except Exception as exc:  # noqa: BLE001 - a query reports it
-            log.info("Cannot warm the backend: %s", text_of(_problem_of(exc)))
+            log.info("Cannot warm the backend: %s", text_of(problem_for_a_person(exc)))
 
 
 class _Sender(logging.Handler):
     """Write each event, and each record of the log, as one line.
 
     The records of every thread come here, so one lock keeps each line whole.
-    A record keeps its message alone. A traceback can hold a secret.
+    A record keeps its message alone. A traceback can hold a secret. *shown* gives
+    what the message shows of each argument.
     """
 
-    def __init__(self, descriptor: int) -> None:
+    def __init__(
+        self, descriptor: int, shown: Callable[[object], object] = on_one_line
+    ) -> None:
         super().__init__()
         self._descriptor = descriptor
+        self._shown = shown
 
     def send(self, line: lines.Line) -> None:
         """Write *line*. Nobody reads it once the server is gone."""
@@ -220,7 +223,9 @@ class _Sender(logging.Handler):
             self.release()
 
     def emit(self, record: logging.LogRecord) -> None:
-        self.send({"log": [record.levelno, record.name, message_of(record)]})
+        self.send(
+            {"log": [record.levelno, record.name, message_of(record, self._shown)]}
+        )
 
 
 class _Requests:
@@ -319,13 +324,8 @@ def _answer(request: lines.Line, indexer: Indexer, send: Send) -> lines.Line:
             lines.job_of(request), lambda step: send(lines.step_event(step))
         )
     except Exception as exc:  # noqa: BLE001 - the server reports it
-        return lines.problem_answer(_problem_of(exc))
+        return lines.problem_answer(problem_for_a_person(exc))
     return {}
-
-
-def _problem_of(exc: Exception) -> Problem:
-    """Return the problem of *exc*, with the text of a config that is wrong."""
-    return problem_of(Misconfigured(str(exc)) if isinstance(exc, ConfigError) else exc)
 
 
 def main(
@@ -340,9 +340,14 @@ def main(
         description="Refresh indexes for ish-daemon, which starts this program.",
     )
     parser.add_argument("-v", "--verbose", action="count", default=0)
+    parser.add_argument(
+        "--for-a-file",
+        action="store_true",
+        help="Log less of an error, because a file keeps the log.",
+    )
     args = parser.parse_args(argv)
     given, taken = _own_streams(*streams)
-    sender = _Sender(taken)
+    sender = _Sender(taken, without_text if args.for_a_file else on_one_line)
     setup_logging(args.verbose, handler=sender)
     # The systemd manager sends SIGTERM to the server and to this process.
     with terminated_as_interrupt():

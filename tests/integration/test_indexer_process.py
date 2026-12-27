@@ -337,7 +337,13 @@ class TestTheServer:
             serving.process.send_signal(signal.SIGTERM)
         reason = "update" if end == "stop" else "asked"
         assert listens.rest()[-1]["params"] == {"reason": reason}
-        assert serving.end() == (0, "")
+        code, log = serving.end()
+        if end == "stop":
+            # The service then starts the version that the update brings.
+            assert code == 75
+            assert log.count("\n") == 1 and "another version of ish" in log
+        else:
+            assert (code, log) == (0, "")
         assert time.monotonic() - began < 7
         assert bootstrap.read_daemon() is None
         for program in programs:

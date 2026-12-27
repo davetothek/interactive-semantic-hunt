@@ -13,11 +13,13 @@ from types import SimpleNamespace
 import pytest
 
 from ish.application.board import Board
+from ish.application.ending import Ending
 from ish.application.keeping import (
     END_SECONDS,
     LIST_SECONDS,
     POST_SECONDS,
     Keeping,
+    Start,
 )
 from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
 from ish.application.ports.index_catalog import RepositoryCheckout
@@ -34,6 +36,7 @@ from ish.application.ports.indexer import (
     never,
 )
 from ish.application.progress import EMBED, HELD, LEFT, READ, REFRESH, Progress
+from ish.application.refresh import Misconfigured
 from ish.application.slots import LONG_SECONDS, SECOND_SECONDS, STEP_SECONDS
 from ish.application.watching import IN_USE_SECONDS, PARKED_SECONDS, WAITS
 from ish.domain.stamp import FileStamp
@@ -118,7 +121,9 @@ class Kept:
     starts other work beside it, on another slot, with no thread.
     """
 
-    def __init__(self, slots: int = 1) -> None:
+    def __init__(
+        self, slots: int = 1, ending: Ending | None = None, start: Start = at_once
+    ) -> None:
         self.now = 1000.0
         self.wall = WALL
         self.indexer = FakeIndexer()
@@ -130,7 +135,8 @@ class Kept:
             self.watch_list,
             clock=lambda: self.now,
             wall=lambda: self.wall,
-            start=at_once,
+            start=start,
+            ending=ending,
         )
 
     def keep(self, *plans: Plan) -> None:
@@ -567,7 +573,7 @@ class TestTheWatchList:
     ) -> None:
         kept.keep(plan(ONE))
         kept.loop(0)
-        kept.watch_list.error = ValueError("Cannot parse /c.toml: line 1")
+        kept.watch_list.error = Misconfigured("Cannot parse /c.toml: line 1")
         for _ in range(3):
             assert kept.loop(LIST_SECONDS) == [ONE]
         (said,) = [record.getMessage() for record in caplog.records]
@@ -578,7 +584,7 @@ class TestTheWatchList:
         kept.watch_list.error = None
         kept.loop(LIST_SECONDS)
         # An error can quote an option, and an option can hold a URL.
-        kept.watch_list.error = ValueError("not a URL: https://sam:pw@example.com")
+        kept.watch_list.error = Misconfigured("not a URL: https://sam:pw@example.com")
         kept.loop(LIST_SECONDS)
         assert len(caplog.records) == 2
         assert caplog.messages[1].endswith("not a URL: https://example.com")

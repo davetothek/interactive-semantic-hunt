@@ -49,11 +49,23 @@ class ProblemKind(StrEnum):
 
 
 class StopReason(StrEnum):
-    """Why a client asks the daemon to stop."""
+    """Why the daemon ends."""
 
     ASKED = "asked"
     UPDATE = "update"
+    """The disk holds another version of ish, or gets one now."""
     REPLACED = "replaced"
+    """A program starts a newer daemon."""
+    IDLE = "idle"
+    """The watch list is empty, and nobody used the daemon for a time."""
+    MOVED = "moved"
+    """The config of the user names another directory for the indexes."""
+    FAILED = "failed"
+    """All the work of a daemon that a host started failed for a time."""
+
+
+REASONS_TO_ASK = (StopReason.ASKED, StopReason.UPDATE, StopReason.REPLACED)
+"""The reasons that a program can give. The daemon finds the others itself."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +198,7 @@ class Daemon(Protocol):
         ...
 
     def stop(self, reason: StopReason) -> None:
-        """Ask the daemon to end now."""
+        """Ask the daemon to end now, for one of ``REASONS_TO_ASK``."""
         ...
 
     def close(self) -> None:

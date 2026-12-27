@@ -270,6 +270,18 @@ class TestServers:
     def test_no_server_says_how_to_start_one(self) -> None:
         (check,) = doctor.check_servers(lambda: [], lambda: 1000.0)
         assert check.level == doctor.INFO
+        assert check.detail.startswith("No ish-daemon runs.")
+
+    def test_a_daemon_that_keeps_no_path_is_named(self) -> None:
+        """It writes no status file."""
+        lock = bootstrap.build_daemon_lock()
+        assert lock.take()
+        (check,) = doctor.check_servers(lambda: [])
+        lock.free()
+        assert check.level == doctor.INFO
+        # The files of a daemon with another runtime directory do not show here.
+        assert check.detail.startswith("An ish-daemon runs, and ish finds no status")
+        assert check.fix == "To see each path of the list, run: ish watch"
 
     def test_each_live_server_says_what_it_does(self) -> None:
         live = [

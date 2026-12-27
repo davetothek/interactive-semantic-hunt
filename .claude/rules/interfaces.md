@@ -468,8 +468,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   traceback, and with a text only for an error that ish wrote for a person.
 - `ish-daemon` fills the index and answers no search. It keeps the paths of
   `watch_trees`, and takes no path on its line. `Keeping` reads the list
-  again every `LIST_SECONDS`, and keeps the last one when it does not read.
-  An empty list ends no daemon that runs. `Keeping` of
+  again every `LIST_SECONDS` and before an end with no use, and keeps the last one
+  when it does not read.
+  `Keeping` of
   `application/keeping.py` alone decides what runs next: a plan of each path,
   then one round of each index that it means, from the start, on the
   interval of each, or when nudged. A path means the indexes below it, the
@@ -477,6 +478,19 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the package `interfaces/daemon/` ask the disk nothing about a path of a
   tree: no stat, no resolve. The `Plan` of the `Indexer` gives the resolved
   path, its repository, and each interval. A test fails on each such call.
+- `Ending` of `application/ending.py` alone decides when `ish-daemon` ends by
+  itself. `Keeping` tells it of each use, success, and failure, and asks it. A use
+  is a call that names a tree. Each end goes through `Keeping.end()` with a
+  `StopReason`. `ENDS` of `interfaces/daemon/__init__.py` alone holds the exit
+  code and the sentence of each reason. A reason after which a service must start
+  again has a code that is not 0.
+- `ish-daemon` looks at the version and the index directory on the disk before
+  each job and every `LIST_SECONDS`. A look that fails ends nothing.
+- `ish-daemon --detached` logs through `interfaces/log_file.py`, and its children
+  get `--for-a-file`. That module alone decides what a log file shows of an error.
+  `main()` logs an error of its own thread before that log closes.
+  Give an error to a log message as an argument, never inside the text, so that
+  the module can see it.
 - A program calls `ish-daemon` over its channel: `watch`, `unwatch`, `index`,
   `status`, and `stop` of `interfaces/daemon/tools.py`. A call asks `Keeping` or
   reads the `Board`, and no more. `application/ports/daemon.py` alone writes and
@@ -489,9 +503,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - No thread of a connection holds the loop, a round, or the end of the daemon.
   Each limit of a connection is one constant of `interfaces/daemon/serving.py`,
   `interfaces/daemon/tools.py`, or the channel port.
-- `ish-daemon` gives no text of an error that ish did not write, on the socket or
-  in its log. Its threads start through `on_a_thread()` of
-  `interfaces/daemon/_threads.py`, and its `Server` gets `told()`.
+- `ish-daemon` gives no text of an error that ish did not raise, on the socket or
+  in its log. The reason that the system gives is the one exception. Its threads
+  start through `on_a_thread()` of `interfaces/daemon/_threads.py`, and its
+  `Server` gets `told()`.
 - `interfaces/protocol.py` alone turns a message into its reply, for `ish-mcp`
   and `ish-daemon`. It imports no transport and no front end.
 - A daemon whose doorway does not open keeps its trees, and says so once.

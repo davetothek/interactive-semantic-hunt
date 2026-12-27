@@ -110,7 +110,9 @@ def build_indexer(monkeypatch):
     from ish.interfaces.indexer import InProcess
 
     real = bootstrap.build_indexer
-    monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: InProcess())
+    monkeypatch.setattr(
+        bootstrap, "build_indexer", lambda *_given, **_named: InProcess()
+    )
     return real
 
 

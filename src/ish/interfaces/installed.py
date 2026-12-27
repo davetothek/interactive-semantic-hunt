@@ -49,14 +49,37 @@ class Installed:
     tool: str = ""
 
 
+UNKNOWN = "unknown"
+
+
 def version() -> str:
-    """Return the installed version of ish, or ``unknown`` for a source tree."""
+    """Return the installed version of ish, or ``UNKNOWN`` for a source tree.
+
+    Return ``UNKNOWN`` too while a tool writes the install. Python then raises an
+    error that depends on its version, or gives None.
+    """
     import importlib.metadata
 
     try:
-        return importlib.metadata.version(PACKAGE)
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+        return importlib.metadata.version(PACKAGE) or UNKNOWN
+    except Exception:  # noqa: BLE001 - see above
+        return UNKNOWN
+
+
+def replaced(loaded: str) -> bool:
+    """Return True when the disk holds another version of ish than *loaded*.
+
+    Return False while no version is known, and for code that did not come from the
+    install: an editable install, or a checkout of the source.
+    """
+    now = version()
+    if now == loaded or UNKNOWN in (now, loaded):
+        return False
+    import importlib.metadata
+
+    installed_at = importlib.metadata.distribution(PACKAGE).locate_file("ish")
+    # uv can link each file into its cache, so follow the links of the folder alone.
+    return Path(str(installed_at)).resolve() == Path(__file__).parents[1].resolve()
 
 
 def installed(prefix: Path, environ: Mapping[str, str] | None = None) -> Installed:

@@ -35,7 +35,13 @@ class TestComplete:
 
 
 class TestDaemon:
-    def test_it_starts_the_program_of_ish_daemon(self, project: Path, capsys) -> None:
+    def test_it_starts_the_program_of_ish_daemon(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        def interrupted(*_given) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(daemon.Keeping, "run", interrupted)
         assert run(["daemon"]) == 0
         assert "watch_trees names no path" in capsys.readouterr().err
 

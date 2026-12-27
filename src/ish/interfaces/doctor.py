@@ -314,10 +314,21 @@ def check_servers(
     server that finds nothing to index still reads as alive, so only the
     count shows that a search of the tree finds nothing. Warn for a server
     that leaves an index as it is, with its reason. Say when the last round of
-    a server did not refresh each index, because no client sees that.
+    a server did not refresh each index, because no client sees that. A server
+    that keeps no path writes no status, so only its lock shows it.
     """
     now = clock()
     live = [s for s in found() if s.fresh(now)]
+    if not live and services.daemon_runs():
+        return [
+            Check(
+                "Servers",
+                INFO,
+                "An ish-daemon runs, and ish finds no status of a path that it keeps. "
+                "A client refreshes the index itself.",
+                "To see each path of the list, run: ish watch",
+            )
+        ]
     if not live:
         return [
             Check(
