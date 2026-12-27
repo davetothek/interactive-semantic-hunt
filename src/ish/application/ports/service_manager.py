@@ -37,9 +37,7 @@ class ServiceManager(Starter, Protocol):
     the system does not answer.
 
     ``install()`` and ``uninstall()`` raise an ``OSError`` when they cannot
-    write or remove the file of the service. Each step, ``start()`` too,
-    raises a ``UnicodeDecodeError`` when it cannot decode what the system
-    prints.
+    write or remove the file of the service.
     """
 
     def install(self, path: str) -> None:

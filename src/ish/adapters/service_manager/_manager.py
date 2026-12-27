@@ -32,8 +32,15 @@ class Manager:
     def _call(self, words: Sequence[str], *, check: bool = True) -> str:
         """Run *words*, and return what it printed. Raise for a failure when *check*."""
         try:
+            # A system can print bytes that its own encoding does not hold. Only
+            # a message shows them, so a mark in their place is enough.
             done = self._run(
-                list(words), capture_output=True, text=True, check=False, timeout=30
+                list(words),
+                capture_output=True,
+                text=True,
+                errors="replace",
+                check=False,
+                timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ServiceError(f"Cannot run {' '.join(words)}: {exc}") from exc

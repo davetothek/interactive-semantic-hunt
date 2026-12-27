@@ -2,6 +2,7 @@
 
 import plistlib
 import subprocess
+import sys
 from functools import partial
 from pathlib import Path
 
@@ -56,6 +57,24 @@ class TestCalls:
         system = System({"start": (1, "")})
         with pytest.raises(ServiceError, match="said no"):
             Systemd(system).start()
+
+    @pytest.mark.parametrize("code", [0, 1])
+    def test_a_byte_that_does_not_decode_ends_no_step(self, code: int) -> None:
+        """The bytes come from a real process, because subprocess decodes them."""
+        script = (
+            f"import os; os.write(1, b'\\xff'); os.write(2, b'\\xff'); exit({code})"
+        )
+
+        def answer(_words, **options) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, "-c", script], **options)
+
+        manager = Launchd(answer)
+        assert manager.state().running is False
+        if code == 0:
+            manager.start()
+        else:
+            with pytest.raises(ServiceError, match="failed: \N{REPLACEMENT CHARACTER}"):
+                manager.start()
 
     def test_a_manager_of_no_system_does_nothing(self) -> None:
         base = Manager(System())
