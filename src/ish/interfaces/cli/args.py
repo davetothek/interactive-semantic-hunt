@@ -72,6 +72,8 @@ _DESCRIPTION = {
         "  mcp                   Serve the tools over MCP. Also: ish-mcp\n"
         "  daemon                Keep the indexes of watch_trees current.\n"
         "                        Also: ish-daemon\n"
+        "  daemon ACTION         Act on the daemon that runs: status, stop, or\n"
+        "                        restart.\n"
         "  complete TEXT [PATH]  Finish a filter word. Also: ish-complete\n"
         "\n"
         "`ish COMMAND --help` shows what a command accepts. With no command,\n"

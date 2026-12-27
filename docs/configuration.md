@@ -699,6 +699,7 @@ defaults
 |---|---|---|
 | config, user parsers, login tokens | `$XDG_CONFIG_HOME/ish`, else `~/.config/ish` | `%APPDATA%\ish` |
 | indexes, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
+| what a program remembers, the log of `ish daemon --detached` | `$XDG_STATE_HOME/ish`, else `~/.local/state/ish` | `%LOCALAPPDATA%\ish\state` |
 | status of `ish-daemon`, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
 
 - An XDG variable that you set wins on every system, Windows too.
@@ -712,7 +713,9 @@ defaults
 - On Linux and macOS, only you can read an index. ish makes its files
   with mode 0600, and a new directory with mode 0700. The next run that
   writes to an index of an earlier release sets the mode of its files.
-  ish never changes the mode of a directory that is there.
+  ish never changes the mode of a directory that is there, with two exceptions.
+  `ish daemon` closes its run-time directory to other users, and with
+  `--detached` the state directory too.
 - On Windows, ish cannot check who may read the file of login tokens.
   It sits in your profile, which only you can read.
 

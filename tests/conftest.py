@@ -110,7 +110,24 @@ def build_indexer(monkeypatch):
     from ish.interfaces.indexer import InProcess
 
     real = bootstrap.build_indexer
-    monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: InProcess())
+    monkeypatch.setattr(
+        bootstrap, "build_indexer", lambda *_given, **_named: InProcess()
+    )
+    return real
+
+
+@pytest.fixture(autouse=True)
+def build_daemon(monkeypatch):
+    """Let no test talk to a daemon that runs. Give each one a ``LocalDaemon``.
+
+    A test calls ``bootstrap.build_daemon()`` for the one that its program gets.
+    A test of the real one takes that function, which this fixture returns.
+    """
+    from ish import bootstrap
+    from tests.local_daemon import LocalDaemon
+
+    real, local = bootstrap.build_daemon, LocalDaemon()
+    monkeypatch.setattr(bootstrap, "build_daemon", lambda settings=None: local)
     return real
 
 

@@ -152,6 +152,10 @@ def _names_after(named: list[str]) -> list[str]:
         return list(_REMOTE)
     if named in (["list"], ["remote", "list"]):
         return list(LISTED)
+    if named == ["daemon"]:
+        from ish.interfaces.cli.daemon import ACTIONS
+
+        return list(ACTIONS)
     if named == ["service"]:
         from ish.interfaces.cli.service import ACTIONS
 

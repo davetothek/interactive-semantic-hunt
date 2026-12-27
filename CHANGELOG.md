@@ -22,10 +22,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   removes them, and `ish watch` shows each one with what the daemon does with it.
   A daemon that runs takes a change within 30 seconds. The switch Keep current of the window does the same. Before, a change
   started the service again, which ended a refresh.
+- `ish daemon status` shows the daemon that runs and the state of each index,
+  `ish daemon stop` ends it, also when it does not answer, and
+  `ish daemon restart` ends it and starts the service again. They work on Linux
+  and macOS, whoever started the daemon.
 - A program of yours can call `ish daemon` over a private socket on Linux and
   macOS, for a refresh with its progress, for the state of an index, or for the
-  end of the daemon. `ish` itself does not use the socket yet. When the socket
+  end of the daemon. A search of `ish` does not use the socket. When the socket
   does not open, the log of the daemon says so once, and the daemon goes on.
+- `ish daemon` ends by itself after an update of ish, and when the config names
+  another `cache_dir`. The exit code is 75, so systemd and launchd start it again.
+  In a terminal and on Windows, start it again yourself. One line says why it
+  ended.
+- `ish daemon --detached` writes the log to `daemon.log` in the state directory,
+  for a program that starts the daemon and leaves. For an error that ish did not
+  raise, the file shows the type, the place, and the reason of the system.
 - ish records when the last complete check of an index ended, in a `.checked`
   file beside the index. `index_status` of `ish-mcp` gives the age in the line
   `checked`, and the warning of a search over several indexes gives the age of
@@ -53,6 +64,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
     an earlier release ends with an error until then, and each client refreshes
     what it reads. The command removes the old service and installs the new one,
     which has the name `ish-daemon`.
+- `ish daemon` with no path in `watch_trees` says how to add one, and waits for a
+  path or for a program that calls it. It ends an hour after its last use.
+  `ish doctor` names such a daemon too.
 - `ish daemon` waits 30 s after a failed refresh, then 1, 5, and 30 minutes. A
   client that asks for a refresh ends the wait. Before, it tried again on each
   interval.

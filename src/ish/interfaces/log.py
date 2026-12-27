@@ -8,7 +8,7 @@ use is nothing at all.
 import logging
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import PurePath
 from typing import TextIO
 
@@ -25,27 +25,30 @@ class _Ansi:
     RESET = "\033[0m"
 
 
-def message_of(record: logging.LogRecord) -> str:
-    """Return the message of *record* without control characters.
-
-    An argument is often a path, a heading, or the text of an error, so a
-    newline in it becomes a space and no argument can start a line of the
-    log. A newline that the message itself holds stays.
-    """
-    args = record.args
-    if isinstance(args, tuple):
-        args = tuple(_argument(arg) for arg in args)
-    elif isinstance(args, Mapping):
-        args = {name: _argument(arg) for name, arg in args.items()}
-    message = str(record.msg)
-    return plain(message % args if args else message)
-
-
-def _argument(value: object) -> object:
+def on_one_line(value: object) -> object:
     """Return *value* on one line when it is a text, a path, or an error."""
     if isinstance(value, str | PurePath | BaseException):
         return plain_line(str(value))
     return value
+
+
+def message_of(
+    record: logging.LogRecord, shown: Callable[[object], object] = on_one_line
+) -> str:
+    """Return the message of *record* without control characters.
+
+    An argument is often a path, a heading, or the text of an error, so a
+    newline in it becomes a space and no argument can start a line of the
+    log. A newline that the message itself holds stays. *shown* gives what the
+    message shows of each argument.
+    """
+    args = record.args
+    if isinstance(args, tuple):
+        args = tuple(shown(arg) for arg in args)
+    elif isinstance(args, Mapping):
+        args = {name: shown(arg) for name, arg in args.items()}
+    message = str(record.msg)
+    return plain(message % args if args else message)
 
 
 class _DeltaFormatter(logging.Formatter):

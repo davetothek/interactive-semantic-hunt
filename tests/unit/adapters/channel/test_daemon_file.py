@@ -104,6 +104,13 @@ def test_a_file_of_another_shape_is_no_record(path, caplog, text) -> None:
     assert _warnings(caplog) == [_warning(path)]
 
 
+def test_many_looks_at_a_damaged_record_give_one_warning(path, caplog) -> None:
+    path.write_text("{}")
+    for _look in range(3):
+        assert read_record(path) is None
+    assert _warnings(caplog) == [_warning(path)]
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [

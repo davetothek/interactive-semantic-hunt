@@ -194,11 +194,24 @@ place of that, [run it as a service](#run-it-as-a-service).
 | `ish watch PATH...` | adds folders to the list. It refuses a path that is no folder |
 | `ish unwatch PATH...` | removes paths from the list, also when the folder is gone. Each index stays |
 | `ish watch` | shows each path of the list, and what the daemon does with it |
+| `ish daemon status` | shows the version, the process, the age, and the index directory of the daemon that runs, and the state of each index that it knows. The exit code is 1 when no daemon answers |
+| `ish daemon stop` | ends the daemon that runs, whoever started it |
+| `ish daemon restart` | ends the daemon, and starts the service again. A daemon of a terminal only ends. The command then shows how to start one, with exit code 1 |
+
+The last three work on Linux and macOS. On Windows each one says that ish has no
+channel to a daemon yet.
+
+`ish daemon stop` asks the daemon first, and waits until it is gone. When the
+daemon does not answer, or stays, ish sends `SIGTERM` to its process, and
+`SIGKILL` 7 seconds later. ish signals a process only when it is an `ish daemon`
+of yours. Otherwise the command says so, with exit code 1. A stop is no switch for
+a service: the service starts a new daemon at the next login, and soon after a
+`SIGKILL`. To remove the service, run `ish uninstall service`.
 
 A daemon that runs reads the list again every 30 seconds, so a change needs no
 restart. The daemon refreshes a new path as soon as a child is free, and keeps the
-others as they are. It stops a refresh that only a removed path needs. With an empty list it goes on and waits for the
-next path. A start with an empty list ends at once, and says how to add a path.
+others as they are. It stops a refresh that only a removed path needs. With an empty list it says how to add a path, waits for one, and
+[ends after an hour with no use](#when-the-daemon-ends-by-itself).
 
 To delete an index too, wait until the daemon has read the list after
 `ish unwatch PATH`, then run `ish --forget PATH`. Before that, the daemon can build
@@ -322,6 +335,38 @@ such files, the daemon finds one in each try, 30 seconds apart. The tries come
 less often when the system kills the process, as it does when memory is short, or
 when each new version of one file ends the parser.
 
+### When the daemon ends by itself
+
+The daemon writes one line that says why it ends. A service that systemd or
+launchd runs starts again after each exit code but 0.
+
+| When | Exit code | The service |
+|---|---|---|
+| the list is empty, and no program used the daemon for an hour | 0 | stays stopped until the next login, or `ish service start` |
+| the disk holds another version of ish, after an update | 75 | starts again with the new version, about 10 seconds later |
+| the config names another `cache_dir` | 75 | starts again with the new directory, about 10 seconds later |
+
+The daemon looks for the last two before each refresh, and every 30 seconds. A
+refresh that runs then stops, and its next one starts where it left off. In a
+terminal, and as a task on Windows, nothing starts the daemon again: run
+`ish daemon`, or `ish service start`.
+
+A use is a call of a program that names a tree. A connection that is open, or a
+question for the status, is no use. A daemon that runs from a checkout of the
+source or an editable install does not end after a change of the version. While
+a config file has a mistake, a daemon that runs goes on with what it read before.
+
+`ish daemon --detached` is for a program that starts the daemon and leaves. It
+writes the log to `daemon.log` in
+[the state directory](configuration.md#where-ish-keeps-its-files), which only you
+can read, and keeps one old file of at most 1 MB. For an error that ish did not
+raise, the file gives the type, the place, and the reason of the system, such as
+`Permission denied`, and no other text. The text of an error of ish can quote the
+system, a server, or a value of your config. ish takes the user part and the query
+out of each URL in it. Such a daemon also ends with the exit code 1 when a refresh
+failed and none succeeded in the next 10 minutes. When the log cannot open, the
+daemon runs with no log.
+
 ### Run it as a service
 
 `ish service` runs `ish daemon` as a service of the user, which starts at
@@ -396,7 +441,7 @@ changes no vector.
 On Linux and macOS, the daemon also opens a socket in the
 [directory for run-time files](configuration.md#where-ish-keeps-its-files),
 which only you can use. While it runs, `daemon.json` in the data directory of
-ish names the socket. No command of ish uses it yet. When the socket does not open,
+ish names the socket. `ish daemon status`, `stop`, and `restart` use it. When the socket does not open,
 such as in a directory that others can enter, the log says so once. The daemon
 keeps your trees all the same, and tries again every 30 seconds. On Windows it
 opens no socket, and its log says so.

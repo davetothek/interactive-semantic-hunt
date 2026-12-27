@@ -45,12 +45,12 @@ class WrongArgument(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Control:
-    """What the calls of every connection share. *stop* ends the daemon."""
+    """What the calls of every connection share. *log* is the log file, if any."""
 
     keeping: Keeping
     board: Board
     record: DaemonRecord
-    stop: Callable[[StopReason], None]
+    log: Path | None = None
 
 
 def notification(method: str, **fields: Any) -> Message:
@@ -105,7 +105,7 @@ class ControlTools:
         self._keeping = control.keeping
         self._board = control.board
         self._record = control.record
-        self._stop = control.stop
+        self._log = control.log
         self._send = send
         self._wall = wall
         self._listener = control.board.listen()
@@ -124,7 +124,7 @@ class ControlTools:
         record = self._record
         trees = {"type": "array", "items": {"type": "string"}}
         flag = {"type": "boolean"}
-        reasons = {"type": "string", "enum": [reason.value for reason in StopReason]}
+        reasons = {"type": "string", "enum": list(messages.REASONS_TO_ASK)}
         tools = [
             _call(
                 "watch",
@@ -226,7 +226,7 @@ class ControlTools:
             started=record.started,
             started_by=record.started_by,
             index=record.index,
-            log=None,
+            log=self._log,
         )
         return {
             "daemon": messages.daemon_line(daemon),
@@ -234,13 +234,14 @@ class ControlTools:
         }
 
     def _end(self, given: Arguments) -> Message:
-        reasons = [reason.value for reason in StopReason]
         named = given.get("reason", StopReason.ASKED.value)
-        if named not in reasons:
-            raise WrongArgument(f"reason must be one of {', '.join(reasons)}.")
+        if named not in messages.REASONS_TO_ASK:
+            raise WrongArgument(
+                f"reason must be one of {', '.join(messages.REASONS_TO_ASK)}."
+            )
         reason = StopReason(named)
         # The reply comes first, and then the last message of the daemon.
-        self._after = lambda: self._stop(reason)
+        self._after = lambda: self._keeping.end(reason)
         return {}
 
     def _follow(self) -> None:

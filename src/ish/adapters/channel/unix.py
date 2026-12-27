@@ -285,7 +285,7 @@ def _open(path: Path, lock: DaemonLock) -> UnixDoorway | None:
 
     The path can hold the file of that daemon, so delete nothing there.
     """
-    _make_private(path.parent)
+    make_private(path.parent)
     try:
         listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     except OSError as exc:
@@ -312,7 +312,7 @@ def _open(path: Path, lock: DaemonLock) -> UnixDoorway | None:
     return None
 
 
-def _make_private(directory: Path) -> None:
+def make_private(directory: Path) -> None:
     """Make *directory* when it is not there, and close it to all other users.
 
     Another part of ish can make the runtime directory first, with the mode

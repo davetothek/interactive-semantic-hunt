@@ -85,7 +85,8 @@ The first finishes a filter word rather than searching. The second keeps
 the indexes of its trees current, two refreshes at a time at most, and answers
 no query: it writes a status file for each tree that the clients read, and
 a client that finds a live one refreshes nothing itself. `ish watch` and
-`ish unwatch` choose its trees, `ish service`
+`ish unwatch` choose its trees, `ish daemon status`, `stop`, and `restart`
+act on the one that runs, `ish service`
 runs it as a service of the user, `ish doctor` checks the setup, and
 `ish install` sets up the service, a launcher, the completion of the
 shell, and the Neovim client. All are programs of the CLI, not interfaces. `Ish` is the session the other four are built on. Nothing
@@ -141,7 +142,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/indexer.py` | `Indexer` Protocol, `Owner`, `Plan`, `Job`, `Attempt`, one parse of one version of a file, `IndexerFailed`, and `IndexerStopped`: plan a refresh, and refresh one index at a time, until the caller wants no more. How long an indexer may give no sign. The lines of JSON between a program and the process of its indexer |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree, and whether it holds a file |
 | Port | `src/ish/application/ports/channel.py` | `Channel` and `Doorway` Protocols: one line of text between a program and the daemon, its limits, and the errors with a kind and no sentence. `DaemonRecord`, where a program finds the daemon |
-| Port | `src/ish/application/ports/daemon.py` | `Daemon` Protocol, what a front end asks of the one process that writes the indexes, with `TreeState`, `DaemonState`, `Problem`, and `NoDaemon`. The parts of each message between a program and the daemon, written and read side by side. `interfaces/daemon/` answers the calls, and no client makes one yet |
+| Port | `src/ish/application/ports/daemon.py` | `Daemon` Protocol, what a front end asks of the one process that writes the indexes, with `TreeState`, `DaemonState`, `Problem`, and `NoDaemon`. The parts of each message between a program and the daemon, written and read side by side. `Absence` names each reason for no answer, with its fields. `interfaces/daemon/` answers the calls, and `adapters/daemon/mcp.py` makes them |
 | Port | `src/ish/application/ports/starter.py` | `Starter` Protocol and `CannotStart`: start the program that keeps the indexes current |
 | Port | `src/ish/application/ports/service_manager.py` | `ServiceManager` Protocol, a `Starter` that also installs, stops, and reads the service of the user, with `ServiceState` and `ServiceError` |
 | Port | `src/ish/application/ports/watch_list.py` | `WatchList` Protocol: the paths that the daemon keeps current |
@@ -152,7 +153,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/division.py` | `reason_to_leave()`: whether this ish may divide the files of a stored index again. `IndexLeft`, the refresh that must not |
-| Application | `src/ish/application/freshness.py` | The texts about the age and the state of an index, for every interface, and `ago()`, a span of time as text |
+| Application | `src/ish/application/freshness.py` | The texts about the age and the state of an index, for every interface, `no_daemon()`, why no daemon answers, and `ago()`, a span of time as text |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
 | Application | `src/ish/application/ranking.py` | The one ranking policy every store runs |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
@@ -173,6 +174,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each |
 | Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round |
 | Application | `src/ish/application/keeping.py` | `Keeping`: the loop of `ish daemon`. It reads the watch list again, starts the plan or the round that comes next on a free `Indexer`, notes how each one ended, and posts what happens to the `Board`. Any thread can note a use of a tree, or ask for a round and wait for its `Request` |
+| Application | `src/ish/application/ending.py` | `Ending`: when `ish daemon` ends by itself, and why: no use, failures alone, or a change on the disk |
 | Application | `src/ish/application/slots.py` | `Slots`: which work gets the next free `Indexer`, which round must stop for others, and the queue of the long rounds |
 | Application | `src/ish/application/attempts.py` | `Attempts`: the parses that a run leaves, because each one ended the process of its parser, and who gets the name of each other parse |
 | Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it |
@@ -221,6 +223,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/_logins.py` | The login tokens of this machine, one for each server, in a file only the user can read |
 | Adapter | `src/ish/adapters/chunk_source/mcp.py` | Chunks from the index of an ish server, over MCP |
 | Adapter | `src/ish/adapters/chunk_source/_client.py` | One tool call to an MCP server over HTTP, and the ways it fails |
+| Adapter | `src/ish/adapters/_mcp.py` | What each client of an MCP server sends: the opening, and the form of a request |
+| Adapter | `src/ish/adapters/daemon/mcp.py` | `McpDaemon`: find the daemon that runs, call it over a channel, and say why no answer comes. It starts none. One thread gives the states of the trees that a program follows |
 | Adapter | `src/ish/adapters/channel/unix.py` | A channel and a doorway over a Unix socket: who may connect, the limits of a line, and a peer that does not read |
 | Adapter | `src/ish/adapters/channel/_daemon_lock.py` | `DaemonLock`, which lets one daemon run for each data directory, and raises where the disk has no locks |
 | Adapter | `src/ish/adapters/channel/_daemon_file.py` | Write, read, and delete the record of the daemon that runs, a JSON file in the data directory |
@@ -250,10 +254,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/icons.py`, `assets/` | The icons that the window and the launcher show |
 | Interface | `src/ish/interfaces/plain.py` | `plain()` and `plain_line()`: a text of a file, a file name, or a server with no terminal control character, for every place that writes one to a terminal |
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point, and each argument of a log message as one plain line |
+| Interface | `src/ish/interfaces/log_file.py` | The log file of a daemon that nobody watches: private, with one old file, and with no text of an error that ish did not raise but the reason of the system |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/protocol.py` | MCP JSON-RPC dispatch, for `ish-mcp` and for `ish-daemon`. Each server decides what a client hears of an error |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-daemon`, with the step of a refresh as text and as numbers, and the nudge beside it |
-| Interface | `src/ish/interfaces/daemon/__init__.py`, `__main__.py` | `ish-daemon`, the one process that keeps the indexes of `watch_trees` current, until ctrl+c, SIGTERM, or a `stop` call |
+| Interface | `src/ish/interfaces/daemon/__init__.py`, `__main__.py` | `ish-daemon`, the one process that keeps the indexes of `watch_trees` current, until ctrl+c, SIGTERM, a `stop` call, or an end of its own. `ENDS`: the exit code of each reason |
 | Interface | `src/ish/interfaces/daemon/serving.py` | `Entrance`, the doorway of `ish-daemon` that opens again when its file goes, and `Serving`, its connections: the limits of each, and the last message at the end |
 | Interface | `src/ish/interfaces/daemon/tools.py` | `ControlTools`: `watch`, `unwatch`, `index`, `status`, and `stop` for one connection, and the notifications that it gets |
 | Interface | `src/ish/interfaces/daemon/_threads.py` | `on_a_thread()`: a thread whose error logs no text |
@@ -291,10 +296,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, go on with one, fork a chat, export it as Markdown or JSON, and pin, unpin, or delete a kept chat |
 | Interface | `src/ish/interfaces/service.py` | The paths of `watch_trees`: what the daemon does with each one, and whether a daemon runs |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
+| Interface | `src/ish/interfaces/cli/daemon.py` | `ish daemon` entry point: with no word the daemon itself, else `status`, `stop`, or `restart` of the one that runs |
 | Interface | `src/ish/interfaces/cli/watch.py` | `ish watch` and `ish unwatch` entry point |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI |
-| Interface | `src/ish/interfaces/processes.py` | The `ish-mcp` processes of the user, for `ish doctor`: from `/proc` on Linux, from `ps` on macOS |
-| Interface | `src/ish/interfaces/installed.py` | The version of ish, and the tool that installed it: uv, pipx, mise, or another |
+| Interface | `src/ish/interfaces/processes.py` | The `ish-mcp` processes of the user, for `ish doctor`, and whether a pid is an ish daemon of the user: from `/proc` on Linux, from `ps` on macOS |
+| Interface | `src/ish/interfaces/installed.py` | The version of ish, whether the disk holds another one now, and the tool that installed it: uv, pipx, mise, or another |
 | Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
 | Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and the update command of the tool that installed ish |
 | Interface | `src/ish/interfaces/cli/update.py` | `ish update` entry point |
@@ -1700,6 +1706,11 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   `status` call of the ten trees took 0.08 to 0.09 ms, median of 1,000, and 0.08
   to 0.11 beside 63 others. Hence one thread for each connection, and one more
   only for a program that watches.
+- An idle `ish-daemon`, a stub of Ollama, on 24 cores, one run of 10 minutes,
+  from 30 s after its start: 0.15 s of CPU with an empty list. With ten trees of
+  one file each, refreshed every 30 s: 2.99 s, and 7.12 s in its two children. One
+  look at the version and the index directory on the disk takes about 0.5 ms,
+  median of 300 for each half. Hence a look before each job and every 30 s.
 - SIGKILL, SIGTERM, and SIGINT at 7 moments of a first index, 0.05 to 1.3 s
   after the start, to the server, and SIGKILL to the child: no process stayed,
   and the next refresh completed the 100 files, in 28 of 28 runs. SIGTERM at

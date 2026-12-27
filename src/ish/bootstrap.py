@@ -86,7 +86,7 @@ from ish.application.select_stores import select_stores
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
 from ish.domain.text import check_encodings, storable
-from ish.paths import config_dir, data_dir, on_windows
+from ish.paths import config_dir, data_dir, on_windows, state_dir
 from ish.runtime import runtime_dir
 from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
@@ -106,6 +106,7 @@ if TYPE_CHECKING:
     from ish.adapters.channel._daemon_lock import DaemonLock
     from ish.application.access import Access
     from ish.application.ports.channel import Channel, DaemonRecord, Doorway
+    from ish.application.ports.daemon import Daemon
     from ish.application.ports.indexer import Indexer
     from ish.application.ports.login import Login
     from ish.application.ports.service_manager import ServiceManager
@@ -876,6 +877,9 @@ def build_login(settings: Settings) -> "Login":
 DAEMON_LOCK = "daemon.lock"
 DAEMON_FILE = "daemon.json"
 
+# The log of a daemon that a host started, in the state directory of the user.
+DAEMON_LOG = "daemon.log"
+
 
 def daemon_socket() -> Path:
     """Return the socket file of the daemon of this data directory.
@@ -893,6 +897,23 @@ def build_daemon_lock() -> "DaemonLock":
     from ish.adapters.channel._daemon_lock import DaemonLock
 
     return DaemonLock(data_dir() / DAEMON_LOCK)
+
+
+def daemon_log() -> "tuple[Path, DaemonLock]":
+    """Return the log file of the daemon, and the lock of its one writer.
+
+    Two data directories of one user can each have a daemon, and they share the
+    file. Make the directory, which only this user can enter. Raise ``Unreachable``
+    when that is not possible. Open and take nothing.
+    """
+    from ish.adapters.channel._daemon_lock import DaemonLock
+
+    path = state_dir() / DAEMON_LOG
+    if not on_windows():
+        from ish.adapters.channel.unix import make_private
+
+        make_private(path.parent)
+    return path, DaemonLock(path.with_name(f"{DAEMON_LOG}.lock"))
 
 
 def build_doorway(lock: "DaemonLock") -> "Doorway":
@@ -952,6 +973,26 @@ def forget_daemon(lock: "DaemonLock") -> None:
 
     if lock.held():
         delete_record(data_dir() / DAEMON_FILE)
+
+
+def build_daemon(settings: Settings | None = None) -> "Daemon":
+    """Construct what a program asks of the daemon of the user. Call nothing.
+
+    With *settings*, each call raises ``NoDaemon`` when the daemon writes the
+    indexes in another directory than *settings* name. With None, take the
+    daemon that runs, whatever directory it writes. On Windows, each call says
+    that ish has no channel.
+    """
+    from ish.adapters.daemon.mcp import McpDaemon
+
+    lock = build_daemon_lock()
+
+    def runs() -> bool:
+        _refuse_windows(lock.path)
+        return lock.taken()
+
+    index = None if settings is None else index_dir(settings).resolve()
+    return McpDaemon(read_daemon, build_channel, runs, index)
 
 
 # The program that the service of the user runs.
@@ -1906,22 +1947,24 @@ def _settings_of_index(tree: Path, overrides: Mapping[str, Any] | None) -> Setti
 INDEXER = "ish.interfaces.indexer"
 
 
-def indexer_command(verbosity: int = 0) -> list[str]:
+def indexer_command(verbosity: int = 0, *, for_a_file: bool = False) -> list[str]:
     """Return the command line of the process that ``build_indexer()`` starts.
 
     ``-P`` runs no module of the working directory.
     """
-    return [sys.executable, "-P", "-m", INDEXER, *["-v"] * verbosity]
+    more = ["--for-a-file"] * for_a_file
+    return [sys.executable, "-P", "-m", INDEXER, *["-v"] * verbosity, *more]
 
 
-def build_indexer(verbosity: int = 0) -> "Indexer":
+def build_indexer(verbosity: int = 0, *, for_a_file: bool = False) -> "Indexer":
     """Construct the indexer that works in a process of its own. Start nothing.
 
-    The process logs as much as *verbosity* says.
+    The process logs as much as *verbosity* says. With *for_a_file*, its log goes to
+    a file, so it says less of an error.
     """
     from ish.adapters.indexer.process import ChildIndexer
 
-    return ChildIndexer(indexer_command(verbosity))
+    return ChildIndexer(indexer_command(verbosity, for_a_file=for_a_file))
 
 
 def extensions_outdated() -> bool:

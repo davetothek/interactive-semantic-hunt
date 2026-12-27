@@ -1,4 +1,6 @@
-"""List the ``ish-mcp`` processes of the user, for ``ish doctor``.
+"""List the ``ish-mcp`` processes of the user, and know an ish daemon by its pid.
+
+``ish doctor`` shows the list. ``ish daemon stop`` asks for the daemon.
 
 Each MCP host starts an ``ish-mcp`` of its own, and keeps it while the
 host runs. A machine can hold several for days. Linux reads ``/proc``,
@@ -70,17 +72,67 @@ def is_mcp(argv: Sequence[str]) -> bool:
     server. A launcher such as ``uv run ish-mcp`` is not the server, and
     ``ish remote mcp`` holds no index.
     """
-    words = list(argv)
-    if words and Path(words[0]).name.startswith("python"):
-        if words[1:3] == ["-m", "ish.interfaces.mcp.server"]:
-            return True
-        words = words[1:]
-    if not words:
-        return False
-    program = Path(words[0]).name
-    if program == "ish-mcp":
+    command = _command(argv)
+    if command[:1] in (["ish-mcp"], ["ish.interfaces.mcp.server"]):
         return True
-    return program == "ish" and words[1:2] == ["mcp"]
+    return command[:2] == ["ish", "mcp"]
+
+
+def is_daemon(argv: Sequence[str]) -> bool:
+    """Return True when *argv* runs the ish daemon.
+
+    Take the script ``ish-daemon``, ``ish daemon``, and the module of the
+    service. ``ish daemon stop`` is a program that asks the daemon.
+    """
+    command = _command(argv)
+    if command[:1] in (["ish-daemon"], ["ish.interfaces.daemon"]):
+        return True
+    flags = all(word.startswith("-") for word in command[2:])
+    return command[:2] == ["ish", "daemon"] and flags
+
+
+def _command(argv: Sequence[str]) -> list[str]:
+    """Return the name of the program that *argv* runs, and its arguments.
+
+    Pass over a Python before it, with its flags. macOS writes ``Python``.
+    """
+    words = list(argv)
+    if words and Path(words[0]).name.lower().startswith("python"):
+        del words[0]
+        while words and words[0].startswith("-") and words[0] != "-m":
+            del words[0]
+        if words[:1] == ["-m"]:
+            return words[1:]
+    return [Path(words[0]).name, *words[1:]] if words else []
+
+
+def daemon_has(
+    pid: int,
+    proc: Path = Path("/proc"),
+    platform: str = sys.platform,
+    uid: int | None = None,
+    ps: Callable[[], str] | None = None,
+) -> bool:
+    """Return True when the process *pid* is an ish daemon of the user.
+
+    Return False when nobody can tell, as on Windows. A caller that signals
+    *pid* asks this first, because the system gives the pid of a process that
+    ended to another program.
+    """
+    if platform.startswith("linux"):
+        entry = proc / str(pid)
+        try:
+            owner = entry.stat().st_uid
+            return owner == (os.getuid() if uid is None else uid) and is_daemon(
+                _argv(entry)
+            )
+        except OSError:
+            return False
+    if platform == "darwin":
+        # The listing holds the processes of this user alone.
+        rows = (line.split() for line in (ps or _ps)().splitlines())
+        return any(row[:1] == [str(pid)] and is_daemon(row[5:]) for row in rows)
+    return False
 
 
 def mcp_processes(

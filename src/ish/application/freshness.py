@@ -1,4 +1,4 @@
-"""Write the texts about the age and the state of an index.
+"""Write the texts about the age and the state of an index, and about its daemon.
 
 Every interface takes them from here, so a search, a listing, and a check say
 one thing in one way. The errors of a store carry their own text, because a
@@ -13,6 +13,7 @@ An ish that keeps none can have made it, or no pass reached its end.
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
+from ish.application.ports.daemon import Absence, NoDaemon
 from ish.application.stored import named_trees
 
 
@@ -126,3 +127,55 @@ def not_kept(under: Path, checks: Mapping[Path, float | None], now: float) -> st
         f"{last_check(checks.values(), now)}. "
         "Pass --refresh to bring them up to date first."
     )
+
+
+RESTART = "To start it again, run: ish daemon restart"
+
+END_BY_HAND = "End it where you started it, or run: ish service stop"
+"""The advice for a daemon that ``ish daemon stop`` and ``restart`` cannot end."""
+
+_OBSTACLES = {
+    "absent": "nobody answers at {path}",
+    "denied": "this program may not use {path}",
+    "owner": "{path} belongs to another user",
+    "shared": "other users can enter {path}",
+    "directory": "{path} is a link or a file, and no directory",
+    "long": "the path of the socket is too long: {path}",
+    "locks": "{path} is on a disk that has no file locks",
+    "platform": "ish has no channel to a daemon on Windows yet",
+    "failed": "the system gives an error for {path}",
+}
+"""What each ``Obstacle`` of the channel says after "because"."""
+
+_ABSENCES = {
+    Absence.NONE: "No ish daemon runs.",
+    Absence.LOST: "The ish daemon{process} closed the connection with no answer.",
+    Absence.UNREACHABLE: "An ish daemon runs{process}, and this program cannot reach "
+    "it{because}. {advice}",
+    Absence.BLOCKED: "This program cannot reach an ish daemon{because}.",
+    Absence.SILENT: "An ish daemon runs{process}, and {silence}. {advice}",
+    Absence.FULL: "The ish daemon serves the most programs that it takes. "
+    "Close one, or try again later.",
+    Absence.ELSEWHERE: "The ish daemon writes the indexes in {index}, and this "
+    "program reads {own}. Set cache_dir to one directory for both.",
+    Absence.STOPPING: "The ish daemon ends now.",
+    Absence.REFUSED: "The ish daemon refused the call: {said}",
+    Absence.CLOSED: "This program closed its connection to the ish daemon.",
+}
+
+
+def no_daemon(absent: NoDaemon) -> str:
+    """Return why a program got no answer of the ish daemon, and what to do."""
+    fields = absent.fields
+    # Only the pid lets ish end a daemon that does not answer.
+    advice = RESTART if "pid" in fields else END_BY_HAND
+    parts = {"process": "", "because": "", "advice": advice}
+    parts["silence"] = "this program cannot read its answer"
+    if "pid" in fields:
+        parts["process"] = f" (process {fields['pid']})"
+    if "obstacle" in fields:
+        reason = _OBSTACLES[fields["obstacle"]].format_map(fields)
+        parts["because"] = f", because {reason}"
+    if "seconds" in fields:
+        parts["silence"] = f"it gave no answer in {fields['seconds']} s"
+    return _ABSENCES[absent.kind].format_map({**fields, **parts})

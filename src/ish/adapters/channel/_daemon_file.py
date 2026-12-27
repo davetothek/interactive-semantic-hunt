@@ -6,6 +6,7 @@ same daemon. The daemon that holds the lock is the only writer.
 """
 
 import contextlib
+import functools
 import json
 import logging
 import math
@@ -49,7 +50,7 @@ def delete_record(path: Path) -> None:
 def read_record(path: Path) -> DaemonRecord | None:
     """Return the record at *path*, or None when there is none.
 
-    A file of another shape is no record, and a warning names it. Pass over
+    A file of another shape is no record, and one warning names it. Pass over
     a field that this ish does not know, because a newer daemon can write
     one. Raise ``Unreachable`` when the file does not open.
     """
@@ -62,8 +63,14 @@ def read_record(path: Path) -> DaemonRecord | None:
     try:
         return _record(json.loads(text))
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
-        log.warning("Cannot read the record of the ish daemon in %s.", path)
+        _warn_of(path)
         return None
+
+
+@functools.cache
+def _warn_of(path: Path) -> None:
+    """Name a damaged record once, because a program reads it many times a second."""
+    log.warning("Cannot read the record of the ish daemon in %s.", path)
 
 
 def _record(raw: dict[str, object]) -> DaemonRecord:

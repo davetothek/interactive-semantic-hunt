@@ -2029,7 +2029,8 @@ warn  ish-mcp: ish-mcp 39870 of systemd, 16 d old, 240 MB, 19.0 s of CPU, in ~/s
 ```
 
 It reads each config file and names a key that no option has. It
-names the ish-daemon that runs, with each tree it keeps, and warns of one that
+names the ish-daemon that runs, with each tree it keeps, or says that it keeps none.
+It warns of one that
 leaves an index as it is. It says whether a service keeps trees current. It lists each
 `ish-mcp` of the user: the host that started
 it, its age, its memory, its CPU time, and the tree it reads. It warns
@@ -2072,7 +2073,7 @@ installed it. A wrong tool would break the install. `ish update
 the window runs the same command, and only when you click it. Nothing
 updates by itself.
 
-A window or an `ish daemon` that runs keeps the old version until it
-starts again. A child process of `ish daemon`, which does a refresh, has the
-new version from the next refresh. Start the daemon again too, so both have the
-same version.
+A window that runs keeps the old version until it starts again. An `ish daemon`
+that runs ends within about 30 seconds of an update, and says so. A service on
+Linux and macOS then starts the new version. In a terminal and on Windows,
+[start it again](indexing.md#when-the-daemon-ends-by-itself).

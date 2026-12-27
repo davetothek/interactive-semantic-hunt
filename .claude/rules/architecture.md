@@ -15,7 +15,7 @@ interfaces → application → domain
   import a concrete adapter or an interface.
 - `interfaces` may import `application` and `domain`.
 - `adapters` implement ports. They may import `domain` and the port they
-  implement.
+  implement. An adapter may import a port whose implementation it is given.
 - `src/ish/bootstrap.py` is the only module that imports both application
   code and a concrete adapter. Nothing outside it constructs an adapter.
 - A program that ish starts by its name goes through `run()` or `started()`

@@ -74,6 +74,7 @@ class TestTheCommandLine:
             ["ish-mcp"],
             ["/v/bin/python", "/v/bin/ish", "mcp"],
             ["python3", "-m", "ish.interfaces.mcp.server"],
+            ["/F/Python.app/Contents/MacOS/Python", "/v/bin/ish", "mcp"],
         ],
     )
     def test_a_server(self, argv: list[str]) -> None:
@@ -92,6 +93,63 @@ class TestTheCommandLine:
     )
     def test_not_a_server(self, argv: list[str]) -> None:
         assert not processes.is_mcp(argv)
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["/v/bin/python3", "-P", "-m", "ish.interfaces.daemon"],
+            ["/v/bin/python3", "/v/bin/ish-daemon", "-v"],
+            ["/F/Python.app/Contents/MacOS/Python", "/v/bin/ish", "daemon"],
+            ["/v/bin/python3", "/v/bin/ish", "daemon", "-vv"],
+        ],
+    )
+    def test_a_daemon(self, argv: list[str]) -> None:
+        assert processes.is_daemon(argv)
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            [],
+            ["/v/bin/python3", "/v/bin/ish", "daemon", "stop"],
+            ["/v/bin/python3", "/v/bin/ish", "search", "daemon"],
+            ["/v/bin/python3", "-P", "-m", "ish.interfaces.indexer"],
+            ["vim", "ish-daemon"],
+        ],
+    )
+    def test_not_a_daemon(self, argv: list[str]) -> None:
+        assert not processes.is_daemon(argv)
+
+
+class TestTheDaemonUnderAPid:
+    DAEMON = ("/v/bin/python3", "/v/bin/ish-daemon")
+
+    def test_linux(self, proc: Path) -> None:
+        _process(proc, 200, "ish-daemon", 1, self.DAEMON)
+        _process(proc, 201, "vim", 1, ("vim",))
+
+        def has(pid: int, uid: int = os.getuid()) -> bool:
+            return processes.daemon_has(pid, proc, "linux", uid)
+
+        assert has(200)
+        assert processes.daemon_has(200, proc, "linux")
+        # Another program, a process that ended, and one of another user.
+        assert not has(201)
+        assert not has(202)
+        assert not has(200, os.getuid() + 1)
+
+    def test_macos(self) -> None:
+        def ps() -> str:
+            return (
+                " 200 1 512 01:00 0:01.00 /v/bin/python3 /v/bin/ish-daemon\n"
+                " 201 1 512 01:00 0:01.00 vim\n\n"
+            )
+
+        assert processes.daemon_has(200, platform="darwin", ps=ps)
+        assert not processes.daemon_has(201, platform="darwin", ps=ps)
+        assert not processes.daemon_has(20, platform="darwin", ps=ps)
+
+    def test_no_other_system_can_tell(self) -> None:
+        assert not processes.daemon_has(os.getpid(), platform="win32")
 
 
 class TestProc:

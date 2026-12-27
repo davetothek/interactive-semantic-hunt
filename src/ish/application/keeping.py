@@ -16,8 +16,8 @@ work waits for its indexer on a thread of its own, posts each step, and leaves
 its end in a queue for the thread of ``run()``.
 
 The list comes from a ``WatchList``, which the loop reads again while it runs. So
-a person changes the paths of a program that never stops. An empty list ends
-nothing: the next path of the list then needs no new start.
+a person changes the paths while the program runs. ``Ending`` decides when the
+program ends by itself, such as a time after the last use with an empty list.
 
 This module touches no file and no tree. A network disk that does not answer
 holds the ``Indexer`` alone, and the program can still say what runs.
@@ -34,7 +34,14 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 
 from ish.application.board import Board
-from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
+from ish.application.ending import Ending
+from ish.application.ports.daemon import (
+    Phase,
+    Problem,
+    ProblemKind,
+    StopReason,
+    TreeState,
+)
 from ish.application.ports.index_catalog import RepositoryCheckout
 from ish.application.ports.indexer import (
     Attempt,
@@ -51,7 +58,6 @@ from ish.application.progress import HELD, REFRESH, Progress
 from ish.application.refresh import next_look
 from ish.application.slots import Slots, Work
 from ish.application.watching import PARKED_SECONDS, WAITS, Round, Watching
-from ish.domain.address import words_of
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +151,8 @@ class Keeping:
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
         start: Start = on_a_thread,
+        ending: Ending | None = None,
+        said_of: Callable[[Exception], str] = lambda exc: text_of(problem_of(exc)),
     ) -> None:
         self._indexers = indexers
         self._free = list(indexers)
@@ -154,7 +162,12 @@ class Keeping:
         self._wall = wall
         self._start = start
         self._wake = threading.Event()
-        self._over = False
+        # What a log line says of an error of the watch list.
+        self._said_of = said_of
+        self._ending = ending or Ending()
+        self._ending.used(clock())
+        # Why ``run()`` ends, once it must.
+        self._reason: StopReason | None = None
         self._stopping = False
         # What other threads want the thread of ``run()`` to do.
         self._calls: SimpleQueue[Callable[[], None]] = SimpleQueue()
@@ -243,11 +256,11 @@ class Keeping:
 
         Build no index, and end no wait after a failure.
         """
-        self._call(lambda: self._use(trees))
+        self._call(trees, lambda: self._use(trees))
 
     def end_use(self, trees: Sequence[Path]) -> None:
         """End the use of *trees*, and read the watch list again."""
-        self._call(lambda: self._end_use(trees))
+        self._call(trees, lambda: self._end_use(trees))
 
     def refresh(
         self, trees: Sequence[Path], *, create: bool = True, reindex: bool = False
@@ -259,16 +272,23 @@ class Keeping:
         a caller that listens hears of it.
         """
         request = Request(trees, create=create, reindex=reindex)
-        self._call(lambda: self._take_request(request))
+        self._call(trees, lambda: self._take_request(request))
         return request
 
-    def end(self) -> None:
-        """End ``run()``."""
-        self._over = True
+    def end(self, reason: StopReason = StopReason.ASKED) -> None:
+        """End ``run()``. The first reason counts."""
+        self._reason = self._reason or reason
         self._wake.set()
 
-    def _call(self, call: Callable[[], None]) -> None:
-        self._calls.put(call)
+    def _call(self, trees: Sequence[Path], call: Callable[[], None]) -> None:
+        """Give *call* to the loop. A call that names a tree is a use of the daemon."""
+
+        def used() -> None:
+            if trees:
+                self._ending.used(self._clock())
+            call()
+
+        self._calls.put(used)
         self._wake.set()
 
     def _take_calls(self) -> None:
@@ -306,42 +326,79 @@ class Keeping:
             tree in request.waiting for request in self._requests
         )
 
-    def run(self, leaving: Callable[[], None] = lambda: None) -> None:
-        """Do what is due until ``end()`` or an interrupt. End each indexer then.
+    def run(
+        self, leaving: Callable[[StopReason], None] = lambda _reason: None
+    ) -> StopReason:
+        """Do what is due until the end or an interrupt. Return why it ended.
 
-        Call *leaving* first at such an end. The end of the work can take seconds.
+        ``end()`` and ``Ending`` end it. End each indexer then. Give the reason to
+        *leaving* first, because the end of the work can take seconds.
         """
         try:
             try:
-                while not self._over:
+                while (reason := self._reason) is None:
                     # Clear it before the look, so no call of another thread is lost.
                     self._wake.clear()
                     self._read_list()
-                    if not self.turn() and not self._over:
-                        self._wake.wait(self._pause())
+                    if not self.turn():
+                        self._look_for_the_end()
+                        if self._reason is None:
+                            self._wake.wait(self._pause())
             except KeyboardInterrupt:
-                leaving()
+                leaving(self._reason or StopReason.ASKED)
                 raise
-            leaving()
+            leaving(reason)
         finally:
             self._stop()
+        return reason
+
+    def _look_for_the_end(self) -> None:
+        """End when nobody needs this program, or when all its work fails.
+
+        A path of the list and a caller that waits need it. Work that runs can
+        still succeed, so it only holds the end back. Read the list once more before
+        an end with no use, because a person can have added a path since.
+        """
+        now = self._clock()
+        if self._given or any(request.waiting for request in self._requests):
+            self._ending.used(now)
+        if self._joins:
+            return
+        reason = self._ending.due(now)
+        if reason is StopReason.IDLE:
+            self._list_read = -math.inf
+            self._read_list()
+            if self._given:
+                return
+        if reason is not None and self._calls.empty():
+            self.end(reason)
+
+    def _makes_way(self) -> bool:
+        """End when the disk says that another daemon must do the work."""
+        reason = self._ending.changed()
+        if reason is not None:
+            self.end(reason)
+        return reason is not None
 
     def _read_list(self) -> None:
         """Take a change of the watch list, at most once each ``LIST_SECONDS``.
 
         A list that does not read, such as a file with a mistake, changes
-        nothing. Say so once, until it reads again.
+        nothing. Say so once, until it reads again. Look for a change that ends
+        this program too, because nothing can be due for hours.
         """
         if self._clock() < self._list_read + LIST_SECONDS:
             return
         self._list_read = self._clock()
+        if self._makes_way():
+            return
         try:
             paths = self._watch_list.trees()
         except Exception as exc:  # noqa: BLE001 - the program outlives a mistake
             if not self._list_fails:
                 log.warning(
                     "Cannot read the watch list, so the paths stay as they were: %s",
-                    words_of(str(exc)),
+                    self._said_of(exc),
                 )
             self._list_fails = True
             return
@@ -351,7 +408,10 @@ class Keeping:
             self.keep(paths)
 
     def turn(self) -> bool:
-        """Start one plan, or else one round. Return False when nothing can start."""
+        """Start one plan, or else one round. Return False when nothing can start.
+
+        Look first whether this program must end for another one.
+        """
         self._take_calls()
         self._take_ended()
         paths, trees = self._paths.due(), self._trees.due()
@@ -364,7 +424,8 @@ class Keeping:
         self._slots.make_room(plans, rounds)
         self._line_up(rounds)
         work = self._slots.next(plans, rounds)
-        if work is None:
+        # The loop ends when it makes way, so nothing needs the slot of *work* then.
+        if work is None or self._makes_way():
             return False
         if work.is_plan and work.tree in used:
             self._plan_tree(work)
@@ -496,6 +557,7 @@ class Keeping:
             # one more process, up to about 47 in a day.
             hangs = slow or problem.kind is ProblemKind.HANGS
             rests = hangs and path in self._plans
+            self._ending.failed(self._clock())
             self._paths.failed(begun, PARKED_SECONDS if rests else None)
             return
         found = {**self._plans, path: plan}
@@ -553,6 +615,7 @@ class Keeping:
             log.warning("Cannot refresh %s: %s", tree, text_of(problem))
             hangs = problem.kind is ProblemKind.HANGS
             self._trees.failed(begun, PARKED_SECONDS if hangs else None)
+            self._ending.failed(self._clock())
             (state,) = self._board.states([tree])
             self._end(self._planned_for(begun), replace(state, problem=problem))
             return
@@ -766,6 +829,7 @@ class Keeping:
         look = self._looks.pop(tree, None)
         if problem is None:
             self._indexes.succeeded(begun, owner.interval)
+            self._ending.succeeded()
             self._unbuilt.discard(tree)
             self._died.discard(tree)
             checked = self._wall()
@@ -774,6 +838,7 @@ class Keeping:
             self._indexes.passed(begun, self._looks[tree])
         else:
             self._indexes.failed(begun, rest)
+            self._ending.failed(self._clock())
         self._correct(tree, problem is None, left)
         ended = [
             r for r in self._requests if r.rounds.get(tree, math.inf) <= begun.number

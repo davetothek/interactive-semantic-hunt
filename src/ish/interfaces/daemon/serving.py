@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 
 from ish.application.board import Board
 from ish.application.keeping import Keeping
@@ -138,15 +139,15 @@ class Serving:
         board: Board,
         record: DaemonRecord,
         *,
+        log_file: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._control = Control(keeping, board, record, self._stop)
-        self._end = keeping.end
+        self._control = Control(keeping, board, record, log_file)
         self._clock = clock
         self._lock = threading.Lock()
         self._open: set[Connection] = set()
+        # Why the daemon ends, from ``leave()`` on.
         self._reason: StopReason | None = None
-        self._leaving = False
         # Whether the last program found no room. The log says so once.
         self._full = False
         self._goodbyes: list[threading.Thread] = []
@@ -156,12 +157,12 @@ class Serving:
         """Serve the program behind *channel* on a thread, or say why not."""
         connection = Connection(channel, self._control, self._drop)
         with self._lock:
-            leaving, full = self._leaving, len(self._open) >= MAX_CONNECTIONS
+            reason, full = self._reason, len(self._open) >= MAX_CONNECTIONS
             said, self._full = self._full, full
-            if not leaving and not full:
+            if reason is None and not full:
                 self._open.add(connection)
-        if leaving:
-            connection.leave(self._reason or StopReason.ASKED)
+        if reason is not None:
+            connection.leave(reason)
         elif full:
             if not said:
                 most = MAX_CONNECTIONS
@@ -178,13 +179,12 @@ class Serving:
                 connection.close()
                 raise
 
-    def leave(self) -> None:
-        """Say to each program that the daemon ends. Wait for none of them."""
+    def leave(self, reason: StopReason) -> None:
+        """Say to each program why the daemon ends. Wait for none of them."""
         with self._lock:
-            self._leaving = True
+            self._reason = reason
             connections = list(self._open)
         self._until = self._clock() + GOODBYE_SECONDS
-        reason = self._reason or StopReason.ASKED
         self._goodbyes = [
             on_a_thread("ish-goodbye", partial(connection.leave, reason))
             for connection in connections
@@ -198,12 +198,6 @@ class Serving:
             connections = list(self._open)
         for connection in connections:
             connection.close()
-
-    def _stop(self, reason: StopReason) -> None:
-        """End the daemon because a program asks. The first reason counts."""
-        with self._lock:
-            self._reason = self._reason or reason
-        self._end()
 
     def _drop(self, connection: Connection) -> None:
         with self._lock:

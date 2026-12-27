@@ -286,7 +286,7 @@ class ServiceCard:
             self.serve_path.set_value("")
             await self.show_service()
             if changed and add and not runs and self.stopped:
-                # A daemon that started with an empty list ended at once.
+                # A daemon with an empty list ends after a time with no use.
                 await self.service_action("start")
         return changed
 

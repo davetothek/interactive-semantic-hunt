@@ -37,6 +37,12 @@ paths:
   channel. `daemon_socket()` alone decides the name of the socket file,
   and a program reads the address through `read_daemon()`. The daemon deletes
   its record with `forget_daemon()`, which takes the lock that it holds.
+- `daemon_log()` alone names the log file of a daemon that a host started, makes
+  its directory private, and gives the lock of its one writer.
+- `build_daemon()` is the one way for a program to call the daemon. Give it the
+  settings of the program, so it refuses a daemon of another index directory.
+  Give it none only to act on the daemon itself. An autouse fixture gives each
+  test the `LocalDaemon` of `tests/`, so no test reaches a daemon that runs.
 - `daemon_command()` alone makes the command line of the service, and
   `build_service_manager()` gives it to the manager. So no adapter names an
   interface. It imports the registry inside the function, so a search loads

@@ -21,6 +21,10 @@ daemon, each client refreshes what it reads.
 A program can also call the daemon over a private socket, for a refresh or for
 the state of an index. ``Entrance`` keeps the socket open, and ``Serving`` answers
 each program through ``ControlTools``. A daemon with no socket keeps its trees.
+
+The daemon ends when a person or a program asks, and by itself. ``Ending`` decides
+the second, and ``ENDS`` holds the exit code of each reason. A daemon that a host
+started has nobody at its standard error, so it keeps a log file.
 """
 
 import argparse
@@ -29,12 +33,14 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 
 from ish import bootstrap
 from ish.application.board import Board
+from ish.application.ending import FAILED_SECONDS, IDLE_SECONDS, Ending
 from ish.application.keeping import Keeping
 from ish.application.ports.channel import (
     DaemonRecord,
@@ -42,11 +48,13 @@ from ish.application.ports.channel import (
     StartedBy,
     Unreachable,
 )
+from ish.application.ports.daemon import StopReason
 from ish.application.problems import problem_of, text_of
 from ish.interfaces.daemon._files import StatusFiles, running_beside
 from ish.interfaces.daemon.serving import Entrance, Serving
-from ish.interfaces.installed import version
+from ish.interfaces.installed import replaced, version
 from ish.interfaces.log import setup_logging
+from ish.interfaces.log_file import LogFile, all_to, said_of
 from ish.interfaces.plain import plain_line
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.settings import ConfigError, load_settings
@@ -58,6 +66,46 @@ CHILDREN = 2
 
 LOCK_SECONDS = 1.0
 """How long to wait for the lock of a daemon that ends now, such as at a restart."""
+
+START_AGAIN = 75
+"""The exit code that makes systemd and launchd start the daemon again.
+
+Each other code but 0 does so too. After a 0, the service stays stopped until its
+next start, such as the next login.
+"""
+
+
+NO_PATH = (
+    "watch_trees names no path. Add one: ish watch PATH. With no path, the daemon "
+    f"ends {IDLE_SECONDS / 60:.0f} minutes after its last use."
+)
+
+
+class End(NamedTuple):
+    """The exit code of one end, and what a person reads of it, if anything."""
+
+    code: int
+    why: str = ""
+
+
+ENDS: Mapping[StopReason, End] = {
+    StopReason.ASKED: End(0),
+    StopReason.REPLACED: End(0),
+    StopReason.UPDATE: End(
+        START_AGAIN, "The disk holds another version of ish, or gets one now."
+    ),
+    StopReason.MOVED: End(
+        START_AGAIN, "The config names another directory for the indexes."
+    ),
+    StopReason.IDLE: End(
+        0,
+        "watch_trees names no path, and no program used the daemon for "
+        f"{IDLE_SECONDS / 60:.0f} minutes.",
+    ),
+    StopReason.FAILED: End(
+        1, f"No refresh succeeded for {FAILED_SECONDS / 60:.0f} minutes."
+    ),
+}
 
 
 def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
@@ -95,12 +143,51 @@ def _enter(open_doorway: Callable[[], Doorway], record: DaemonRecord) -> Doorway
     return doorway
 
 
+def _changed(loaded: str, place: Path) -> StopReason | None:
+    """Return why another daemon must do the work from now on, or None.
+
+    *loaded* is the version of ish that this process runs, and *place* the directory
+    of the indexes as the config named it. Read both from the disk again. A look
+    that fails changes nothing, and the next one looks again.
+    """
+    try:
+        if replaced(loaded):
+            return StopReason.UPDATE
+        now = bootstrap.index_dir(load_settings(projects=False))
+    except Exception:  # noqa: BLE001 - the read of the watch list reports the config
+        return None
+    return None if now == place else StopReason.MOVED
+
+
+@contextlib.contextmanager
+def _own_log() -> Iterator[Path | None]:
+    """Send the log to the file of the daemon. Give its path, or None with no log.
+
+    Call this as the holder of the daemon lock. A second daemon then takes nothing
+    from the first one.
+    """
+    with contextlib.ExitStack() as ends:
+        try:
+            path, lock = bootstrap.daemon_log()
+            why = "" if lock.take() else "another daemon writes it"
+            ends.callback(lock.free)
+            handler = None if why else LogFile(path)
+        except Unreachable as exc:
+            handler, why = None, f"{exc.kind}: {exc.path}"
+        except OSError as exc:
+            handler, why = None, text_of(problem_of(exc))
+        if handler is None:
+            log.warning("This ish daemon keeps no log: %s", why)
+        ends.enter_context(all_to(handler or logging.NullHandler()))
+        yield path if handler else None
+
+
 def main(
     argv: list[str] | None = None,
     prog: str = "ish-daemon",
     started_by: StartedBy = "person",
 ) -> int:
-    """Run the daemon until ctrl+c, SIGTERM, or a ``stop`` call. Return an exit code.
+    """Run the daemon until one of ``ENDS``. Return an exit code.
 
     *prog* is the name the usage line shows, because ``ish daemon`` starts this
     program as well.
@@ -119,6 +206,12 @@ def main(
         default=0,
         help="Log more. Twice for debug output.",
     )
+    parser.add_argument(
+        "--detached",
+        action="store_true",
+        help="Write the log to a file. A program that starts the daemon and leaves "
+        "gives this. The daemon still runs in the foreground.",
+    )
     args = parser.parse_args(argv)
     setup_logging(color=False)
     watch_list = bootstrap.build_watch_list()
@@ -131,21 +224,13 @@ def main(
         return 1
     verbosity = max(settings.verbosity, args.verbose)
     setup_logging(verbosity=verbosity, color=False)
-    if not paths:
-        # A service that ends with 0 stays stopped until somebody starts it.
-        said = "watch_trees names no path. Add one: ish watch PATH"
-        print(f"{prog}: {said}", file=sys.stderr)
-        return 0
-    index = bootstrap.index_dir(settings).resolve()
+    place = bootstrap.index_dir(settings)
+    index = place.resolve()
     lock = bootstrap.build_daemon_lock()
     refused = _refused(index, lock.take)
     if refused is not None:
         print(plain_line(f"{prog}: {refused}"), file=sys.stderr)
         return 0
-    board = Board()
-    indexers = [bootstrap.build_indexer(verbosity) for _child in range(CHILDREN)]
-    keeping = Keeping(indexers, board, watch_list)
-    files = StatusFiles(keeping, board, index)
     record = DaemonRecord(
         address=str(bootstrap.daemon_socket()),
         pid=os.getpid(),
@@ -153,21 +238,62 @@ def main(
         prefix=sys.prefix,
         index=index,
         started=time.time(),
-        started_by=started_by,
+        started_by="host" if args.detached else started_by,
     )
-    serving = Serving(keeping, board, record)
-    entrance = Entrance(
-        partial(_enter, partial(bootstrap.build_doorway, lock), record),
-        serving.admit,
-        partial(bootstrap.forget_daemon, lock),
-    )
+    with contextlib.ExitStack() as held:
+        held.callback(lock.free)
+        log_file = held.enter_context(_own_log()) if args.detached else None
+        try:
+            indexers = [
+                bootstrap.build_indexer(verbosity, for_a_file=args.detached)
+                for _child in range(CHILDREN)
+            ]
+            looks = partial(_changed, record.version, place)
+            ending = Ending(looks, of_host=args.detached)
+            board = Board()
+            keeping = Keeping(
+                indexers, board, watch_list, ending=ending, said_of=said_of
+            )
+            serving = Serving(keeping, board, record, log_file=log_file)
+            entrance = Entrance(
+                partial(_enter, partial(bootstrap.build_doorway, lock), record),
+                serving.admit,
+                partial(bootstrap.forget_daemon, lock),
+            )
+            if not paths:
+                # A program that starts the daemon needs no path.
+                log.log(logging.INFO if args.detached else logging.WARNING, NO_PATH)
+            files = StatusFiles(keeping, board, index)
+            return _live(keeping, paths, files, entrance, serving)
+        except Exception as exc:  # noqa: BLE001 - the text can hold a secret
+            # The log closes next, so no hook of Python can write this line.
+            log.error("The ish daemon ends: %s", text_of(problem_of(exc)))
+            return 1
+
+
+def _live(
+    keeping: Keeping,
+    paths: Sequence[Path],
+    files: StatusFiles,
+    entrance: Entrance,
+    serving: Serving,
+) -> int:
+    """Keep *paths* until the daemon ends. Say why it ends, and return the code."""
+
+    def leaving(reason: StopReason) -> None:
+        why = ENDS[reason].why
+        if why:
+            log.warning("The ish daemon ends. %s", why)
+        else:
+            log.info("Stopping")
+        serving.leave(reason)
+
     # SIGTERM leaves as an interrupt does, so the status files go too.
     with terminated_as_interrupt():
         try:
             # The last one here ends first. A second ctrl+c can end the wait for the
             # children, and kills them.
             with contextlib.ExitStack() as ends:
-                ends.callback(lock.free)
                 ends.callback(serving.close)
                 ends.callback(entrance.close)
                 ends.callback(files.close)
@@ -175,10 +301,6 @@ def main(
                 keeping.keep(paths)
                 entrance.open()
                 log.info("Keeping %d paths current", len(paths))
-                keeping.run(serving.leave)
+                return ENDS[keeping.run(leaving)].code
         except KeyboardInterrupt:
-            log.info("Stopping")
-        except Exception as exc:  # noqa: BLE001 - the text can hold a secret
-            log.error("The ish daemon ends: %s", text_of(problem_of(exc)))
-            return 1
-    return 0
+            return ENDS[StopReason.ASKED].code

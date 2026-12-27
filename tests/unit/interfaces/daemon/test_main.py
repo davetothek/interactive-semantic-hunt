@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 import pytest
@@ -21,12 +22,26 @@ from ish import bootstrap
 from ish.adapters.channel import _daemon_lock
 from ish.application.keeping import LIST_SECONDS, Keeping
 from ish.application.ports.channel import DaemonRecord, StartedBy, Unreachable
+from ish.application.ports.daemon import StopReason
 from ish.application.ports.indexer import Owner, Plan, StepCallback
-from ish.interfaces import daemon, heartbeat, signals
+from ish.interfaces import daemon, heartbeat, log_file, signals
+from ish.paths import state_dir
 from ish.settings import user_config_path
 from tests.kept_paths import at_once
 from tests.unit.application.test_keeping import FakeIndexer
 from tests.unit.interfaces.daemon.talking import SOON, Program
+
+
+def fail_in_each_way(text: str) -> None:
+    """Let ish, a library, and a thread each report an error with *text*."""
+    try:
+        raise KeyError(text) from ValueError(text)
+    except KeyError as exc:
+        logging.getLogger("ish.test").exception("It failed: %s", exc)
+        logging.getLogger("library").exception(f"It failed: {exc}")  # noqa: G004
+    thread = threading.Thread(target=int, args=[text])
+    thread.start()
+    thread.join()
 
 
 def interrupted(*_given) -> None:
@@ -78,7 +93,7 @@ def serve(monkeypatch) -> Callable[..., Indexer]:
     def keep(*paths: Path) -> Indexer:
         made = Indexer(*paths)
         monkeypatch.setenv("ISH_WATCH_TREES", ",".join(map(str, paths)))
-        monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: made)
+        monkeypatch.setattr(bootstrap, "build_indexer", lambda *_given, **_named: made)
         return made
 
     return keep
@@ -111,6 +126,7 @@ class TestTheRun:
 
     def test_the_module_runs_it(self, monkeypatch, capsys) -> None:
         monkeypatch.setattr(sys, "argv", ["ish-daemon"])
+        monkeypatch.setattr(Keeping, "run", interrupted)
         with pytest.raises(SystemExit) as left:
             runpy.run_module("ish.interfaces.daemon", run_name="__main__")
         assert left.value.code == 0
@@ -163,9 +179,10 @@ class TestWhatItKeeps:
         assert said.startswith("ish-daemon: ") and said.count("\n") == 1
 
     def test_a_file_with_the_old_option_says_what_to_write(
-        self, tmp_path: Path, capsys
+        self, tmp_path: Path, monkeypatch, capsys
     ) -> None:
         """The trees of such a file get no refresh, so a person must hear of it."""
+        monkeypatch.setattr(Keeping, "run", interrupted)
         user_config_path().parent.mkdir(parents=True, exist_ok=True)
         user_config_path().write_text(f"serve_trees = ['{tmp_path}']\n")
         assert daemon.main([]) == 0
@@ -210,14 +227,16 @@ class TestWhatItKeeps:
 
         made: list[Keeping] = []
 
-        def keeping(*given) -> Keeping:
-            made.append(Keeping(*given, clock=lambda: now[0]))
+        def keeping(*given, **named) -> Keeping:
+            made.append(Keeping(*given, **named, clock=lambda: now[0]))
             # The loop waits only when nothing is due.
             monkeypatch.setattr(made[0]._wake, "wait", lambda _seconds: change())
             return made[0]
 
         monkeypatch.setattr(daemon, "Keeping", keeping)
-        monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: indexer)
+        monkeypatch.setattr(
+            bootstrap, "build_indexer", lambda *_given, **_named: indexer
+        )
         assert daemon.main([]) == 0
         assert seen == [{one}, {one, two}, {one, two}, {one}, set(), {two}]
 
@@ -297,7 +316,9 @@ class TestThePrograms:
         """Run a function on a thread, once the daemon wrote its record."""
         indexer = FakeIndexer()
         indexer.plans[tmp_path] = Plan(tmp_path, (Owner(tmp_path, None, 30.0),))
-        monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: indexer)
+        monkeypatch.setattr(
+            bootstrap, "build_indexer", lambda *_given, **_named: indexer
+        )
         monkeypatch.setenv("ISH_WATCH_TREES", str(tmp_path))
         written = threading.Event()
         write = bootstrap.write_daemon
@@ -331,17 +352,24 @@ class TestThePrograms:
         made.hello = made.ask("initialize", {})["result"]
         return made
 
-    @pytest.mark.parametrize("by", ["person", "service"])
+    @pytest.mark.parametrize("by", ["person", "service", "host"])
     def test_a_stop_ends_it_and_leaves_no_file(self, beside, by: StartedBy) -> None:
         def talk() -> list[dict]:
             program = self.program()
+            status = program.call("status")["daemon"]
             assert program.call("stop", reason="replaced") == {}
-            return [program.hello["_meta"], *program.rest()]
+            return [program.hello["_meta"], status, *program.rest()]
 
         done = beside(talk)
-        assert daemon.main([], started_by=by) == 0
-        hello, last = done.result(SOON)
+        if by == "host":
+            assert daemon.main(["--detached"]) == 0
+        else:
+            assert daemon.main([], started_by=by) == 0
+        hello, status, last = done.result(SOON)
         assert (hello["pid"], hello["started_by"]) == (os.getpid(), by)
+        assert status["started_by"] == by
+        log = str(state_dir() / "daemon.log") if by == "host" else None
+        assert status["log"] == log
         assert last["params"] == {"reason": "replaced"}
         assert bootstrap.read_daemon() is None
         assert not bootstrap.daemon_socket().exists()
@@ -365,10 +393,12 @@ class TestThePrograms:
         (last,) = done.result(SOON)
         assert last["params"] == {"reason": "asked"}
 
+    @pytest.mark.parametrize("by", ["person", "host"])
     def test_no_secret_leaves_it(
-        self, beside, tmp_path: Path, monkeypatch, capfd
+        self, beside, tmp_path: Path, monkeypatch, capfd, by: StartedBy
     ) -> None:
-        """Each byte on the socket, in the record, in the log, and on stderr."""
+        """Each byte on the socket, in the record, in both log files, and on stderr."""
+        monkeypatch.setattr(log_file, "MAX_BYTES", 600)
         secret = "hunter2"
         url = f"https://user:{secret}@host.example/x"
         monkeypatch.setenv("ISH_MCP_TOKEN", secret)
@@ -412,6 +442,8 @@ class TestThePrograms:
             program.call("watch", trees=named)
             (one, two) = program.call("index", trees=named)["trees"]
             assert one["problem"] and two["problem"]
+            if by == "host":
+                fail_in_each_way(url)
             for name, given in [("status", {}), ("stop", {"reason": secret})]:
                 asked = {"name": name, "arguments": given}
                 result = program.ask("tools/call", asked)["result"]
@@ -422,12 +454,18 @@ class TestThePrograms:
             program.rest()
 
         done = beside(talk)
-        assert daemon.main(["-vv"]) == 0
+        assert daemon.main(["-vv", *["--detached"] * (by == "host")]) == 0
         done.result(SOON)
         said = capfd.readouterr()
-        assert "Tool status failed: ValueError" in said.err
         assert len(kept) > 8
         assert secret not in "".join(kept) + said.out + said.err
+        if by == "host":
+            assert said.err == ""
+            files = [state_dir() / name for name in ("daemon.log", "daemon.log.1")]
+            logs = "".join(file.read_text() for file in files)
+            assert secret not in logs
+        else:
+            assert "Tool status failed: ValueError" in said.err
 
     def test_a_crash_gives_no_text_and_no_reason(
         self, beside, monkeypatch, capfd
@@ -450,6 +488,208 @@ class TestThePrograms:
         said = capfd.readouterr().err
         assert "The ish daemon ends: ValueError" in said
         assert "hunter2" not in said
+
+
+def written(text: str) -> None:
+    user_config_path().parent.mkdir(parents=True, exist_ok=True)
+    user_config_path().write_text(text)
+
+
+class TestTheEndByItself:
+    """The daemon ends with no call and no signal, and the exit code says enough."""
+
+    @pytest.fixture()
+    def later(self, monkeypatch) -> Callable[..., None]:
+        """Run *then* and move the clock each time that the loop would wait."""
+
+        def begin(seconds: float, then: Callable[[], None] = lambda: None) -> None:
+            now = [0.0]
+
+            def keeping(*given, **named) -> Keeping:
+                made = Keeping(*given, **named, start=at_once, clock=lambda: now[0])
+
+                def wait(_seconds: float) -> None:
+                    # No end within a day of steps is an end that never comes.
+                    assert now[0] < 86_400
+                    now[0] += seconds
+                    then()
+
+                monkeypatch.setattr(made._wake, "wait", wait)
+                return made
+
+            monkeypatch.setattr(daemon, "Keeping", keeping)
+
+        return begin
+
+    def test_each_reason_has_an_end(self) -> None:
+        assert set(daemon.ENDS) == set(StopReason)
+        # A service manager starts the daemon again after any code but 0.
+        again = {reason for reason, end in daemon.ENDS.items() if end.code}
+        assert again == {StopReason.UPDATE, StopReason.MOVED, StopReason.FAILED}
+
+    def test_an_empty_list_ends_it_after_an_hour(self, later, capsys) -> None:
+        later(600.0)
+        assert daemon.main([]) == 0
+        # A long path of the temporary directory gives no socket, and one more line.
+        first, *_, last = capsys.readouterr().err.splitlines()
+        assert "watch_trees names no path. Add one: ish watch PATH" in first
+        assert "ends 60 minutes after its last use" in first
+        assert last.endswith(
+            "The ish daemon ends. watch_trees names no path, and no program used "
+            "the daemon for 60 minutes."
+        )
+
+    def test_another_version_on_the_disk_ends_it(
+        self, serve, later, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        serve(tmp_path).refreshes.clear()
+        disk = ["1.0"]
+        monkeypatch.setattr(daemon, "version", lambda: "1.0")
+        monkeypatch.setattr(daemon, "replaced", lambda loaded: loaded != disk[0])
+        later(1.0, lambda: disk.__setitem__(0, "1.1"))
+        assert daemon.main([]) == daemon.START_AGAIN == 75
+        assert (
+            "The ish daemon ends. The disk holds another version of ish, "
+            in capsys.readouterr().err
+        )
+        assert heartbeat.statuses() == []
+
+    def test_another_directory_of_the_indexes_ends_it(
+        self, serve, later, tmp_path: Path, capsys
+    ) -> None:
+        serve(tmp_path).refreshes.clear()
+        written(f'cache_dir = "{(tmp_path / "one").as_posix()}"\n')
+        texts = [
+            "cache_dir = [",
+            # Python raises a ValueError for an integer of so many digits.
+            "limit = " + "1" * 5000,
+            f'cache_dir = "{(tmp_path / "two").as_posix()}"\n',
+        ]
+        later(LIST_SECONDS, lambda: written(texts.pop(0)))
+        assert daemon.main([]) == daemon.START_AGAIN
+        # Neither file with a mistake ended anything.
+        assert texts == []
+        said = capsys.readouterr().err
+        assert "so the paths stay as they were: Cannot parse" in said
+        assert "The config names another directory for the indexes." in said
+
+    def test_a_look_at_the_install_that_fails_ends_nothing(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The metadata can go between the two looks at it."""
+
+        def gone(_loaded: str) -> bool:
+            raise PackageNotFoundError
+
+        monkeypatch.setattr(daemon, "replaced", gone)
+        assert daemon._changed("1.0", tmp_path) is None
+
+    def test_a_directory_of_the_environment_stays(
+        self, later, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setenv("ISH_CACHE_DIR", str(tmp_path / "mine"))
+        later(LIST_SECONDS, lambda: written('cache_dir = "/p/other"\n'))
+        assert daemon.main([]) == 0
+        assert "for 60 minutes" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("line", [[], ["--detached"]])
+    def test_failures_alone_end_the_daemon_of_a_host(
+        self, serve, later, tmp_path: Path, line: list[str]
+    ) -> None:
+        def fails(_on_step: StepCallback) -> None:
+            raise OSError(5, "Input/output error")
+
+        steps = [0]
+
+        def step() -> None:
+            steps[0] += 1
+            if steps[0] == 100:
+                raise KeyboardInterrupt
+
+        serve(tmp_path).refreshes[tmp_path] = fails
+        later(60.0, step)
+        assert daemon.main(line) == (1 if line else 0)
+        assert steps[0] == (10 if line else 100)
+
+
+class TestTheLogOfADaemonOfAHost:
+    """Nobody holds the standard error of such a daemon."""
+
+    @pytest.fixture()
+    def path(self) -> Path:
+        return state_dir() / "daemon.log"
+
+    def test_it_writes_to_a_file_and_not_to_stderr(
+        self, serve, tmp_path: Path, path: Path, capfd
+    ) -> None:
+        serve(tmp_path)
+        assert daemon.main(["-v", "--detached"]) == 0
+        assert "Keeping 1 paths current" in path.read_text()
+        assert capfd.readouterr().err == ""
+        if os.name == "posix":
+            assert path.stat().st_mode & 0o777 == 0o600
+            assert path.parent.stat().st_mode & 0o777 == 0o700
+
+    def test_an_error_of_the_start_is_in_the_file(
+        self, serve, tmp_path: Path, path: Path, monkeypatch, capfd
+    ) -> None:
+        def fails(*_given) -> None:
+            raise RuntimeError("hunter2")
+
+        serve(tmp_path)
+        monkeypatch.setattr(daemon, "StatusFiles", fails)
+        assert daemon.main(["--detached"]) == 1
+        said = path.read_text()
+        assert "The ish daemon ends: RuntimeError at test_main.py:" in said
+        assert "hunter2" not in said and capfd.readouterr().err == ""
+        # The end lets the next daemon write the file.
+        assert not bootstrap.daemon_log()[1].taken()
+
+    def test_its_children_hide_the_text_of_an_error(
+        self, serve, tmp_path: Path, monkeypatch
+    ) -> None:
+        indexer, given = serve(tmp_path), []
+
+        def build(*_given, for_a_file: bool) -> Indexer:
+            given.append(for_a_file)
+            return indexer
+
+        monkeypatch.setattr(bootstrap, "build_indexer", build)
+        for line in (["--detached"], []):
+            assert daemon.main(line) == 0
+        assert given == [True, True, False, False]
+
+    def test_another_writer_of_the_file_leaves_it_no_log(
+        self, serve, tmp_path: Path, path: Path, capsys
+    ) -> None:
+        """Two data directories share one state directory."""
+        serve(tmp_path)
+        _path, lock = bootstrap.daemon_log()
+        assert lock.take()
+        assert daemon.main(["-v", "--detached"]) == 0
+        lock.free()
+        assert not path.exists()
+        said = capsys.readouterr().err
+        assert "This ish daemon keeps no log: another daemon writes it" in said
+        assert "Keeping" not in said
+
+    @pytest.mark.skipif(os.name != "posix", reason="Windows needs a right for a link")
+    def test_a_link_gives_it_no_log(
+        self, serve, tmp_path: Path, path: Path, capsys
+    ) -> None:
+        indexer = serve(tmp_path)
+        path.parent.mkdir(parents=True)
+        path.symlink_to(tmp_path / "other")
+        assert daemon.main(["--detached"]) == 0
+        assert "This ish daemon keeps no log: OSError" in capsys.readouterr().err
+        path.unlink()
+        path.parent.rename(tmp_path / "state")
+        path.parent.symlink_to(tmp_path / "state")
+        assert daemon.main(["--detached"]) == 0
+        said = capsys.readouterr().err
+        assert f"This ish daemon keeps no log: directory: {path.parent}" in said
+        assert indexer.visited == [tmp_path, tmp_path]
+        assert not (tmp_path / "other").exists()
 
 
 class TestNoDoorway:

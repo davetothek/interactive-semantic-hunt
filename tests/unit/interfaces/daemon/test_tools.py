@@ -97,7 +97,7 @@ class TestWatch:
     ) -> None:
         """An older state after a newer one would be the last that a program gets."""
         made = Talking()
-        control = tools.Control(made.keeping, made.board, RECORD, lambda _reason: None)
+        control = tools.Control(made.keeping, made.board, RECORD)
         sent: list[tools.Message] = []
         threads: list[threading.Thread] = []
         begins = tools.on_a_thread
@@ -322,6 +322,15 @@ class TestAWrongArgument:
         assert program.call("status")["trees"] == []
 
 
+def test_the_status_names_the_log_file() -> None:
+    made, sent = Talking(), []
+    log = Path("/state/ish/daemon.log")
+    control = tools.Control(made.keeping, made.board, RECORD, log)
+    assert tools.ControlTools(control, sent.append)._status({})["daemon"]["log"] == str(
+        log
+    )
+
+
 class TestStop:
     @pytest.mark.parametrize(
         ("given", "reason"), [({}, "asked"), ({"reason": "update"}, "update")]
@@ -337,3 +346,14 @@ class TestStop:
             assert last["params"] == {"reason": reason}
         talking.loop.join(SOON)
         assert not talking.loop.is_alive()
+
+    @pytest.mark.parametrize("reason", ["idle", "moved", "failed"])
+    def test_a_reason_that_the_daemon_finds_itself_is_refused(
+        self, talking: Talking, reason: str
+    ) -> None:
+        program = talking.program()
+        asked = {"name": "stop", "arguments": {"reason": reason}}
+        result = program.ask("tools/call", asked)["result"]
+        (said,) = result["content"]
+        assert result["isError"]
+        assert said["text"] == "reason must be one of asked, update, replaced."

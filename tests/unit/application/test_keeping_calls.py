@@ -15,7 +15,7 @@ from ish.application.keeping import (
     NOT_ITS_OWN,
     Request,
 )
-from ish.application.ports.daemon import Phase, ProblemKind, TreeState
+from ish.application.ports.daemon import Phase, ProblemKind, StopReason, TreeState
 from ish.application.ports.indexer import IndexerFailed, IndexerStopped, Owner, Plan
 from ish.application.progress import HELD, Progress
 from ish.application.slots import SECOND_SECONDS
@@ -504,7 +504,7 @@ class TestAChangeOfTheList:
 class TestTheLoop:
     def test_a_call_wakes_it_and_the_end_ends_it(self, kept: Kept) -> None:
         kept.indexer.plans[ANY] = indexed()
-        left: list[str] = []
+        left: list[StopReason] = []
         waits = threading.Event()
         woken: list[bool] = []
         real = kept.keeping._wake.wait
@@ -514,7 +514,7 @@ class TestTheLoop:
             woken.append(real(60))
 
         kept.keeping._wake.wait = wait
-        loop = threading.Thread(target=kept.keeping.run, args=[lambda: left.append("")])
+        loop = threading.Thread(target=kept.keeping.run, args=[left.append])
         with kept.board.listen() as listener:
             listener.follow([ANY])
             loop.start()
@@ -524,15 +524,17 @@ class TestTheLoop:
                 assert listener.take(60)
         assert left == []
         kept.keeping.end()
+        kept.keeping.end(StopReason.REPLACED)
         loop.join(60)
-        assert not loop.is_alive() and left == [""]
+        # The first reason counts.
+        assert not loop.is_alive() and left == [StopReason.ASKED]
         # No wait reached its limit.
         assert woken and all(woken)
 
     def test_an_interrupt_says_so_first_and_a_crash_does_not(
         self, kept: Kept, monkeypatch
     ) -> None:
-        left: list[str] = []
+        left: list[StopReason] = []
         for error in (KeyboardInterrupt, ZeroDivisionError):
 
             def turn(error=error) -> bool:
@@ -540,5 +542,5 @@ class TestTheLoop:
 
             monkeypatch.setattr(kept.keeping, "turn", turn)
             with pytest.raises(error):
-                kept.keeping.run(lambda: left.append("left"))
-        assert left == ["left"]
+                kept.keeping.run(left.append)
+        assert left == [StopReason.ASKED]

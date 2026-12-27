@@ -515,6 +515,22 @@ class TestInProcess:
         assert made._child is None
 
 
+@pytest.mark.parametrize("line", [[], ["--for-a-file"]])
+def test_a_log_in_a_file_gets_no_text_of_an_error(
+    child: Child, tree: Path, monkeypatch, line: list[str]
+) -> None:
+    def fails(*_given) -> None:
+        raise ValueError("hunter2")
+
+    monkeypatch.setattr(indexer.bootstrap, "indexes_to_leave", fails)
+    child.ask(plan(tree))
+    child.close()
+    _code, events = child.run(*line)
+    said = json.dumps(events)
+    assert "Cannot tell which indexes to leave: " in said
+    assert ("hunter2" in said) is not bool(line)
+
+
 def test_each_line_is_whole_when_two_threads_write() -> None:
     said, taken = os.pipe()
     sender = indexer._Sender(taken)

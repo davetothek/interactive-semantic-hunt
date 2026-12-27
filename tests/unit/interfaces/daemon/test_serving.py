@@ -1,6 +1,7 @@
 """Test the limits of a connection, the doorway, and the end of the daemon."""
 
 import json
+import os
 import socket
 import threading
 from pathlib import Path
@@ -13,13 +14,14 @@ from ish.application.ports.channel import (
     MAX_LINE_TO_DAEMON,
     Channel,
     ChannelClosed,
+    Doorway,
     DoorwayTaken,
     Unreachable,
 )
 from ish.application.ports.daemon import TreeState
 from ish.interfaces.daemon import _threads, serving
 from ish.interfaces.daemon.serving import Entrance, Serving
-from tests.unit.interfaces.daemon.talking import RECORD, SOON, Talking
+from tests.unit.interfaces.daemon.talking import RECORD, SOON, Held, Talking
 
 ONE = Path("/p/one")
 SECRET = "hunter2"
@@ -161,7 +163,7 @@ class TestAProgramThatDoesNotRead:
         end = Serving(made.keeping, made.board, RECORD, clock=lambda: next(times))
         channel = Full()
         end.admit(channel)
-        end.leave()
+        end.leave(messages.StopReason.ASKED)
         assert sends.wait(SOON)
         end.close()
         assert channel.closed.is_set() and waited == []
@@ -198,7 +200,7 @@ class FakeChannel:
 class TestTheEnd:
     def test_a_program_that_comes_late_hears_it_too(self) -> None:
         made = Talking()
-        made.serving.leave()
+        made.serving.leave(messages.StopReason.ASKED)
         late = FakeChannel()
         made.serving.admit(late)
         (line,) = late.sent
@@ -238,14 +240,14 @@ class TestTheEnd:
         made, channel = Talking(), Slow()
         end = Serving(made.keeping, made.board, RECORD, clock=clock)
         end.admit(channel)
-        end.leave()
+        end.leave(messages.StopReason.ASKED)
         end.close()
         assert len(channel.sent) == 1
 
     def test_the_first_reason_counts(self, talking: Talking) -> None:
         program = talking.program()
-        talking.serving._stop(messages.StopReason.REPLACED)
-        talking.serving._stop(messages.StopReason.UPDATE)
+        talking.keeping.end(messages.StopReason.REPLACED)
+        talking.keeping.end(messages.StopReason.UPDATE)
         assert program.rest()[-1]["params"] == {"reason": "replaced"}
 
 
@@ -304,6 +306,39 @@ class TestTheEntrance:
         talking.entrance.look()
         for program in (before, talking.program()):
             assert program.call("status")["trees"] == []
+
+    @pytest.mark.parametrize("busy", [False, True])
+    def test_a_deleted_socket_file_comes_back_with_no_help(
+        self, short_runtime_dir, monkeypatch, busy: bool
+    ) -> None:
+        """Also while nothing is due, and while a long round runs."""
+        assert serving.LOOK_SECONDS == 30.0
+        if os.name != "posix":
+            pytest.skip("Windows has no channel to the daemon")
+        monkeypatch.setattr(serving, "LOOK_SECONDS", 0.001)
+        talking, opened = Talking(), threading.Semaphore(0)
+        enter = talking.entrance._enter
+
+        def entered() -> Doorway:
+            made = enter()
+            opened.release()
+            return made
+
+        talking.entrance._enter = entered
+        talking.start()
+        assert opened.acquire(timeout=SOON)
+        held = Held()
+        if busy:
+            talking.knows(ONE)
+            talking.indexer.refreshes[ONE] = held
+            talking.program().call("watch", trees=[str(ONE)])
+            assert held.began.wait(SOON)
+        bootstrap.daemon_socket().unlink()
+        assert opened.acquire(timeout=SOON)
+        assert "trees" in talking.program().call("status")
+        assert not held.goes_on.is_set()
+        held.goes_on.set()
+        talking.close()
 
     def test_it_looks_after_the_doorway_until_the_end(self, monkeypatch) -> None:
         monkeypatch.setattr(serving, "LOOK_SECONDS", 0.0)
