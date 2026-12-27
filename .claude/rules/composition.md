@@ -46,7 +46,10 @@ paths:
   only looks. `DaemonStarter` of `application/starting.py` alone decides how a
   daemon starts, and raises the reason when none can. `build_starter()` raises
   `ConfigError` for an unknown word in the option `daemon`, so call it before you
-  end a daemon.
+  end a daemon. With a `starter` that is allowed to start, the client also replaces
+  an older daemon. `fit_of()` of `application/ports/daemon.py` alone decides what a
+  program does with a daemon of another release. Change the rule there, with a row
+  in its table of tests.
 - Two autouse fixtures keep the tests off the machine. Each test gets the
   `LocalDaemon` of `tests/` and a starter that fails the test. Only the tests of
   `adapters/starter/` take the real starter and let it start a daemon.

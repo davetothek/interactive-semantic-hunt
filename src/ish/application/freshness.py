@@ -134,6 +134,27 @@ RESTART = "To start it again, run: ish daemon restart"
 END_BY_HAND = "End it where you started it, or run: ish service stop"
 """The advice for a daemon that ``ish daemon stop`` and ``restart`` cannot end."""
 
+HELD = (
+    "A program holds the lock of the ish daemon, and no daemon answers. ish update "
+    "holds it until the update ends. When a daemon holds it, end that one where you "
+    "started it, or run: ish service stop"
+)
+"""What a program says of a lock whose holder nobody can name."""
+
+_OLD_SERVICE = (
+    "The service starts ish {version}, and this is ish {this}. To let it start this "
+    "one, run: ish uninstall service, and then: ish install service"
+)
+
+
+def old_service(version: str, this: str) -> str:
+    """Return what a program of the release *this* says of an older service.
+
+    *version* is ``Daemon.old_service``.
+    """
+    return _OLD_SERVICE.format(version=version, this=this)
+
+
 _OBSTACLES = {
     "absent": "nobody answers at {path}",
     "denied": "the system does not allow the use of {path}",
@@ -165,6 +186,11 @@ _ABSENCES = {
     "Close one, or try again later.",
     Absence.ELSEWHERE: "The ish daemon writes the indexes in {index}, and this "
     "program reads {own}. Set cache_dir to one directory for both.",
+    Absence.NEWER: "The ish daemon{process} runs ish {version}, and this program is "
+    "ish {this}, which cannot use it. Start this program again, from the newer ish.",
+    Absence.OLD_SERVICE: _OLD_SERVICE,
+    Absence.UNLIKE: "The ish daemon{process} runs ish {version}, and this program is "
+    "ish {this}, which cannot use it. {advice}",
     Absence.STOPPING: "The ish daemon ends now.",
     Absence.REFUSED: "The ish daemon refused the call: {said}",
     Absence.CLOSED: "This program closed its connection to the ish daemon.",
@@ -174,6 +200,8 @@ _ABSENCES = {
 def no_daemon(absent: NoDaemon) -> str:
     """Return why a program got no answer of the ish daemon, and what to do."""
     fields = absent.fields
+    if absent.kind is Absence.UNREACHABLE and not fields:
+        return HELD
     # Only the pid lets ish end a daemon that does not answer.
     advice = RESTART if "pid" in fields else END_BY_HAND
     parts = {"process": "", "because": "", "advice": advice}

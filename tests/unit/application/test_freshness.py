@@ -15,6 +15,7 @@ from ish.application.freshness import (
     no_index,
     not_kept,
     not_refreshed,
+    old_service,
 )
 from ish.application.ports.channel import Obstacle
 from ish.application.ports.daemon import Absence, NoDaemon
@@ -143,8 +144,16 @@ class TestNoDaemonThatAnswers:
             (
                 Absence.UNREACHABLE,
                 {},
-                "An ish daemon runs, and this program cannot reach it. End it where "
-                "you started it, or run: ish service stop",
+                "A program holds the lock of the ish daemon, and no daemon answers. "
+                "ish update holds it until the update ends. When a daemon holds it, "
+                "end that one where you started it, or run: ish service stop",
+            ),
+            (
+                Absence.UNREACHABLE,
+                {"obstacle": "denied", "path": "/d/daemon.json"},
+                "An ish daemon runs, and this program cannot reach it, because the "
+                "system does not allow the use of /d/daemon.json. End it where you "
+                "started it, or run: ish service stop",
             ),
             (
                 Absence.SILENT,
@@ -165,6 +174,20 @@ class TestNoDaemonThatAnswers:
                 "Set cache_dir to one directory for both.",
             ),
             (
+                Absence.NEWER,
+                {"pid": "7", "version": "0.30.0", "this": "0.29.0"},
+                "The ish daemon (process 7) runs ish 0.30.0, and this program is ish "
+                "0.29.0, which cannot use it. Start this program again, from the newer "
+                "ish.",
+            ),
+            (
+                Absence.UNLIKE,
+                {"pid": "7", "version": "0.29.0", "this": "0.30.0"},
+                "The ish daemon (process 7) runs ish 0.29.0, and this program is ish "
+                "0.30.0, which cannot use it. To start it again, run: ish daemon "
+                "restart",
+            ),
+            (
                 Absence.REFUSED,
                 {"said": "No {such} tree."},
                 "The ish daemon refused the call: No {such} tree.",
@@ -174,8 +197,18 @@ class TestNoDaemonThatAnswers:
     def test_its_text(self, kind: Absence, fields: dict[str, str], said: str) -> None:
         assert no_daemon(NoDaemon(kind, fields)) == said
 
+    def test_an_old_service_has_one_text_with_an_answer_and_with_none(self) -> None:
+        fields = {"pid": "7", "version": "0.29.0", "this": "0.30.0"}
+        said = no_daemon(NoDaemon(Absence.OLD_SERVICE, fields))
+        assert said == old_service("0.29.0", "0.30.0")
+        assert said == (
+            "The service starts ish 0.29.0, and this is ish 0.30.0. To let it start "
+            "this one, run: ish uninstall service, and then: ish install service"
+        )
+
     def test_each_kind_has_a_text(self) -> None:
-        fields = dict.fromkeys(("index", "own", "said", "seconds"), "x")
+        names = ("index", "own", "said", "seconds", "version", "this")
+        fields = dict.fromkeys(names, "x")
         texts = {no_daemon(NoDaemon(kind, fields)) for kind in Absence}
         assert len(texts) == len(Absence)
 

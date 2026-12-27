@@ -8,6 +8,9 @@ the main thread. Each ``finally`` on the way out runs: the code that
 started a child stops it, and the status file of ``ish-daemon`` goes.
 ``ish-daemon``, its indexer, ``ish-mcp``, ``ish remote mcp``, and the windows
 of the terminal run under it.
+
+``ish update`` runs under ``not_terminated()``, because an install that stops in the
+middle is broken.
 """
 
 import signal
@@ -47,3 +50,26 @@ def terminated_as_interrupt(
     finally:
         if previous is not None:
             signal.signal(signal.SIGTERM, previous)
+
+
+@contextmanager
+def not_terminated() -> Iterator[None]:
+    """Let the block reach its end after SIGTERM, and after its terminal closes.
+
+    Ctrl+c still stops the block. A program that the block starts gets each signal
+    as before, so a closed terminal ends it. Ignore none here, because a child takes
+    that over. It then dies later, at its first write to the closed terminal. Under
+    ``nohup``, SIGHUP is ignored already, and it stays so.
+    """
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        # Windows has no SIGHUP.
+        for name in ("SIGTERM", "SIGHUP"):
+            signum = getattr(signal, name, None)
+            if signum and signal.getsignal(signum) is not signal.SIG_IGN:
+                previous[signum] = signal.signal(signum, lambda *_given: None)
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)

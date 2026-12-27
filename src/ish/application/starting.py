@@ -34,7 +34,7 @@ class DaemonStarter:
         self._service = service
         self._detached = detached
         self._free = free
-        self._allowed = allowed
+        self.allowed = allowed
 
     def start(self) -> None:
         """Start a daemon, and wait for no answer of it.
@@ -42,7 +42,7 @@ class DaemonStarter:
         Raise ``NoDaemon`` with the reason when none can start. Do nothing when
         another program was faster.
         """
-        if not self._allowed:
+        if not self.allowed:
             raise NoDaemon(Absence.NEVER)
         try:
             if self._free() and not self._by_service():

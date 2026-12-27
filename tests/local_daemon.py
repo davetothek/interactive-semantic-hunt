@@ -22,6 +22,8 @@ from ish.settings import Settings
 class NoStarter:
     """Fail the test whose program starts a daemon."""
 
+    allowed = True
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
@@ -38,6 +40,7 @@ class LocalDaemon:
         # What a ``stop`` call does, such as to free the lock of the daemon.
         self.ends: Callable[[], object] = lambda: None
         self.stopped: list[StopReason] = []
+        self.old_service: str | None = None
 
     def runs(self, state: DaemonState | None = None) -> None:
         """Answer each call from now on."""
