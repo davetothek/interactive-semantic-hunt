@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from ish.application.keeping import LIST_SECONDS, Keeping
 from ish.application.ports.indexer import Owner, Plan, StepCallback
 from ish.interfaces import daemon, heartbeat, signals
 from ish.settings import user_config_path
+from tests.kept_paths import at_once
 from tests.unit.application.test_keeping import FakeIndexer
 
 
@@ -64,7 +66,11 @@ def log_again():
 
 @pytest.fixture()
 def serve(monkeypatch) -> Callable[..., Indexer]:
-    """Let the daemon keep the given paths, over a fake indexer."""
+    """Let the daemon keep the given paths, over a fake indexer.
+
+    The work runs on the thread of the daemon, so an interrupt in it ends it.
+    """
+    monkeypatch.setattr(daemon, "Keeping", partial(Keeping, start=at_once))
 
     def keep(*paths: Path) -> Indexer:
         made = Indexer(*paths)
@@ -82,17 +88,17 @@ class TestTheRun:
         assert daemon.main([]) == 0
         assert indexer.visited == [one, two]
         assert {status.tree for status in indexer.seen} == {one, two}
-        assert indexer.stopped == [True]
+        # One stop for each of the two children.
+        assert indexer.stopped == [True, True]
         assert heartbeat.statuses() == []
 
     def test_a_second_interrupt_also_takes_the_files_away(
         self, serve, tmp_path: Path, monkeypatch
     ) -> None:
-        """It can end the wait for the indexer."""
+        """It can end the wait for the children."""
         indexer = serve(tmp_path)
         monkeypatch.setattr(indexer, "stop", interrupted)
-        with pytest.raises(KeyboardInterrupt):
-            daemon.main([])
+        assert daemon.main([]) == 0
         assert heartbeat.statuses() == []
 
     def test_verbose_logs_more(self, serve, tmp_path: Path, capsys) -> None:
@@ -231,12 +237,10 @@ class TestAnotherDaemon:
         pid = os.getpid() + 1
         status = heartbeat.Status(tree=other, pid=pid, updated=time.time())
         heartbeat.write(heartbeat.status_for(other), status)
-        indexer.plans.pop(tmp_path) if dead else None
-        monkeypatch.setattr(Keeping, "run", interrupted)
         assert daemon.main([]) == 0
         said = capsys.readouterr().err
         assert (f"The process {pid} keeps {other} current" in said) is not dead
-        assert indexer.stopped == ([True] if dead else [])
+        assert indexer.stopped == ([True, True] if dead else [])
 
     def test_the_second_of_two_that_start_at_once_ends(
         self, serve, tmp_path: Path, monkeypatch, capsys

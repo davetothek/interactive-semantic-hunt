@@ -17,12 +17,16 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters.indexer.process import ChildIndexer
+from ish.application.board import Board
 from ish.application.index import EMBED_BATCH
+from ish.application.keeping import Keeping
 from ish.application.ports.daemon import ProblemKind
 from ish.application.ports.indexer import IndexerFailed, Job, Owner
 from ish.application.progress import READY, REFRESH, Progress
+from ish.application.watching import WAITS
 from ish.interfaces import heartbeat
 from ish.interfaces.python.api import Ish
+from tests.kept_paths import at_once
 from tests.stub_ollama import StubOllama
 
 posix = pytest.mark.skipif(os.name != "posix", reason="Windows has no such signal")
@@ -53,6 +57,13 @@ def ollama(monkeypatch) -> Iterator[Callable[..., StubOllama]]:
     yield start
     for stub in made:
         stub.close()
+
+
+def wait_until(done: Callable[[], bool]) -> None:
+    """Return once *done* is true. Fail after a time that no slow machine needs."""
+    deadline = time.monotonic() + 60
+    while not done():
+        assert time.monotonic() < deadline
 
 
 @pytest.fixture()
@@ -116,7 +127,7 @@ class TestTheChild:
             if step.done == EMBED_BATCH:
                 assert stub.holding.wait(30)
                 assert indexer._child is not None
-                indexer._child._kill()
+                indexer._child.kill()
 
         owner = owner_of(indexer, tree)
         with pytest.raises(IndexerFailed) as failed:
@@ -169,14 +180,101 @@ class TestTheChild:
         assert done.stdout.splitlines() == ["False False", "False False"]
 
 
-class Serving:
-    """A real ``ish-daemon`` of one tree, as the service starts it."""
+DEADLY = """
+import os, signal
+from ish.domain.chunk import Chunk
 
-    def __init__(self, tree: Path, monkeypatch) -> None:
-        monkeypatch.setenv("ISH_WATCH_TREES", str(tree))
-        self.process = subprocess.Popen(
-            bootstrap.daemon_command(), stderr=subprocess.PIPE, text=True
+class Deadly:
+    language = "deadly"
+    suffixes = frozenset({".deadly"})
+
+    def parse(self, path, source):
+        if source.startswith("SIG"):
+            os.kill(os.getpid(), getattr(signal, source.strip()))
+        return [Chunk(path, source, "text", "deadly", source.strip(), 1, 1)]
+
+def parser():
+    return Deadly()
+"""
+
+
+@pytest.fixture()
+def deadly(tree: Path) -> Path:
+    """Read each ``.deadly`` file with a parser that gives its process a signal."""
+    parsers = bootstrap.plugin_dir()
+    parsers.mkdir(parents=True)
+    (parsers / "deadly.py").write_text(DEADLY)
+    (tree / "ish.toml").write_text('git = false\ninclude = [".*[.](py|deadly)$"]\n')
+    return tree
+
+
+@posix
+class TestAFileThatKillsItsParser:
+    def test_the_files_after_it_come_and_its_old_chunks_stay(
+        self, indexer: ChildIndexer, deadly: Path, ollama
+    ) -> None:
+        ollama()
+        bad, after = deadly / "n.deadly", deadly / "o.deadly"
+        bad.write_text("old")
+        now = [1000.0]
+        board = Board()
+        started = time.time() - now[0]
+        keeping = Keeping(
+            [indexer],
+            board,
+            bootstrap.build_watch_list(),
+            clock=lambda: now[0],
+            wall=lambda: started + now[0],
+            start=at_once,
         )
+        keeping.keep([deadly])
+
+        def rounds() -> set[str]:
+            while keeping.turn():
+                pass
+            with Ish(deadly) as ish:
+                # Read what is stored. A refresh here would end the test itself.
+                ish.refresh_pending()
+                found = ish.chunks()
+            return {chunk.symbol for chunk in found if chunk.language == "deadly"}
+
+        assert rounds() == {"old"}
+        bad.write_text("SIGKILL")
+        after.write_text("after")
+        for wait in (60, WAITS[0]):
+            now[0] += wait
+            assert rounds() == {"old"}
+            assert board.states()[0].problem is not None
+        now[0] += WAITS[1]
+        assert rounds() == {"old", "after"}
+        assert board.states()[0].problem is None
+        bad.write_text("correct")
+        now[0] += 60
+        assert rounds() == {"correct", "after"}
+
+
+class Serving:
+    """A real ``ish-daemon`` of some trees, as the service starts it.
+
+    With *at_once*, it waits for no time before it starts its second child.
+    """
+
+    AT_ONCE = (
+        "from ish.application import slots\n"
+        "slots.SECOND_SECONDS = 0\n"
+        "from ish.interfaces import daemon\n"
+        "raise SystemExit(daemon.main([]))\n"
+    )
+
+    def __init__(self, *trees: Path, monkeypatch, at_once: bool = False) -> None:
+        monkeypatch.setenv("ISH_WATCH_TREES", ",".join(map(str, trees)))
+        words = [sys.executable, "-c", self.AT_ONCE]
+        self.process = subprocess.Popen(
+            words if at_once else bootstrap.daemon_command(),
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        tree = trees[0]
         self.status = heartbeat.status_for(tree)
 
     def wait_for_status(self) -> None:
@@ -203,7 +301,7 @@ class TestTheServer:
         self, tree: Path, ollama, monkeypatch, signum: signal.Signals
     ) -> None:
         stub = ollama(EMBED_BATCH)
-        serving = Serving(tree, monkeypatch)
+        serving = Serving(tree, monkeypatch=monkeypatch)
         assert stub.holding.wait(30)
         serving.wait_for_status()
         serving.process.send_signal(signum)
@@ -216,10 +314,41 @@ class TestTheServer:
     ) -> None:
         """The child has nobody to report to, and it holds the lock."""
         stub = ollama(EMBED_BATCH)
-        serving = Serving(tree, monkeypatch)
+        serving = Serving(tree, monkeypatch=monkeypatch)
         assert stub.holding.wait(30)
         serving.process.kill()
         assert serving.end() == (-signal.SIGKILL, "")
         stub.release()
         refresh(indexer, tree)
         assert stored_files(tree) == FILES
+
+    @pytest.fixture()
+    def other(self, tree: Path) -> Path:
+        other = tree.parent / "other"
+        other.mkdir()
+        (other / "ish.toml").write_text((tree / "ish.toml").read_text())
+        (other / "o.py").write_text("def other():\n    pass\n")
+        return other
+
+    @pytest.mark.parametrize("name", ["SIGTERM", "SIGKILL"])
+    def test_the_end_of_the_server_ends_both_of_its_children(
+        self, tree: Path, other: Path, ollama, monkeypatch, name: str
+    ) -> None:
+        stub = ollama(0)
+        serving = Serving(tree, other, monkeypatch=monkeypatch, at_once=True)
+        wait_until(lambda: any("other" in text for text in stub.asked))
+        wait_until(lambda: any("name_0" in text for text in stub.asked))
+        serving.process.send_signal(signal.Signals[name])
+        assert serving.end() == (0 if name == "SIGTERM" else -signal.SIGKILL, "")
+
+    def test_a_child_that_hangs_ends_too(
+        self, deadly: Path, other: Path, ollama, monkeypatch
+    ) -> None:
+        """A child that is stopped reads no input, and only a kill ends it."""
+        ollama()
+        (deadly / "n.deadly").write_text("SIGSTOP")
+        serving = Serving(deadly, other, monkeypatch=monkeypatch, at_once=True)
+        # The other tree gets its index while the first child hangs.
+        wait_until(lambda: stored_files(other) == 1)
+        serving.process.terminate()
+        assert serving.end() == (0, "")

@@ -7,6 +7,7 @@ files that no longer exist.
 
 import hashlib
 import logging
+import math
 import os
 import secrets
 import time
@@ -14,6 +15,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish.application.attempts import Attempts
 from ish.application.division import (
     UNFINISHED,
     IndexLeft,
@@ -21,6 +23,7 @@ from ish.application.division import (
     reason_to_leave,
 )
 from ish.application.ports.embedder import Embedder
+from ish.application.ports.indexer import Attempt
 from ish.application.ports.vector_store import VectorStore
 from ish.application.progress import (
     DISCOVER,
@@ -64,6 +67,11 @@ PARSE_SECONDS = 30.0
 # run holds what it parsed until it writes it. The bound counts the text of
 # the last file only after its parse.
 BATCH_CHARS = 64 * 1024 * 1024
+
+# Report a read step before the next parse after this many seconds without one.
+# A program that follows the run takes a long silence for a run that hangs, so
+# at most one file, however slow, lies between two steps.
+SIGN_SECONDS = 10.0
 
 
 def embed_text(chunk: Chunk) -> str:
@@ -218,6 +226,7 @@ class Index:
         windowed: Callable[[Chunk], bool] = _no_windows,
         holds: Callable[[Path], bool] = _any_path,
         after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
+        attempts: Attempts | None = None,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], float] = time.time,
     ) -> None:
@@ -252,6 +261,8 @@ class Index:
         # every path the store holds. A parser that keeps what it read of
         # a file uses it to forget the files the store let go.
         self._after_refresh = after_refresh
+        # Which files to leave, and who wants to know what the run parses.
+        self._attempts = attempts or Attempts()
         # Measure how long the run has parsed since it last embedded.
         self._clock = clock
         # The wall clock, for the time of a check that another process reads.
@@ -524,18 +535,20 @@ class Index:
         Stamp a file that yields no chunks, so that a file holding
         nothing to index is read once rather than on every refresh.
         Skip only a file that could not be read, because nothing was
-        learned about it and the next run must ask again, and a file
-        whose path the store cannot hold.
+        learned about it and the next run must ask again, a file whose
+        parse ended the process before, and a file whose path the store
+        cannot hold.
         """
         parsed: dict[Path, int] = {}
         batch = _Batch(self._windowed)
         self._embedded = self._to_embed = self._reused = 0
         self._scanner.prepare(stale)
-        began = self._clock()
+        began, told = self._clock(), -math.inf
 
         for number, path in enumerate(stale, 1):
+            now = self._clock()
             due = (
-                self._clock() - began >= PARSE_SECONDS
+                now - began >= PARSE_SECONDS
                 or batch.chars >= BATCH_CHARS
                 or self._scanner.slow(path)
             )
@@ -543,15 +556,23 @@ class Index:
             if wrote:
                 self._embed_and_write(batch, found)
                 batch = _Batch(self._windowed)
-                began = self._clock()
+                began = now = self._clock()
             # Report a read step after each write too, so the busy line
             # does not count the next parse as time spent to embed.
-            if wrote or number % 25 == 0 or number == len(stale):
+            silent = now - told >= SIGN_SECONDS
+            if wrote or silent or number % 25 == 0 or number == len(stale):
                 self._report(Progress(READ, done=number, total=len(stale)))
+                told = now
             if not self._holds(path):
                 self._scanner.skip_name(path)
                 continue
+            attempt = Attempt(path, found[path], self._chunking)
+            if attempt in self._attempts.leave:
+                log.info("Leave %s: its parse ended the process before", path)
+                continue
+            self._attempts.tell(attempt)
             chunks = self._scanner.parse_file(path)
+            self._attempts.tell(None)
             if chunks is not None:
                 batch.add(path, chunks)
                 parsed[path] = len(chunks)

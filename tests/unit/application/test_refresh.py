@@ -278,6 +278,22 @@ class TestPlan:
         assert alone == [REPO / "a"]
         assert both == [OTHER / "a", REPO / "a"]
 
+    @pytest.mark.parametrize("own", [False, True])
+    def test_a_checkout_with_no_index_gets_one_beside_the_stored_one(
+        self, own: bool
+    ) -> None:
+        """A worktree got no index once the main checkout had one."""
+        trees, _ = plan(
+            FakeCatalog(at(OTHER, repository=GIT, checkout=OTHER)),
+            REPO,
+            Files(),
+            Asked((GIT, REPO)),
+            lambda tree: own,
+            checkouts=True,
+            create=True,
+        )
+        assert trees == [OTHER, REPO]
+
     def test_checkouts_outside_a_repository_adds_nothing(self) -> None:
         catalog = FakeCatalog(at(OTHER / "a", repository=GIT, checkout=OTHER))
         trees, _ = plan(

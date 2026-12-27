@@ -154,11 +154,7 @@ class StatusFiles:
             for owner, state in zip(plan.owners, states, strict=True)
         ]
         oldest = min(checks, default=-math.inf)
-        step = None
-        for number, state in enumerate(states, start=1):
-            if state.stage is not None:
-                step = Progress(state.stage, state.done, state.total, state.reused)
-                step = step.within(state.tree, number, len(states))
+        step = _step_of(states, None if file.step is None else file.step.tree)
         if step is not None and step != file.step:
             file.text = file.pacer.describe(step)
         file.step = step
@@ -195,3 +191,20 @@ class StatusFiles:
             heartbeat.write(path, status)
         except OSError as exc:
             log.warning("Cannot write the status to %s: %s", path, exc)
+
+
+def _step_of(states: Sequence[TreeState], shown: Path | None) -> Progress | None:
+    """Return the step of one of *states*, or None when no round runs.
+
+    A status has room for one step, and two indexes of its path can refresh at a
+    time. Stay with the index *shown* before until its round ends. A client then
+    draws one bar, and the pace of the text belongs to one round.
+    """
+    steps = [
+        Progress(state.stage, state.done, state.total, state.reused).within(
+            state.tree, number, len(states)
+        )
+        for number, state in enumerate(states, start=1)
+        if state.stage is not None
+    ]
+    return next((step for step in steps if step.tree == shown), next(iter(steps), None))

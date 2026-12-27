@@ -99,6 +99,15 @@ paths:
   no stamp, and the next refresh asks again. A parser that knows that the
   text caused a `MemoryError` raises `PastBound` instead. An error of the
   store or of the embedder still stops the run, and so does an interrupt.
+- A parser can end the whole process. The caller of a run gives it the parses to
+  leave, as `Attempts` of `application/attempts.py`. The run treats such a file
+  as one that nobody could read, so it holds no chunking stamp back. An
+  `Attempt` is one version of the file under one chunking stamp, so a changed
+  file and other parsers get a new try. Only `Keeping` decides which parses to
+  leave, and it keeps them for the life of the daemon.
+- An index run reports a `READ` step before it reads the first file, and again
+  before a file once `SIGN_SECONDS` have passed. So at most one slow parse is
+  between two steps. The limits of `application/ports/indexer.py` count on it.
 - `parse_file()` passes the text and the symbol of each chunk through
   `storable()` of `domain/text.py`, because a parser can give half of a
   character, which UTF-8 cannot hold.

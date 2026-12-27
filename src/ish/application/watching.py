@@ -24,6 +24,12 @@ WAITS = (30.0, 60.0, 300.0, 1800.0)
 The last one holds for each later failure.
 """
 
+PARKED_SECONDS = 21600.0
+"""How long an index rests after a round that gave no sign. A request ends the rest.
+
+Each such round holds a child process for most of an hour or more.
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class Round:
@@ -52,6 +58,8 @@ class _Index:
     # The failures in a row, and the end of the last one.
     failures: int = 0
     failed: float = -math.inf
+    # The seconds to wait after that end.
+    wait: float = 0.0
     begun: int = 0
     ended: int = 0
     # When the first request that waits wants its round. ``passed()`` sets a
@@ -212,11 +220,12 @@ class Watching:
             index.checked = self._clock()
             index.failures = 0
 
-    def failed(self, finished: Round) -> None:
+    def failed(self, finished: Round, seconds: float | None = None) -> None:
         """End *finished*, and wait longer after each failure in a row.
 
-        The next round also does what the requests of this one want. Change
-        nothing when *finished* ended before: its worker can report late.
+        With *seconds*, wait that long after this failure. The next round also
+        does what the requests of this one want. Change nothing when *finished*
+        ended before: its worker can report late.
         """
         with self._lock:
             index = self._index(finished.tree)
@@ -225,15 +234,19 @@ class Watching:
             index.ended = finished.number
             index.failures += 1
             index.failed = self._clock()
+            index.wait = WAITS[min(index.failures, len(WAITS)) - 1]
+            if seconds is not None:
+                index.wait = seconds
             create, reindex = index.taken
             index.create = index.create or create
             index.reindex = index.reindex or reindex
 
     def passed(self, finished: Round, seconds: float) -> None:
-        """End *finished*, which left its index to another program that writes it.
+        """End *finished*, which left its work to do.
 
-        That program read the tree before the last edits, so the round is still
-        owed. Do it again after *seconds*, also with an interval of 0. This is no
+        Another program writes the index, or the round stopped for other work. So
+        the round is still owed, also when the use of the index ends meanwhile.
+        Do it again after *seconds*, also with an interval of 0. This is no
         failure and no use. Change nothing when *finished* ended before.
         """
         with self._lock:
@@ -288,7 +301,7 @@ def _due_at(index: _Index, now: float) -> float | None:
     if index.asked is not None:
         return index.asked
     if index.failures:
-        at = index.failed + WAITS[min(index.failures, len(WAITS)) - 1]
+        at = index.failed + index.wait
     else:
         # An unknown interval holds no index back. Its first round reads it.
         at = index.checked + (index.interval or 0.0)

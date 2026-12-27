@@ -92,7 +92,7 @@ def _watch(tree: Path) -> bool:
             plain_line(
                 f"{outer} is in the list too, so the daemon builds no index of its "
                 f"own for this folder. The index of {outer} holds it, unless git or an "
-                "option leaves it out."
+                "option leaves it out. A worktree of its repository gets its own index."
             )
         )
     return added

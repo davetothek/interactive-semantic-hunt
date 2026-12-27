@@ -1519,7 +1519,7 @@ The rail on the left holds three places:
   again when that file changes. The pill follows a refresh of a server
   while any view shows. The switch Keep current adds the tree to
   `watch_trees`, or removes it. A daemon that runs reads the list again within
-  30 seconds, or after the refresh that runs then. When no daemon runs, a tree
+  30 seconds. When no daemon runs, a tree
   that you add starts an installed service that is stopped. A row of a tree
   that is not open shows an Open button. The menu of a row opens the tree, refreshes
   its index, or removes the tree from the list. The tree that is open
@@ -2073,6 +2073,6 @@ the window runs the same command, and only when you click it. Nothing
 updates by itself.
 
 A window or an `ish daemon` that runs keeps the old version until it
-starts again. The child process of `ish daemon`, which does each refresh, has the
+starts again. A child process of `ish daemon`, which does a refresh, has the
 new version from the next refresh. Start the daemon again too, so both have the
 same version.

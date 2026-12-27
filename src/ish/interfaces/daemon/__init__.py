@@ -7,10 +7,12 @@ nothing runs at all until one of them asks. ``ish daemon`` is the one process
 that fills the index, and it answers no query.
 
 ``Keeping`` reads the list again while it runs, so ``ish watch`` needs no new
-start. It decides what runs now, one index at a time, because the embedding
-backend serves one request at a time. The work runs in a child process, through
-the ``Indexer`` of ``bootstrap.build_indexer()``. So this process stays small,
-answers a signal while a refresh runs, and touches no path of a tree itself.
+start. It decides what runs now. The work runs in at most ``CHILDREN`` child
+processes, one index in each, through an ``Indexer`` of
+``bootstrap.build_indexer()``. So this process stays small, answers a signal while
+a refresh runs, and touches no path of a tree itself. The embedding backend serves
+one request at a time, so a second child does not embed faster. It keeps the small
+trees current while the first one works for hours.
 
 Every client reads the index itself. It finds the status file that
 ``StatusFiles`` keeps written, and leaves the refreshing to the daemon. With no
@@ -34,6 +36,9 @@ from ish.interfaces.signals import terminated_as_interrupt
 from ish.settings import ConfigError, load_settings
 
 log = logging.getLogger("ish.daemon")
+
+CHILDREN = 2
+"""How many child processes work at a time."""
 
 LOCK_SECONDS = 1.0
 """How long to wait for the lock of a daemon that ends now, such as at a restart."""
@@ -107,8 +112,8 @@ def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
         print(plain_line(f"{prog}: {refused}"), file=sys.stderr)
         return 0
     board = Board()
-    indexer = bootstrap.build_indexer(verbosity)
-    keeping = Keeping(indexer, board, watch_list)
+    indexers = [bootstrap.build_indexer(verbosity) for _child in range(CHILDREN)]
+    keeping = Keeping(indexers, board, watch_list)
     files = StatusFiles(keeping, board, index)
     # SIGTERM leaves as an interrupt does, so the status files go too.
     with terminated_as_interrupt():
@@ -120,10 +125,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
         except KeyboardInterrupt:
             log.info("Stopping")
         finally:
-            try:
-                indexer.stop()
-            finally:
-                # A second ctrl+c can end the wait for the indexer.
-                files.close()
-                lock.free()
+            # A second ctrl+c can end the wait for the children, and kills them.
+            files.close()
+            lock.free()
     return 0

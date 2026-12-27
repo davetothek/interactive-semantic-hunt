@@ -120,6 +120,7 @@ class TestAChange:
         assert "builds no index of its own" in said[1]
         # The outer index holds no folder that git ignores.
         assert "unless git or an option leaves it out" in said[1]
+        assert "A worktree of its repository gets its own index." in said[1]
 
 
 class TestTheList:

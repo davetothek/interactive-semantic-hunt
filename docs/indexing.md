@@ -196,8 +196,8 @@ place of that, [run it as a service](#run-it-as-a-service).
 | `ish watch` | shows each path of the list, and what the daemon does with it |
 
 A daemon that runs reads the list again every 30 seconds, so a change needs no
-restart. A refresh that runs ends first. The daemon refreshes a new path at once,
-and keeps the others as they are. With an empty list it goes on and waits for the
+restart. The daemon refreshes a new path as soon as a child is free, and keeps the
+others as they are. It stops a refresh that only a removed path needs. With an empty list it goes on and waits for the
 next path. A start with an empty list ends at once, and says how to add a path.
 
 To delete an index too, wait until the daemon has read the list after
@@ -234,8 +234,8 @@ To refresh each index below a path too, and its trees on a server, run
 `ish --refresh PATH`. Both wait for another program that refreshes the index.
 While a daemon keeps the tree, they ask the daemon and do not wait.
 
-One daemon keeps all trees, one refresh at a time, so the trees wait for the
-embedding backend in turn and not against each other. A second `ish daemon` of
+One daemon keeps all trees, with
+[at most two refreshes at a time](#long-refreshes-and-files-that-stop-one). A second `ish daemon` of
 the same user says so and exits. So a shell hook may start one without checking
 first. A lock file in the data directory of the user decides which one stays.
 Where the disk has no file locks, the daemon warns, and a second one that starts
@@ -252,8 +252,8 @@ after 1, 5, and 30 minutes. A client that asks for a refresh ends the wait.
 A path can hold several indexes, and one above it can hold its files. The daemon
 keeps each of them, and those of every other checkout of the repository, such as
 a worktree, wherever it is on the disk. For a path inside another path of the
-list, the daemon builds no index of its own, unless it is a link that leads out
-of that path. The index of the outer path holds the folder, unless git or an
+list, the daemon builds no index of its own, unless it is another checkout of the
+same repository or a link that leads out of that path. The index of the outer path holds the folder, unless git or an
 option leaves it out. When a path is gone, the daemon warns, removes its status,
 and leaves its index as it is. The path stays in the list, and the other paths go
 on. The daemon looks again after the same waits, so a disk that comes back is
@@ -275,18 +275,52 @@ ish index ~/src/specs/new
 ish service start
 ```
 
-The daemon refreshes each index in a child process, one at a time. The child
-leaves after a refresh that changed an index, and gives its memory back. The
-daemon itself keeps about 30 MB, and asks the disk nothing about a tree. The
-list of processes shows the child as `python -P -m ish.interfaces.indexer`.
+The daemon refreshes each index in a child process. The child leaves after a
+refresh that changed an index, and gives its memory back. The daemon itself keeps
+about 30 MB, and asks the disk nothing about a tree. The list of processes shows
+each child as `python -P -m ish.interfaces.indexer`.
 
 A stop ends the refresh, and each file that the refresh wrote stays in the
 index. The next refresh goes on from there:
 
 | System | What a stop does |
 |---|---|
-| Linux, macOS | ctrl+c or `SIGTERM` ends the child and then the daemon, also in the middle of a refresh. The daemon kills a child that does not end in 6 seconds. A child whose daemon was killed ends by itself. |
+| Linux, macOS | ctrl+c or `SIGTERM` ends the child and then the daemon, also in the middle of a refresh. The daemon kills a child that does not end in 6 seconds, and stops within 7 seconds, also with two children. After a second ctrl+c, it kills each child that does not end in 2 seconds. A child whose daemon was killed ends by itself. A parser that lets no other code of the child run delays that until its file ends. |
 | Windows | ctrl+c ends the daemon within about a second, and the child ends with it. When docling reads a PDF at that time, that reader goes on to the end of the PDF. |
+
+### Long refreshes and files that stop one
+
+A first index can take hours, and a network disk can stop to answer. The daemon
+goes on with the other trees meanwhile:
+
+- A second child starts when the first one works for 10 seconds and other work
+  waits. There is never a third, and never two for one index. The two share the
+  embedding backend, so each is slower while both embed.
+- When both work and more work waits, the newer refresh stops after a minute, at
+  its next step. After two more minutes with no step, it stops in the middle of
+  one. It keeps the vectors that it wrote, and goes on later. It then runs to its
+  end, and one such refresh runs at a time.
+- Two checkouts of one repository refresh in turn, because they share their
+  vectors. A refresh of one that takes over a minute stops once for the other. It
+  then runs to its end, and the other checkout waits for that. So a worktree can
+  wait for hours while the main checkout gets its first index.
+- The daemon ends a child that gives no sign for too long: 45 minutes while it
+  looks for files, and 90 minutes while it reads or embeds them. That index rests
+  for 6 hours, or until a client asks for a refresh.
+- Before a refresh, a child finds out which indexes a path has. After 5 minutes
+  with no answer, or after 3 when other work waits, the daemon ends it. A path that
+  had an answer before rests for 6 hours, or until a client asks for a refresh. For any other path, the daemon
+  tries again after 30 seconds, and waits longer after each failure in a row, up to
+  30 minutes.
+
+A parser can end its whole process, for example on a damaged file. When this
+happens two times in a row to one index, the daemon names the file of the second
+time in its log and leaves that file. The file keeps its old chunks, and the
+other files of the tree get theirs. The daemon reads it again when the file
+changes, when the parsers change, or after the daemon starts again. With several
+such files, the daemon finds one in each try, 30 seconds apart. The tries come
+less often when the system kills the process, as it does when memory is short, or
+when each new version of one file ends the parser.
 
 ### Run it as a service
 

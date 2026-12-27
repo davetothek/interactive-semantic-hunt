@@ -40,6 +40,14 @@ def test_an_error_that_ish_wrote_keeps_its_text(exc, kind) -> None:
     assert text_of(problem) == "The model does not answer."
 
 
+def test_a_process_that_hangs_says_for_how_long() -> None:
+    text = text_of(problem_of(IndexerFailed.hung(2700)))
+    assert text == (
+        "The process that refreshes the index gave no sign for 45 minutes, "
+        "and ish stopped it."
+    )
+
+
 def test_the_query_of_an_address_is_left_out() -> None:
     said = f"No answer from https://host.example/tree?key={SECRET}."
     text = text_of(problem_of(FileSourceError(said)))

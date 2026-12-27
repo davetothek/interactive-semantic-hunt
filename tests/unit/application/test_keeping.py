@@ -8,23 +8,39 @@ import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ish.application.board import Board
-from ish.application.keeping import LIST_SECONDS, POST_SECONDS, Keeping
+from ish.application.keeping import (
+    END_SECONDS,
+    LIST_SECONDS,
+    POST_SECONDS,
+    Keeping,
+)
 from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
+from ish.application.ports.index_catalog import RepositoryCheckout
 from ish.application.ports.indexer import (
+    Attempt,
     Indexer,
     IndexerFailed,
+    IndexerStopped,
     Job,
     Owner,
     Plan,
     StepCallback,
+    Stops,
+    never,
 )
 from ish.application.progress import EMBED, HELD, LEFT, READ, REFRESH, Progress
+from ish.application.slots import LONG_SECONDS, SECOND_SECONDS, STEP_SECONDS
+from ish.application.watching import IN_USE_SECONDS, PARKED_SECONDS, WAITS
+from ish.domain.stamp import FileStamp
+from tests.kept_paths import at_once
 
 ONE, TWO, SUB = Path("/p/one"), Path("/p/two"), Path("/p/one/sub")
+THREE = Path("/p/three")
 WALL = 5000.0
 Refresh = Callable[[StepCallback], None]
 
@@ -39,7 +55,12 @@ class FakeIndexer:
         self.jobs: list[Job] = []
 
     def plan(
-        self, path: Path, *, create: bool = False, checkouts: bool = False
+        self,
+        path: Path,
+        *,
+        create: bool = False,
+        checkouts: bool = False,
+        stops: Stops = never,
     ) -> Plan | None:
         self.asked.append((path, create, checkouts))
         plan = self.plans[path]
@@ -47,12 +68,14 @@ class FakeIndexer:
             raise plan
         return plan
 
-    def refresh(self, job: Job, on_step: StepCallback) -> None:
+    def refresh(self, job: Job, on_step: StepCallback, stops: Stops = never) -> None:
         self.jobs.append(job)
         self.refreshes.get(job.owner.tree, lambda _step: None)(on_step)
 
     def stop(self) -> None:
         """Do nothing."""
+
+    kill = stop
 
     @property
     def visited(self) -> list[Path]:
@@ -89,20 +112,25 @@ def _is_sub(job: Job) -> bool:
 
 
 class Kept:
-    """A ``Keeping`` with a fake for each thing that it talks to."""
+    """A ``Keeping`` with a fake for each thing that it talks to.
 
-    def __init__(self) -> None:
+    The work runs where it starts. So a fake that calls ``turn()`` in its work
+    starts other work beside it, on another slot, with no thread.
+    """
+
+    def __init__(self, slots: int = 1) -> None:
         self.now = 1000.0
         self.wall = WALL
         self.indexer = FakeIndexer()
         self.board = Board()
         self.watch_list = FakeWatchList()
         self.keeping = Keeping(
-            self.indexer,
+            [self.indexer] * slots,
             self.board,
             self.watch_list,
             clock=lambda: self.now,
             wall=lambda: self.wall,
+            start=at_once,
         )
 
     def keep(self, *plans: Plan) -> None:
@@ -149,6 +177,14 @@ class Kept:
         (state,) = self.board.states([tree])
         return state
 
+    def beside(self, seconds: float) -> list[Path]:
+        """Move the clocks inside some work, and start one more. Return its tree."""
+        self.now += seconds
+        self.wall += seconds
+        before = len(self.indexer.jobs)
+        self.keeping.turn()
+        return self.indexer.visited[before:]
+
     def leaves(self, tree: Path, step: Progress) -> None:
         self.indexer.refreshes[tree] = lambda on_step: on_step(step)
 
@@ -162,6 +198,12 @@ class Kept:
 @pytest.fixture()
 def kept() -> Kept:
     return Kept()
+
+
+@pytest.fixture()
+def two() -> Kept:
+    """Return one with two slots."""
+    return Kept(slots=2)
 
 
 def test_the_fake_is_an_indexer() -> None:
@@ -215,6 +257,20 @@ class TestWhatRuns:
         kept.indexer.asked.clear()
         kept.after(30)
         assert kept.indexer.asked == [(ONE, True, True)]
+
+    def test_a_worktree_inside_its_main_checkout_is_kept_by_itself(
+        self, kept: Kept
+    ) -> None:
+        """The plan of the main checkout names it only once it has an index."""
+        deep, git = SUB / "deep", Path("/p/one/.git")
+        kept.keep(
+            plan(ONE, identity=(git, ONE)),
+            plan(SUB, identity=(git, SUB)),
+            plan(deep, identity=(git, SUB)),
+        )
+        assert set(kept.work()) == {ONE, SUB}
+        assert set(kept.keeping.plans()) == {ONE, SUB}
+        assert [job.create for job in kept.indexer.jobs if _is_sub(job)] == [True]
 
     def test_a_link_inside_another_path_that_leads_out_of_it_is_kept(
         self, kept: Kept
@@ -527,6 +583,78 @@ class TestTheWatchList:
         assert len(caplog.records) == 2
         assert caplog.messages[1].endswith("not a URL: https://example.com")
 
+    @pytest.mark.parametrize("step", [None, Progress(READ, 1, 2)])
+    def test_a_round_that_no_path_needs_stops_and_nothing_owes_it(
+        self, kept: Kept, monkeypatch, step: Progress | None
+    ) -> None:
+        """A round that went on built an index that a person deleted."""
+        refresh, heard = kept.indexer.refresh, []
+
+        def left(job: Job, on_step: StepCallback, stops: Stops) -> None:
+            refresh(job, on_step, stops)
+            if heard:
+                return
+            heard.append(stops())
+            kept.lists(plan(TWO, interval=10.0))
+            kept.keeping.keep(kept.watch_list.paths)
+            heard.append(stops())
+            if step is not None:
+                on_step(step)
+            raise IndexerStopped
+
+        kept.keep(plan(ONE), plan(TWO, interval=10.0))
+        monkeypatch.setattr(kept.indexer, "refresh", left)
+        assert kept.loop(0) == [ONE, TWO]
+        assert heard == [False, True]
+        assert kept.state() == TreeState(ONE)
+        assert ONE not in kept.loop(3600)
+        # The path that comes back gets its index, and has no turn of a long round.
+        kept.lists(plan(TWO, interval=10.0), plan(ONE))
+        assert kept.loop(LIST_SECONDS) == [TWO, ONE]
+        assert [job.create for job in kept.indexer.jobs if job.owner.tree == ONE] == [
+            True,
+            True,
+        ]
+
+    def test_a_round_that_a_path_still_needs_goes_on(
+        self, kept: Kept, monkeypatch
+    ) -> None:
+        refresh, heard = kept.indexer.refresh, []
+
+        def works(job: Job, on_step: StepCallback, stops: Stops) -> None:
+            refresh(job, on_step, stops)
+            if len(kept.indexer.jobs) == 1:
+                kept.keeping.keep([ONE])
+                heard.append(stops())
+
+        # The index of SUB belongs to the plan of each of the two.
+        kept.keep(plan(ONE, SUB), plan(TWO, SUB))
+        monkeypatch.setattr(kept.indexer, "refresh", works)
+        assert kept.loop(0) == [SUB]
+        assert heard == [False]
+
+    @pytest.mark.parametrize("comes_back", [False, True])
+    def test_a_plan_of_a_path_that_left_stops_and_gives_no_index(
+        self, kept: Kept, monkeypatch, caplog, comes_back: bool
+    ) -> None:
+        asks, heard = kept.indexer.plan, []
+
+        def left(path: Path, *, stops: Stops, **more: bool) -> Plan | None:
+            if path == ONE and not heard:
+                heard.append(stops())
+                kept.keeping.keep([TWO])
+                if comes_back:
+                    kept.keeping.keep([ONE, TWO])
+                heard.append(stops())
+                raise IndexerStopped
+            return asks(path, **more)
+
+        kept.keep(plan(ONE), plan(TWO))
+        monkeypatch.setattr(kept.indexer, "plan", left)
+        assert set(kept.loop(0)) == ({ONE, TWO} if comes_back else {TWO})
+        assert heard == [False, True]
+        assert caplog.records == []
+
     def test_a_path_that_is_gone_stops_no_other_one(self, kept: Kept, caplog) -> None:
         kept.keep(plan(ONE))
         kept.loop(0)
@@ -713,3 +841,508 @@ class TestTheLoop:
             kept.keep(plan(ONE))
             kept.work()
         assert caplog.records == []
+
+
+class TestTwoRoundsAtOnce:
+    def test_a_second_starts_after_ten_seconds_and_never_a_third(
+        self, two: Kept
+    ) -> None:
+        seen: list[list[Path]] = []
+
+        def second(_on_step: StepCallback) -> None:
+            seen.append(two.beside(SECOND_SECONDS))
+
+        def first(_on_step: StepCallback) -> None:
+            seen.append(two.beside(SECOND_SECONDS - 1))
+            seen.append(two.beside(1))
+
+        two.keep(plan(ONE), plan(TWO), plan(THREE))
+        two.indexer.refreshes = {ONE: first, TWO: second}
+        assert two.work() == [ONE, TWO, THREE]
+        assert seen == [[], [], [TWO]]
+
+    def test_two_never_run_for_one_index(self, two: Kept) -> None:
+        """A person asks for the index again, and its interval ends too."""
+        seen: list[list[Path]] = []
+
+        def first(_on_step: StepCallback) -> None:
+            if not seen:
+                two.keeping.ask(ONE)
+                # The plan of the path runs beside the round, and no other round.
+                seen.append(two.beside(SECOND_SECONDS))
+                seen.append(two.beside(100))
+
+        two.keep(plan(ONE))
+        two.indexer.refreshes[ONE] = first
+        assert two.work() == [ONE, ONE]
+        assert seen == [[], []]
+        assert len(two.indexer.asked) >= 2
+
+    @pytest.mark.parametrize("built", [True, False])
+    @pytest.mark.parametrize(
+        ("one", "other", "beside"),
+        [
+            ((Path("/r"), ONE), (Path("/r"), TWO), []),
+            ((Path("/r"), ONE), (Path("/r"), ONE), [TWO]),
+            ((Path("/r"), ONE), (Path("/s"), TWO), [TWO]),
+            ((None, None), (None, None), [TWO]),
+        ],
+    )
+    def test_two_checkouts_of_one_repository_run_one_after_the_other(
+        self,
+        two: Kept,
+        built: bool,
+        one: RepositoryCheckout,
+        other: RepositoryCheckout,
+        beside: list[Path],
+    ) -> None:
+        """They share their vectors, so a text is embedded once.
+
+        An index that is not built has no repository on record.
+        """
+        seen: list[list[Path]] = []
+        two.keep(
+            *(
+                Plan(tree, (Owner(tree, of if built else None),), identity=of)
+                for tree, of in ((ONE, one), (TWO, other))
+            )
+        )
+        two.indexer.refreshes[ONE] = lambda _: seen.append(two.beside(SECOND_SECONDS))
+        assert two.work() == [ONE, TWO]
+        assert seen == [beside]
+
+    def test_a_plan_runs_beside_a_round_of_hours(self, two: Kept) -> None:
+        """An index that is new below a path waited for the end of the round."""
+        seen: list[Path] = []
+
+        def first(_on_step: StepCallback) -> None:
+            del two.indexer.refreshes[ONE]
+            two.indexer.plans[TWO] = plan(TWO, TWO, THREE)
+            two.beside(3600)
+            while two.keeping.turn():
+                pass
+            seen.extend(two.indexer.visited)
+
+        two.keep(plan(ONE), plan(TWO))
+        two.indexer.refreshes[ONE] = first
+        two.work()
+        assert set(seen) == {ONE, TWO, THREE}
+        assert seen.count(ONE) == 1
+
+
+class TestALongRound:
+    def two_long(self, two: Kept, second: Refresh, after: Refresh) -> None:
+        """Keep three indexes. The round of ONE holds a slot while *second* runs.
+
+        *second* is the first round of TWO, and *after* is what ONE does then.
+        """
+
+        def first(on_step: StepCallback) -> None:
+            del two.indexer.refreshes[ONE]
+            two.beside(SECOND_SECONDS)
+            after(on_step)
+
+        # No interval ends during the test, so no plan takes a slot.
+        two.keep(*(plan(tree, interval=0.0) for tree in (ONE, TWO, THREE)))
+        two.indexer.refreshes = {ONE: first, TWO: second}
+
+    def test_the_younger_stops_once_at_its_step_and_then_runs_to_its_end(
+        self, two: Kept
+    ) -> None:
+        ended: list[str] = []
+        began: list[list[Path]] = []
+        states: list[TreeState] = []
+
+        def again(on_step: StepCallback) -> None:
+            two.keeping.ask(ONE)
+            two.beside(SECOND_SECONDS)
+            began.append(two.beside(0))
+            ended.append("second")
+
+        def busy(on_step: StepCallback) -> None:
+            """Hold the other slot while THREE waits, so one of the two must stop."""
+            del two.indexer.refreshes[ONE]
+            two.keeping.ask(THREE)
+            two.beside(10 * LONG_SECONDS)
+            on_step(Progress(EMBED, 8, 256))
+            ended.append("never")
+
+        def second(on_step: StepCallback) -> None:
+            two.beside(LONG_SECONDS - 1)
+            on_step(Progress(EMBED, 8, 256))
+            two.beside(1)
+            two.indexer.refreshes = {TWO: again, ONE: busy}
+            on_step(Progress(EMBED, 16, 256))
+            ended.append("never")
+
+        def after(_on_step: StepCallback) -> None:
+            states.append(two.state(TWO))
+            # The round of ONE is long too, so TWO waits and THREE does not.
+            began.append(two.beside(0))
+            began.append(two.beside(0))
+            states.append(two.state(TWO))
+            ended.append("first")
+
+        self.two_long(two, second, after)
+        runs = two.work()
+        assert ended == ["first", "second"]
+        assert began == [[THREE], [], [ONE]]
+        assert runs.count(TWO) == 2
+        first, later = states
+        assert (first.phase, first.stage, first.done) == (Phase.WAITING, None, 0)
+        assert (later.phase, later.behind) == (Phase.WAITING, (ONE,))
+        # It builds the index that the first round did not finish.
+        jobs = [job for job in two.indexer.jobs if job.owner.tree == TWO]
+        assert [job.create for job in jobs] == [True, True]
+
+    def test_its_work_stays_owed_after_the_use_of_its_index_ends(
+        self, two: Kept
+    ) -> None:
+        def second(on_step: StepCallback) -> None:
+            two.beside(LONG_SECONDS)
+            del two.indexer.refreshes[TWO]
+            on_step(Progress(EMBED, 8, 256))
+
+        def after(_on_step: StepCallback) -> None:
+            two.now += IN_USE_SECONDS
+
+        self.two_long(two, second, after)
+        assert two.work().count(TWO) == 2
+
+    def test_it_keeps_the_problem_of_the_round_before_it(self, two: Kept) -> None:
+        """A round that stopped does not say that the index is well."""
+        seen: list[TreeState] = []
+
+        def second(on_step: StepCallback) -> None:
+            two.beside(LONG_SECONDS)
+            del two.indexer.refreshes[TWO]
+            on_step(Progress(EMBED, 8, 256))
+
+        problem = Problem(ProblemKind.DISK, {"error": "OSError", "at": "a.py:1"})
+        two.board.post(TreeState(TWO, problem=problem))
+        self.two_long(two, second, lambda _step: seen.append(two.state(TWO)))
+        two.work()
+        assert [(state.phase, state.problem) for state in seen] == [
+            (Phase.WAITING, problem)
+        ]
+        assert two.state(TWO).problem is None
+
+    def test_with_no_step_the_indexer_hears_it(self, two: Kept, monkeypatch) -> None:
+        heard: list[bool] = []
+        refresh = two.indexer.refresh
+
+        def asking(job: Job, on_step: StepCallback, stops: Stops = never) -> None:
+            refresh(job, on_step)
+            if job.owner.tree == TWO and not heard:
+                two.beside(LONG_SECONDS)
+                two.beside(STEP_SECONDS - 1)
+                heard.append(stops())
+                two.beside(1)
+                heard.append(stops())
+                raise IndexerStopped
+
+        monkeypatch.setattr(two.indexer, "refresh", asking)
+        self.two_long(two, lambda _step: None, lambda _step: None)
+        assert two.work().count(TWO) == 2
+        assert heard == [False, True]
+
+    def test_a_plan_that_stops_is_a_failure(self, two: Kept, caplog) -> None:
+        two.keep(plan(ONE, interval=0.0))
+        good = two.indexer.plans[ONE]
+        two.indexer.plans[ONE] = IndexerStopped()
+        assert two.work() == []
+        assert "takes too long while other work waits" in caplog.text
+        two.indexer.plans[ONE] = good
+        assert two.after(29) == []
+        assert two.after(1) == [ONE]
+
+
+class TestAChildThatHangs:
+    HANGS = Problem(ProblemKind.HANGS, {"seconds": "5400"})
+
+    def test_its_index_rests_for_six_hours_and_its_slot_is_free(
+        self, kept: Kept, caplog
+    ) -> None:
+        kept.keep(plan(ONE, interval=10.0), plan(TWO, interval=10.0))
+        kept.raises(ONE, IndexerFailed(self.HANGS))
+        assert kept.work() == [ONE, TWO]
+        assert kept.state().problem == self.HANGS
+        assert "gave no sign for 90 minutes" in caplog.text
+        assert ONE not in kept.after(PARKED_SECONDS - 1)
+        assert ONE in kept.after(1)
+
+    def test_a_request_ends_the_rest(self, kept: Kept) -> None:
+        kept.keep(plan(ONE))
+        kept.raises(ONE, IndexerFailed(self.HANGS))
+        kept.work()
+        kept.keeping.ask(ONE)
+        assert kept.work() == [ONE]
+
+    def test_a_path_whose_plan_hangs_gets_the_usual_wait(self, kept: Kept) -> None:
+        """No client can ask for a path with no plan, so it rested for 6 hours."""
+        kept.keep(plan(ONE))
+        good = kept.indexer.plans[ONE]
+        kept.indexer.plans[ONE] = IndexerFailed(self.HANGS)
+        assert kept.work() == []
+        assert kept.after(WAITS[0] - 1) == []
+        kept.after(1)
+        assert len(kept.indexer.asked) == 2
+        kept.indexer.plans[ONE] = good
+        assert kept.after(WAITS[1]) == [ONE]
+
+    def test_another_failure_of_a_plan_gets_the_usual_wait(self, kept: Kept) -> None:
+        kept.keep(plan(ONE, interval=1000.0))
+        kept.work()
+        kept.indexer.plans[ONE] = IndexerFailed.crashed(1)
+        kept.after(1000)
+        asked = len(kept.indexer.asked)
+        kept.after(WAITS[0] - 1)
+        assert len(kept.indexer.asked) == asked
+        kept.after(1)
+        assert len(kept.indexer.asked) == asked + 1
+
+    @pytest.mark.parametrize("error", [IndexerFailed(HANGS), IndexerStopped()])
+    def test_a_path_with_a_plan_rests_and_a_request_ends_that(
+        self, kept: Kept, error: Exception
+    ) -> None:
+        """No kill ends a child on a dead disk, so each try left one more.
+
+        Beside a long round, the plan stops for other work before it hangs.
+        """
+        kept.keep(plan(ONE))
+        kept.work()
+        kept.indexer.plans[ONE] = error
+        kept.after(30)
+        asked = len(kept.indexer.asked)
+        # Its indexes go on, because each has rounds of its own.
+        assert kept.after(PARKED_SECONDS - 1) == [ONE]
+        assert len(kept.indexer.asked) == asked
+        kept.keeping.ask(ONE)
+        kept.work()
+        assert len(kept.indexer.asked) == asked + 1
+        kept.after(PARKED_SECONDS)
+        assert len(kept.indexer.asked) == asked + 2
+
+
+class TestAFileThatKills:
+    BAD = Attempt(ONE / "secret-name.c", FileStamp(1, 2), "7")
+
+    def dies(self, kept: Kept, *deaths: Attempt | None, status: int = -11) -> None:
+        """Let the next rounds of ONE die, each in the parse that it names."""
+        left = list(deaths)
+
+        def refresh(_on_step: StepCallback) -> None:
+            if left:
+                raise IndexerFailed.crashed(status, left.pop(0))
+
+        kept.indexer.refreshes[ONE] = refresh
+
+    def told(self, kept: Kept) -> list[tuple[bool, tuple[Attempt, ...]]]:
+        return [(job.names, job.leave) for job in kept.indexer.jobs]
+
+    def test_the_round_after_two_deaths_leaves_it(self, kept: Kept, caplog) -> None:
+        kept.keep(plan(ONE))
+        self.dies(kept, None, self.BAD)
+        kept.work()
+        kept.after(30)
+        assert "secret-name.c" in caplog.text
+        assert "secret-name.c" not in repr(kept.board.states())
+        kept.after(60)
+        assert self.told(kept) == [(False, ()), (True, ()), (True, (self.BAD,))]
+        assert kept.state().problem is None
+
+    def test_it_stays_out_of_each_later_round_that_asks_for_no_names(
+        self, kept: Kept
+    ) -> None:
+        kept.keep(plan(ONE))
+        self.dies(kept, None, self.BAD)
+        for seconds in (0, 30, 60, 30):
+            kept.after(seconds)
+        assert self.told(kept)[-1] == (False, (self.BAD,))
+
+    def test_a_second_file_joins_it_and_a_new_version_takes_its_place(
+        self, kept: Kept
+    ) -> None:
+        other = Attempt(ONE / "b.c", FileStamp(1, 2), "7")
+        newer = Attempt(self.BAD.path, FileStamp(9, 2), "7")
+        kept.keep(plan(ONE))
+        self.dies(kept, None, self.BAD, other, newer)
+        for seconds in (0, 30, 60, 300, 1800):
+            kept.after(seconds)
+        assert self.told(kept)[-1] == (True, (newer, other))
+
+    @pytest.mark.parametrize(
+        ("status", "last"),
+        [
+            (-11, WAITS[0]),
+            # The system kills it when memory is short, whatever file it reads.
+            (-9, WAITS[2]),
+        ],
+    )
+    def test_each_file_that_ends_the_parser_costs_the_shortest_wait(
+        self, kept: Kept, status: int, last: float
+    ) -> None:
+        """A tree with ten such files had no index for four hours."""
+        other = Attempt(ONE / "b.c", FileStamp(1, 2), "7")
+        kept.keep(plan(ONE))
+        self.dies(kept, None, self.BAD, other, status=status)
+        for wait in (0, WAITS[0], WAITS[0] if status == -11 else WAITS[1]):
+            assert kept.after(wait) == [ONE]
+        assert kept.after(last - 1) == []
+        assert kept.after(1) == [ONE]
+        assert self.told(kept)[-1] == (True, (self.BAD, other))
+
+    def test_a_file_that_ends_the_parser_in_each_version_gets_the_usual_waits(
+        self, kept: Kept
+    ) -> None:
+        """A program wrote it again and again, and each round started a process."""
+        newer = Attempt(self.BAD.path, FileStamp(9, 2), "7")
+        newest = Attempt(self.BAD.path, FileStamp(10, 2), "7")
+        kept.keep(plan(ONE))
+        self.dies(kept, None, self.BAD, newer, newest)
+        for wait in (0, WAITS[0], WAITS[0], WAITS[2], WAITS[3]):
+            assert kept.after(wait - 1) == [] if wait else True
+            assert kept.after(1) == [ONE]
+        assert self.told(kept)[-1] == (True, (newest,))
+
+    def test_a_death_outside_a_parse_blames_no_file(self, kept: Kept) -> None:
+        kept.keep(plan(ONE))
+        self.dies(kept, None, None)
+        for seconds in (0, 30, 60):
+            kept.after(seconds)
+        assert self.told(kept)[-1] == (True, ())
+
+    def test_another_failure_asks_for_no_names(self, kept: Kept) -> None:
+        kept.keep(plan(ONE))
+        kept.raises(ONE, OSError("disk gone"))
+        kept.work()
+        kept.after(30)
+        assert self.told(kept) == [(False, ()), (False, ())]
+
+
+class TestTheThreads:
+    """The threads of the daemon. An event orders them, and no test waits long."""
+
+    def test_the_end_of_some_work_ends_the_wait_of_the_loop(self, monkeypatch) -> None:
+        """A free slot waited for up to a second."""
+        works: list[Callable[[], None]] = []
+        ended: list[bool] = []
+
+        def start(work: Callable[[], None]) -> Callable[[], None]:
+            works.append(work)
+            return lambda: None
+
+        indexer = FakeIndexer()
+        indexer.plans[ONE] = plan(ONE)
+        keeping = Keeping(
+            [indexer],
+            Board(),
+            FakeWatchList(),
+            clock=lambda: 1000.0,
+            start=start,
+        )
+
+        def wait(_seconds: float) -> None:
+            assert not keeping._wake.is_set()
+            works.pop()()
+            ended.append(keeping._wake.is_set())
+            if indexer.jobs:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(keeping._wake, "wait", wait)
+        keeping.keep([ONE])
+        with pytest.raises(KeyboardInterrupt):
+            keeping.run()
+        assert ended == [True, True]
+
+    def test_an_interrupt_ends_the_work_of_each_slot(self, monkeypatch) -> None:
+        began, ended, stopped = threading.Barrier(3), [], []
+
+        class Waits(FakeIndexer):
+            """Work until the caller wants no more, as a child that hangs does."""
+
+            def refresh(
+                self, job: Job, on_step: StepCallback, stops: Stops = never
+            ) -> None:
+                began.wait(30)
+                while not stops():
+                    pass
+                ended.append(job.owner.tree)
+                raise IndexerStopped
+
+            def stop(self) -> None:
+                stopped.append(len(ended))
+
+        now = [1000.0]
+        indexers = [Waits(), Waits()]
+        for indexer in indexers:
+            indexer.plans = {ONE: plan(ONE), TWO: plan(TWO)}
+        keeping = Keeping(indexers, Board(), FakeWatchList(), clock=lambda: now[0])
+        rounds: list[Path] = []
+        begin = keeping._indexes.begin
+        monkeypatch.setattr(
+            keeping._indexes, "begin", lambda tree: rounds.append(tree) or begin(tree)
+        )
+
+        def wait(_seconds: float) -> None:
+            if len(rounds) == 1:
+                now[0] += SECOND_SECONDS
+            if len(rounds) == 2:
+                began.wait(30)
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(keeping._wake, "wait", wait)
+        before = threading.active_count()
+        keeping.keep([ONE, TWO])
+        with pytest.raises(KeyboardInterrupt):
+            keeping.run()
+        assert threading.active_count() == before
+        assert sorted(ended) == [ONE, TWO]
+        assert stopped == [2, 2]
+
+    @pytest.mark.parametrize("ends", [True, False])
+    def test_a_second_interrupt_kills_after_the_work_had_time_to_end(
+        self, monkeypatch, ends: bool
+    ) -> None:
+        """A child ends the program that it started, and a kill leaves that one."""
+        done: list[str] = []
+        works: list[Callable[[], None]] = []
+
+        class Killed(FakeIndexer):
+            def kill(self) -> None:
+                done.append("kill")
+
+        def start(work: Callable[[], None]) -> Callable[[], None]:
+            works.append(work)
+            return interrupt
+
+        def interrupt(*_given: object) -> None:
+            raise KeyboardInterrupt
+
+        def get(timeout: float) -> object:
+            """End the work during the wait, or press ctrl+c a third time."""
+            assert timeout == END_SECONDS
+            if not ends:
+                raise KeyboardInterrupt
+            works.pop()()
+            done.append("end")
+            return ended.get_nowait()
+
+        indexers, now = [Killed(), Killed()], [1000.0]
+        for indexer in indexers:
+            indexer.plans = {ONE: plan(ONE), TWO: plan(TWO)}
+        keeping = Keeping(
+            indexers, Board(), FakeWatchList(), clock=lambda: now[0], start=start
+        )
+        ended = keeping._ended
+        monkeypatch.setattr(keeping._wake, "wait", interrupt)
+        keeping.keep([ONE, TWO])
+        assert keeping.turn()
+        now[0] += SECOND_SECONDS
+        assert keeping.turn()
+        monkeypatch.setattr(keeping, "_ended", SimpleNamespace(get=get, put=ended.put))
+        monkeypatch.setattr(keeping, "turn", lambda: False)
+        with pytest.raises(KeyboardInterrupt):
+            keeping.run()
+        # Each child has a time of its own before the first kill.
+        assert done == [*(["end", "end"] if ends else []), "kill", "kill"]

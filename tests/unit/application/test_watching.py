@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.watching import IN_USE_SECONDS, WAITS, Round, Watching
+from ish.application.watching import (
+    IN_USE_SECONDS,
+    PARKED_SECONDS,
+    WAITS,
+    Round,
+    Watching,
+)
 
 TREE = Path("/p/one")
 OTHER = Path("/p/two")
@@ -343,6 +349,19 @@ class TestFailures:
         fail(watching)
         assert watching.seconds_until_due() == 30
 
+    def test_a_rest_is_as_long_as_the_caller_says_until_a_request(
+        self, watching: Watching
+    ) -> None:
+        watching.keep([TREE])
+        watching.failed(watching.begin(TREE), PARKED_SECONDS)
+        watching.use(TREE)
+        watching.learn(TREE, interval=1.0, age=100.0)
+        assert watching.seconds_until_due() == 6 * 3600
+        watching.ask(TREE)
+        assert watching.due() == [TREE]
+        fail(watching)
+        assert watching.seconds_until_due() == 30
+
     def test_a_request_in_a_round_that_fails_is_due_at_once(
         self, watching: Watching
     ) -> None:
@@ -572,3 +591,13 @@ class TestAnIndexThatAnotherProgramHolds:
         watching.succeeded(begun, 30)
         watching.passed(begun, 4)
         assert watching.seconds_until_due() == 30
+
+    def test_it_is_owed_after_the_use_of_its_index_ends(
+        self, watching: Watching, clock: Clock
+    ) -> None:
+        """A round that stopped for others can wait in the long queue for hours."""
+        watching.ask(TREE)
+        watching.passed(watching.begin(TREE), 0)
+        clock.now += 10 * IN_USE_SECONDS
+        assert watching.due() == [TREE]
+        assert watching.begin(TREE).create

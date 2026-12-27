@@ -460,9 +460,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   That is a store that does not open. The lock of a writer stops no read:
   see "One writer at a time" in `indexing.md`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
-- `ish-daemon` refreshes no index itself. It gives each one to the `Indexer`
-  of `bootstrap.build_indexer()`, which runs `interfaces/indexer.py` in a
-  child. The child leaves after a refresh that changed an index or failed, and
+- `ish-daemon` refreshes no index itself. It gives each one to a free
+  `Indexer` of its two. `bootstrap.build_indexer()` makes each of
+  them, and it runs `interfaces/indexer.py` in a child. The child leaves after a refresh that changed an index or failed, and
   when ish or an extension on the disk changed. It ends when its input closes.
   It sends a failure as a `Problem` of `application/problems.py`, with no
   traceback, and with a text only for an error that ish wrote for a person.
@@ -477,6 +477,37 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the package `interfaces/daemon/` ask the disk nothing about a path of a
   tree: no stat, no resolve. The `Plan` of the `Indexer` gives the resolved
   path, its repository, and each interval. A test fails on each such call.
+- `Slots` of `application/slots.py` alone decides which work runs in the two
+  children, and which must stop. A plan comes first, then the first round of
+  the long queue when no other round is long, then the other rounds. The
+  thread of `Keeping.run()` alone holds this state. Each plan or round waits
+  for its child on a thread of its own, which posts its steps and its end.
+- A round stops for others also with no step, after `STEP_SECONDS`. So each
+  round ahead of other work holds it for about 187 seconds at most, unless
+  it is of the long queue. Four of them pass `IN_USE_SECONDS`. An index of the watch
+  list stays due then. One that is only in use does not, and the daemon keeps
+  none. A round that stopped is still owed, through `Watching.passed()`.
+- Two checkouts of one repository take turns, the one that is due first before
+  the other. They share one vectors store, so both would embed the same texts. A
+  round that holds the vectors for `LONG_SECONDS` stops for the other checkout,
+  also with a free slot. Only a round of the long queue does not, so the other
+  checkout waits for its end, and rounds that share nothing with it go on. An index
+  that left each plan has no checkout on record, so its last round waits for none.
+- `application/ports/indexer.py` alone says how long an indexer may give no
+  sign in each stage. Keep each limit above the longest honest work with no
+  step: a docling read, an `svn list`, and the tries of an embedding request.
+  `ChildIndexer` counts its looks for it, never a clock, because a machine
+  that sleeps would pass the limit.
+- An index whose round hangs, and a path with a plan whose next plan hangs or
+  stops for other work, rest for `PARKED_SECONDS`. A path with no plan has no status file, so no client can
+  ask for it, and it gets the usual waits.
+- After a second interrupt, each child has `END_SECONDS` to end what it started.
+  Then `Indexer.kill()` kills it. The thread that waits for the child gets no
+  interrupt.
+- The path of a file that ended its process goes to the log and to the next
+  `Job`. No status, `Problem`, or notification holds it.
+- A status file shows one step. `StatusFiles` stays with the index that it
+  showed until the round of that index ends.
 - `StatusFiles` of `interfaces/daemon/_files.py` alone writes the status
   files, one for each path with a plan, and takes the nudges. It reads the
   states of the `Board`. A path that is gone loses its status and stays in
@@ -491,7 +522,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   path of the list gets its index again when it has a config file of its own,
   or when no other index below it or of its repository is stored. `Keeping`
   compares the paths of the list by the resolved tree of each plan, and drops
-  one inside another.
+  one inside another. It keeps another checkout of the same repository, because
+  the outer plan names that one only once it has an index.
+- The list can change while a round runs. Work that no path of the list needs
+  after the change stops, and nothing owes it. A round that goes on can build an
+  index that a person deleted.
 - `Ish.keepers()` alone decides who refreshes. It gives the live server
   of each stored tree that a search of the path reads, or of the path
   itself when none is stored, through `heartbeat.keepers()`. A parent is

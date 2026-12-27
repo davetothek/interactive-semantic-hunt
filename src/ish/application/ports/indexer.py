@@ -11,17 +11,64 @@ plan, a problem, or neither. Both ends make and read the objects with the
 functions below, so the two forms are always the same.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from ish.application.ports.daemon import Problem, ProblemKind
 from ish.application.ports.index_catalog import RepositoryCheckout
-from ish.application.progress import Progress, ProgressCallback
+from ish.application.progress import DISCOVER, REFRESH, Progress, ProgressCallback
+from ish.domain.stamp import FileStamp
 
 type StepCallback = ProgressCallback
 """What gets each step of a refresh."""
+
+type Stops = Callable[[], bool]
+"""Return True when the caller wants no more of the call. Any thread can ask."""
+
+PLAN_SECONDS = 300.0
+"""The longest silence of a plan. It asks git and the disk a few questions."""
+
+WALK_SECONDS = 2700.0
+"""The longest silence before a refresh reads the first file.
+
+``svn list`` of a large tree gives no step and has 30 minutes, after two short
+questions that have 5 minutes each.
+"""
+
+WORK_SECONDS = 5400.0
+"""The longest silence of the rest of a refresh.
+
+One PDF gives no step while docling reads it, and it has 70 minutes.
+"""
+
+
+def longest_silence(step: Progress) -> float:
+    """Return how long a process that works can send nothing after *step*.
+
+    After that time the process counts as one that hangs. A plan has
+    ``PLAN_SECONDS``, and a refresh has ``WALK_SECONDS`` for its first step.
+    """
+    return WALK_SECONDS if step.stage in (REFRESH, DISCOVER) else WORK_SECONDS
+
+
+def never() -> bool:
+    """Return False, for a caller that waits for the end of its call."""
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    """One version of a file, and the parsers that read it.
+
+    *chunking* is the chunking stamp of the run. A file that changed, and a
+    file that other parsers read, are another attempt.
+    """
+
+    path: Path
+    stamp: FileStamp
+    chunking: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,39 +110,68 @@ class Job:
 
     With *create*, build an index that is not there. *warm* names a tree whose
     model must stay loaded: embed a short query with it after the refresh.
+
+    With *names*, say which file each parse reads, so a process that dies in a
+    parse leaves the name. Parse no file of *leave*, and keep its chunks.
     """
 
     owner: Owner
     create: bool = False
     warm: Path | None = None
+    names: bool = False
+    leave: tuple[Attempt, ...] = ()
 
 
 class IndexerFailed(Exception):
     """Report a plan or a refresh that did not end.
 
-    The text of the exception is the kind of *problem* alone.
+    The text of the exception is the kind of *problem* alone. *parsing* is the
+    parse that a process died in, when the job asked for names. It is not in the
+    problem, because each program of the user can read a problem.
     """
 
-    def __init__(self, problem: Problem) -> None:
+    def __init__(self, problem: Problem, parsing: Attempt | None = None) -> None:
         super().__init__(problem.kind.value)
         self.problem = problem
+        self.parsing = parsing
 
     @classmethod
-    def crashed(cls, status: int | None) -> "IndexerFailed":
+    def crashed(
+        cls, status: int | None, parsing: Attempt | None = None
+    ) -> "IndexerFailed":
         """Report a process that ended with *status* in place of an answer."""
-        return cls(Problem(ProblemKind.CRASH, {"status": str(status)}))
+        return cls(Problem(ProblemKind.CRASH, {"status": str(status)}), parsing)
+
+    @classmethod
+    def hung(cls, seconds: float) -> "IndexerFailed":
+        """Report a process that sent nothing for *seconds*."""
+        return cls(Problem(ProblemKind.HANGS, {"seconds": f"{seconds:.0f}"}))
+
+
+class IndexerStopped(Exception):
+    """Report a call that ended because its caller wanted no more of it."""
 
 
 @runtime_checkable
 class Indexer(Protocol):
     """Contract for the work on one index at a time.
 
-    One thread makes the calls. An error or an interrupt that leaves a call
-    also stops the work of that call. Each file that is written stays.
+    One thread at a time makes a call. An error or an interrupt that leaves a
+    call also stops the work of that call. Each file that is written stays.
+
+    Each call asks *stops* again and again, and raises ``IndexerStopped`` soon
+    after it returns True. A call that gives no sign for ``longest_silence()``
+    raises ``IndexerFailed`` with the kind ``HANGS``, also when its work does not
+    end. The next call then works.
     """
 
     def plan(
-        self, path: Path, *, create: bool = False, checkouts: bool = False
+        self,
+        path: Path,
+        *,
+        create: bool = False,
+        checkouts: bool = False,
+        stops: Stops = never,
     ) -> Plan | None:
         """Return what a refresh of *path* means, or None when it is no directory.
 
@@ -104,7 +180,7 @@ class Indexer(Protocol):
         """
         ...
 
-    def refresh(self, job: Job, on_step: StepCallback) -> None:
+    def refresh(self, job: Job, on_step: StepCallback, stops: Stops = never) -> None:
         """Refresh one index, and give *on_step* each step.
 
         A step whose ``left_out`` is True says that the index stays as it is.
@@ -114,6 +190,13 @@ class Indexer(Protocol):
 
     def stop(self) -> None:
         """End what the indexer started. A later call starts it again."""
+        ...
+
+    def kill(self) -> None:
+        """End what the indexer started at once, also while a call of it runs.
+
+        Any thread can call it. It waits for nothing.
+        """
         ...
 
 
@@ -132,12 +215,20 @@ def job_request(job: Job) -> Line:
         "refresh": _owner_line(job.owner),
         "create": job.create,
         "warm": _text(job.warm),
+        "names": job.names,
+        "leave": [_attempt_line(attempt) for attempt in job.leave],
     }
 
 
 def job_of(line: Line) -> Job:
     """Return the job of a request that ``job_request()`` made."""
-    return Job(_owner_of(line["refresh"]), line["create"], _path(line["warm"]))
+    return Job(
+        owner=_owner_of(line["refresh"]),
+        create=line["create"],
+        warm=_path(line["warm"]),
+        names=line["names"],
+        leave=tuple(_attempt_of(entry) for entry in line["leave"]),
+    )
 
 
 def plan_answer(plan: Plan | None) -> Line:
@@ -182,6 +273,16 @@ def step_of(line: Line) -> Progress:
     return Progress(*line["step"], left=left)
 
 
+def parse_event(attempt: Attempt | None) -> Line:
+    """Return the event for the parse that starts now, or for its end with None."""
+    return {"parse": None if attempt is None else _attempt_line(attempt)}
+
+
+def parse_of(line: Line) -> Attempt | None:
+    """Return the parse of an event that ``parse_event()`` made."""
+    return None if line["parse"] is None else _attempt_of(line["parse"])
+
+
 def problem_answer(problem: Problem) -> Line:
     """Return the answer to a request that failed."""
     return {"problem": problem.kind.value, "fields": dict(problem.fields)}
@@ -210,6 +311,17 @@ def _owner_of(line: Line) -> Owner:
         repository, checkout = identity
         identity = _path(repository), _path(checkout)
     return Owner(Path(line["tree"]), identity, line["interval"], line["checked"])
+
+
+def _attempt_line(attempt: Attempt) -> list[Any]:
+    stamp = attempt.stamp
+    known = [stamp.mtime_ns, stamp.size, stamp.version]
+    return [str(attempt.path), known, attempt.chunking]
+
+
+def _attempt_of(line: list[Any]) -> Attempt:
+    path, stamp, chunking = line
+    return Attempt(Path(path), FileStamp(*stamp), chunking)
 
 
 def _text(path: Path | None) -> str | None:

@@ -49,6 +49,12 @@ def text_of(problem: Problem) -> str:
             "The process that refreshes the index ended before the refresh did, "
             f"with the status {fields['status']}."
         )
+    if problem.kind == ProblemKind.HANGS:
+        minutes = float(fields["seconds"]) / 60
+        return (
+            "The process that refreshes the index gave no sign for "
+            f"{minutes:.0f} minutes, and ish stopped it."
+        )
     reason = f" ({fields['reason']})" if "reason" in fields else ""
     return f"{fields['error']}{reason} at {fields['at']}."
 

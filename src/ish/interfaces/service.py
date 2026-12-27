@@ -19,10 +19,7 @@ from ish.application.keeping import LIST_SECONDS
 from ish.application.ports.channel import Unreachable
 from ish.interfaces import heartbeat
 
-TAKES_IT = (
-    f"The ish daemon reads the list again within {LIST_SECONDS:.0f} s, or after the "
-    "refresh that runs now."
-)
+TAKES_IT = f"The ish daemon reads the list again within {LIST_SECONDS:.0f} s."
 """What a person hears after a change of the list, while a daemon runs."""
 
 

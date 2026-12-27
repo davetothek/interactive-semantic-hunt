@@ -20,8 +20,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ish doctor` shows the address of the Ollama daemon.
 - `ish watch PATH` adds folders to the list of `ish daemon`, `ish unwatch PATH`
   removes them, and `ish watch` shows each one with what the daemon does with it.
-  A daemon that runs takes a change within 30 seconds, or after the refresh that
-  runs then. The switch Keep current of the window does the same. Before, a change
+  A daemon that runs takes a change within 30 seconds. The switch Keep current of the window does the same. Before, a change
   started the service again, which ended a refresh.
 - ish records when the last complete check of an index ended, in a `.checked`
   file beside the index. `index_status` of `ish-mcp` gives the age in the line
@@ -68,6 +67,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   memory. `ish serve` held 90 after the first index of this repository. ctrl+c
   and `SIGTERM` end the daemon during a refresh, and each file that the refresh
   wrote stays.
+- A first index of hours, a network disk that does not answer, or a file that
+  ends its parser does not hold the other trees of `ish daemon`. A second refresh
+  starts after 10 s. When more work waits, the newer refresh stops after a
+  minute, keeps its vectors, and goes on later. The daemon ends a refresh that
+  gives no sign for 45 or 90 minutes, and leaves that index for 6 hours. Two
+  checkouts of one repository refresh in turn, because they share vectors. After
+  two parsers in a row end their process, it leaves the last file until the file
+  changes.
 - When a refresh of `ish daemon` fails with an error that ish has no text for, the
   log gives the type and the place of the error. It leaves the text out, because
   the text can hold a secret.
@@ -119,6 +126,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `ish daemon` builds the index of a worktree that `watch_trees` names, also when
+  another checkout of its repository has an index, and when the worktree is inside
+  that checkout.
 - `ish service`, `ish install`, and the Service card of the window go on when
   the service program of the system prints a byte that does not decode. Before,
   such a byte ended the command with a traceback.
