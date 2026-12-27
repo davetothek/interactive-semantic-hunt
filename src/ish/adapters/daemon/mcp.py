@@ -5,7 +5,8 @@ other call of the program. One more connection stays open while the program
 follows trees, and one thread reads it.
 
 A call that finds no daemon starts one, when the program allows it. A call that
-gets no answer raises ``NoDaemon``. ``Absence`` names each reason.
+finds an older one replaces it first, as ``fit_of()`` decides. A call that gets no
+answer raises ``NoDaemon``. ``Absence`` names each reason.
 """
 
 import contextlib
@@ -31,17 +32,23 @@ from ish.application.ports.channel import (
 from ish.application.ports.daemon import (
     Absence,
     DaemonState,
+    Fit,
+    Greeting,
     Line,
     NoDaemon,
     StateCallback,
     StopReason,
     TreeState,
 )
+from ish.domain.release import newer
 
 log = logging.getLogger(__name__)
 
 FIND_SECONDS = 5.0
 """How long to look for a daemon that holds the lock. It can be starting."""
+
+REPLACE_SECONDS = 10.0
+"""How long an older daemon has to end. It ends itself within 7 s."""
 
 START_SECONDS = 5.0
 """How long to look for a daemon that this program started."""
@@ -74,11 +81,11 @@ class _Talk:
     def close(self) -> None:
         self._channel.close()
 
-    def open(self) -> Path:
-        """Make the handshake. Return the directory of the indexes of the daemon."""
+    def open(self) -> Greeting:
+        """Make the handshake. Return what the daemon says of itself."""
         hello = self._ask(1, "initialize", opening(), HANDSHAKE_SECONDS)
         self._send(INITIALIZED)
-        return self._part(hello, "_meta", "index", read=Path)
+        return self._part(hello, read=messages.greeting_of)
 
     def call(
         self,
@@ -188,6 +195,9 @@ class McpDaemon:
     only the daemon that writes the indexes in that directory. *start* starts a
     daemon when none runs, or raises ``NoDaemon``. With None, start none.
 
+    *version* is the release of the program. A program that *replaces* ends an older
+    daemon and starts another one, once for a call.
+
     Any thread can make a call, also while another one waits. The threads that need
     a daemon at the same time start one together.
     """
@@ -200,6 +210,8 @@ class McpDaemon:
         index: Path | None = None,
         *,
         start: Callable[[], None] | None = None,
+        version: str = "",
+        replaces: bool = False,
         clock: Callable[[], float] = time.monotonic,
         pause: Callable[[float], object] | None = None,
     ) -> None:
@@ -208,6 +220,9 @@ class McpDaemon:
         self._runs = runs
         self._index = index
         self._start = start
+        self._version = version
+        self._replaces = replaces
+        self._old_service: str | None = None
         self._clock = clock
         self._closed = threading.Event()
         self._pause = pause or self._closed.wait
@@ -305,6 +320,11 @@ class McpDaemon:
         else:
             self._drop(talk)
 
+    @property
+    def old_service(self) -> str | None:
+        """Return the version of the daemon when its service starts an older ish."""
+        return self._old_service
+
     def close(self) -> None:
         """End each call and each connection."""
         self._closed.set()
@@ -339,68 +359,101 @@ class McpDaemon:
     ) -> tuple[_Talk, T]:
         """Make one call. Return its open connection, and what *read* finds.
 
-        When the daemon dies meanwhile, or ends because nobody used it, send the
-        call once more, and only to another daemon. With no *again*, never do so,
-        and start no daemon.
+        When the daemon dies meanwhile, ends because nobody used it, or gives way to
+        a newer one, send the call once more, and only to another daemon. With no
+        *again*, never do so, and start no daemon.
         """
 
-        def answer(talk: _Talk) -> tuple[_Talk, T]:
-            return talk, self._answer(talk, name, given, read, seconds, on_state)
+        def answer(talk: _Talk, *, replaces: bool) -> tuple[_Talk, T]:
+            meets = partial(self._meet, talk, replaces=replaces, to_stop=not again)
+            call = partial(talk.call, name, given, seconds, on_state)
+            return talk, self._answer(talk, meets, call, read)
 
         talk = self._reach(starts=again)
         try:
-            return answer(talk)
+            return answer(talk, replaces=self._replaces)
         except NoDaemon as exc:
-            if not again or not self._goes_on(exc):
+            if not again or not self._goes_on(exc, talk):
                 raise
             first = exc
+        replaced = first.fields.get("reason") == StopReason.REPLACED
+        within = REPLACE_SECONDS if replaced else None
         try:
-            other = self._reach(gone=talk.record)
+            other = self._reach(gone=talk.record, within=within)
         except NoDaemon:
+            if replaced:
+                raise
             raise first from None
-        return answer(other)
+        # An older program can start its daemon first. Use that one now.
+        return answer(other, replaces=False)
 
-    def _goes_on(self, exc: NoDaemon) -> bool:
+    def _goes_on(self, exc: NoDaemon, talk: _Talk) -> bool:
         """Return whether another daemon can answer the call that *exc* ended.
 
-        This program is a new use for a daemon that ends with no use. Each other
-        end has a reason that a new daemon can meet too, or that a person gave.
+        This program is a new use for a daemon that ends with no use. An older
+        daemon gives way to this program, or to another one of a newer release. Each
+        other end has a reason that a new daemon can meet too, or that a person gave.
         """
-        if exc.kind is Absence.STOPPING:
-            idle = exc.fields["reason"] == StopReason.IDLE
-            return idle and self._start is not None
-        return exc.kind is Absence.LOST
+        if exc.kind is not Absence.STOPPING:
+            return exc.kind is Absence.LOST
+        if exc.fields["reason"] == StopReason.REPLACED:
+            return self._replaces and newer(self._version, talk.record.version)
+        return exc.fields["reason"] == StopReason.IDLE and self._start is not None
+
+    def _meet(self, talk: _Talk, *, replaces: bool, to_stop: bool) -> None:
+        """Make the handshake. Raise ``NoDaemon`` unless this program uses the daemon.
+
+        Ask an older daemon to end when this program *replaces* it.
+        """
+        daemon = talk.open()
+        fit = messages.fit_of(
+            daemon, self._version, self._index, replaces=replaces, to_stop=to_stop
+        )
+        if fit is Absence.ELSEWHERE:
+            fields = {"index": str(daemon.index), "own": str(self._index)}
+            raise NoDaemon(fit, fields)
+        if isinstance(fit, Absence):
+            fields = {"version": daemon.version, "this": self._version}
+            raise NoDaemon(fit, {"pid": str(talk.record.pid), **fields})
+        if fit is Fit.REPLACE:
+            given = {"reason": StopReason.REPLACED.value}
+            talk.call("stop", given, CALL_SECONDS, None)
+            raise NoDaemon(Absence.STOPPING, given)
+        self._old_service = daemon.version if fit is Fit.OLD_SERVICE else None
 
     def _answer[T](
         self,
         talk: _Talk,
-        name: str,
-        given: dict[str, Any],
+        meets: Callable[[], None],
+        call: Callable[[], Line],
         read: Callable[[_Talk, Line], T],
-        seconds: float,
-        on_state: StateCallback | None,
     ) -> T:
         """Return what the reply to one call holds. Close *talk* when there is none."""
         try:
-            index = talk.open()
-            if self._index is not None and index != self._index:
-                fields = {"index": str(index), "own": str(self._index)}
-                raise NoDaemon(Absence.ELSEWHERE, fields)
-            return read(talk, talk.call(name, given, seconds, on_state))
+            meets()
+            return read(talk, call())
         except BaseException as exc:
             self._drop(talk)
             if isinstance(exc, NoDaemon) and self._closed.is_set():
                 raise NoDaemon(Absence.CLOSED) from None
             raise
 
-    def _reach(self, gone: DaemonRecord | None = None, *, starts: bool = True) -> _Talk:
+    def _reach(
+        self,
+        gone: DaemonRecord | None = None,
+        *,
+        starts: bool = True,
+        within: float | None = None,
+    ) -> _Talk:
         """Connect to the daemon that runs, start one when none does, or say why not.
 
-        Pass over *gone*, a daemon that died or that ends now. Only a free lock says
-        that no daemon runs. Start one daemon at most, also when that one ends at
-        once.
+        Pass over *gone*, a daemon that died or that ends now. Name it when a program
+        still holds the lock at the end, and no other daemon left a record. Look for
+        ``FIND_SECONDS`` while a program holds the lock, or *within* another time.
+        Only a free lock says that no daemon runs. Start one daemon at most, also when
+        that one ends at once.
         """
-        end = self._clock() + FIND_SECONDS
+        end = self._clock() + (FIND_SECONDS if within is None else within)
         started: Future[None] | None = None
         try:
             while True:
@@ -422,7 +475,8 @@ class McpDaemon:
                 if runs:
                     starting = near is None or near.kind == "absent"
                     if late or not starting:
-                        raise NoDaemon(Absence.UNREACHABLE, _barrier(record, near))
+                        barrier = _barrier(record or gone, near)
+                        raise NoDaemon(Absence.UNREACHABLE, barrier)
                 elif started is None:
                     if near is not None and near.kind == "denied":
                         raise NoDaemon(Absence.BLOCKED, _obstacle(near)) from near

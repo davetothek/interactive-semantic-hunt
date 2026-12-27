@@ -153,6 +153,7 @@ class TestTheRealDaemon:
             f"mcp.START_SECONDS = {SOON}\n"
             "words = [*bootstrap.daemon_command(), '--detached']\n"
             "starter = DetachedStarter(words)\n"
+            "starter.allowed = True\n"
             "print(bootstrap.build_daemon(starter=starter).status().pid, flush=True)\n"
             "sys.stdin.read()\n"
         )

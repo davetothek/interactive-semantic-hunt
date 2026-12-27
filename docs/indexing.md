@@ -365,6 +365,32 @@ ish looks for the new daemon for at most 5 seconds. When none answers, such
 as after a mistake in the config file, run `ish daemon` in a terminal to see why.
 A system that starts services slowly can also need more time than that.
 
+### Two versions of ish
+
+A machine can hold two installs of ish, or a window that runs since before an
+update. All of them use the one daemon:
+
+| The daemon that runs | What a program does that may start a daemon |
+|---|---|
+| has the same version, or a newer one | uses it |
+| is older | ends it, and starts its own |
+| is older, and the service started it | uses it. `ish daemon status` says how to let the service start the newer ish |
+| has other messages than the program knows | uses no daemon, and says why. It still replaces an older one that no service started |
+| writes another index directory | uses no daemon, and names both directories |
+
+Only a newer ish replaces a daemon, and an older one then uses the new daemon. So
+two installs do not replace each other in turn. A daemon that does not end within 10
+seconds stays, and the program names its process. With `daemon = "never"`, ish
+replaces none. `ish daemon status` and `ish daemon stop` replace none either, and
+`stop` ends a daemon of each version.
+
+No search and no window calls the daemon yet, so today no command of ish replaces a
+daemon in this way.
+
+A checkout of the source counts as the version that its last install wrote. Two
+checkouts with one version use the daemon that runs, whichever started it. To run
+the code of one of them, run `ish daemon restart` there.
+
 ### When the daemon ends by itself
 
 The daemon writes one line that says why it ends. A service that systemd or

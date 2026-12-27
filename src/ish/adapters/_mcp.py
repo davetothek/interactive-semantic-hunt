@@ -14,15 +14,31 @@ INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 """What a client sends after the reply to ``initialize``. It takes no reply."""
 
 
+def installed_version() -> str:
+    """Return the version of the ish on the disk.
+
+    Return ``unknown`` for a source tree with no install, and while a tool writes
+    the install. Python then raises an error that depends on its version.
+    """
+    try:
+        return version("interactive-semantic-hunt") or "unknown"
+    except Exception:  # noqa: BLE001 - see above
+        return "unknown"
+
+
+VERSION = installed_version()
+"""The version of ish that this program gives of itself.
+
+Read it once, at the import. A later update changes the disk and not this program.
+"""
+
+
 def opening() -> dict[str, Any]:
     """Return the parameters of ``initialize``, the first request of a session."""
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "capabilities": {},
-        "clientInfo": {
-            "name": "ish",
-            "version": version("interactive-semantic-hunt"),
-        },
+        "clientInfo": {"name": "ish", "version": VERSION},
     }
 
 

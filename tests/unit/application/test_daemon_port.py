@@ -8,8 +8,11 @@ import pytest
 
 from ish.application.ports.daemon import (
     BEHIND_MOST,
+    CONTROL,
     Absence,
     DaemonState,
+    Fit,
+    Greeting,
     Line,
     NoDaemon,
     Phase,
@@ -18,6 +21,8 @@ from ish.application.ports.daemon import (
     TreeState,
     daemon_line,
     daemon_of,
+    fit_of,
+    greeting_of,
     state_line,
     state_of,
 )
@@ -70,6 +75,63 @@ class TestNoDaemon:
 
     def test_it_has_no_fields_by_default(self) -> None:
         assert NoDaemon(Absence.FULL).fields == {}
+
+
+OLD, NEW = "0.29.0", "0.30.0"
+OWN = Path("/data/ish")
+
+
+class TestTheVersionRule:
+    """Verify what a program does with the daemon that it finds."""
+
+    @pytest.mark.parametrize(
+        ("daemon", "by", "control", "program", "replaces", "fit"),
+        [
+            # One form of the messages is enough, whatever the releases are.
+            (NEW, "host", CONTROL, NEW, True, Fit.USE),
+            (NEW, "host", CONTROL, OLD, True, Fit.USE),
+            (NEW, "service", CONTROL, OLD, True, Fit.USE),
+            (OLD, "host", CONTROL, NEW, False, Fit.USE),
+            ("unknown", "host", CONTROL, NEW, True, Fit.USE),
+            (OLD, "host", CONTROL, "unknown", True, Fit.USE),
+            ("0.31.0rc1", "host", CONTROL, NEW, True, Fit.USE),
+            # An older daemon gives way, but never the one of the service.
+            (OLD, "host", CONTROL, NEW, True, Fit.REPLACE),
+            (OLD, "person", CONTROL, NEW, True, Fit.REPLACE),
+            (OLD, "host", CONTROL - 1, NEW, True, Fit.REPLACE),
+            (OLD, "service", CONTROL, NEW, True, Fit.OLD_SERVICE),
+            (OLD, "service", CONTROL, NEW, False, Fit.OLD_SERVICE),
+            (OLD, "service", CONTROL - 1, NEW, True, Absence.OLD_SERVICE),
+            # No other program talks to a daemon with other messages.
+            (NEW, "host", CONTROL + 1, OLD, True, Absence.NEWER),
+            (NEW, "service", CONTROL + 1, OLD, True, Absence.NEWER),
+            (OLD, "host", CONTROL - 1, NEW, False, Absence.UNLIKE),
+            (NEW, "host", CONTROL + 1, NEW, True, Absence.UNLIKE),
+            ("unknown", "host", CONTROL + 1, NEW, True, Absence.UNLIKE),
+        ],
+    )
+    def test_each_point(
+        self,
+        daemon: str,
+        by: str,
+        control: int,
+        program: str,
+        replaces: bool,
+        fit: Fit | Absence,
+    ) -> None:
+        found = Greeting(daemon, control, OWN, by)
+        for index in (None, OWN):
+            assert fit_of(found, program, index, replaces=replaces) == fit
+        other = Path("/other")
+        assert fit_of(found, program, other, replaces=replaces) is Absence.ELSEWHERE
+        # A person can always end the daemon.
+        ends = fit_of(found, program, None, replaces=False, to_stop=True)
+        assert ends is Fit.USE
+
+    def test_a_greeting(self) -> None:
+        meta = {"control": 7, "index": str(OWN), "started_by": "host", "newer": 1}
+        hello = {"serverInfo": {"name": "ish-daemon", "version": NEW}, "_meta": meta}
+        assert greeting_of(hello) == Greeting(NEW, 7, OWN, "host")
 
 
 class TestTheMessages:

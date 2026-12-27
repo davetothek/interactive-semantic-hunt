@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.application.freshness import HELD, old_service
 from ish.application.ports.channel import DaemonRecord, StartedBy, Unreachable
 from ish.application.ports.daemon import (
     Absence,
@@ -128,6 +129,16 @@ class TestStatus:
         said = capsys.readouterr().out
         assert "ish daemon 1.2.3, process 42, started " in said
         assert "/p/one  up to date, last check " in said.replace("\\", "/")
+
+    def test_a_service_that_starts_an_older_ish(
+        self, local, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setattr(program, "version", lambda: "1.3.0")
+        local.runs(STATE)
+        local.old_service = STATE.version
+        assert run(["daemon", "status"]) == 0
+        last = capsys.readouterr().out.splitlines()[-1]
+        assert last == f"  {old_service('1.2.3', '1.3.0')}"
 
     def test_what_it_says_of_the_daemon(self) -> None:
         assert program.status_lines(STATE, NOW) == [
@@ -377,7 +388,7 @@ class TestStop:
         (bootstrap.data_dir() / bootstrap.DAEMON_FILE).unlink()
         local.absent = NoDaemon(Absence.UNREACHABLE)
         assert run(["daemon", "stop"]) == 1
-        assert "Its daemon.json names no process." in capsys.readouterr().err
+        assert capsys.readouterr().err == f"ish daemon: {HELD}\n"
 
     def test_a_record_that_does_not_open_names_nothing(
         self, local, held, monkeypatch, capsys
@@ -388,9 +399,11 @@ class TestStop:
             raise Unreachable("denied", Path("/data/daemon.json"))
 
         monkeypatch.setattr(bootstrap, "read_daemon", refuses)
-        local.absent = NoDaemon(Absence.UNREACHABLE)
+        fields = {"obstacle": "denied", "path": "/data/daemon.json"}
+        local.absent = NoDaemon(Absence.UNREACHABLE, fields)
         assert run(["daemon", "stop"]) == 1
-        assert "names no process" in capsys.readouterr().err
+        said = capsys.readouterr().err
+        assert "the system does not allow the use of /data/daemon.json" in said
 
     def test_a_lock_that_nobody_can_read_is_one_line(
         self, local, monkeypatch, capsys

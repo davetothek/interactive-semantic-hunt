@@ -2073,7 +2073,22 @@ installed it. A wrong tool would break the install. `ish update
 the window runs the same command, and only when you click it. Nothing
 updates by itself.
 
-A window that runs keeps the old version until it starts again. An `ish daemon`
-that runs ends within about 30 seconds of an update, and says so. A service on
-Linux and macOS then starts the new version. In a terminal and on Windows,
+A window that runs keeps the old version until it starts again. `ish update` ends
+the `ish daemon` that runs, and lets no program start one until the update ends.
+Then it starts the service when one is installed. Without a service, it starts a
+daemon in the background when one ran before. It does so also when the update fails
+or you stop it with ctrl+c. When ish cannot end the daemon, it says so and updates
+all the same. With `daemon = "never"` and no service, ish cannot start the next
+daemon, so it leaves the one that runs alone. After an update that works, that
+daemon ends within about 30 seconds. Then start it again yourself.
+
+SIGTERM does not end `ish update` in the middle. When the terminal closes, the tool
+ends. ish then does the same as after each update that fails, so run `ish update`
+again. When the tool was replacing files at that moment, the install can be broken,
+and then no daemon starts. Install ish again in that case. After SIGKILL, the
+daemon can stay stopped. When a service is installed, run `ish service start` then.
+
+After any other update, such as with the Update button or with `uv tool upgrade`, a
+daemon that runs ends within about 30 seconds, and says so. A service on Linux and
+macOS then starts the new version. In a terminal and on Windows,
 [start it again](indexing.md#when-the-daemon-ends-by-itself).
