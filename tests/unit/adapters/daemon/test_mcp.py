@@ -336,7 +336,8 @@ class TestAReplyThatDoesNotCome:
         [
             LONG,
             "no JSON",
-            "[" * 100_000,
+            # Windows takes no name of a test that is as long as this line.
+            pytest.param("[" * 100_000, id="deep"),
             "5",
             told(messages.STOPPING),
             reply(2, {}),

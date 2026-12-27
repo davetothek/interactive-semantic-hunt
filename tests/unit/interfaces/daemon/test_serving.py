@@ -1,5 +1,6 @@
 """Test the limits of a connection, the doorway, and the end of the daemon."""
 
+import contextlib
 import json
 import os
 import socket
@@ -59,12 +60,20 @@ class TestTheLimits:
 
     def test_a_long_line_gets_one_error(self, talking: Talking) -> None:
         program = talking.program()
-        program.channel.send("x" * (MAX_LINE_TO_DAEMON + 1))
+        # The daemon reads no more of it, so on a pipe the write can fail.
+        with contextlib.suppress(ChannelClosed):
+            program.channel.send("x" * (MAX_LINE_TO_DAEMON + 1))
         (error,) = program.rest()
         text = f"A message holds at most {MAX_LINE_TO_DAEMON} bytes."
         assert error["error"]["message"] == text
 
-    @pytest.mark.parametrize("line", ["[" * 60000, '{"id": ' + "1" * 5000 + "}"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            pytest.param("[" * 60000, id="deep"),
+            pytest.param('{"id": ' + "1" * 5000 + "}", id="digits"),
+        ],
+    )
     def test_a_line_that_breaks_the_reader_gets_an_error(
         self, talking: Talking, line: str
     ) -> None:
@@ -381,13 +390,14 @@ class TestTheEntrance:
         assert len(self.left) == 1
 
     def test_a_doorway_that_does_not_open_is_said_once(self, caplog) -> None:
-        cannot = Unreachable("shared", Path("/run/ish"))
+        path = Path("/run/ish")
+        cannot = Unreachable("shared", path)
         good = FakeDoorway()
         entrance = self.entrance(cannot, DoorwayTaken(Path("/lock")), good, cannot)
         for _again in range(3):
             entrance.look()
         (line,) = caplog.messages
-        assert "No program can call this ish daemon (shared: /run/ish)" in line
+        assert f"No program can call this ish daemon (shared: {path})" in line
         # A doorway that programs still find stays as it is.
         entrance.look()
         assert len(self.left) == 1 and not good.closed.is_set()

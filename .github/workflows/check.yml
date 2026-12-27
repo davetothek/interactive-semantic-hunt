@@ -97,7 +97,7 @@ jobs:
       # starter above. These run the commands and a refresh, with a stub
       # in place of Ollama.
       - name: Run the commands of the daemon and a refresh on Windows
-        if: matrix.os == 'windows-latest'
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
         run: >-
           uv run --python 3.12 pytest --no-cov -v
           tests/integration/test_daemon_commands.py
