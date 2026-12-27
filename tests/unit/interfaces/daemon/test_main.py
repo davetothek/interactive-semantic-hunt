@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
+from dataclasses import replace
 from functools import partial
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
@@ -21,15 +22,15 @@ import pytest
 from ish import bootstrap
 from ish.adapters.channel import _daemon_lock
 from ish.application.keeping import LIST_SECONDS, Keeping
-from ish.application.ports.channel import DaemonRecord, StartedBy, Unreachable
-from ish.application.ports.daemon import StopReason
+from ish.application.ports.channel import DaemonRecord, Doorway, StartedBy, Unreachable
+from ish.application.ports.daemon import Absence, NoDaemon, StopReason
 from ish.application.ports.indexer import Owner, Plan, StepCallback
 from ish.interfaces import daemon, heartbeat, log_file, signals
 from ish.paths import state_dir
 from ish.settings import user_config_path
 from tests.kept_paths import at_once
 from tests.unit.application.test_keeping import FakeIndexer
-from tests.unit.interfaces.daemon.talking import SOON, Program
+from tests.unit.interfaces.daemon.talking import RECORD, SOON, Program
 
 
 def fail_in_each_way(text: str) -> None:
@@ -701,6 +702,72 @@ class TestNoDoorway:
         assert daemon.main([]) == 0
         assert indexer.visited == [tmp_path]
         assert capsys.readouterr().err.count("No program can call this") == 1
+        assert bootstrap.read_daemon() is None
+
+    @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
+    def test_a_program_finds_the_daemon_and_learns_why(
+        self, serve, tmp_path: Path, monkeypatch, build_daemon
+    ) -> None:
+        """The socket does not open, so ``ish daemon stop`` needs the process ID."""
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / ("long" * 40)))
+        seen: list[NoDaemon] = []
+        write = bootstrap.write_daemon
+
+        def look(record: DaemonRecord) -> None:
+            write(record)
+            try:
+                build_daemon().status()
+            except NoDaemon as exc:
+                seen.append(exc)
+
+        monkeypatch.setattr(bootstrap, "write_daemon", look)
+        serve(tmp_path)
+        assert daemon.main([]) == 0
+        (absent,) = seen
+        assert absent.kind is Absence.UNREACHABLE
+        assert absent.fields["pid"] == str(os.getpid())
+        assert absent.fields["obstacle"] == "long"
+
+    @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
+    def test_the_record_holds_the_reason_that_a_program_does_not_meet(
+        self, serve, short_runtime_dir: Path, monkeypatch
+    ) -> None:
+        """The path fits, and the longer name that the daemon binds first does not.
+
+        A program that connects learns only that nobody listens there.
+        """
+        seen: list[DaemonRecord] = []
+        write = bootstrap.write_daemon
+
+        def keep(record: DaemonRecord) -> None:
+            write(record)
+            seen.extend(filter(None, [bootstrap.read_daemon()]))
+
+        def refuses(lock: object) -> Doorway:
+            raise Unreachable("long", bootstrap.daemon_socket())
+
+        monkeypatch.setattr(bootstrap, "write_daemon", keep)
+        monkeypatch.setattr(bootstrap, "build_doorway", refuses)
+        serve(short_runtime_dir)
+        assert daemon.main([]) == 0
+        (record,) = seen
+        assert record.obstacle == "long"
+        assert record.obstacle_path == record.address == str(bootstrap.daemon_socket())
+
+    def test_a_daemon_that_lost_its_lock_writes_no_record(self, tmp_path: Path) -> None:
+        """The record can be that of the daemon that has the lock now."""
+
+        def closed() -> Doorway:
+            raise Unreachable("shared", tmp_path)
+
+        bootstrap.data_dir().mkdir(parents=True, exist_ok=True)
+        with pytest.raises(Unreachable):
+            daemon._enter(closed, lambda: True, RECORD)
+        found = bootstrap.read_daemon()
+        with pytest.raises(Unreachable):
+            daemon._enter(closed, lambda: False, replace(RECORD, pid=43))
+        said = replace(RECORD, obstacle="shared", obstacle_path=str(tmp_path))
+        assert found == bootstrap.read_daemon() == said
 
     @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
     def test_a_record_that_nobody_can_write_closes_the_doorway(

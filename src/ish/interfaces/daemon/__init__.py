@@ -34,6 +34,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -132,9 +133,22 @@ def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
     return "Another ish daemon runs, and one daemon keeps all trees."
 
 
-def _enter(open_doorway: Callable[[], Doorway], record: DaemonRecord) -> Doorway:
-    """Open the doorway, and write *record*, where each program finds it."""
-    doorway = open_doorway()
+def _enter(
+    open_doorway: Callable[[], Doorway], held: Callable[[], bool], record: DaemonRecord
+) -> Doorway:
+    """Open the doorway, and write *record*, where each program finds it.
+
+    Write it with the reason when the doorway does not open, while this daemon has
+    *held* the lock. A program then learns why, and ``ish daemon stop`` finds the
+    process.
+    """
+    try:
+        doorway = open_doorway()
+    except Unreachable as exc:
+        if held():
+            why = replace(record, obstacle=exc.kind, obstacle_path=str(exc.path))
+            bootstrap.write_daemon(why)
+        raise
     try:
         bootstrap.write_daemon(record)
     except Unreachable:
@@ -256,7 +270,9 @@ def main(
             )
             serving = Serving(keeping, board, record, log_file=log_file)
             entrance = Entrance(
-                partial(_enter, partial(bootstrap.build_doorway, lock), record),
+                partial(
+                    _enter, partial(bootstrap.build_doorway, lock), lock.held, record
+                ),
                 serving.admit,
                 partial(bootstrap.forget_daemon, lock),
             )

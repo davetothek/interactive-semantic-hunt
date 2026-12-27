@@ -58,6 +58,9 @@ class DaemonRecord:
     *address* is where its doorway is. *prefix* is the install of Python
     that it runs from, and *index* the directory of the indexes that it
     writes. *started* is wall-clock time. No field holds a secret.
+
+    A daemon whose doorway does not open gives the reason in *obstacle* and
+    *obstacle_path*, which are the kind and the path of its ``Unreachable``.
     """
 
     address: str
@@ -67,6 +70,8 @@ class DaemonRecord:
     index: Path
     started: float
     started_by: StartedBy
+    obstacle: Obstacle | None = None
+    obstacle_path: str = ""
 
 
 class ChannelClosed(Exception):

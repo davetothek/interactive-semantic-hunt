@@ -6,6 +6,8 @@
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import pytest
+
 from ish.application.ports.daemon import (
     Absence,
     DaemonState,
@@ -14,6 +16,17 @@ from ish.application.ports.daemon import (
     StopReason,
     TreeState,
 )
+from ish.settings import Settings
+
+
+class NoStarter:
+    """Fail the test whose program starts a daemon."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    def start(self) -> None:
+        pytest.fail("This test starts a real ish daemon.")
 
 
 class LocalDaemon:

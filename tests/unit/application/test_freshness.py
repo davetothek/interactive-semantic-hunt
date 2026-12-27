@@ -110,6 +110,30 @@ class TestNoDaemonThatAnswers:
         [
             (Absence.NONE, {}, "No ish daemon runs."),
             (
+                Absence.NEVER,
+                {},
+                'No ish daemon runs, and the option daemon is "never", so ish starts '
+                "none. To start one in this terminal, run: ish daemon",
+            ),
+            (
+                Absence.UNSTARTED,
+                {"obstacle": "locks", "path": "/d"},
+                "No ish daemon can start, because /d is on a disk that has no file "
+                "locks. Set XDG_DATA_HOME to a directory on a local disk.",
+            ),
+            (
+                Absence.UNSTARTED,
+                {"said": "the system starts no process (No such file)"},
+                "No ish daemon can start, because the system starts no process (No "
+                "such file).",
+            ),
+            (
+                Absence.UNANSWERED,
+                {"seconds": "5"},
+                "This program asked for the start of an ish daemon, and none answers "
+                "after 5 s. To see why, start one in this terminal: ish daemon",
+            ),
+            (
                 Absence.UNREACHABLE,
                 {"pid": "7", "obstacle": "shared", "path": "/run"},
                 "An ish daemon runs (process 7), and this program cannot reach it, "
@@ -151,7 +175,7 @@ class TestNoDaemonThatAnswers:
         assert no_daemon(NoDaemon(kind, fields)) == said
 
     def test_each_kind_has_a_text(self) -> None:
-        fields = dict.fromkeys(("index", "own", "said"), "x")
+        fields = dict.fromkeys(("index", "own", "said", "seconds"), "x")
         texts = {no_daemon(NoDaemon(kind, fields)) for kind in Absence}
         assert len(texts) == len(Absence)
 

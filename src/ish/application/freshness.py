@@ -136,12 +136,14 @@ END_BY_HAND = "End it where you started it, or run: ish service stop"
 
 _OBSTACLES = {
     "absent": "nobody answers at {path}",
-    "denied": "this program may not use {path}",
+    "denied": "the system does not allow the use of {path}",
     "owner": "{path} belongs to another user",
     "shared": "other users can enter {path}",
     "directory": "{path} is a link or a file, and no directory",
-    "long": "the path of the socket is too long: {path}",
-    "locks": "{path} is on a disk that has no file locks",
+    "long": "the path of the socket is too long: {path}. Set XDG_RUNTIME_DIR to a "
+    "shorter directory",
+    "locks": "{path} is on a disk that has no file locks. Set XDG_DATA_HOME to a "
+    "directory on a local disk",
     "platform": "ish has no channel to a daemon on Windows yet",
     "failed": "the system gives an error for {path}",
 }
@@ -149,6 +151,11 @@ _OBSTACLES = {
 
 _ABSENCES = {
     Absence.NONE: "No ish daemon runs.",
+    Absence.NEVER: 'No ish daemon runs, and the option daemon is "never", so ish '
+    "starts none. To start one in this terminal, run: ish daemon",
+    Absence.UNSTARTED: "No ish daemon can start{because}.",
+    Absence.UNANSWERED: "This program asked for the start of an ish daemon, and none "
+    "answers after {seconds} s. To see why, start one in this terminal: ish daemon",
     Absence.LOST: "The ish daemon{process} closed the connection with no answer.",
     Absence.UNREACHABLE: "An ish daemon runs{process}, and this program cannot reach "
     "it{because}. {advice}",
@@ -173,8 +180,10 @@ def no_daemon(absent: NoDaemon) -> str:
     parts["silence"] = "this program cannot read its answer"
     if "pid" in fields:
         parts["process"] = f" (process {fields['pid']})"
+    reason = fields.get("said")
     if "obstacle" in fields:
         reason = _OBSTACLES[fields["obstacle"]].format_map(fields)
+    if reason:
         parts["because"] = f", because {reason}"
     if "seconds" in fields:
         parts["silence"] = f"it gave no answer in {fields['seconds']} s"

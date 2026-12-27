@@ -19,6 +19,9 @@ REPLACED = "ish-serve"
 ``install()`` and ``uninstall()`` remove it, so no two services start at login.
 """
 
+CALL_SECONDS = 30.0
+"""How long the system has to answer one command, when the caller does not say."""
+
 Run = Callable[..., subprocess.CompletedProcess]
 
 
@@ -30,10 +33,12 @@ class Manager:
         command: Sequence[str],
         run: Run = programs.run,
         home: Path | None = None,
+        seconds: float | None = None,
     ) -> None:
         self._command = command
         self._run = run
         self._home = home or Path.home()
+        self._seconds = CALL_SECONDS if seconds is None else seconds
 
     def _call(self, words: Sequence[str], *, check: bool = True) -> str:
         """Run *words*, and return what it printed. Raise for a failure when *check*."""
@@ -46,7 +51,7 @@ class Manager:
                 text=True,
                 errors="replace",
                 check=False,
-                timeout=30,
+                timeout=self._seconds,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ServiceError(f"Cannot run {' '.join(words)}: {exc}") from exc

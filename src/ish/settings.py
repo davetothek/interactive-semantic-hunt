@@ -812,6 +812,17 @@ class Settings:
             metavar="TREE",
         ),
     )
+    daemon: str = field(
+        default="auto",
+        metadata=_opt(
+            STORAGE,
+            "Whether ish may start ish daemon in the background. auto starts it "
+            "for a command that needs it. never starts none, and still uses one "
+            "that runs.",
+            tree=False,
+            choices=["auto", "never"],
+        ),
+    )
     tui_theme: str = field(
         default="",
         metadata=_opt(

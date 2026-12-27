@@ -196,7 +196,7 @@ place of that, [run it as a service](#run-it-as-a-service).
 | `ish watch` | shows each path of the list, and what the daemon does with it |
 | `ish daemon status` | shows the version, the process, the age, and the index directory of the daemon that runs, and the state of each index that it knows. The exit code is 1 when no daemon answers |
 | `ish daemon stop` | ends the daemon that runs, whoever started it |
-| `ish daemon restart` | ends the daemon, and starts the service again. A daemon of a terminal only ends. The command then shows how to start one, with exit code 1 |
+| `ish daemon restart` | ends the daemon when one runs, and [starts one in the background](#when-ish-starts-the-daemon). The exit code is 1 when none can start |
 
 The last three work on Linux and macOS. On Windows each one says that ish has no
 channel to a daemon yet.
@@ -335,6 +335,36 @@ such files, the daemon finds one in each try, 30 seconds apart. The tries come
 less often when the system kills the process, as it does when memory is short, or
 when each new version of one file ends the parser.
 
+### When ish starts the daemon
+
+`ish daemon restart` starts the daemon in the background, also when none runs. No
+search and no window starts one. When the [service](#run-it-as-a-service) is
+installed, ish asks the system to start it. Without a service, or when the system
+does not start it, ish starts the daemon as a process of its own. That daemon
+outlives the terminal and the program that started it. On Windows the command
+starts none, because a program has no channel to a daemon there yet.
+
+To let ish start none, set this in the config file of the user:
+
+```toml
+daemon = "never"
+```
+
+ish still uses a daemon that you or the service started. `ish daemon restart` then
+ends a daemon with no service, and says why it starts none. A daemon of the
+service still starts again. The other value is `"auto"`. With any other text, such
+as `false`, the command ends no daemon and starts none, and names the two values.
+
+A daemon that ish starts as a process gets few variables of your shell, such as
+`PATH`, the directories of your files, your locale, your SSH agent, the proxies,
+and `OLLAMA_HOST`. It gets no `ISH_*` variable, no key, no token, and no address that
+holds a user or a password. So write an option for it, such as `watch_trees` or
+`ollama_host`, in the config file.
+
+ish looks for the new daemon for at most 5 seconds. When none answers, such
+as after a mistake in the config file, run `ish daemon` in a terminal to see why.
+A system that starts services slowly can also need more time than that.
+
 ### When the daemon ends by itself
 
 The daemon writes one line that says why it ends. A service that systemd or
@@ -442,7 +472,8 @@ On Linux and macOS, the daemon also opens a socket in the
 [directory for run-time files](configuration.md#where-ish-keeps-its-files),
 which only you can use. While it runs, `daemon.json` in the data directory of
 ish names the socket. `ish daemon status`, `stop`, and `restart` use it. When the socket does not open,
-such as in a directory that others can enter, the log says so once. The daemon
+such as in a directory that others can enter, the log says so once, and
+`ish daemon status` says why. The daemon
 keeps your trees all the same, and tries again every 30 seconds. On Windows it
 opens no socket, and its log says so.
 

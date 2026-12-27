@@ -71,6 +71,7 @@ that concerns your machine, and not the one tree, is yours too:
 | `ask_trace` | the file that gets the text of each prompt |
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
 | `watch_trees` | which folders `ish daemon` reads and keeps an index of. [`ish watch`](indexing.md#keep-the-index-current) changes it |
+| `daemon` | whether ish starts [`ish daemon`](indexing.md#when-ish-starts-the-daemon) in the background |
 | `ollama_pull`, `check_updates`, `plugins` | whether ish pulls a model, asks PyPI for a newer version, and loads your parsers |
 | `extensions` | the installed packages whose code ish runs |
 

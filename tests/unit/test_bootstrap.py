@@ -21,14 +21,17 @@ from ish.adapters import _http
 from ish.adapters.parser import PARSERS
 from ish.adapters.parser.python import PythonParser
 from ish.adapters.service_manager import SERVICE_MANAGERS
+from ish.adapters.starter import detached
 from ish.application import stored
 from ish.application.attempts import Attempts
 from ish.application.files import Confined, Files, Within, includes_within
 from ish.application.filters import Filters
 from ish.application.globs import SourceGlobs
 from ish.application.ports.channel import DaemonRecord, Unreachable
+from ish.application.ports.daemon import Absence, NoDaemon
 from ish.application.ports.indexer import Attempt
 from ish.application.ports.parser import Parser
+from ish.application.ports.service_manager import ServiceState
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
 from ish.application.scan import Scan
@@ -38,6 +41,7 @@ from ish.settings import (
     CONFIG_DIRNAME,
     CONFIG_FILENAME,
     MCP_TOKEN_ENV_VAR,
+    ConfigError,
     ModelOfATree,
     Settings,
     index_scope_names,
@@ -3942,6 +3946,81 @@ class TestTheChannelToTheDaemon:
         assert not lock.taken()
 
 
+class TestTheStartOfTheDaemon:
+    """What starts the daemon looks at the lock that the daemon takes."""
+
+    LIMIT = {"seconds": bootstrap.SERVICE_SECONDS}
+
+    @pytest.fixture()
+    def did(self, monkeypatch) -> list[object]:
+        """What each start did. No process starts, and no service manager runs."""
+        did: list[object] = []
+
+        def service(**named: float) -> MagicMock:
+            did.append(named)
+            manager = MagicMock()
+            manager.state.return_value = ServiceState(False, False, False)
+            return manager
+
+        monkeypatch.setattr(bootstrap, "build_service_manager", service)
+        monkeypatch.setattr(
+            detached.DetachedStarter, "start", lambda self: did.append(self._command)
+        )
+        return did
+
+    @pytest.mark.skipif(os.name != "posix", reason="Windows has no start yet")
+    def test_a_free_lock_starts_the_module_of_the_daemon(
+        self, build_starter, did
+    ) -> None:
+        build_starter(Settings()).start()
+        command = [*bootstrap.daemon_command(), "--detached"]
+        assert did == [self.LIMIT, command]
+        # The look leaves the lock to the daemon.
+        lock = bootstrap.build_daemon_lock()
+        assert lock.take()
+        build_starter(Settings()).start()
+        lock.free()
+        assert did == [self.LIMIT, command, self.LIMIT]
+
+    def test_the_option_turns_the_start_off(self, build_starter, did) -> None:
+        with pytest.raises(NoDaemon) as absent:
+            build_starter(Settings(daemon="never")).start()
+        assert absent.value.kind is Absence.NEVER
+        assert did == [self.LIMIT]
+
+    @pytest.mark.parametrize("value", ["false", '"Never"', '"off"', "0"])
+    def test_a_word_that_ish_does_not_know_starts_none(
+        self, build_starter, did, value: str
+    ) -> None:
+        """A person who writes ``daemon = false`` wants no daemon."""
+        user_config_path().parent.mkdir(parents=True, exist_ok=True)
+        user_config_path().write_text(f"daemon = {value}")
+        with pytest.raises(ConfigError, match="It takes auto or never"):
+            build_starter(load_settings(projects=False))
+        assert did == []
+
+    def test_windows_gets_no_start(self, build_starter, did, monkeypatch) -> None:
+        """No program could call the daemon there."""
+        monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
+        with pytest.raises(NoDaemon) as absent:
+            build_starter(Settings()).start()
+        assert absent.value.fields["obstacle"] == "platform"
+        assert did == [self.LIMIT]
+
+    def test_a_search_loads_nothing_that_starts_a_daemon(self) -> None:
+        code = (
+            "import sys\n"
+            "from ish import bootstrap\n"
+            "names = ('ish.adapters.starter', 'ish.application.starting',\n"
+            "         'ish.adapters.daemon', 'ish.adapters.service_manager')\n"
+            "print(*(m for m in sys.modules if m.startswith(names)))"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert done.stdout.split() == []
+
+
 class TestTheServiceOfTheUser:
     def test_the_service_runs_the_module_of_the_server(self) -> None:
         assert bootstrap.daemon_command(
@@ -3960,6 +4039,12 @@ class TestTheServiceOfTheUser:
     def test_another_system_gets_the_manager_of_linux(self) -> None:
         built = bootstrap.build_service_manager("freebsd14")
         assert isinstance(built, SERVICE_MANAGERS["linux"])
+
+    def test_a_caller_can_give_the_system_less_time(self) -> None:
+        for platform in SERVICE_MANAGERS:
+            assert bootstrap.build_service_manager(platform)._seconds == 30
+            built = bootstrap.build_service_manager(platform, seconds=2)
+            assert built._seconds == 2
 
     def test_no_interface_is_imported_to_start_it(self) -> None:
         code = (

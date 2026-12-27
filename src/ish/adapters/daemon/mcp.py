@@ -4,7 +4,8 @@ Each call has a connection of its own, so an ``index`` call of an hour holds no
 other call of the program. One more connection stays open while the program
 follows trees, and one thread reads it.
 
-A call that gets no answer raises ``NoDaemon``. ``Absence`` names each reason.
+A call that finds no daemon starts one, when the program allows it. A call that
+gets no answer raises ``NoDaemon``. ``Absence`` names each reason.
 """
 
 import contextlib
@@ -13,6 +14,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,9 @@ log = logging.getLogger(__name__)
 
 FIND_SECONDS = 5.0
 """How long to look for a daemon that holds the lock. It can be starting."""
+
+START_SECONDS = 5.0
+"""How long to look for a daemon that this program started."""
 
 LOOK_SECONDS = 0.1
 """The time between two such looks."""
@@ -180,9 +185,11 @@ class McpDaemon:
 
     *find* gives the record of the daemon, *connect* opens a channel to its
     address, and *runs* says whether a daemon holds the lock. With *index*, take
-    only the daemon that writes the indexes in that directory.
+    only the daemon that writes the indexes in that directory. *start* starts a
+    daemon when none runs, or raises ``NoDaemon``. With None, start none.
 
-    Any thread can make a call, also while another one waits.
+    Any thread can make a call, also while another one waits. The threads that need
+    a daemon at the same time start one together.
     """
 
     def __init__(
@@ -192,6 +199,7 @@ class McpDaemon:
         runs: Callable[[], bool],
         index: Path | None = None,
         *,
+        start: Callable[[], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         pause: Callable[[float], object] | None = None,
     ) -> None:
@@ -199,6 +207,7 @@ class McpDaemon:
         self._connect = connect
         self._runs = runs
         self._index = index
+        self._start = start
         self._clock = clock
         self._closed = threading.Event()
         self._pause = pause or self._closed.wait
@@ -208,6 +217,8 @@ class McpDaemon:
         self._followed: dict[Path, StateCallback] = {}
         self._link: _Talk | None = None
         self._follows = False
+        # The start that a thread of this program waits for.
+        self._starting: Future[None] | None = None
         # One thread at a time changes what the connection of the follower watches.
         self._turn = threading.Lock()
 
@@ -328,28 +339,37 @@ class McpDaemon:
     ) -> tuple[_Talk, T]:
         """Make one call. Return its open connection, and what *read* finds.
 
-        When the daemon dies meanwhile, send the call once more, and only to
-        another daemon. With no *again*, never do so.
+        When the daemon dies meanwhile, or ends because nobody used it, send the
+        call once more, and only to another daemon. With no *again*, never do so,
+        and start no daemon.
         """
 
         def answer(talk: _Talk) -> tuple[_Talk, T]:
             return talk, self._answer(talk, name, given, read, seconds, on_state)
 
-        talk = self._reach()
+        talk = self._reach(starts=again)
         try:
             return answer(talk)
         except NoDaemon as exc:
-            if exc.kind is not Absence.LOST or not again:
+            if not again or not self._goes_on(exc):
                 raise
-            lost = exc
+            first = exc
         try:
-            other = self._reach()
+            other = self._reach(gone=talk.record)
         except NoDaemon:
-            raise lost from None
-        if other.record == talk.record:
-            self._drop(other)
-            raise lost
+            raise first from None
         return answer(other)
+
+    def _goes_on(self, exc: NoDaemon) -> bool:
+        """Return whether another daemon can answer the call that *exc* ended.
+
+        This program is a new use for a daemon that ends with no use. Each other
+        end has a reason that a new daemon can meet too, or that a person gave.
+        """
+        if exc.kind is Absence.STOPPING:
+            idle = exc.fields["reason"] == StopReason.IDLE
+            return idle and self._start is not None
+        return exc.kind is Absence.LOST
 
     def _answer[T](
         self,
@@ -373,37 +393,78 @@ class McpDaemon:
                 raise NoDaemon(Absence.CLOSED) from None
             raise
 
-    def _reach(self) -> _Talk:
-        """Connect to the daemon that runs, or say why not.
+    def _reach(self, gone: DaemonRecord | None = None, *, starts: bool = True) -> _Talk:
+        """Connect to the daemon that runs, start one when none does, or say why not.
 
-        This only finds one. ``Absence.NONE`` is the one answer after which a
-        program can start a daemon.
+        Pass over *gone*, a daemon that died or that ends now. Only a free lock says
+        that no daemon runs. Start one daemon at most, also when that one ends at
+        once.
         """
         end = self._clock() + FIND_SECONDS
-        while True:
-            record, near = None, None
+        started: Future[None] | None = None
+        try:
+            while True:
+                if self._closed.is_set():
+                    raise NoDaemon(Absence.CLOSED)
+                record, near = None, None
+                try:
+                    record = self._find()
+                    if record is not None and record != gone:
+                        channel = self._connect(record.address)
+                        return self._keep(_Talk(channel, record, self._clock))
+                except Unreachable as exc:
+                    near = exc
+                try:
+                    runs = self._runs()
+                except Unreachable as exc:
+                    raise NoDaemon(Absence.BLOCKED, _obstacle(exc)) from exc
+                late = self._clock() >= end
+                if runs:
+                    starting = near is None or near.kind == "absent"
+                    if late or not starting:
+                        raise NoDaemon(Absence.UNREACHABLE, _barrier(record, near))
+                elif started is None:
+                    if near is not None and near.kind == "denied":
+                        raise NoDaemon(Absence.BLOCKED, _obstacle(near)) from near
+                    if self._start is None or not starts:
+                        raise NoDaemon(Absence.NONE)
+                    started = self._start_one(self._start)
+                    end = self._clock() + START_SECONDS
+                elif late:
+                    seconds = {"seconds": f"{START_SECONDS:g}"}
+                    raise NoDaemon(Absence.UNANSWERED, seconds)
+                if started is not None and started.done():
+                    # Raise what the start raised.
+                    started.result()
+                self._pause(LOOK_SECONDS)
+        finally:
+            with self._lock:
+                if started is not None and self._starting is started:
+                    self._starting = None
+
+    def _start_one(self, start: Callable[[], None]) -> Future[None]:
+        """Call *start*, or return the start that another thread waits for.
+
+        The start has a thread of its own, so ``close()`` ends the wait for a service
+        manager that does not answer.
+        """
+
+        def run() -> None:
             try:
-                record = self._find()
-                if record is not None:
-                    channel = self._connect(record.address)
-                    return self._keep(_Talk(channel, record, self._clock))
-            except Unreachable as exc:
-                near = exc
-            try:
-                runs = self._runs()
-            except Unreachable as exc:
-                raise NoDaemon(Absence.BLOCKED, _obstacle(exc)) from exc
-            if not runs:
-                if near is not None and near.kind == "denied":
-                    raise NoDaemon(Absence.BLOCKED, _obstacle(near)) from near
-                raise NoDaemon(Absence.NONE)
-            starting = near is None or near.kind == "absent"
-            if not starting or self._clock() >= end:
-                pid = {} if record is None else {"pid": str(record.pid)}
-                raise NoDaemon(Absence.UNREACHABLE, {**pid, **_obstacle(near)})
-            self._pause(LOOK_SECONDS)
-            if self._closed.is_set():
-                raise NoDaemon(Absence.CLOSED)
+                start()
+            except BaseException as exc:
+                done.set_exception(exc)
+            else:
+                done.set_result(None)
+
+        with self._lock:
+            if self._starting is None:
+                done: Future[None] = Future()
+                threading.Thread(
+                    target=run, name="ish-daemon-start", daemon=True
+                ).start()
+                self._starting = done
+            return self._starting
 
     def _keep(self, talk: _Talk) -> _Talk:
         """Let ``close()`` end *talk* from now on."""
@@ -464,3 +525,16 @@ def _nothing(_talk: _Talk, _reply: Line) -> None:
 
 def _obstacle(exc: Unreachable | None) -> dict[str, str]:
     return {} if exc is None else {"obstacle": exc.kind, "path": str(exc.path)}
+
+
+def _barrier(record: DaemonRecord | None, near: Unreachable | None) -> dict[str, str]:
+    """Return the fields of ``UNREACHABLE`` for *record* and the connect *near*.
+
+    When nobody listens at the address, the record can say why.
+    """
+    if record is None:
+        return _obstacle(near)
+    fields = {"pid": str(record.pid), **_obstacle(near)}
+    if record.obstacle is not None and near is not None and near.kind == "absent":
+        fields |= {"obstacle": record.obstacle, "path": record.obstacle_path}
+    return fields

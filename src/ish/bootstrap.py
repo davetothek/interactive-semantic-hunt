@@ -92,8 +92,10 @@ from ish.settings import (
     LDAP_PASSWORD_ENV_VAR,
     LDAP_PASSWORD_FILE_ENV_VAR,
     MCP_TOKEN_ENV_VAR,
+    ConfigError,
     ModelOfATree,
     Settings,
+    choices_of,
     config_names,
     include_root,
     index_settings,
@@ -111,6 +113,7 @@ if TYPE_CHECKING:
     from ish.application.ports.login import Login
     from ish.application.ports.service_manager import ServiceManager
     from ish.application.ports.watch_list import WatchList
+    from ish.application.starting import DaemonStarter
 
 log = logging.getLogger(__name__)
 
@@ -975,13 +978,16 @@ def forget_daemon(lock: "DaemonLock") -> None:
         delete_record(data_dir() / DAEMON_FILE)
 
 
-def build_daemon(settings: Settings | None = None) -> "Daemon":
+def build_daemon(
+    settings: Settings | None = None, *, starter: "DaemonStarter | None" = None
+) -> "Daemon":
     """Construct what a program asks of the daemon of the user. Call nothing.
 
     With *settings*, each call raises ``NoDaemon`` when the daemon writes the
     indexes in another directory than *settings* name. With None, take the
-    daemon that runs, whatever directory it writes. On Windows, each call says
-    that ish has no channel.
+    daemon that runs, whatever directory it writes. With *starter*, a call that
+    finds no daemon starts one. A program that only looks gives none. On Windows,
+    each call says that ish has no channel, and starts nothing.
     """
     from ish.adapters.daemon.mcp import McpDaemon
 
@@ -992,30 +998,77 @@ def build_daemon(settings: Settings | None = None) -> "Daemon":
         return lock.taken()
 
     index = None if settings is None else index_dir(settings).resolve()
-    return McpDaemon(read_daemon, build_channel, runs, index)
+    start = None if starter is None else starter.start
+    return McpDaemon(read_daemon, build_channel, runs, index, start=start)
 
 
-# The program that the service of the user runs.
+SERVICE_SECONDS = 2.0
+"""How long the service manager has for one command of a program that needs a daemon.
+
+After a command with no answer, the program starts the daemon itself. A manager
+that answers each command just in time can need longer than the program looks for
+the daemon.
+"""
+
+
+def build_starter(settings: Settings) -> "DaemonStarter":
+    """Construct what starts the daemon for ``build_daemon()``. Start nothing.
+
+    The daemon reads its own settings. *settings* only say whether to start one.
+    Raise ``ConfigError`` when they say it with a word that ish does not know, so
+    ``daemon = false`` starts none.
+    """
+    from ish.adapters.starter.detached import DetachedStarter
+    from ish.application.starting import DaemonStarter
+
+    words = choices_of("daemon")
+    if settings.daemon not in words:
+        raise ConfigError(
+            f"Option 'daemon' has an invalid value {settings.daemon!r}. It takes "
+            f"{' or '.join(words)}"
+        )
+
+    def free() -> bool:
+        """Take the lock as a daemon would, and free it at once."""
+        lock = build_daemon_lock()
+        _refuse_windows(lock.path)
+        try:
+            return lock.take()
+        finally:
+            lock.free()
+
+    return DaemonStarter(
+        build_service_manager(seconds=SERVICE_SECONDS),
+        DetachedStarter([*daemon_command(), "--detached"]),
+        free,
+        allowed=settings.daemon != "never",
+    )
+
+
+# The program that keeps the indexes current.
 DAEMON = "ish.interfaces.daemon"
 
 
 def daemon_command(platform: str = sys.platform) -> list[str]:
-    """Return the command line of the service.
+    """Return the command line of the daemon.
 
-    ``-P`` runs no module of the directory that the service starts in.
+    ``-P`` runs no module of the directory that the daemon starts in.
     """
     return [programs.python(platform), "-P", "-m", DAEMON]
 
 
-def build_service_manager(platform: str = sys.platform) -> "ServiceManager":
+def build_service_manager(
+    platform: str = sys.platform, *, seconds: float | None = None
+) -> "ServiceManager":
     """Construct the manager of the service on *platform*. Call no program.
 
-    A system with no manager of its own gets the one of Linux.
+    A system with no manager of its own gets the one of Linux. Each command of the
+    system has *seconds* to answer, or the time of the adapter with None.
     """
     from ish.adapters.service_manager import SERVICE_MANAGERS
 
     chosen = SERVICE_MANAGERS.get(platform, SERVICE_MANAGERS["linux"])
-    return chosen(daemon_command(platform))
+    return chosen(daemon_command(platform), seconds=seconds)
 
 
 def build_watch_list() -> "WatchList":

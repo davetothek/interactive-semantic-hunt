@@ -63,6 +63,7 @@ HELLO = reply(1, {"_meta": {"index": "/data/ish", "pid": 42}})
 DONE = reply(2, {"isError": False, "_meta": {"trees": [state()]}})
 STEP = told(messages.PROGRESS, _meta={"state": state(done=1)})
 STOPPING = told(messages.STOPPING, reason="asked")
+IDLE = told(messages.STOPPING, reason="idle")
 END = ChannelClosed()
 LONG = LineTooLong(5)
 
@@ -109,6 +110,18 @@ class World:
         self.looks = 0
         # What happens at each look for a daemon that holds the lock.
         self.at_look: Callable[[], object] = lambda: None
+        # What starts a daemon, and how often it did.
+        self.start: Callable[[], object] | None = None
+        self.starts = 0
+
+    def begin(self) -> None:
+        assert self.start is not None
+        self.starts += 1
+        self.start()
+
+    def come(self) -> None:
+        """Let the next daemon take the lock and open its socket."""
+        self.held, self.records, self.answers = True, [NEXT], [[HELLO, DONE]]
 
     def find(self) -> DaemonRecord | None:
         self.looks += 1
@@ -128,6 +141,9 @@ class World:
         return self.held
 
     def pause(self, seconds: float) -> None:
+        for thread in threading.enumerate():
+            if thread.name == "ish-daemon-start":
+                thread.join(SOON)
         self.now += seconds
         self.at_look()
 
@@ -137,6 +153,7 @@ class World:
             self.connect,
             self.runs,
             index,
+            start=None if self.start is None else self.begin,
             clock=lambda: self.now,
             pause=self.pause,
         )
@@ -176,6 +193,19 @@ class TestAReplyThatDoesNotCome:
         named = {"pid": "42", "obstacle": "absent", "path": str(SOCKET)}
         assert absent.fields == named
         assert mcp.FIND_SECONDS <= world.now < mcp.FIND_SECONDS + 1
+
+    @pytest.mark.parametrize(
+        ("near", "said"),
+        [("absent", ("denied", "/run")), ("shared", ("shared", str(SOCKET)))],
+    )
+    def test_the_daemon_says_why_nobody_listens(self, world, near, said) -> None:
+        """What this program meets itself counts more than the word of the daemon."""
+        world.records = [replace(RECORD, obstacle="denied", obstacle_path="/run")]
+        world.answers = [Unreachable(near, SOCKET)]
+        absent = world.absence()
+        assert absent.kind is Absence.UNREACHABLE
+        named = dict(zip(("obstacle", "path"), said, strict=True))
+        assert absent.fields == {"pid": "42", **named}
 
     def test_a_held_lock_with_no_record_names_no_process(self, world) -> None:
         world.records = [None]
@@ -342,6 +372,201 @@ class TestAReplyThatDoesNotCome:
         assert world.calls() == []
 
 
+class TestTheStart:
+    """A program that finds no daemon starts one, and at most one a look."""
+
+    @pytest.fixture(autouse=True)
+    def none(self, world) -> None:
+        """No daemon runs, and one that starts comes at once."""
+        world.records, world.held, world.answers = [None], False, [ABSENT]
+        world.start = world.come
+
+    def test_a_call_starts_a_daemon_and_gets_its_answer(self, world) -> None:
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert (world.starts, world.calls()) == (1, ["watch"])
+
+    def test_a_program_starts_one_each_time_that_none_runs(self, world) -> None:
+        """A window lives for days, and its daemon can end more than once."""
+        daemon = world.daemon()
+        for starts in (1, 2, 3):
+            assert daemon.watch([ONE]) == [TreeState(ONE)]
+            assert world.starts == starts
+            world.records, world.held, world.answers = [None], False, [ABSENT]
+
+    def test_the_word_of_a_dead_daemon_stops_no_start(self, world) -> None:
+        """A daemon whose doorway did not open got a kill, so its record stays."""
+        world.records = [replace(RECORD, obstacle="denied", obstacle_path="/run")]
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert world.starts == 1
+
+    def test_a_daemon_that_runs_is_enough(self, world) -> None:
+        world.come()
+        world.daemon().watch([ONE])
+        assert world.starts == 0
+
+    def test_a_held_lock_starts_nothing(self, world) -> None:
+        world.held = True
+        assert world.absence().kind is Absence.UNREACHABLE
+        assert world.starts == 0
+
+    @pytest.mark.parametrize(
+        ("near", "held"),
+        [
+            (Unreachable("denied", SOCKET), False),
+            (ABSENT, Unreachable("locks", Path("/data"))),
+            (Unreachable("platform", SOCKET), Unreachable("platform", SOCKET)),
+        ],
+    )
+    def test_what_blocks_the_look_starts_nothing(self, world, near, held) -> None:
+        world.records, world.answers, world.held = [RECORD], [near], held
+        assert world.absence().kind is Absence.BLOCKED
+        assert world.starts == 0
+
+    def test_a_start_that_fails_says_why_at_once(self, world) -> None:
+        def never() -> None:
+            raise NoDaemon(Absence.NEVER)
+
+        world.start = never
+        assert world.absence().kind is Absence.NEVER
+        assert world.now <= mcp.LOOK_SECONDS
+
+    def test_an_error_of_the_start_reaches_the_caller(self, world) -> None:
+        def broken() -> None:
+            raise RuntimeError("a defect")
+
+        world.start = broken
+        with pytest.raises(RuntimeError, match="a defect"):
+            world.daemon().watch([ONE])
+
+    def test_a_daemon_that_ends_at_once_is_not_started_again(self, world) -> None:
+        world.start = lambda: None
+        absent = world.absence()
+        assert absent.kind is Absence.UNANSWERED
+        assert absent.fields == {"seconds": f"{mcp.START_SECONDS:g}"}
+        assert world.starts == 1
+        assert mcp.START_SECONDS <= world.now < mcp.START_SECONDS + 1
+
+    def test_the_time_to_look_starts_with_the_start(self, world) -> None:
+        """A daemon that ends slowly frees its lock late in the look."""
+        world.held = True
+
+        def frees() -> None:
+            if world.now >= mcp.FIND_SECONDS - 0.5 and not world.starts:
+                world.held = False
+            if world.starts and world.now >= mcp.FIND_SECONDS + 2:
+                world.come()
+
+        world.at_look, world.start = frees, lambda: None
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert world.starts == 1
+
+    def test_a_daemon_that_ends_with_no_use_makes_room_for_the_next(
+        self, world
+    ) -> None:
+        world.records, world.held = [RECORD], True
+        world.answers = [[HELLO, IDLE, END]]
+
+        def ends() -> None:
+            if not world.starts:
+                world.held = False
+
+        world.at_look = ends
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert (world.starts, world.calls()) == (1, ["watch", "watch"])
+
+    @pytest.mark.parametrize("line", [STOPPING, None])
+    def test_another_end_starts_none(self, world, line) -> None:
+        """A person can want the end, and a silent daemon still runs."""
+        world.records, world.answers = [RECORD], [[HELLO, line, END]]
+        world.absence()
+        assert (world.starts, len(world.channels)) == (0, 1)
+
+    def test_a_program_that_only_looks_starts_none(self, world) -> None:
+        world.start = None
+        assert world.absence().kind is Absence.NONE
+        world.records, world.answers = [RECORD], [[HELLO, IDLE, END]]
+        world.held = True
+        assert world.absence().kind is Absence.STOPPING
+        # It does not wait for the end either.
+        assert (len(world.channels), world.now) == (1, 0)
+
+    def test_a_dead_daemon_gives_way_to_a_new_one(self, world) -> None:
+        world.records = [RECORD]
+        world.answers = [[HELLO, END]]
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert (world.starts, world.calls()) == (1, ["watch", "watch"])
+
+    def test_a_stop_starts_none(self, world) -> None:
+        def stop(daemon: Daemon) -> None:
+            daemon.stop(StopReason.ASKED)
+
+        assert world.absence(stop).kind is Absence.NONE
+        world.records, world.answers = [RECORD], [[HELLO, END]]
+        assert world.absence(stop).kind is Absence.LOST
+        assert world.starts == 0
+
+    def test_the_threads_of_a_program_start_one_together(self, world) -> None:
+        """Each thread needs a daemon while the first start still runs."""
+        together, waits = threading.Barrier(3), threading.Barrier(4)
+        waited: set[int] = set()
+
+        def pause(_seconds: float) -> None:
+            if threading.get_ident() not in waited:
+                waited.add(threading.get_ident())
+                waits.wait(SOON)
+
+        def slow() -> None:
+            waits.wait(SOON)
+            world.held, world.records = True, [NEXT]
+
+        world.start = slow
+        daemon = McpDaemon(
+            world.find,
+            lambda _at: FakeChannel(world, [HELLO, DONE]),
+            lambda: world.held,
+            start=world.begin,
+            pause=pause,
+        )
+        found: list[list[TreeState]] = []
+
+        def ask() -> None:
+            together.wait(SOON)
+            found.append(daemon.watch([ONE]))
+
+        threads = [threading.Thread(target=ask, daemon=True) for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(SOON)
+        assert found == [[TreeState(ONE)]] * 3
+        assert world.starts == 1
+
+    def test_the_close_ends_the_wait_for_a_start(self, world) -> None:
+        """A service manager can give no answer."""
+        began, ends = threading.Event(), threading.Event()
+
+        def hangs() -> None:
+            began.set()
+            ends.wait(SOON)
+
+        daemon = McpDaemon(world.find, world.connect, world.runs, start=hangs)
+        found: list[NoDaemon] = []
+
+        def ask() -> None:
+            try:
+                daemon.watch([ONE])
+            except NoDaemon as exc:
+                found.append(exc)
+
+        asks = threading.Thread(target=ask, daemon=True)
+        asks.start()
+        assert began.wait(SOON)
+        daemon.close()
+        asks.join(SOON)
+        ends.set()
+        assert [absent.kind for absent in found] == [Absence.CLOSED]
+
+
 class TestTheStop:
     def test_a_daemon_that_ends_already_needs_no_stop(self, world) -> None:
         world.answers = [[STOPPING, END]]
@@ -378,6 +603,27 @@ class TestTheClose:
             daemon.status()
         assert absent.value.kind is Absence.CLOSED
         assert world.looks == 1
+
+    def test_it_ends_a_connection_that_opens_meanwhile(self, world) -> None:
+        channel = FakeChannel(world, [HELLO, DONE])
+
+        def connect(_address: str) -> FakeChannel:
+            daemon.close()
+            return channel
+
+        daemon = McpDaemon(world.find, connect, world.runs)
+        with pytest.raises(NoDaemon) as absent:
+            daemon.status()
+        assert absent.value.kind is Absence.CLOSED
+        assert (channel.closed, channel.sent) == (True, [])
+
+    def test_a_later_call_starts_no_daemon(self, world) -> None:
+        world.records, world.held, world.start = [None], False, world.come
+        daemon = world.daemon()
+        daemon.close()
+        with pytest.raises(NoDaemon) as absent:
+            daemon.status()
+        assert (absent.value.kind, world.starts) == (Absence.CLOSED, 0)
 
     def test_it_wakes_a_program_that_waits_for_the_next_look(
         self, world, monkeypatch
