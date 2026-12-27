@@ -62,25 +62,34 @@ class TestEachProgramCapsTheThreads:
 
     @pytest.fixture()
     def capped(self, monkeypatch) -> list[int]:
-        from ish.interfaces import daemon
+        from ish.interfaces import indexer
         from ish.interfaces.cli import gui, main
 
         calls: list[int] = []
-        for module in (daemon, gui, main):
+        for module in (indexer, gui, main):
             monkeypatch.setattr(
                 module, "cap_blas_threads", lambda: calls.append(1) or True
             )
         return calls
 
-    def test_the_server_that_keeps_an_index(
+    def test_the_process_that_refreshes_for_the_server(
         self, capped: list[int], tmp_path: Path, monkeypatch
     ) -> None:
+        """A refresh with no change loads no numpy, so it calls no cap."""
         from ish import bootstrap
-        from ish.interfaces import daemon
+        from tests.unit.interfaces.test_daemon import StubEmbedder
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tmp_path])
-        assert daemon.main([str(tmp_path), "--once"]) == 0
-        assert capped == [1]
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", StubEmbedder)
+        from ish.application.ports.indexer import Job, Owner
+        from ish.interfaces.indexer import InProcess
+
+        (tmp_path / "a.py").write_text("def a():\n    pass\n")
+        job = Job(Owner(tmp_path), create=True)
+        InProcess().refresh(job, lambda _step: None)
+        assert capped
+        capped.clear()
+        InProcess().refresh(job, lambda _step: None)
+        assert capped == []
 
     def test_the_window(self, capped: list[int], tmp_path: Path, monkeypatch) -> None:
         from ish.interfaces.cli import gui

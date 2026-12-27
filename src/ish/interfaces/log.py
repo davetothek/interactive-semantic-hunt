@@ -25,7 +25,7 @@ class _Ansi:
     RESET = "\033[0m"
 
 
-def _message(record: logging.LogRecord) -> str:
+def message_of(record: logging.LogRecord) -> str:
     """Return the message of *record* without control characters.
 
     An argument is often a path, a heading, or the text of an error, so a
@@ -105,7 +105,7 @@ class _DeltaFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         prefix = self._prefix(record)
-        msg = _message(record)
+        msg = message_of(record)
         if self._color:
             color = self._level_color(record.levelno)
             reset = _Ansi.RESET if color else ""
@@ -162,18 +162,21 @@ def resolve_color(mode: str, stream: TextIO | None = None) -> bool:
 def setup_logging(
     verbosity: int = 0,
     color: bool = True,
+    handler: logging.Handler | None = None,
 ) -> None:
     """Configure the ish logger to write each record without control characters.
 
     A program calls this before it reads its settings, with no color. A
     warning about a config file names its path, and any tree can choose
     that path. The program calls this again when the settings say how much
-    to log, and whether to color it.
+    to log, and whether to color it. *handler* takes the records in place of
+    stderr, for a program that another one logs for.
     """
     level = _VERBOSITY_MAP.get(verbosity, TRACE)
 
-    handler = _StderrHandler()
-    handler.setFormatter(_DeltaFormatter(use_color=color))
+    if handler is None:
+        handler = _StderrHandler()
+        handler.setFormatter(_DeltaFormatter(use_color=color))
 
     root = logging.getLogger("ish")
     root.handlers.clear()

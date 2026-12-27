@@ -57,7 +57,8 @@ class Problem:
 
     *fields* holds the facts that a text about the *kind* names, such as a
     path or the name of a package. Give an address as ``shown_url()``
-    writes it. Give an exception by the name of its type.
+    writes it. Give an exception by the name of its type, or by the text that
+    ish wrote for a person.
     """
 
     kind: ProblemKind

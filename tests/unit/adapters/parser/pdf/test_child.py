@@ -7,12 +7,15 @@ The text reader runs here as it runs in the child.
 import io
 import json
 import os
+import signal
 import sys
 import types
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 
+from ish import programs
 from ish.adapters.parser.pdf import _child
 from ish.adapters.parser.pdf._child import (
     DOCUMENT_ERROR,
@@ -302,3 +305,24 @@ class TestADocumentTooLargeToWrite:
 
         with pytest.raises(BrokenPipeError):
             main(["text", "0", "2", "3", "4"], io.BytesIO(PDF), Closed(), io.StringIO())
+
+
+def test_the_child_ends_its_group_when_its_parent_goes(monkeypatch) -> None:
+    """docling can start processes too, and nobody reads what they make."""
+    sent: list[tuple[int, int]] = []
+    watched: list[int | None] = []
+
+    @contextmanager
+    def watch(*, first, end):
+        watched.append(first)
+        end()
+        yield
+
+    monkeypatch.setattr(programs, "parent_watched", watch)
+    monkeypatch.setattr(os, "killpg", lambda *words: sent.append(words))
+    monkeypatch.setattr(_child, "main", lambda: 7)
+    monkeypatch.setattr(sys, "argv", ["-c", "text", "1234"])
+    assert _child.run() == 7
+    assert watched == [1234]
+    assert sent == [(0, signal.SIGKILL)]
+    assert sys.argv == ["-c", "text"]

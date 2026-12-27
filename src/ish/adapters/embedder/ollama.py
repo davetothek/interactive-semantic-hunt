@@ -21,7 +21,7 @@ from ish.adapters._ollama import (
 )
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 from ish.adapters.embedder._turn import Turn
-from ish.application.ports.embedder import ModelUnavailable
+from ish.application.ports.embedder import EmbedderFailed, ModelUnavailable
 from ish.domain.address import shown_url
 
 log = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ RETRY_BACKOFF_SECONDS = 1.0
 PULL_TIMEOUT_SECONDS = 3600
 
 
-class _Transient(RuntimeError):
+class _Transient(EmbedderFailed):
     """A failure worth another attempt.
 
     A timeout and an unreachable daemon can both pass. A refused request
@@ -230,7 +230,7 @@ class OllamaEmbedder(PrefixingEmbedder):
                 f"{error_text(exc.detail)}."
             ) from exc
         except _http.HttpFailure as exc:
-            raise RuntimeError(
+            raise EmbedderFailed(
                 f"Ollama at {self._shown} did not complete the pull of "
                 f"{self.model_name!r}: {exc}."
             ) from exc
@@ -265,27 +265,29 @@ class OllamaEmbedder(PrefixingEmbedder):
                     f"Confirm that {self.model_name!r} is an embedding model, "
                     f"not a generation model."
                 )
-            refused = ModelUnavailable if exc.code == 404 else RuntimeError
+            refused = ModelUnavailable if exc.code == 404 else EmbedderFailed
             raise refused(
                 f"Ollama refused the request ({exc.code}): "
                 f"{error_text(exc.detail)}. {hint}"
             ) from exc
         except BadAddress as exc:
-            raise RuntimeError(f"Cannot reach Ollama at {self._shown}: {exc}.") from exc
+            raise EmbedderFailed(
+                f"Cannot reach Ollama at {self._shown}: {exc}."
+            ) from exc
         except _http.Unreachable as exc:
             raise _Transient(
                 f"Cannot reach Ollama at {self._shown}: {exc.reason}. "
                 f"{self._unreachable_hint()}"
             ) from exc
         except _http.NotJson as exc:
-            raise RuntimeError(
+            raise EmbedderFailed(
                 f"Ollama at {self._shown} returned a reply that is not JSON."
             ) from exc
 
         embeddings = body.get("embeddings")
         if not isinstance(embeddings, list) or len(embeddings) != len(batch):
             got = len(embeddings) if isinstance(embeddings, list) else 0
-            raise RuntimeError(
+            raise EmbedderFailed(
                 f"Ollama returned {got} vectors for {len(batch)} texts. "
                 f"Confirm that {self.model_name!r} is an embedding model."
             )

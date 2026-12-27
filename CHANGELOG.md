@@ -21,6 +21,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `ish serve` refreshes each index in a child process, which leaves after a
+  refresh that changed an index. After the first index of this repository, the
+  server holds 32 MB of memory against 90 before. ctrl+c and `SIGTERM` end the
+  server during a refresh, and each file that the refresh wrote stays.
+- When a refresh of `ish serve` fails with an error that ish has no text for, the
+  log gives the type and the place of the error. It leaves the text out, because
+  the text can hold a secret.
 - The config files alone decide what a stored index holds, through options such
   as `max_chunks`, `exclude`, `model`, and `sources`. An `ISH_*` variable, a
   flag, a keyword of `Ish`, and a file that `--config` or `ISH_CONFIG` names do
@@ -64,6 +71,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- ctrl+c in the walk of a tree always ends `ish index`. Before, the run could go
+  on.
 - Ctrl-C ends `ish-gui` with one line and exit 130, as it ends `ish gui`.
   It printed a traceback.
 - An error about the Ollama daemon shows no user, no password, and no query of

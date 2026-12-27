@@ -167,6 +167,19 @@ A tree inside another tree of the same server is kept with it. Subtrees
 of one repository are each kept, and the first one also refreshes the
 indexes of the other checkouts of the repository, such as a worktree.
 
+The server refreshes each index in a child process, one at a time. The child
+leaves after a refresh that changed an index, and gives its memory back. The
+server itself keeps about 32 MB. The list of processes shows the child as
+`python -P -m ish.interfaces.indexer`.
+
+A stop ends the refresh, and each file that the refresh wrote stays in the
+index. The next refresh goes on from there:
+
+| System | What a stop does |
+|---|---|
+| Linux, macOS | ctrl+c or `SIGTERM` ends the child and then the server, also in the middle of a refresh. The server kills a child that does not end in 6 seconds. A child whose server was killed ends by itself. |
+| Windows | ctrl+c ends the server within about a second, and the child ends with it. When docling reads a PDF at that time, that reader goes on to the end of the PDF. |
+
 ### Run it as a service
 
 `ish service` runs `ish serve` as a service of the user, which starts at

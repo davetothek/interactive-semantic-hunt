@@ -11,7 +11,14 @@ from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 
-class ModelUnavailable(RuntimeError):
+class EmbedderFailed(RuntimeError):
+    """Raise when the backend cannot embed, with a text for a person.
+
+    A log shows that text, so name an address through ``shown_url()``.
+    """
+
+
+class ModelUnavailable(EmbedderFailed):
     """Raise when the backend runs and does not have the model that it is given.
 
     The name can come from the config file of one tree. So a refresh of

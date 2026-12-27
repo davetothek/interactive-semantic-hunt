@@ -3347,6 +3347,11 @@ class TestTreesOnAServer:
             with pytest.raises(ValueError, match="'extensions' option"):
                 bootstrap.build_files(replace(settings, no_cache=no_cache))
 
+    def test_a_wrong_source_of_the_user_file_is_a_value_error(self, project) -> None:
+        settings = of_the_user(Settings(git=False, sources=("nonsense",)))
+        with pytest.raises(ValueError, match="'nonsense' has no URL with a scheme"):
+            bootstrap.refresh_indexes(settings, project, create=True)
+
     def test_a_server_that_is_down_skips_its_tree(
         self, project, server, offline, caplog
     ) -> None:

@@ -230,6 +230,24 @@ class TestARefusalLeavesNothingOpen:
             with pytest.raises(OSError):
                 os.fstat(descriptor)
 
+    def test_an_interrupt_after_a_close_ends_the_open(
+        self, disk: Disk, opened: list[int], monkeypatch
+    ) -> None:
+        """The error of a second close hid the interrupt, and the work went on."""
+        close = os.close
+
+        def interrupted(descriptor: int) -> None:
+            close(descriptor)
+            monkeypatch.setattr(os, "close", close)
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(os, "close", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            open_beneath(disk.tree, disk.file)
+        for descriptor in opened:
+            with pytest.raises(OSError):
+                os.fstat(descriptor)
+
 
 OPENS = [open_beneath, lambda top, path: open_regular(path)]
 

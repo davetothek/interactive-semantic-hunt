@@ -25,6 +25,7 @@ says why. After a success, it is the status of the conversion.
 import io
 import json
 import os
+import signal
 import sys
 from collections.abc import Callable, Sequence
 from typing import Any, BinaryIO, TextIO
@@ -66,6 +67,22 @@ def limit_memory(limit: int) -> bool:
     resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     return True
+
+
+def run() -> int:
+    """Read one PDF, and end with the process that the last argument names.
+
+    A document can take docling an hour, and nobody reads the result once
+    that process is gone. End the whole group, because docling can start
+    processes too.
+    """
+    from ish.programs import parent_watched
+
+    def end() -> None:
+        os.killpg(0, signal.SIGKILL)
+
+    with parent_watched(first=int(sys.argv.pop()), end=end):
+        return main()
 
 
 def main(

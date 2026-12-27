@@ -13,11 +13,20 @@ start such a program.
 ish does not set ``NoDefaultCurrentDirectoryInExePath``, which turns the
 search of Windows off. Each terminal and editor that ish starts would get
 it too, and a person there could no longer start a program by its name.
+
+A program can also end when the one that started it goes, through
+``parent_watched()``. An editor starts a server on stdio as the leader of a
+process group of its own, so a signal to the group of the editor does not
+reach it. A server busy with an answer reads no end of its input until the
+answer ends. The reader of a PDF is such a leader too.
 """
 
 import os
+import signal
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +34,10 @@ from ish.paths import on_windows
 
 if TYPE_CHECKING:
     import subprocess
+
+# How often the watch of ``parent_watched()`` asks for the parent, in
+# seconds. A process that outlives its parent by this long costs little.
+PARENT_SECONDS = 1.0
 
 
 def outside_every_tree() -> str:
@@ -79,3 +92,44 @@ def run(words: Sequence[str], **options: Any) -> "subprocess.CompletedProcess[An
     import subprocess
 
     return subprocess.run(started(words), **options)
+
+
+def terminate() -> None:
+    """Send SIGTERM to this process. On Windows, end it at once."""
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+@contextmanager
+def parent_watched(
+    interval: float = PARENT_SECONDS,
+    *,
+    first: int | None = None,
+    parent: Callable[[], int] = os.getppid,
+    end: Callable[[], None] = terminate,
+) -> Iterator[threading.Thread | None]:
+    """End this process with SIGTERM when the process that started it goes.
+
+    While the block runs, ask for the parent every *interval* seconds on
+    a daemon thread, and call *end* once when the parent is another.
+    *first* is the process that started this one, by default the parent now.
+    Give the thread to the block. On POSIX an orphan gets a new parent.
+    Windows gives none, so there no watch starts, and the block gets None.
+    """
+    if sys.platform == "win32":
+        yield None
+        return
+    first = parent() if first is None else first
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(interval):
+            if parent() != first:
+                end()
+                return
+
+    thread = threading.Thread(target=watch, name="ish-parent", daemon=True)
+    thread.start()
+    try:
+        yield thread
+    finally:
+        done.set()

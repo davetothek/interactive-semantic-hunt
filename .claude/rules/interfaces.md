@@ -26,7 +26,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Call `Search.close()`.
 - A program that loads numpy for a search or an index calls
   `cap_blas_threads()` of `interfaces/threads.py` first. The callers are:
-  - `ish-mcp` and `ish-serve`.
+  - `ish-mcp`.
+  - `interfaces/indexer.py`, the child of `ish-serve`, once a refresh embeds
+    or changes an index. A refresh with no change loads no numpy. The server
+    itself loads none.
   - `ish index`, `ish list sources|labels|types`, and `ish --sweep`.
   - The CLI search, answer, and chat, and `--refresh` before it refreshes.
     The chat that alt+enter of the picker starts is the CLI chat, so it
@@ -444,6 +447,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   That is a store that does not open. The lock of a writer stops no read:
   see "One writer at a time" in `indexing.md`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
+- `ish-serve` refreshes no index itself. It gives each one to the `Indexer`
+  of `bootstrap.build_indexer()`, which runs `interfaces/indexer.py` in a
+  child. The child leaves after a refresh that changed an index or failed, and
+  when ish or an extension on the disk changed. It ends when its input closes.
+  It sends a failure as a `Problem` of `application/problems.py`, with no
+  traceback, and with a text only for an error that ish wrote for a person.
 - `ish-serve` fills the index and answers nothing. It keeps each tree it
   names, or that `serve_trees` names, one refresh at a time on one thread.
   It refreshes each tree and every index of its repository in any

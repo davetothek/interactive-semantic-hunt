@@ -1,0 +1,415 @@
+"""Test the program that refreshes one index at a time for ``ish-serve``.
+
+The program runs in the process of the test, on pipes. The tests under
+``tests/integration`` run it as a process.
+"""
+
+import json
+import logging
+import os
+import runpy
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ish import bootstrap
+from ish.adapters.vector_store.sqlite._lock import writing
+from ish.application.ports import indexer as lines
+from ish.application.ports.indexer import Indexer, Job, Owner
+from ish.application.progress import EMBED, HELD, READ, WAIT, Progress
+from ish.interfaces import indexer
+from ish.interfaces.indexer import InProcess
+from ish.settings import Settings, user_config_path
+from tests.unit.interfaces.test_daemon import StubEmbedder
+
+SECRET = "hunter2"
+
+
+@pytest.fixture()
+def tree(tmp_path: Path, monkeypatch) -> Path:
+    """A tree of one file, and an embedder that needs no model."""
+    monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", StubEmbedder)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "a.py").write_text("def a():\n    pass\n")
+    return tree
+
+
+@pytest.fixture(autouse=True)
+def log_again() -> Iterator[None]:
+    """Put the handlers and the level of the log back."""
+    logger = logging.getLogger("ish")
+    before = logger.handlers[:], logger.level, logger.propagate
+    yield
+    logger.handlers[:], logger.level, logger.propagate = before
+
+
+def plan(tree: Path) -> lines.Line:
+    return lines.plan_request(tree, create=True, checkouts=False)
+
+
+def refresh(tree: Path) -> lines.Line:
+    return lines.job_request(Job(Owner(tree), create=True))
+
+
+class Child:
+    """The program with pipes in place of its standard streams."""
+
+    def __init__(self) -> None:
+        self.given, self._ask = os.pipe()
+        self._said, self.taken = os.pipe()
+        self.errors_read, self.errors = os.pipe()
+
+    def ask(self, *requests: lines.Line) -> None:
+        for request in requests:
+            os.write(self._ask, json.dumps(request).encode() + b"\n")
+
+    def close(self) -> None:
+        os.close(self._ask)
+
+    def run(self, *words: str) -> tuple[int, list[dict[str, Any]]]:
+        """Run the program to its end. Return its exit code and its events."""
+        code = indexer.main(list(words), (self.given, self.taken, self.errors))
+        for descriptor in (self.given, self.taken, self.errors):
+            os.close(descriptor)
+        # The program ends without the copy that it made, as a process does.
+        for handler in logging.getLogger("ish").handlers:
+            if isinstance(handler, indexer._Sender):
+                os.close(handler._descriptor)
+        with open(self._said, "rb") as said:
+            return code, [json.loads(line) for line in said]
+
+
+@pytest.fixture()
+def child() -> Child:
+    return Child()
+
+
+def take(monkeypatch, count: int) -> None:
+    """Let the program take *count* requests, and leave at the next one.
+
+    The end of the input can interrupt the last request, so a test keeps the
+    input open.
+    """
+    checks = iter([False] * count + [True])
+    monkeypatch.setattr(InProcess, "outdated", lambda self: next(checks))
+
+
+def answers(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [event for event in events if "leaves" in event]
+
+
+class TestTheProgram:
+    def test_it_plans_and_it_refreshes_and_then_it_leaves(
+        self, child: Child, tree: Path
+    ) -> None:
+        """The refresh wrote the index, so no other request gets an answer."""
+        child.ask(plan(tree), refresh(tree), refresh(tree))
+        code, events = child.run()
+        assert code == 0
+        planned, refreshed = answers(events)
+        assert [owner.tree for owner in lines.owners_of(planned)] == [tree]
+        assert planned["leaves"] is False
+        assert refreshed == {"leaves": True}
+        steps = [lines.step_of(event) for event in events if "step" in event]
+        assert steps[-1].stage == EMBED
+        child.close()
+
+    def test_it_stays_after_a_refresh_with_no_change(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        take(monkeypatch, 2)
+        child.ask(refresh(tree), refresh(tree), refresh(tree))
+        code, events = child.run()
+        child.close()
+        assert code == 0
+        assert answers(events) == [{"leaves": False}, {"leaves": False}]
+
+    def test_it_leaves_when_no_request_comes(self, child: Child, monkeypatch) -> None:
+        monkeypatch.setattr(indexer, "IDLE_SECONDS", 0.001)
+        assert child.run() == (0, [])
+        child.close()
+
+    @pytest.mark.parametrize("what", ["ish", "extension"])
+    def test_it_takes_no_request_when_the_disk_holds_another_program(
+        self, child: Child, tree: Path, monkeypatch, what: str
+    ) -> None:
+        """The answer of an old program would divide the files another way."""
+        if what == "ish":
+            versions = iter(["1.0.0", "1.0.1"])
+            monkeypatch.setattr(indexer, "version", lambda: next(versions))
+        else:
+            monkeypatch.setattr(bootstrap, "extensions_outdated", lambda: True)
+        child.ask(plan(tree))
+        assert child.run() == (0, [])
+        child.close()
+
+    def test_an_interrupt_ends_it(self, child: Child, tree: Path, monkeypatch) -> None:
+        def interrupted(*_args, **_options) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(InProcess, "refresh", interrupted)
+        child.ask(refresh(tree))
+        assert child.run() == (1, [])
+        child.close()
+
+    def test_no_other_code_gets_its_streams(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        """A library that prints would break a line, and a child could read one."""
+
+        def noisy(*_args, **_options) -> list[Owner]:
+            os.write(child.taken, b"a word of a library\n")
+            assert os.read(child.given, 10) == b""
+            return []
+
+        monkeypatch.setattr(InProcess, "plan", noisy)
+        take(monkeypatch, 1)
+        child.ask(plan(tree), plan(tree))
+        assert child.run()[1] == [{"owners": [], "leaves": False}]
+        assert os.read(child.errors_read, 100) == b"a word of a library\n"
+        child.close()
+
+    def test_it_ends_when_nobody_reads_its_events(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        os.close(child._said)
+        take(monkeypatch, 1)
+        child.ask(plan(tree), plan(tree))
+        assert indexer.main([], (child.given, child.taken, child.errors)) == 0
+        child.close()
+
+    def test_python_runs_it_as_a_module(self, monkeypatch, capsys) -> None:
+        monkeypatch.setattr(sys, "argv", ["indexer", "--help"])
+        monkeypatch.delitem(sys.modules, bootstrap.INDEXER)
+        with pytest.raises(SystemExit) as left:
+            runpy.run_module(bootstrap.INDEXER, run_name="__main__")
+        assert left.value.code == 0
+        assert "ish-serve" in capsys.readouterr().out
+
+
+class TestAFailure:
+    """A problem has a kind and facts, and no text that ish did not write."""
+
+    def failed(self, child: Child, tree: Path, monkeypatch, exc: Exception) -> str:
+        def fails(*_args, **_options) -> None:
+            try:
+                raise OSError(f"the cause has {SECRET}")
+            except OSError as cause:
+                logging.getLogger("ish.test").warning("It broke", exc_info=True)
+                raise exc from cause
+
+        monkeypatch.setattr(bootstrap, "refresh_index", fails)
+        child.ask(refresh(tree))
+        code, events = child.run("-vvv")
+        child.close()
+        assert code == 0
+        (answer,) = answers(events)
+        assert answer["leaves"] is True
+        assert {"log": [30, "ish.test", "It broke"]} in events
+        text = json.dumps(events)
+        assert SECRET not in text
+        assert "Traceback" not in text
+        return answer["problem"]
+
+    def test_an_error_leaves_its_text_and_its_traceback_out(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        exc = ValueError(f"a password is {SECRET}")
+        assert self.failed(child, tree, monkeypatch, exc) == "other"
+
+    def test_a_config_that_nobody_can_read_is_a_problem_of_the_config(
+        self, child: Child, tree: Path, monkeypatch
+    ) -> None:
+        exc = indexer.ConfigError("The file is no TOML.")
+        assert self.failed(child, tree, monkeypatch, exc) == "config"
+
+    @pytest.mark.parametrize("asks", [plan, refresh])
+    def test_a_wrong_source_says_what_to_correct(
+        self, child: Child, tree: Path, asks: Callable[[Path], lines.Line]
+    ) -> None:
+        """The type and the place of the error help nobody with a config file."""
+        config = user_config_path()
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(f'sources = ["lib = https://b:{SECRET}@host.example/x"]\n')
+        child.ask(asks(tree))
+        _code, events = child.run()
+        child.close()
+        (answer,) = answers(events)
+        assert answer["problem"] == "config"
+        text = json.dumps(events)
+        assert "'lib' has a password in its URL. Remove it" in text
+        assert SECRET not in text
+
+    def test_a_config_that_breaks_before_the_model_loads_says_why(
+        self, tree: Path, monkeypatch, caplog
+    ) -> None:
+        def broken(_settings) -> None:
+            raise indexer.ConfigError("The file is no TOML.")
+
+        made = InProcess()
+        made.refresh(Job(Owner(tree), create=True), lambda _step: None)
+        monkeypatch.setattr(bootstrap, "build_embedder", broken)
+        with caplog.at_level(logging.INFO, "ish"):
+            made._warm(tree)
+        assert "Cannot warm the backend: The file is no TOML." in caplog.text
+
+
+def event(*, happened: bool) -> threading.Event:
+    made = threading.Event()
+    if happened:
+        made.set()
+    return made
+
+
+class TestTheEndOfTheInput:
+    """The program that asked is gone, so nobody hears of the refresh."""
+
+    def did(self, working: threading.Event, done: threading.Event) -> list[str]:
+        """Return what the thread does when the input ends."""
+        did: list[str] = []
+        given, ask = os.pipe()
+        requests = indexer._Requests(
+            given,
+            interrupt=lambda: did.append("interrupt"),
+            leave=lambda code: did.append(f"leave {code}"),
+        )
+        requests.working, requests.done = working, done
+        os.close(ask)
+        requests.thread.join(30)
+        assert requests.next(0) is None
+        return did
+
+    def test_it_interrupts_a_refresh(self) -> None:
+        did = self.did(event(happened=True), event(happened=True))
+        assert did == ["interrupt"]
+
+    def test_it_waits_for_an_idle_program_to_leave(self) -> None:
+        assert self.did(event(happened=False), event(happened=True)) == []
+
+    def test_it_ends_a_refresh_that_starts_late_and_goes_on(self, monkeypatch) -> None:
+        """The program can take a request after its input closed."""
+        waits: list[float] = []
+        working = event(happened=False)
+
+        class Never(threading.Event):
+            def wait(self, timeout: float | None = None) -> bool:
+                waits.append(timeout or 0)
+                working.set()
+                return False
+
+        monkeypatch.setattr(indexer, "GRACE_SECONDS", 2)
+        assert self.did(working, Never()) == ["interrupt", "leave 1"]
+        assert waits == [1, 1]
+
+
+class TestInProcess:
+    def test_it_is_an_indexer(self) -> None:
+        made = InProcess()
+        assert isinstance(made, Indexer)
+        made.stop()
+
+    def test_a_tree_that_it_leaves_out_is_a_step(self, tree: Path) -> None:
+        (tree / ".ish").mkdir()
+        (tree / ".ish" / "config.toml").write_text("max_chunks = [\n")
+        steps: list[Progress] = []
+        made = InProcess()
+        made.refresh(Job(Owner(tree), create=True), steps.append)
+        assert steps[-1].left_out
+        assert made.changed is False
+
+    def test_it_waits_for_another_program_when_the_job_says_so(
+        self, tree: Path
+    ) -> None:
+        """``ish serve --once`` waits, and a round goes on without the index."""
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        (tree / "b.py").write_text("def b():\n    pass\n")
+        index = bootstrap.catalog(Settings()).path_for(tree)
+        stages: list[str] = []
+        with ExitStack() as other:
+            other.enter_context(writing(index, tree))
+
+            def step(progress: Progress) -> None:
+                stages.append(progress.stage)
+                if progress.stage == WAIT:
+                    other.close()
+
+            InProcess().refresh(Job(Owner(tree)), step)
+            assert stages.pop() == HELD
+            InProcess().refresh(Job(Owner(tree), wait=True), step)
+        assert WAIT in stages
+        assert stages[-1] == EMBED
+
+    def test_it_asks_git_nothing_that_the_plan_knows(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        """Each round of an idle tree would pay for one more process of git."""
+        subprocess.run(["git", "init", "-q", str(tree)], check=True)
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        (owner,) = InProcess().plan(tree)
+        asked: list[Path] = []
+        monkeypatch.setattr(bootstrap, "repository_identity", asked.append)
+        InProcess().refresh(Job(owner), lambda _step: None)
+        assert asked == []
+
+    def test_a_first_vector_is_a_change_before_the_model_loads(
+        self, tree: Path
+    ) -> None:
+        """A model that runs in this process loads numpy with its threads."""
+        made = InProcess()
+        changed: dict[str, bool] = {}
+        made.refresh(
+            Job(Owner(tree), create=True),
+            lambda step: changed.update({step.stage: made.changed}),
+        )
+        assert (changed[READ], changed[EMBED]) == (False, True)
+
+    def test_a_file_that_is_gone_is_a_change(self, tree: Path) -> None:
+        """Such a refresh embeds nothing, and it loads the matrix."""
+        (tree / "b.py").write_text("def b():\n    pass\n")
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        (tree / "b.py").unlink()
+        made = InProcess()
+        stages: list[str] = []
+        made.refresh(Job(Owner(tree)), lambda step: stages.append(step.stage))
+        assert EMBED not in stages
+        assert made.changed
+
+    def test_it_loads_a_model_once(self, tree: Path) -> None:
+        made = InProcess()
+        job = Job(Owner(tree), create=True, warm=tree)
+        made.refresh(job, lambda _step: None)
+        warm = made._embedder
+        assert warm is not None
+        made.refresh(job, lambda _step: None)
+        assert made._embedder is warm
+
+    def test_the_real_indexer_starts_nothing_before_a_request(
+        self, build_indexer
+    ) -> None:
+        made = build_indexer(1)
+        assert made._command == bootstrap.indexer_command(1)
+        assert made._child is None
+
+
+def test_each_line_is_whole_when_two_threads_write() -> None:
+    said, taken = os.pipe()
+    sender = indexer._Sender(taken)
+    both = [
+        threading.Thread(target=lambda: [sender.send({"n": "x" * 500})] * 20)
+        for _thread in range(2)
+    ]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join()
+    os.close(taken)
+    with open(said, "rb") as lines_said:
+        assert {json.loads(line)["n"] for line in lines_said} == {"x" * 500}

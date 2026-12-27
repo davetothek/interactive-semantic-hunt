@@ -13,6 +13,7 @@ recipe for adding one. This module only selects from them.
 import hashlib
 import logging
 import os
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -74,7 +75,7 @@ from ish.application.ports.vector_store import (
     VectorStore,
 )
 from ish.application.preview import Reader, read_lines
-from ish.application.progress import ProgressCallback
+from ish.application.progress import Progress, ProgressCallback
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.application.search import Search
@@ -97,11 +98,12 @@ from ish.settings import (
 )
 
 if TYPE_CHECKING:
-    # For the type checker alone. A local search loads no authentication code
-    # and no channel.
+    # For the type checker alone. A local search loads no authentication code,
+    # no channel, and no indexer.
     from ish.adapters.channel._daemon_lock import DaemonLock
     from ish.application.access import Access
     from ish.application.ports.channel import Channel, DaemonRecord, Doorway
+    from ish.application.ports.indexer import Indexer
     from ish.application.ports.login import Login
 
 log = logging.getLogger(__name__)
@@ -1438,6 +1440,7 @@ def build_search(
     entries: Sequence[IndexEntry] | None = None,
     served: Callable[[Path], bool] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
+    on_change: Callable[[], None] = lambda: None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1455,6 +1458,8 @@ def build_search(
     source and place in it. With *served*, the gate of a server over
     HTTP, a read gives only a chunk of a path that the gate passes.
     *on_unread* gets the error of each index that the search leaves out.
+    *on_change* is called after an index run that changed the index, before
+    the search closes.
 
     The includes of an index run stay in the tree of the index that it
     writes, and in the sources. That index can belong to a tree above
@@ -1536,7 +1541,7 @@ def build_search(
             on_a_server=virtual,
             windowed=windowed(settings),
             holds=lambda path: settings.no_cache or storable(str(path)) == str(path),
-            after_refresh=_kept_prune(settings),
+            after_refresh=_after_refresh(settings, on_change),
         )
     return Search(
         embedder=embedder,
@@ -1548,8 +1553,10 @@ def build_search(
     )
 
 
-def _kept_prune(settings: Settings) -> Callable[[Path, Collection[Path]], None]:
-    """Return what drops the kept documents that no indexed PDF names.
+def _after_refresh(
+    settings: Settings, on_change: Callable[[], None]
+) -> Callable[[Path, Collection[Path]], None]:
+    """Return what calls *on_change* and drops the kept documents no PDF names.
 
     With the text reader no PDF of the tree names one, so the prune
     drops every kept document of the tree. A document holds the text of
@@ -1560,10 +1567,11 @@ def _kept_prune(settings: Settings) -> Callable[[Path, Collection[Path]], None]:
     kept = KeptDocuments(index_dir(settings) / "docling")
     docling = settings.pdf_parser == "docling"
 
-    def prune(root: Path, stored: Collection[Path]) -> None:
+    def changed(root: Path, stored: Collection[Path]) -> None:
+        on_change()
         kept.prune(root, stored if docling else ())
 
-    return prune
+    return changed
 
 
 def _inside(root: Path, trees: Sequence[Path] = ()) -> Callable[[Path], bool]:
@@ -1629,15 +1637,44 @@ def refresh_indexes(
     that has a wrong value, *root* too, and refresh the others. The user file
     alone names the sources, so no file of a tree stops them.
     """
-    from dataclasses import replace
-
     from ish.application import refresh
-    from ish.settings import (
-        NOT_FROM_A_TREE,
-        ConfigError,
-        load_settings,
-        warn_of_unheeded,
+
+    trees, identities = plan_refresh(
+        settings, root, overrides, checkouts=checkouts, create=create
     )
+    for tree in trees:
+        if tree in kept:
+            # No search opens this tree here, so nothing else says it.
+            try:
+                _settings_of_index(tree, overrides)
+            except refresh.Misconfigured as exc:
+                refresh.note_left_out(tree, str(exc))
+            else:
+                refresh.note_left_out(tree, None)
+    files = build_files(index_settings(settings, None))
+
+    def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
+        return _open_to_refresh(settings, tree, identity, files, overrides, create)
+
+    return refresh.refresh_trees(
+        trees, identities, files, open_search, on_progress, kept, wait=wait
+    )
+
+
+def plan_refresh(
+    settings: Settings,
+    root: Path,
+    overrides: Mapping[str, Any] | None = None,
+    *,
+    checkouts: bool = False,
+    create: bool = False,
+) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
+    """Return the trees that ``refresh_indexes()`` visits, and what each index records.
+
+    Open no index, and refresh none.
+    """
+    from ish.application import refresh
+    from ish.settings import NOT_FROM_A_TREE, warn_of_unheeded
 
     resolved = root.resolve()
     decided = index_settings(settings, None)
@@ -1645,11 +1682,11 @@ def refresh_indexes(
     # of an ``extensions`` that has no effect. An option that a tree may set
     # is for each tree to name, with the file of that tree.
     warn_of_unheeded(settings, decided, resolved, overrides, among=NOT_FROM_A_TREE)
-    files = build_files(decided)
+    files = _files_to_refresh(decided)
     if of_no_source(decided, files, resolved):
         refresh.note_left_out(resolved, not_a_source(resolved))
-        return []
-    trees, identities = refresh.plan(
+        return [], {}
+    return refresh.plan(
         catalog(settings),
         resolved,
         files,
@@ -1660,54 +1697,134 @@ def refresh_indexes(
         unnamed=partial(of_no_source, decided, files),
     )
 
-    def settings_of(tree: Path) -> Settings:
-        """Return the settings that decide the index of *tree*, and warn of others.
 
-        Raise ``Misconfigured`` for a config file that nobody can read.
-        """
-        try:
-            given = load_settings(overrides or {}, start=tree)
-            of_index = index_settings(given, tree)
-        except ConfigError as exc:
-            raise refresh.Misconfigured(str(exc)) from exc
-        warn_of_unheeded(given, of_index, tree, overrides)
-        return of_index
+def refresh_index(
+    settings: Settings,
+    tree: Path,
+    identity: RepositoryCheckout | None,
+    on_progress: ProgressCallback,
+    *,
+    create: bool = False,
+    wait: bool = False,
+    on_change: Callable[[], None] = lambda: None,
+) -> Progress | None:
+    """Bring the index of *tree*, one of ``plan_refresh()``, up to date.
 
-    for tree in trees:
-        if tree in kept:
-            # No search opens this tree here, so nothing else says it.
-            try:
-                settings_of(tree)
-            except refresh.Misconfigured as exc:
-                refresh.note_left_out(tree, str(exc))
-            else:
-                refresh.note_left_out(tree, None)
+    Return None, or the step that says why the index stays as it is. Call
+    *on_change* once the refresh changed the index. The rest is as
+    ``refresh_indexes()`` does it for one tree of several.
+    """
+    from ish.application import refresh
 
-    def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
-        # Each tree writes to its own index, so federation must be off. The
-        # text of the tree goes to the daemon that the queries of *settings* use.
-        per_tree = replace(
-            settings_of(tree),
-            federate=False,
-            refresh=False,
-            ollama_host=settings.ollama_host,
-        )
-        try:
-            if files.mount_of(tree) is None:
-                return build_search(per_tree, tree, identity=identity, create=create)
-            from ish.adapters.vector_store.sqlite import make_directory
-
-            make_directory(index_dir(per_tree))
-            tree.mkdir(parents=True, exist_ok=True)
-            return build_search(per_tree, tree, files=files, create=create)
-        except ValueError as exc:
-            # An option that a file holds and that nobody can use, such as a
-            # pattern of ``exclude`` that is no regular expression.
-            raise refresh.Misconfigured(str(exc)) from exc
-
-    return refresh.refresh_trees(
-        trees, identities, files, open_search, on_progress, kept, wait=wait
+    files = _files_to_refresh(index_settings(settings, None))
+    return refresh.refresh_tree(
+        tree,
+        files,
+        lambda: _open_to_refresh(
+            settings, tree, identity, files, None, create, on_change
+        ),
+        on_progress,
+        wait=wait,
     )
+
+
+def _files_to_refresh(decided: Settings) -> Files:
+    """Return what a refresh reads. Raise ``Misconfigured`` for a wrong source."""
+    from ish.application.refresh import Misconfigured
+
+    try:
+        return build_files(decided)
+    except ValueError as exc:
+        raise Misconfigured(str(exc)) from exc
+
+
+def _open_to_refresh(
+    settings: Settings,
+    tree: Path,
+    identity: RepositoryCheckout | None,
+    files: Files,
+    overrides: Mapping[str, Any] | None,
+    create: bool,
+    on_change: Callable[[], None] = lambda: None,
+) -> Search:
+    """Open the search that refreshes the index of *tree* alone.
+
+    Raise ``Misconfigured`` when its config gives nothing to refresh it with.
+    """
+    from dataclasses import replace
+
+    from ish.application.refresh import Misconfigured
+
+    # Each tree writes to its own index, so federation must be off. The
+    # text of the tree goes to the daemon that the queries of *settings* use.
+    per_tree = replace(
+        _settings_of_index(tree, overrides),
+        federate=False,
+        refresh=False,
+        ollama_host=settings.ollama_host,
+    )
+    try:
+        if files.mount_of(tree) is None:
+            return build_search(
+                per_tree, tree, identity=identity, create=create, on_change=on_change
+            )
+        from ish.adapters.vector_store.sqlite import make_directory
+
+        make_directory(index_dir(per_tree))
+        tree.mkdir(parents=True, exist_ok=True)
+        return build_search(
+            per_tree, tree, files=files, create=create, on_change=on_change
+        )
+    except ValueError as exc:
+        # An option that a file holds and that nobody can use, such as a
+        # pattern of ``exclude`` that is no regular expression.
+        raise Misconfigured(str(exc)) from exc
+
+
+def _settings_of_index(tree: Path, overrides: Mapping[str, Any] | None) -> Settings:
+    """Return the settings that decide the index of *tree*, and warn of others.
+
+    Raise ``Misconfigured`` for a config file that nobody can read.
+    """
+    from ish.application.refresh import Misconfigured
+    from ish.settings import ConfigError, load_settings, warn_of_unheeded
+
+    try:
+        given = load_settings(overrides or {}, start=tree)
+        of_index = index_settings(given, tree)
+    except ConfigError as exc:
+        raise Misconfigured(str(exc)) from exc
+    warn_of_unheeded(given, of_index, tree, overrides)
+    return of_index
+
+
+# The program that refreshes one index at a time for another program.
+INDEXER = "ish.interfaces.indexer"
+
+
+def indexer_command(verbosity: int = 0) -> list[str]:
+    """Return the command line of the process that ``build_indexer()`` starts.
+
+    ``-P`` runs no module of the working directory.
+    """
+    return [sys.executable, "-P", "-m", INDEXER, *["-v"] * verbosity]
+
+
+def build_indexer(verbosity: int = 0) -> "Indexer":
+    """Construct the indexer that works in a process of its own. Start nothing.
+
+    The process logs as much as *verbosity* says.
+    """
+    from ish.adapters.indexer.process import ChildIndexer
+
+    return ChildIndexer(indexer_command(verbosity))
+
+
+def extensions_outdated() -> bool:
+    """Return True when the disk holds another version of an extension in use."""
+    from ish.adapters._extensions import outdated
+
+    return outdated()
 
 
 def indexes_to_leave(

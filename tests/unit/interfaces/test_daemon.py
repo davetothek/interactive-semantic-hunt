@@ -5,17 +5,20 @@ import os
 import shutil
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 
 from ish import bootstrap
 from ish.adapters.vector_store.sqlite._lock import lock_file
+from ish.application.ports.indexer import Owner
 from ish.application.progress import EMBED, FAILED, HELD, LEFT, READ, Progress
 from ish.application.search import WARM_QUERY
 from ish.interfaces import daemon, heartbeat, signals
 from ish.interfaces.daemon import Keeper
 from ish.interfaces.gui.trees import signature
+from ish.interfaces.indexer import InProcess
 from ish.interfaces.mcp.server import IshTools
 from ish.settings import Settings, load_settings
 
@@ -61,9 +64,29 @@ def tree(tmp_path_factory, monkeypatch) -> Path:
 @pytest.fixture()
 def keeper(tree: Path):
     """A keeper that refreshes only when asked."""
-    made = Keeper(Settings(no_cache=True, git=False, refresh_seconds=0), tree)
+    made = Keeper(
+        Settings(no_cache=True, git=False, refresh_seconds=0), tree, InProcess()
+    )
     yield made
     made.close()
+
+
+def fake_refresh(monkeypatch, refresh) -> None:
+    """Make each round plan its tree alone, and call *refresh* for the index.
+
+    *refresh* gets the tree and, by name, what the server asked for.
+    """
+    asked: dict[str, bool] = {}
+
+    def plan(self, path, **asks):
+        asked.update(asks)
+        return [Owner(path)]
+
+    def visit(self, job, on_step) -> None:
+        refresh(job.owner.tree, on_progress=on_step, wait=job.wait, **asked)
+
+    monkeypatch.setattr(InProcess, "plan", plan)
+    monkeypatch.setattr(InProcess, "refresh", visit)
 
 
 def _quick(monkeypatch) -> None:
@@ -99,12 +122,12 @@ class TestTheStatusFile:
         monkeypatch.setattr(daemon, "WRITE_SECONDS", 0.0)
         seen: list[heartbeat.Status | None] = []
 
-        def talky(settings, root, on_progress=None, overrides=None, **kwargs):
+        def talky(root, on_progress=None, **kwargs):
             on_progress(Progress(READ, 3, 9).within(root, 1, 1))
             seen.append(heartbeat.read(keeper.status_path))
             return [root]
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", talky)
+        fake_refresh(monkeypatch, talky)
         keeper.refresh()
         (status,) = seen
         assert status is not None
@@ -131,12 +154,12 @@ class TestTheStatusFile:
             heartbeat, "write", lambda path, status: written.append(status.refreshing)
         )
 
-        def talky(settings, root, on_progress=None, overrides=None, **kwargs):
+        def talky(root, on_progress=None, **kwargs):
             for done in range(0, 80, 8):
                 on_progress(Progress(EMBED, done, 80))
             return [root]
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", talky)
+        fake_refresh(monkeypatch, talky)
         keeper.refresh()
         assert written == ["starting", None]
 
@@ -181,12 +204,12 @@ class TestAnIndexThatTheServerLeaves:
         """The steps of each round to come."""
         steps: list[list[Progress]] = []
 
-        def refresh(settings, root, on_progress=None, **_options):
+        def refresh(root, on_progress=None, **_options):
             for step in steps.pop(0):
                 on_progress(step)
             return []
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", refresh)
+        fake_refresh(monkeypatch, refresh)
         return steps
 
     def test_the_status_says_so_at_once(
@@ -196,14 +219,14 @@ class TestAnIndexThatTheServerLeaves:
         seen: list[heartbeat.Status | None] = []
         step = Progress(LEFT, left={tree: "why"}).within(tree, 1, 2)
 
-        def refresh(settings, root, on_progress=None, **_options):
+        def refresh(root, on_progress=None, **_options):
             on_progress(Progress(READ))
             on_progress(step)
             seen.append(heartbeat.read(keeper.status_path))
             return []
 
         monkeypatch.setattr(daemon, "WRITE_SECONDS", 3600.0)
-        monkeypatch.setattr(bootstrap, "refresh_indexes", refresh)
+        fake_refresh(monkeypatch, refresh)
         assert keeper.refresh() is False
         (status,) = seen
         assert status is not None and status.left == {tree: "why"}
@@ -255,9 +278,7 @@ class TestTheCycle:
     ) -> None:
         _quick(monkeypatch)
         rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1) or [tree]
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: rounds.append(1) or [tree])
         thread = threading.Thread(target=keeper.serve_forever, daemon=True)
         thread.start()
         assert until(lambda: len(rounds) == 1)
@@ -271,12 +292,11 @@ class TestTheCycle:
     def test_a_refresh_builds_the_index(self, tree: Path, monkeypatch) -> None:
         """ish-serve is a building path, so its refresh asks to create."""
         asked: list[bool] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
+        fake_refresh(
+            monkeypatch,
             lambda *a, create=False, **k: asked.append(create) or [tree],
         )
-        keeper = Keeper(Settings(no_cache=True, git=False), tree)
+        keeper = Keeper(Settings(no_cache=True, git=False), tree, InProcess())
         try:
             keeper.refresh()
         finally:
@@ -287,10 +307,11 @@ class TestTheCycle:
         self, tree: Path, monkeypatch
     ) -> None:
         now = [0.0]
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        fake_refresh(monkeypatch, lambda *a, **k: [tree])
         keeper = Keeper(
             Settings(no_cache=True, git=False, refresh_seconds=10),
             tree,
+            InProcess(),
             clock=lambda: now[0],
         )
         try:
@@ -306,7 +327,7 @@ class TestTheCycle:
     def test_an_interval_of_zero_waits_for_a_nudge(
         self, keeper: Keeper, tree: Path, monkeypatch
     ) -> None:
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        fake_refresh(monkeypatch, lambda *a, **k: [tree])
         keeper.refresh()
         assert not keeper.due()
         heartbeat.nudge(tree)
@@ -320,15 +341,16 @@ class TestTheCycle:
         now = [0.0]
         held = [True]
 
-        def passes(settings, root, on_progress, **_options):
+        def passes(root, on_progress, **_options):
             on_progress(Progress(HELD if held[0] else READ))
             on_progress(Progress(READ))
             return []
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", passes)
+        fake_refresh(monkeypatch, passes)
         keeper = Keeper(
             Settings(no_cache=True, git=False, refresh_seconds=0),
             tree,
+            InProcess(),
             clock=lambda: now[0],
         )
         try:
@@ -359,7 +381,7 @@ class TestTheCycle:
         settings = Settings(git=False, refresh_seconds=60)
         lock = lock_file(bootstrap.catalog(settings).path_for(tree))
         now = [0.0]
-        keeper = Keeper(settings, tree, clock=lambda: now[0])
+        keeper = Keeper(settings, tree, InProcess(), clock=lambda: now[0])
         try:
             keeper.refresh()
             finished = keeper.status().last_finished
@@ -394,7 +416,7 @@ class TestTheCycle:
             below.mkdir(parents=True)
             (below / "a.py").write_text("def first():\n    pass\n")
             assert daemon.main(["--once", str(below)]) == 0
-        keeper = Keeper(settings, top)
+        keeper = Keeper(settings, top, InProcess())
         tools = IshTools(settings, changed)
         try:
             assert keeper.refresh()
@@ -420,7 +442,7 @@ class TestTheCycle:
         self, keeper: Keeper, tree: Path, monkeypatch
     ) -> None:
         _quick(monkeypatch)
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        fake_refresh(monkeypatch, lambda *a, **k: [tree])
         thread = threading.Thread(target=keeper.serve_forever, daemon=True)
         thread.start()
         keeper.close()
@@ -433,7 +455,7 @@ class TestTheCycle:
         def explode(*args, **kwargs):
             raise RuntimeError("disk gone")
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", explode)
+        fake_refresh(monkeypatch, explode)
         with caplog.at_level("WARNING", logger="ish"):
             keeper.refresh()
         assert "Cannot refresh" in caplog.text
@@ -464,7 +486,7 @@ class TestTheCycle:
             return StubEmbedder()
 
         monkeypatch.setattr(bootstrap, "build_embedder", build)
-        keeper = Keeper(load_settings(start=tree), tree)
+        keeper = Keeper(load_settings(start=tree), tree, InProcess())
         try:
             assert keeper.refresh()
         finally:
@@ -494,7 +516,7 @@ class TestTheCycle:
             return made
 
         monkeypatch.setattr(bootstrap, "build_embedder", build)
-        keeper = Keeper(load_settings(start=folder), folder)
+        keeper = Keeper(load_settings(start=folder), folder, InProcess())
         try:
             keeper.refresh()
             with Ish(tree, federate=False) as above:
@@ -509,13 +531,20 @@ class TestTheCycle:
     def test_a_backend_that_cannot_warm_is_noted(
         self, keeper: Keeper, tree: Path, monkeypatch, caplog
     ) -> None:
-        def boom(settings):
-            raise RuntimeError("no daemon")
+        build = bootstrap.build_embedder
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
-        monkeypatch.setattr(bootstrap, "build_embedder", boom)
+        def silent(settings):
+            embedder = build(settings)
+
+            def embed_query(_text):
+                raise RuntimeError("no daemon")
+
+            embedder.embed_query = embed_query
+            return embedder
+
+        monkeypatch.setattr(bootstrap, "build_embedder", silent)
         with caplog.at_level("INFO", logger="ish"):
-            keeper.refresh()
+            assert keeper.refresh()
         assert "Cannot warm" in caplog.text
 
 
@@ -526,9 +555,7 @@ class TestEntryPoint:
         self, tree: Path, monkeypatch
     ) -> None:
         rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1) or [tree]
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: rounds.append(1) or [tree])
         assert daemon.main(["--once"]) == 0
         assert rounds == [1]
         assert not heartbeat.status_for(tree).exists()
@@ -538,11 +565,9 @@ class TestEntryPoint:
     ) -> None:
         """A person asked for that one refresh, and heard of no skip."""
         waits: list[bool] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: waits.append(k["wait"]) or []
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: waits.append(k["wait"]) or [])
         assert daemon.main(["--once"]) == 0
-        Keeper(Settings(no_cache=True, git=False), tree).refresh()
+        Keeper(Settings(no_cache=True, git=False), tree, InProcess()).refresh()
         assert waits == [True, False]
 
     @pytest.mark.parametrize("ends", ["left out", "failed"])
@@ -552,7 +577,7 @@ class TestEntryPoint:
         """A cron job read an exit code of 0, and the other tree still runs."""
         roots: list[Path] = []
 
-        def refresh(settings, root, on_progress, **_options):
+        def refresh(root, on_progress, **_options):
             roots.append(root)
             if root != tree:
                 return [root]
@@ -561,7 +586,7 @@ class TestEntryPoint:
             on_progress(Progress(FAILED))
             return []
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", refresh)
+        fake_refresh(monkeypatch, refresh)
         assert daemon.main(["--once", str(tree), str(tmp_path)]) == 1
         assert roots == [tree, tmp_path]
         assert daemon.main(["--once", str(tmp_path)]) == 0
@@ -587,10 +612,9 @@ class TestEntryPoint:
     def test_a_tree_may_be_named(self, tree: Path, monkeypatch) -> None:
         monkeypatch.chdir(tree.parent)
         roots: list[Path] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: roots.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: roots.append(root) or [root],
         )
         assert daemon.main([str(tree), "--once"]) == 0
         assert roots == [tree]
@@ -598,9 +622,7 @@ class TestEntryPoint:
     def test_a_second_server_steps_aside(self, tree: Path, monkeypatch) -> None:
         """Two shells may start a server at once. The second one leaves."""
         rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1) or [tree]
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: rounds.append(1) or [tree])
         monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
         first = heartbeat.Status(tree=tree, pid=os.getpid() + 1, updated=time.time())
         heartbeat.write(heartbeat.status_for(tree), first)
@@ -612,9 +634,7 @@ class TestEntryPoint:
     @pytest.mark.parametrize("dead", ["stale", "gone"])
     def test_a_dead_server_is_taken_over(self, tree: Path, monkeypatch, dead) -> None:
         rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1) or [tree]
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: rounds.append(1) or [tree])
         updated = 0.0 if dead == "stale" else time.time()
         if dead == "gone":
             monkeypatch.setattr(heartbeat, "alive", lambda pid: False)
@@ -643,6 +663,24 @@ class TestEntryPoint:
         assert daemon.main([]) == 0
         assert not heartbeat.status_for(tree).exists()
 
+    @pytest.mark.parametrize("again", [False, True])
+    def test_the_end_stops_the_indexer_and_takes_the_status_away(
+        self, tree: Path, monkeypatch, again: bool
+    ) -> None:
+        """A second ctrl+c can end the wait for the indexer."""
+        stopped: list[bool] = []
+
+        def stop(self) -> None:
+            stopped.append(heartbeat.status_for(tree).exists())
+            if again:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(InProcess, "stop", stop)
+        with pytest.raises(KeyboardInterrupt) if again else nullcontext():
+            daemon.main(["--once"])
+        assert stopped == [True]
+        assert not heartbeat.status_for(tree).exists()
+
     def test_a_termination_signal_leaves_like_an_interrupt(self, monkeypatch) -> None:
         # The handler ignores each later SIGTERM. Keep the test process
         # as it was.
@@ -659,7 +697,7 @@ class TestEntryPoint:
             "signal",
             lambda signum, handler: installed.append(handler),
         )
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        fake_refresh(monkeypatch, lambda *a, **k: [tree])
 
         assert daemon.main(["--once"]) == 0
         assert installed == [signals.exit_on_signal]
@@ -672,7 +710,7 @@ class TestEntryPoint:
 
     def test_verbose_logs_more(self, tree: Path, monkeypatch) -> None:
         quiet = logging.getLogger("ish").level
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
+        fake_refresh(monkeypatch, lambda *a, **k: [tree])
         assert daemon.main(["-v", "--once"]) == 0
         assert logging.getLogger("ish").level < quiet
 
@@ -694,10 +732,9 @@ class TestSeveralTrees:
         self, trees: list[Path], monkeypatch
     ) -> None:
         roots: list[Path] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: roots.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: roots.append(root) or [root],
         )
         assert daemon.main([*map(str, trees), "--once"]) == 0
         assert roots == trees
@@ -707,10 +744,9 @@ class TestSeveralTrees:
     ) -> None:
         roots: list[Path] = []
         monkeypatch.setenv("ISH_SERVE_TREES", ",".join(map(str, trees)))
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: roots.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: roots.append(root) or [root],
         )
         assert daemon.main(["--once"]) == 0
         assert roots == trees
@@ -721,10 +757,9 @@ class TestSeveralTrees:
         inner = trees[0] / "inner"
         inner.mkdir()
         roots: list[Path] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: roots.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: roots.append(root) or [root],
         )
         assert daemon.main([str(trees[0]), str(inner), "--once", "-v"]) == 0
         assert roots == [trees[0]]
@@ -739,10 +774,9 @@ class TestSeveralTrees:
             bootstrap, "repository_identity", lambda root: (common, root)
         )
         asked: list[tuple[Path, bool]] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: asked.append((root, k["checkouts"])) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: asked.append((root, k["checkouts"])) or [root],
         )
         assert daemon.main([*map(str, trees), "--once"]) == 0
         assert asked == [(trees[0], True), (trees[1], False)]
@@ -753,10 +787,9 @@ class TestSeveralTrees:
         """A service with no tree kept the home directory, every file of the user."""
         rounds: list[Path] = []
         monkeypatch.delenv("ISH_SERVE_TREES", raising=False)
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: rounds.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: rounds.append(root) or [root],
         )
         assert daemon.main(["--service", "--once"]) == 0
         assert rounds == []
@@ -767,10 +800,9 @@ class TestSeveralTrees:
     ) -> None:
         roots: list[Path] = []
         monkeypatch.setenv("ISH_SERVE_TREES", str(trees[1]))
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: roots.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: roots.append(root) or [root],
         )
         assert daemon.main([str(trees[0]), "--service", "--once"]) == 0
         assert roots == [trees[1]]
@@ -786,13 +818,14 @@ class TestSeveralTrees:
     ) -> None:
         _quick(monkeypatch)
         roots: list[Path] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, root, **k: roots.append(root) or [root],
+        fake_refresh(
+            monkeypatch,
+            lambda root, **k: roots.append(root) or [root],
         )
         keepers = [
-            Keeper(Settings(no_cache=True, git=False, refresh_seconds=0), root)
+            Keeper(
+                Settings(no_cache=True, git=False, refresh_seconds=0), root, InProcess()
+            )
             for root in trees
         ]
         for keeper in keepers:
@@ -853,9 +886,7 @@ class TestOneServerPerRepository:
         self, tree: Path, repository: Path, monkeypatch
     ) -> None:
         rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1) or [tree]
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: rounds.append(1) or [tree])
         monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
         main = tree.parent / "main"
         heartbeat.write(
@@ -875,9 +906,7 @@ class TestOneServerPerRepository:
         self, tree: Path, repository: Path, monkeypatch
     ) -> None:
         rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1) or [tree]
-        )
+        fake_refresh(monkeypatch, lambda *a, **k: rounds.append(1) or [tree])
         monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
         other = tree.parent / "other"
         heartbeat.write(
@@ -898,11 +927,11 @@ class TestOneServerPerRepository:
     ) -> None:
         asked: dict = {}
 
-        def record(settings, root, on_progress=None, overrides=None, **kwargs):
+        def record(root, on_progress=None, **kwargs):
             asked.update(kwargs)
             return [root]
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", record)
+        fake_refresh(monkeypatch, record)
         keeper.refresh()
         assert asked == {"checkouts": True, "create": True, "wait": False}
 
@@ -912,8 +941,10 @@ class TestOneServerPerRepository:
         """A server that went on would prune the index and write for ever."""
         _quick(monkeypatch)
         monkeypatch.chdir(tree.parent)
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [tree])
-        keeper = Keeper(Settings(no_cache=True, git=False, refresh_seconds=0), tree)
+        fake_refresh(monkeypatch, lambda *a, **k: [tree])
+        keeper = Keeper(
+            Settings(no_cache=True, git=False, refresh_seconds=0), tree, InProcess()
+        )
         thread = threading.Thread(target=keeper.serve_forever, daemon=True)
         try:
             with caplog.at_level("WARNING", logger="ish"):

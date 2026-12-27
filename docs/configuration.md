@@ -921,7 +921,8 @@ command.
 The embedder and the `ollama` language model use the same address. The
 language model refuses a daemon that is not on this machine. `ish doctor`
 shows the address with no user and no query. A program that runs, such as
-`ish serve` or `ish mcp`, keeps its address until it starts again.
+`ish mcp` or the window, keeps its address until it starts again. `ish serve`
+reads the option again at each refresh.
 
 ## Pull a missing embedding model
 

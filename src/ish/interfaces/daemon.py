@@ -10,8 +10,10 @@ or when a client asks, and it answers no query.
 
 One process keeps several trees current, one refresh at a time. The
 embedding backend serves one request at a time, so two processes would
-only wait on each other. Each tree keeps a status file of its own, so a
-client reads no difference. Every client reads the
+only wait on each other. The refresh runs in a child process, through the
+``Indexer`` that ``bootstrap.build_indexer()`` gives. So the server stays
+small, and it answers a signal while a refresh runs. Each tree keeps a status
+file of its own, so a client reads no difference. Every client reads the
 index itself, finds the status file this process keeps written, and
 leaves the refreshing to it. Without a server every client works as
 before.
@@ -28,18 +30,18 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ish import bootstrap
-from ish.application.ports.embedder import Embedder
+from ish.application.ports.indexer import Indexer, Job
+from ish.application.problems import problem_of, text_of
 from ish.application.progress import HELD, LEFT, Progress
-from ish.application.refresh import next_look
-from ish.application.search import WARM_QUERY
+from ish.application.refresh import next_look, placed
 from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
+from ish.interfaces.indexer import settings_of
 from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.signals import terminated_as_interrupt
-from ish.interfaces.threads import cap_blas_threads
-from ish.settings import ConfigError, Settings, load_settings
+from ish.settings import Settings
 
 log = logging.getLogger("ish.serve")
 
@@ -62,12 +64,14 @@ class Keeper:
         self,
         settings: Settings,
         root: Path,
+        indexer: Indexer,
         *,
         clock: Callable[[], float] = time.monotonic,
         checkouts: bool = True,
     ) -> None:
         self._settings = settings
         self._root = root
+        self._indexer = indexer
         # Whether a refresh visits the indexes of the other checkouts of
         # the repository too. One keeper of a repository does that.
         self._checkouts = checkouts
@@ -87,9 +91,6 @@ class Keeper:
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._beat: threading.Thread | None = None
-        self._embedder: Embedder | None = None
-        # The settings that built it.
-        self._warmed: Settings | None = None
         # When the next refresh is due: at once when the server starts.
         self._next = -math.inf
         # How long to wait before the next look at an index that another
@@ -269,21 +270,13 @@ class Keeper:
         self._look_ahead()
         self.write()
         try:
-            bootstrap.refresh_indexes(
-                self._settings,
-                self._root,
-                on_progress=self._note,
-                checkouts=self._checkouts,
-                create=True,
-                wait=wait,
-            )
+            self._visit_each(wait)
             complete = not self._left_out
             # The server keeps each index again that this refresh reached. One
             # that another program holds now can still be one to leave.
             self._left = {t: of for t, of in self._left.items() if t in self._left_out}
-            self._warm()
         except Exception as exc:  # noqa: BLE001 - the server outlives one bad cycle
-            log.warning("Cannot refresh %s: %s", self._root, exc)
+            log.warning("Cannot refresh %s: %s", self._root, text_of(problem_of(exc)))
         finally:
             self._last_round = time.time()
             if complete:
@@ -298,22 +291,19 @@ class Keeper:
             self.write()
         return complete
 
-    def _warm(self) -> None:
-        """Keep the model loaded, so the next query of a client pays no load.
+    def _visit_each(self, wait: bool) -> None:
+        """Refresh each index of a round, in order. An error ends the round.
 
-        Take the settings of the session of the tree, as a client does. An
-        index above the tree that appears can bring another model. Report a
-        failure at INFO and leave it. The next query meets the same failure
-        and names it to the person waiting.
+        The clients embed their queries, so keep the model of the tree loaded
+        after the last index.
         """
-        try:
-            decided = Ish(self._root, settings=self._settings).settings
-            if self._embedder is None or decided != self._warmed:
-                self._embedder = bootstrap.build_embedder(decided)
-                self._warmed = decided
-            self._embedder.embed_query(WARM_QUERY)
-        except Exception as exc:  # noqa: BLE001 - a query reports it
-            log.info("Cannot warm the backend: %s", exc)
+        owners = self._indexer.plan(self._root, create=True, checkouts=self._checkouts)
+        for number, owner in enumerate(owners, start=1):
+            warm = self._root if number == len(owners) else None
+            self._indexer.refresh(
+                Job(owner, create=True, wait=wait, warm=warm),
+                placed(self._note, owner.tree, number, len(owners)),
+            )
 
     def due(self) -> bool:
         """Return True when the tree needs a refresh: at start, when asked, or on time.
@@ -406,19 +396,6 @@ def _parse(argv: list[str] | None, prog: str) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _settings_of(root: Path) -> Settings:
-    """Return the settings that the server keeps *root* with.
-
-    A file of the tree that nobody can read must not stop the other trees.
-    Leave out the files of the tree then. Each refresh reads them again, and
-    says why it leaves the tree out until they are correct.
-    """
-    try:
-        return load_settings(start=root)
-    except ConfigError:
-        return load_settings(projects=False)
-
-
 def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     """Run the server. Return an exit code.
 
@@ -427,7 +404,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     """
     args = _parse(argv, prog)
     setup_logging(color=False)
-    configured = list(_settings_of(Path.cwd()).serve_trees)
+    configured = list(settings_of(Path.cwd()).serve_trees)
     if args.service and not configured:
         # A service starts in the home directory, and keeping that would
         # embed every file of the user. It waits for a tree instead.
@@ -443,9 +420,10 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         print(plain_line(f"ish-serve: {root} is not a directory"), file=sys.stderr)
     if missing:
         return 1
-    first = _settings_of(roots[0])
-    setup_logging(verbosity=max(first.verbosity, args.verbose), color=False)
-    cap_blas_threads()
+    first = settings_of(roots[0])
+    verbosity = max(first.verbosity, args.verbose)
+    setup_logging(verbosity=verbosity, color=False)
+    indexer = bootstrap.build_indexer(verbosity)
 
     keepers: list[Keeper] = []
     complete = True
@@ -459,7 +437,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         shared = repository is not None and any(
             k.repository == repository for k in keepers
         )
-        keeper = Keeper(_settings_of(root), root, checkouts=not shared)
+        keeper = Keeper(settings_of(root), root, indexer, checkouts=not shared)
         other = keeper.other()
         if other is not None and other.left:
             # Two servers of one tree would write one status file.
@@ -504,8 +482,12 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         except KeyboardInterrupt:
             log.info("Stopping")
         finally:
-            for keeper in keepers:
-                keeper.close()
+            try:
+                indexer.stop()
+            finally:
+                # A second ctrl+c can end the wait for the indexer.
+                for keeper in keepers:
+                    keeper.close()
     return 0 if complete else 1
 
 

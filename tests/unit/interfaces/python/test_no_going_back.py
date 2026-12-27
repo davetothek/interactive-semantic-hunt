@@ -30,6 +30,7 @@ from ish.application.progress import LEFT, Progress
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces.cli.main import main
 from ish.interfaces.daemon import Keeper
+from ish.interfaces.indexer import InProcess
 from ish.interfaces.mcp.server import UNREAD_INDEX, IshTools
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
@@ -239,7 +240,7 @@ class TestTheFilesThatANewerIshDivided:
 
     def test_many_rounds_of_a_server_warn_once(self, divided, caplog) -> None:
         before = held(divided)
-        keeper = Keeper(Settings(refresh_seconds=0), divided)
+        keeper = Keeper(Settings(refresh_seconds=0), divided, InProcess())
         with caplog.at_level(logging.INFO, logger="ish"):
             assert [keeper.refresh() for _ in range(3)] == [False] * 3
         said = [r.levelno for r in caplog.records if r.message == told_of(divided)]
@@ -322,7 +323,7 @@ class TestAServerThatLeavesTheIndex:
     def older(self, divided, monkeypatch) -> Keeper:
         """A live server of this ish, which another program asks as a newer one."""
         monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-        keeper = Keeper(Settings(refresh_seconds=0), divided)
+        keeper = Keeper(Settings(refresh_seconds=0), divided, InProcess())
         assert keeper.refresh() is False
         monkeypatch.setattr(bootstrap, "CHUNKING_VERSION", NEWER)
         return keeper
@@ -364,7 +365,7 @@ class TestAServerThatLeavesTheIndex:
             ish.index()
         write(tmp_path / "earlier", "two")
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Embeds())
-        keeper = Keeper(Settings(refresh_seconds=0), tmp_path)
+        keeper = Keeper(Settings(refresh_seconds=0), tmp_path, InProcess())
         assert keeper.refresh() is False
         assert seen[0] is not None and seen[0].left == {divided: told_of(divided)}
 
@@ -386,7 +387,7 @@ class TestAServerThatLeavesTheIndex:
                 return super().embed_documents(texts)
 
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Embeds())
-        keeper = Keeper(Settings(refresh_seconds=0), tmp_path)
+        keeper = Keeper(Settings(refresh_seconds=0), tmp_path, InProcess())
         assert keeper.refresh() is True
         assert keeper.status().left == {tree: told_of(tree)}
 
@@ -395,7 +396,7 @@ class TestAServerThatLeavesTheIndex:
         """The first round of a second tree waits for the round of the first."""
         tree = request.getfixturevalue(newer)
         why = told_of(tree) if newer == "divided" else too_new(tree)
-        keeper = Keeper(Settings(refresh_seconds=0), tmp_path)
+        keeper = Keeper(Settings(refresh_seconds=0), tmp_path, InProcess())
         keeper.start()
         try:
             status = heartbeat.read(keeper.status_path)
@@ -409,7 +410,7 @@ class TestAServerThatLeavesTheIndex:
         """The refresh of the folder visits that index, and must not write it."""
         monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
         (divided / "sub").mkdir()
-        keeper = Keeper(Settings(refresh_seconds=0), divided / "sub")
+        keeper = Keeper(Settings(refresh_seconds=0), divided / "sub", InProcess())
         keeper.start()
         try:
             assert keeper.status().left == {divided: told_of(divided)}
@@ -430,7 +431,7 @@ class TestAServerThatLeavesTheIndex:
             ish.index()
         (broken / ".ish").mkdir()
         (broken / ".ish" / "config.toml").write_text("limit = [")
-        keeper = Keeper(Settings(refresh_seconds=0), tmp_path)
+        keeper = Keeper(Settings(refresh_seconds=0), tmp_path, InProcess())
         assert keeper.refresh() is False
         assert keeper.status().left == {divided: told_of(divided)}
 
@@ -443,7 +444,7 @@ class TestAServerThatLeavesTheIndex:
             raise OSError("no such disk")
 
         monkeypatch.setattr(bootstrap, "indexes_to_leave", fail)
-        keeper = Keeper(Settings(refresh_seconds=0), divided)
+        keeper = Keeper(Settings(refresh_seconds=0), divided, InProcess())
         with caplog.at_level(logging.INFO, logger="ish"):
             assert keeper.refresh() is False
         assert keeper.status().left == {divided: told_of(divided)}
@@ -457,8 +458,13 @@ class TestAServerThatLeavesTheIndex:
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
         write(tmp_path / "other", "alone")
         keepers = [
-            Keeper(Settings(refresh_seconds=0), divided),
-            Keeper(Settings(refresh_seconds=0), tmp_path / "other", checkouts=False),
+            Keeper(Settings(refresh_seconds=0), divided, InProcess()),
+            Keeper(
+                Settings(refresh_seconds=0),
+                tmp_path / "other",
+                InProcess(),
+                checkouts=False,
+            ),
         ]
         assert [keeper.refresh() for keeper in keepers] == [False, True]
         monkeypatch.setattr(bootstrap, "CHUNKING_VERSION", NEWER)

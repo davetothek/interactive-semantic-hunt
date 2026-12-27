@@ -10,7 +10,8 @@ hours or take all the memory:
   reader reads it.
 - ``seconds`` stops docling inside the child. The parent kills the
   process group of the child after ``wall`` seconds, so no process
-  that docling started outlives it.
+  that docling started outlives it. On POSIX the child also ends its
+  group within a second after the parent goes, whatever ended the parent.
 - On Linux the child limits its address space with ``RLIMIT_AS``, so
   an allocation past the limit fails in the child and not in the
   machine. Other platforms have no such limit that holds, and the
@@ -64,8 +65,8 @@ _BOOT = (
     "import json, sys\n"
     "sys.path[:] = json.loads(sys.argv[1])\n"
     "del sys.argv[1]\n"
-    "from ish.adapters.parser.pdf._child import main\n"
-    "sys.exit(main())\n"
+    "from ish.adapters.parser.pdf._child import run\n"
+    "sys.exit(run())\n"
 )
 """Start the child on the import path the parent gives it."""
 
@@ -228,7 +229,8 @@ def child_command(mode: str, limits: Limits) -> list[str]:
     """Return the command that runs the child as *mode* under *limits*.
 
     ``-I`` keeps the environment and the folder of the parent out of the
-    child, and the import path of the parent goes in as an argument.
+    child, and the import path of the parent goes in as an argument. The last
+    argument is this process, which the child must not outlive.
     """
     path = [entry for entry in sys.path if entry and os.path.isabs(entry)]
     return [
@@ -242,4 +244,5 @@ def child_command(mode: str, limits: Limits) -> list[str]:
         str(limits.file_bytes),
         str(limits.seconds),
         str(limits.memory_bytes),
+        str(os.getpid()),
     ]

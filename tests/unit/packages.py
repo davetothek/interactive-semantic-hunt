@@ -101,7 +101,7 @@ class Packages:
 
 def forget_packages() -> None:
     """Forget each package that this process read."""
-    _extensions._read.cache_clear()
+    _extensions._PACKAGES.clear()
     _plugins.extension_parsers.cache_clear()
     _plugins.parser_versions.cache_clear()
     _guarded.extension_sources.cache_clear()

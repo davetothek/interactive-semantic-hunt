@@ -88,6 +88,21 @@ def offline_pypi(monkeypatch):
     monkeypatch.setattr(updates, "pypi_version", lambda timeout=0: None)
 
 
+@pytest.fixture(autouse=True)
+def build_indexer(monkeypatch):
+    """Refresh in the process of the test where ``ish-serve`` starts a child.
+
+    The fakes of a test then reach the refresh. A test of the child itself
+    takes the real function, which this fixture returns.
+    """
+    from ish import bootstrap
+    from ish.interfaces.indexer import InProcess
+
+    real = bootstrap.build_indexer
+    monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: InProcess())
+    return real
+
+
 @pytest.fixture()
 def packages(tmp_path_factory, monkeypatch):
     """Give the test a directory of installed packages, and forget them after it."""
