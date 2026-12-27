@@ -31,6 +31,11 @@ SECOND_PORTS = {
     "ish.adapters.vector_store._catalog": "ish.application.ports.index_catalog",
 }
 
+# An adapter that is given an implementation of another port, by module, with the port.
+GIVEN_PORTS = {
+    "ish.adapters.daemon.mcp": "ish.application.ports.channel",
+}
+
 
 def test_an_adapter_package_imports_only_its_own_port() -> None:
     found = []
@@ -39,7 +44,7 @@ def test_an_adapter_package_imports_only_its_own_port() -> None:
         package = module if path.name == "__init__.py" else module.rpartition(".")[0]
         parts = module.split(".")
         own = f"ish.application.ports.{parts[2]}" if len(parts) > 2 else None
-        allowed = {own, SECOND_PORTS.get(module)}
+        allowed = {own, SECOND_PORTS.get(module), GIVEN_PORTS.get(module)}
         for name in imported(path.read_text(encoding="utf-8"), package):
             if not name.startswith("ish.application.ports."):
                 continue
