@@ -1,6 +1,6 @@
-"""Tell the clients of a tree that ``ish-serve`` keeps its index current.
+"""Tell the clients of a tree that ``ish-daemon`` keeps its index current.
 
-``ish-serve`` fills the index. Every client reads the index itself, so
+``ish-daemon`` fills the index. Every client reads the index itself, so
 nothing connects the two. A client must know one thing: whether a
 server is alive for the tree it asks about. A client that finds none
 brings the index up to date on its own. The server says so through a
@@ -42,20 +42,22 @@ STALE_SECONDS = 30.0
 class Status:
     """What a server last said about the tree it keeps current.
 
-    *updated* is the wall clock of the write. *refreshing* names the
-    step a refresh is at, or None between refreshes. *last_finished* is the
-    end of the last refresh that left no index out, or None. *last_round* is
-    the end of the last refresh, also of one that failed or left an index out,
-    or None. *stage*, *done*, *total*, and *step_tree* give the same step as
-    numbers, so a client draws a bar without reading the text: the stage of
-    ``Progress``, its counts, and the tree it reads when the refresh visits
+    *updated* is the wall clock of the write. *refreshing* names the step a
+    refresh is at, or None between refreshes. *last_finished* is the time since
+    which each index is checked: the end of the last complete check of the one
+    that waits longest. It is None when one has no such time. *last_round* is
+    the end of the last refresh of any of the indexes, also of one that failed
+    or left its index out, or None. *incomplete* says that the last refresh of
+    one of them did so. *stage*, *done*, *total*, and *step_tree* give the same
+    step as numbers, so a client draws a bar without reading the text: the stage
+    of ``Progress``, its counts, and the tree it reads when the refresh visits
     several. A status of an older server holds no numbers. *repository* and
-    *checkout* are what git says of the tree, so a client can tell
-    whether the refresh of the server reaches its own path. *index* is
-    the directory of the indexes the server writes, or None for a server
-    that does not say, which writes the default one. *left* maps the tree of
-    each index that the server must not write to the reason, such as the
-    index of a newer ish. The server keeps such an index of no client.
+    *checkout* are what git says of the tree, so a client can tell whether the
+    refresh of the server reaches its own path. *index* is the directory of the
+    indexes the server writes, or None for a server that does not say, which
+    writes the default one. *left* maps the tree of each index that the server
+    must not write to the reason, such as the index of a newer ish. The server
+    keeps such an index of no client.
     """
 
     tree: Path
@@ -72,6 +74,7 @@ class Status:
     total: int = 0
     step_tree: Path | None = None
     last_round: float | None = None
+    incomplete: bool = False
     left: Mapping[Path, str] = field(default_factory=dict)
 
     @property
@@ -83,11 +86,6 @@ class Status:
         its last refresh.
         """
         return self.last_finished if self.last_round is None else self.last_round
-
-    @property
-    def incomplete(self) -> bool:
-        """Return True when the last refresh failed or left an index out."""
-        return self.last_round is not None and self.last_round != self.last_finished
 
     def fresh(self, now: float | None = None) -> bool:
         """Return True while the server that wrote this counts as alive."""
@@ -107,13 +105,15 @@ class Status:
         return path == self.tree or self.tree in path.parents
 
 
-def _named(root: Path, suffix: str, environ: Mapping[str, str] | None) -> Path:
-    """Return the file of *root* with *suffix*, named the way its index is.
+def named(
+    resolved: Path, suffix: str, environ: Mapping[str, str] | None = None
+) -> Path:
+    """Return the file of the tree *resolved* with *suffix*, named as its index is.
 
     The name of the tree, then a digest of its full path, so two trees
-    of one name stay apart.
+    of one name stay apart. The caller resolved the path, so this reads no
+    disk.
     """
-    resolved = root.resolve()
     digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:12]
     name = resolved.name[:NAME_CHARS] or "root"
     return runtime_dir(environ) / f"{name}-{digest}{suffix}"
@@ -121,12 +121,12 @@ def _named(root: Path, suffix: str, environ: Mapping[str, str] | None) -> Path:
 
 def status_for(root: Path, environ: Mapping[str, str] | None = None) -> Path:
     """Return where the server of *root* writes its status."""
-    return _named(root, STATUS_SUFFIX, environ)
+    return named(root.resolve(), STATUS_SUFFIX, environ)
 
 
 def nudge_for(root: Path, environ: Mapping[str, str] | None = None) -> Path:
     """Return the file a client touches to ask the server of *root* for a refresh."""
-    return _named(root, NUDGE_SUFFIX, environ)
+    return named(root.resolve(), NUDGE_SUFFIX, environ)
 
 
 def write(path: Path, status: Status) -> None:
@@ -172,6 +172,7 @@ def read(path: Path) -> Status | None:
             total=int(raw.get("total") or 0),
             step_tree=_path_or_none(raw.get("step_tree")),
             last_round=None if ended is None else float(ended),
+            incomplete=bool(raw.get("incomplete")),
             left={Path(t): str(why) for t, why in raw.get("left", {}).items()},
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

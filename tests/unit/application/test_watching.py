@@ -524,3 +524,51 @@ class TestSeveralTrees:
         watching.begin(TREE)
         with pytest.raises(ValueError, match="runs now"):
             watching.begin(TREE)
+
+
+class TestAnIndexThatAnotherProgramHolds:
+    """Verify that a round that passed it by is still owed."""
+
+    def test_the_round_comes_again_soon_also_with_no_interval(
+        self, watching: Watching, clock: Clock
+    ) -> None:
+        watching.ask(TREE, reindex=True)
+        succeed(watching, interval=0)
+        watching.ask(TREE, reindex=True)
+        watching.passed(watching.begin(TREE), 4)
+        assert watching.due() == []
+        assert watching.seconds_until_due() == 4
+        clock.now += 4
+        again = watching.begin(TREE)
+        assert (again.create, again.reindex) == (True, True)
+
+    def test_it_is_no_failure(self, watching: Watching, clock: Clock) -> None:
+        watching.keep([TREE])
+        watching.passed(watching.begin(TREE), 4)
+        clock.now += 4
+        fail(watching)
+        assert watching.seconds_until_due() == WAITS[0]
+
+    def test_a_request_does_not_wait_for_that_time(
+        self, watching: Watching, clock: Clock
+    ) -> None:
+        watching.keep([TREE])
+        watching.passed(watching.begin(TREE), 4)
+        watching.ask(TREE)
+        assert watching.due() == [TREE]
+
+    def test_a_request_during_the_round_is_due_at_once(
+        self, watching: Watching
+    ) -> None:
+        watching.keep([TREE])
+        begun = watching.begin(TREE)
+        watching.ask(TREE)
+        watching.passed(begun, 4)
+        assert watching.due() == [TREE]
+
+    def test_a_late_report_changes_nothing(self, watching: Watching) -> None:
+        watching.keep([TREE])
+        begun = watching.begin(TREE)
+        watching.succeeded(begun, 30)
+        watching.passed(begun, 4)
+        assert watching.seconds_until_due() == 30

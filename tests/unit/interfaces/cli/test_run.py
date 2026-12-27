@@ -34,18 +34,18 @@ class TestComplete:
         assert through_ish
 
 
-class TestServe:
-    def test_it_starts_the_server_of_ish_serve(self, project: Path, capsys) -> None:
-        assert run(["serve", str(project / "nowhere")]) == 1
-        assert "is not a directory" in capsys.readouterr().err
+class TestDaemon:
+    def test_it_starts_the_program_of_ish_daemon(self, project: Path, capsys) -> None:
+        assert run(["daemon"]) == 0
+        assert "serve_trees names no tree" in capsys.readouterr().err
 
     def test_the_usage_names_the_command_given(self, capsys) -> None:
         with pytest.raises(SystemExit):
-            run(["serve", "--help"])
-        assert capsys.readouterr().out.startswith("usage: ish serve ")
+            run(["daemon", "--help"])
+        assert capsys.readouterr().out.startswith("usage: ish daemon ")
         with pytest.raises(SystemExit):
             daemon.main(["--help"])
-        assert capsys.readouterr().out.startswith("usage: ish-serve ")
+        assert capsys.readouterr().out.startswith("usage: ish-daemon ")
 
 
 class TestMcp:
@@ -101,8 +101,19 @@ class TestTheSearchProgram:
     def test_two_dashes_make_a_program_word_a_query(self, monkeypatch) -> None:
         seen: list[list[str]] = []
         monkeypatch.setattr(search_program, "main", lambda argv: seen.append(argv) or 0)
-        assert run(["--", "serve"]) == 0
-        assert seen == [["--", "serve"]]
+        assert run(["--", "daemon"]) == 0
+        assert seen == [["--", "daemon"]]
+
+    def test_serve_is_no_command(self, monkeypatch, capsys) -> None:
+        """The line searches then, as it does for each word that is no command."""
+        seen: list[list[str]] = []
+        monkeypatch.setattr(search_program, "main", lambda argv: seen.append(argv) or 0)
+        assert run(["serve"]) == 0
+        assert seen == [["serve"]]
+        monkeypatch.undo()
+        with pytest.raises(SystemExit):
+            run(["--help"])
+        assert " serve " not in capsys.readouterr().out
 
     def test_the_command_line_of_the_process_is_the_default(
         self, project: Path, monkeypatch, capsys

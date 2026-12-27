@@ -30,7 +30,7 @@ PROGRAMS = (
     "doctor",
     "update",
     "mcp",
-    "serve",
+    "daemon",
     "complete",
 )
 
@@ -38,8 +38,8 @@ PROGRAMS = (
 def run(argv: list[str] | None = None) -> int:
     """Run the program the first word names. Return an exit code.
 
-    ``mcp``, ``serve``, ``complete``, ``gui``, ``doctor``, and ``service``
-    are programs of their own, which ``ish-mcp``, ``ish-serve``,
+    ``mcp``, ``daemon``, ``complete``, ``gui``, ``doctor``, and ``service``
+    are programs of their own, which ``ish-mcp``, ``ish-daemon``,
     ``ish-complete``, and ``ish-gui`` also start. ``install`` and
     ``uninstall`` set up what works beside ish. ``update`` installs a
     newer ish. ``remote`` is the program that reads the tree of a server.
@@ -76,10 +76,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.cli import complete
 
         return complete.main(words[1:])
-    if command == "serve":
+    if command == "daemon":
         from ish.interfaces import daemon
 
-        return daemon.main(words[1:], prog="ish serve")
+        return daemon.main(words[1:], prog="ish daemon")
     if command == "mcp":
         from ish.interfaces.mcp import server
 

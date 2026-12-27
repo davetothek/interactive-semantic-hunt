@@ -64,7 +64,7 @@ class TestAFailureOfTheEnvironment:
     def test_the_reader_rests_for_the_rest_of_the_run_and_the_next_hour(
         self, monkeypatch, clock
     ) -> None:
-        """ish-serve refreshes every 30 s. One child a PDF each time is a loop."""
+        """ish-daemon refreshes every 30 s. One child a PDF each time is a loop."""
         asked = _failing(monkeypatch, ChildFailed("no weights"))
         first = self._docling()
         for _ in range(3):

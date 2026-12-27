@@ -89,7 +89,7 @@ class Refresher:
         index, so the first question does not wait for it. It gives a
         failure of the refresh to *on_error*, and a failure of the model
         to *on_model_error*. Each callback runs on the thread of the
-        work. The session refreshes nothing when ``ish-serve`` keeps the
+        work. The session refreshes nothing when ``ish-daemon`` keeps the
         tree. It builds no index for a tree with none, unless a person asked
         for that and *build* says so.
         """

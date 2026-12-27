@@ -806,7 +806,7 @@ class Settings:
         default=(),
         metadata=_opt(
             STORAGE,
-            "Trees that ish serve keeps current when it names none.",
+            "Trees that ish daemon keeps current.",
             tree=False,
             nargs="+",
             metavar="TREE",
@@ -2074,7 +2074,7 @@ def refused_from_a_tree(options: Iterable[Field[Any]]) -> tuple[str, ...]:
 # who gets the text of the tree. A tree that names the Ollama daemon
 # chooses where that text and each query go. A tree that sets the
 # directory of the indexes chooses the stored text that a search and an
-# answer read. A tree that names the trees of `ish serve` makes it read a
+# answer read. A tree that names the trees of `ish daemon` makes it read a
 # folder outside the tree. The pull of a model, the question to PyPI, and
 # the parsers of the user are choices for the machine, and hold for every
 # tree.

@@ -21,11 +21,11 @@ def no_index(tree: Path, *, on_a_server: bool = False, building: bool = False) -
 
     Every interface shows this text, so a search, a listing, and a check
     name the same command. Only a refresh reads a tree *on_a_server*.
-    With *building*, an ``ish-serve`` builds the index now, so the text
+    With *building*, an ``ish-daemon`` builds the index now, so the text
     asks for no second build.
     """
     if building:
-        return f"{tree} has no index yet. ish-serve is building it."
+        return f"{tree} has no index yet. ish-daemon is building it."
     command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
     return f"{tree} has no index yet. Run {command} to make one."
 
@@ -100,13 +100,13 @@ def last_check(checks: Collection[float | None], now: float) -> str:
 def not_kept(under: Path, checks: Mapping[Path, float | None], now: float) -> str:
     """Return what a search of *under* says of the indexes below it that it reads.
 
-    The search refreshes none of them, and no ``ish-serve`` keeps them. *checks*
+    The search refreshes none of them, and no ``ish-daemon`` keeps them. *checks*
     maps the tree of each to the end of its last complete check.
     """
     one = len(checks) == 1
     return (
         f"Reading {len(checks)} stored {'index' if one else 'indexes'} under {under} "
-        "that no ish-serve keeps current, without refreshing them: "
+        "that no ish-daemon keeps current, without refreshing them: "
         f"{named_trees(list(checks))}. "
         f"Last complete check{'' if one else ' of the oldest'}: "
         f"{last_check(checks.values(), now)}. "

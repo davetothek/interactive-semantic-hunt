@@ -366,7 +366,7 @@ class TestRefreshTrees:
                 [REPO / "a", REPO / "b"], {}, Files(), opener, kept={REPO / "a"}
             )
         assert done == [REPO / "b"]
-        assert f"ish-serve keeps {REPO / 'a'} current. Leaving them out." in (
+        assert f"ish-daemon keeps {REPO / 'a'} current. Leaving them out." in (
             caplog.text
         )
 
@@ -525,7 +525,7 @@ class TestRefreshTrees:
     def test_an_index_that_does_not_lock_warns_once_until_it_locks(
         self, caplog
     ) -> None:
-        """ish-serve wrote the same warning each half minute."""
+        """ish-daemon wrote the same warning each half minute."""
         rounds = ["no lock", "no lock", "no space", None, "no space"]
         with caplog.at_level(logging.INFO, logger="ish"):
             for text in rounds:

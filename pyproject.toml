@@ -123,7 +123,7 @@ docs = [
 [project.scripts]
 ish = "ish.interfaces.cli:run"
 ish-mcp = "ish.interfaces.mcp.server:main"
-ish-serve = "ish.interfaces.daemon:main"
+ish-daemon = "ish.interfaces.daemon:main"
 ish-complete = "ish.interfaces.cli.complete:main"
 ish-gui = "ish.interfaces.cli.gui:program"
 

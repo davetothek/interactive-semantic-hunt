@@ -92,9 +92,9 @@ writes it. Only one program writes it. The others do one of these:
 |---|---|
 | A search, a question | It does not wait. It leaves out the refresh of that index and reads what is stored. `-v` shows a line that says so. |
 | The picker, a chat, the window | It reads what is stored at once. Behind that, it looks again each second, and refreshes when the other program ends. The status line says that it waits. |
-| `ish-mcp`, `ish-serve` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. `index_status` of `ish-mcp` says that it waits. |
+| `ish-mcp`, `ish-daemon` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. `index_status` of `ish-mcp` says that it waits. |
 | Refresh in the window | It waits behind the window and says so, and then refreshes the index. The window stays in use. To open another tree ends the wait of the open tree. To open, remove, or delete a tree of the list ends the wait of that tree. |
-| `ish index`, `ish --refresh`, `ish-serve --once` | It waits, says so, and then refreshes the index. When a `--forget` came first, it builds the index again. |
+| `ish index`, `ish --refresh` | It waits, says so, and then refreshes the index. When a `--forget` came first, it builds the index again. |
 | `ish --forget`, `ish --sweep` | It waits, says so, and then does its work. `--sweep` waits for each index of the repository. The first refresh of a new index of the repository waits for a sweep. |
 | Delete the index in the window | It deletes nothing and says who writes the index. |
 
@@ -108,18 +108,18 @@ The system frees the lock when a program ends or dies, so the file alone
 says nothing. ish never deletes the file, and `ish --forget` leaves it. Do not
 delete it while a program uses the index, because a second program can then
 write beside the first. An ish release with no such lock ignores it, so start
-each `ish serve` and `ish mcp` that runs again after an update.
+each `ish daemon` and `ish mcp` that runs again after an update.
 
 Where the file system has no locks, ish warns once and goes on without one.
 When the lock file does not open, nobody can tell whether another program
 writes the index. `ish index`, `--refresh`, `--forget`, and `--sweep` then stop
 with an error that names the file, and a search warns and reads what is stored.
 The usual cause is a file that root or another user owns. Give it to your user
-with `chown`. `ish-serve` warns once, tries again on its interval, and records
-no finished refresh for that round, so `ish doctor` shows the time of the last
-complete one. A client of a live server leaves the refresh to it and sees no
-error. The log of the server names the index, and `ish doctor` says that the
-last round of the server did not refresh each index.
+with `chown`. `ish-daemon` warns once, tries again after 30 s and then less often,
+and records no finished refresh for that round, so `ish doctor` shows the time of the last
+complete one. A client of a live daemon leaves the refresh to it and sees no
+error. The log of the daemon names the index, and `ish doctor` says that the
+last round did not refresh each index.
 
 ## Two releases of ish and one index
 
@@ -135,7 +135,7 @@ takes no index back:
 
 `ish index` ends with an error and exit 1 for such an index. The picker, a chat,
 and the window say why it stays as it is, and show its results when they can read
-it. `ish serve` and `ish mcp` go on with their other trees. Update the older ish
+it. `ish daemon` and `ish mcp` go on with their other trees. Update the older ish
 to end each case, or install the package that is not there. `ish --version` gives
 the release.
 
@@ -144,29 +144,29 @@ parent leaves such an index out and names it, because the search changes nothing
 The next refresh of the tree brings the index to the tables of this ish. So run
 `ish --refresh PARENT` once, or search the tree itself.
 
-An `ish-serve` that leaves an index says so in its status, before it refreshes
+An `ish-daemon` that leaves an index says so in its status, before it refreshes
 its first tree. Each client of this release then refreshes that index itself,
-and does not wait for the server.
-`ish doctor` names the server and its reason. Update the ish of that server, and
-start the server again.
+and does not wait for the daemon.
+`ish doctor` names the daemon and its reason. Update the ish of that daemon, and
+start it again.
 
 To give the files of an index to the older ish all the same, run
 `ish index --reindex PATH` with it. The newer ish then divides them again on its
 next refresh. For a tree on a server, run `ish --refresh --reindex PATH`. The
-command leaves the work to an `ish-serve` that keeps the tree. So stop an
-`ish-serve` of the newer ish first. `--reindex` does not take an index that
+command leaves the work to an `ish-daemon` that keeps the tree. So stop an
+`ish-daemon` of the newer ish first. `--reindex` does not take an index that
 needs a package, and cannot take one whose tables are too new. To use the older
 ish there, delete the index with `ish --forget PATH`, and build it again with
 `ish index PATH`.
 
 A release up to 0.29.0 does not know this rule. It takes the index of a newer ish
-and builds it again. So start each `ish serve` and `ish mcp` again after an
+and builds it again. So start each `ish daemon` and `ish mcp` again after an
 update. Two installs of one release with other options in their config files, or
 with other versions of a package, still take one index from each other in turn.
 
 When a file of the index is damaged, ish cannot change the tables for a new
 release. It changes nothing, and each command of the tree names the file. A search
-of a folder above it warns once and answers from the other indexes. `ish serve`
+of a folder above it warns once and answers from the other indexes. `ish daemon`
 goes on with its other trees. For a damaged index, run the command that ish gives,
 `ish --forget PATH`, and build the index again. That command also deletes each
 index of a folder below `PATH`. For a damaged store of vectors, delete the file
@@ -175,56 +175,93 @@ on its next refresh.
 
 ## Keep the index current
 
-`ish-serve` keeps the indexes of a tree current, for every client that
-reads them. It refreshes the tree as soon as it starts, then every
+`ish daemon` keeps the indexes of your trees current, for every client that
+reads them. It refreshes each tree as soon as it starts, then every
 `refresh_seconds`, 30 by default, or when a client asks, and it answers no
-query:
+query. It keeps the trees that `serve_trees` names. Add them once, then start
+it:
 
 ```sh
-ish-serve /path/to/tree
+ish service add ~/src/firmware ~/src/specs
+ish daemon
 ```
 
-One server keeps several trees current, one refresh at a time, so the
-trees wait for the embedding backend in turn and not against each other:
-
-```sh
-ish serve ~/src/firmware ~/src/specs
-```
-
-With no tree on the line, the server keeps the trees that `serve_trees`
-names in the config file of the user, and else the working directory:
+It runs in the terminal until ctrl+c or `SIGTERM`. To start it at login in
+place of that, [run it as a service](#run-it-as-a-service). `ish service add`
+writes the trees to the config file of the user, and you can write them there
+yourself:
 
 ```toml
 serve_trees = ["~/src/firmware", "~/src/specs"]
 ```
 
+A container or a script can name them in a variable, separated by commas:
+
+```sh
+ISH_SERVE_TREES=/srv/docs ish daemon
+```
+
+To refresh a tree once, such as in a cron job or a hook, run `ish index PATH`.
+To refresh each index below a path too, and its trees on a server, run
+`ish --refresh PATH`. Both wait for another program that refreshes the index.
+While a daemon keeps the tree, they ask the daemon and do not wait.
+
+One daemon keeps all trees, one refresh at a time, so the trees wait for the
+embedding backend in turn and not against each other. A second `ish daemon` of
+the same user says so and exits. So a shell hook may start one without checking
+first. A lock file in the data directory of the user decides which one stays.
+Where the disk has no file locks, the daemon warns, and a second one that starts
+before the first has written a status file stays too. The daemon reads
+`serve_trees` as it starts, so start it again after you change the list in the
+file.
+
 Each tree keeps a status file of its own, and reads its own config. The
 config files alone decide
 [what its index holds](configuration.md#options-that-decide-what-an-index-holds),
-never a variable of the shell that started the server. When it cannot read
-a config file, the server warns once, leaves that tree as it is, and keeps the
-others current. It tries again at each refresh.
+never a variable of the shell that started the daemon. When ish cannot read
+the config file of a tree, the daemon warns, leaves that tree as it is, and keeps
+the others current. After a failed refresh it tries again after 30 seconds, then
+after 1, 5, and 30 minutes. A client that asks for a refresh ends the wait.
 
-A tree inside another tree of the same server is kept with it. Subtrees
-of one repository are each kept, and the first one also refreshes the
-indexes of the other checkouts of the repository, such as a worktree.
+A path can hold several indexes, and one above it can hold its files. The daemon
+keeps each of them, and those of every other checkout of the repository, such as
+a worktree, wherever it is on the disk. A path inside another path of the list
+is kept with it, unless it is a link that leads out of that path. When a path is
+gone, the daemon warns, removes its status, and leaves its index as it is. It
+looks again after the same waits, so a disk that comes back is kept again.
 
-The server refreshes each index in a child process, one at a time. The child
+Each index is refreshed on the `refresh_seconds` of its own tree. With 0, it is
+refreshed as the daemon starts and when a client asks. Every client leaves the
+index to the daemon, so such an index can miss your last edits. The last refresh
+that `ish service` and `ish doctor` show is the one of the index that waits
+longest.
+
+The daemon builds no new index below a path, and none for a new worktree. While
+it keeps the path, `ish index` leaves such a folder to the daemon and builds none
+either. To add one, stop the daemon, build the index, and start the daemon again:
+
+```sh
+ish service stop
+ish index ~/src/specs/new
+ish service start
+```
+
+The daemon refreshes each index in a child process, one at a time. The child
 leaves after a refresh that changed an index, and gives its memory back. The
-server itself keeps about 32 MB. The list of processes shows the child as
-`python -P -m ish.interfaces.indexer`.
+daemon itself keeps about 30 MB, and asks the disk nothing about a tree. The
+list of processes shows the child as `python -P -m ish.interfaces.indexer`.
 
 A stop ends the refresh, and each file that the refresh wrote stays in the
 index. The next refresh goes on from there:
 
 | System | What a stop does |
 |---|---|
-| Linux, macOS | ctrl+c or `SIGTERM` ends the child and then the server, also in the middle of a refresh. The server kills a child that does not end in 6 seconds. A child whose server was killed ends by itself. |
-| Windows | ctrl+c ends the server within about a second, and the child ends with it. When docling reads a PDF at that time, that reader goes on to the end of the PDF. |
+| Linux, macOS | ctrl+c or `SIGTERM` ends the child and then the daemon, also in the middle of a refresh. The daemon kills a child that does not end in 6 seconds. A child whose daemon was killed ends by itself. |
+| Windows | ctrl+c ends the daemon within about a second, and the child ends with it. When docling reads a PDF at that time, that reader goes on to the end of the PDF. |
 
 ### Run it as a service
 
-`ish service` runs `ish serve` as a service of the user, which starts at
+`ish service` runs `ish daemon` as a service of the user, which starts at
 login and keeps the trees of `serve_trees` current:
 
 ```sh
@@ -235,8 +272,8 @@ ish service
 
 ```text
 service: installed, running
-  ~/src/firmware  ish-serve 4242, embedding, last refresh 40 s ago
-  ~/src/specs  ish-serve 4242, waiting, last refresh 3 min ago
+  ~/src/firmware  ish-daemon 4242, embedding, last refresh 40 s ago
+  ~/src/specs  ish-daemon 4242, waiting, last refresh 3 min ago
 ```
 
 `add` and `remove` change `serve_trees` and start a running service
@@ -246,64 +283,59 @@ and removes it. No step needs the rights of an administrator:
 
 | System | The service is |
 |---|---|
-| Linux | a unit of the systemd user manager, `~/.config/systemd/user/ish-serve.service` |
-| macOS | a LaunchAgent, `~/Library/LaunchAgents/io.github.davetothek.ish.serve.plist` |
-| Windows | a task of the Task Scheduler, `ish-serve`, at logon |
+| Linux | a unit of the systemd user manager, `~/.config/systemd/user/ish-daemon.service` |
+| macOS | a LaunchAgent, `~/Library/LaunchAgents/io.github.davetothek.ish.daemon.plist` |
+| Windows | a task of the Task Scheduler, `ish-daemon`, at logon |
 
-The service runs the server with the Python that ish runs on, so it
+The service runs the daemon with the Python that ish runs on, so it
 needs no `ish` on the `PATH`. On Linux and macOS it keeps the `PATH` of
 the shell that installed it. Each tree that a service keeps waits for
 the embedding backend in turn, so a few large trees keep it busy.
+
+A release up to 0.29.0 installed a service named `ish-serve`. Its command line
+names an option that is gone, so it ends with an error after the update. Run
+`ish install service` once. It removes that service and installs this one, and
+`ish uninstall service` removes both.
 
 The Service card in Trees of `ish gui` does the same, and the switch
 Keep current of each tree adds it to `serve_trees`. `ish doctor` says
 whether the service runs.
 
-The server writes a status file under `$XDG_RUNTIME_DIR/ish/`, named after
-the tree the way its index file is, every few seconds while it runs. Every
+The daemon writes a status file for each path of the list under `$XDG_RUNTIME_DIR/ish/`, named after
+the path the way its index file is, every few seconds while it runs. Every
 client reads the index itself. It walks up from the path it asks about, and
-when it finds the status of a live server whose refresh reaches that path,
-it leaves the refreshing to the server and reads what is stored:
+when it finds the status of a live daemon whose refresh reaches that path,
+it leaves the refreshing to the daemon and reads what is stored:
 
 - `ish "query" path` walks nothing and embeds nothing before it answers.
   Measured on a firmware tree of 6,266 chunks, a cold query took 691 ms on
-  its own and 274 ms beside a server, the difference being the walk of the
-  tree. While the server is mid-refresh, the run says so on stderr, with
-  the step the server is at, how fast it embeds, and about how long is
+  its own and 274 ms beside a daemon, the difference being the walk of the
+  tree. While the daemon is mid-refresh, the run says so on stderr, with
+  the step the daemon is at, how fast it embeds, and about how long is
   left, because the answer may not hold the latest edit yet.
-- `ish-mcp` starts no refresh thread for a tree the server keeps, and
-  `refresh_index` asks the server for a refresh now. `index_status` reports
-  what the server is doing.
+- `ish-mcp` starts no refresh thread for a tree the daemon keeps, and
+  `refresh_index` asks the daemon for a refresh now. `index_status` reports
+  what the daemon is doing.
 - Nothing in the editor clients changes.
 
 A search goes first. Ollama serves one embedding request at a time, so a
-query that arrives while the server embeds waits for the text in flight, and
-for nothing else: the server sends one text a request, the query leaves a
-marker under the runtime directory, and the server holds its next request
-back for 2 seconds after the last query. Measured beside a server embedding
+query that arrives while the daemon of ish embeds waits for the text in flight, and
+for nothing else: the daemon sends one text a request, the query leaves a
+marker under the runtime directory, and the daemon holds its next request
+back for 2 seconds after the last query. Measured beside a daemon embedding
 chunks of about 250 tokens while a picker types 0.3 s apart, the first
 keystroke costs 115 ms and every keystroke after it 23 ms, which is what a
-query costs beside an idle daemon. Beside chunks of about 1000 tokens the
-first keystroke costs 45 ms, since the daemon reads a long text in pieces
-and the query slips in between them. One text a request costs the server about
+query costs beside an idle Ollama. Beside chunks of about 1000 tokens the
+first keystroke costs 45 ms, since Ollama reads a long text in pieces
+and the query slips in between them. One text a request costs the daemon about
 a fifth of its throughput on small chunks and nothing on large ones, and
 changes no vector.
 
-Without a server everything works as before: `ish` brings the index up to
+Without a daemon everything works as before: `ish` brings the index up to
 date in front of the answer, behind a line that shows what it is doing, and
-`ish-mcp` refreshes on a thread of its own. A server that was killed leaves
+`ish-mcp` refreshes on a thread of its own. A daemon that was killed leaves
 a status file nobody writes, and after 30 seconds the clients read past it
-and refresh themselves again. A second `ish-serve` for the same tree exits
-at once, so a shell hook may start one without checking first, and one that
-finds the status of a dead server takes its place.
-
-One server keeps a whole repository current: every index at or below its
-tree, and every index of another checkout of the same repository, wherever
-that worktree is on disk. A second `ish-serve` for any checkout of the
-repository exits at once, and a server whose own tree is deleted stops.
-`--once` refreshes once and exits, for a cron job or a hook. It waits for
-another program that refreshes one of the indexes, and it exits with 1 when
-it did not refresh each index.
+and refresh themselves again. A new daemon takes its place at once.
 
 ## Worktrees and other checkouts
 

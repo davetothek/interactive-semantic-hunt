@@ -11,7 +11,13 @@ from pathlib import Path
 from ish import programs
 from ish.application.ports.service_manager import ServiceError, ServiceState
 
-NAME = "ish-serve"
+NAME = "ish-daemon"
+
+REPLACED = "ish-serve"
+"""The service of a release up to 0.29.0. Its command line starts nothing now.
+
+``install()`` and ``uninstall()`` remove it, so no two services start at login.
+"""
 
 Run = Callable[..., subprocess.CompletedProcess]
 

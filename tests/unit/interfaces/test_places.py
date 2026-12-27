@@ -550,7 +550,7 @@ class TestWhereThePersonCanGo:
         monkeypatch.setattr(service, "kept", broken)
         here = held(Tree(), known=places._known_trees)
         assert [row.place.name for row in here.rows()] == ["app", "kept"]
-        assert here.unread == "The list has no tree of ish-serve: Permission denied"
+        assert here.unread == "The list has no tree of ish-daemon: Permission denied"
 
     def test_the_trees_of_the_service_are_read_from_it(self, monkeypatch) -> None:
         alive = SimpleNamespace(tree=Path("/live"), status=object())

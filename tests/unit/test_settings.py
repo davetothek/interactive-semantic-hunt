@@ -720,7 +720,7 @@ class TestAFileInATreeChoosesNoReader:
 class TestAFileInATreeSetsNothingOfTheMachine:
     """These options concern the machine of the user, and not one tree.
 
-    ``serve_trees`` names the trees that ``ish serve`` reads, and each can
+    ``serve_trees`` names the trees that ``ish daemon`` reads, and each can
     be a folder outside the tree that names it.
     """
 

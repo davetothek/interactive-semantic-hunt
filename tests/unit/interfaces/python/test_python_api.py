@@ -159,7 +159,7 @@ class TestRefreshAll:
 
 
 class TestWhoKeepsTheTrees:
-    """Verify the one answer to which trees a live ish-serve keeps current.
+    """Verify the one answer to which trees a live ish-daemon keeps current.
 
     ish doctor, run from the parent of nine trees that each had a live
     server, warned that it read all nine without a refresh, because no
@@ -549,7 +549,7 @@ class TestWarmUp:
 
 
 class TestKeptByAServer:
-    """Verify the session leaves the refresh to ish-serve when one keeps the tree."""
+    """Verify the session leaves the refresh to ish-daemon when one keeps the tree."""
 
     @staticmethod
     def _stored(project: Path) -> Ish:
@@ -582,7 +582,7 @@ class TestKeptByAServer:
             assert ish.kept_by() is not None
             ish.index()
         assert walked == []
-        assert caplog.text.count("ish-serve keeps") == 1
+        assert caplog.text.count("ish-daemon keeps") == 1
 
     def test_a_stale_server_is_read_past(self, project: Path, offline) -> None:
         self._keep(project, updated=0.0)
@@ -2038,7 +2038,7 @@ class TestAReadBuildsNoIndex:
         status = heartbeat.Status(tree=ish.path, pid=7, updated=time.time())
         monkeypatch.setattr(Ish, "kept_by", lambda self: status)
         assert ish.no_index() == no_index(ish.path, building=True)
-        assert "ish-serve is building it" in (ish.no_index() or "")
+        assert "ish-daemon is building it" in (ish.no_index() or "")
 
 
 class TestATreeBesideAnIndexedPlace:

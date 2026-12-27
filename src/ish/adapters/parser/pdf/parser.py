@@ -43,7 +43,7 @@ PDF_PARSERS = (TEXT, DOCLING)
 BACKOFF_SECONDS = 3_600
 """How long a reader rests after a failure of the environment.
 
-``ish-serve`` refreshes every 30 s, and each refresh would start one
+``ish-daemon`` refreshes every 30 s, and each refresh would start one
 child for each PDF, only to meet the same missing model again.
 """
 

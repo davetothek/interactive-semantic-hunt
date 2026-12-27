@@ -47,7 +47,7 @@ and now loads counts as a change, such as after you install a library that it
 imports. ish does not see another change of code that a parser imports from
 another place. Run `ish index --reindex` after such a change.
 
-`ish serve` and the background refresh of `ish mcp` use the new parser from
+`ish daemon` and the background refresh of `ish mcp` use the new parser from
 their next refresh. Every other program that you keep open keeps the parsers
 it started with: the picker, a chat, the window, and a Python session. `ish mcp`
 also keeps them to read the text of an answer. Start such a program again after
@@ -58,7 +58,7 @@ every file that it reaches.
 Give the same parsers to every program that refreshes one tree. Otherwise each
 refresh reads again every file that it reaches, in turn. This happens when one
 program runs with `--no-plugins`, or cannot import a library that a parser
-needs. It also happens when an `ish serve` or an `ish mcp` from before an
+needs. It also happens when an `ish daemon` or an `ish mcp` from before an
 update still runs.
 
 **A backend** subclasses `PrefixingEmbedder`, implements `_embed(texts)` and
@@ -108,7 +108,7 @@ link = "https://wiki.example.com/handbook/{path}"
 An extension is code, so ish loads only the packages that you name. A
 config file in a tree cannot name one. `ish doctor` lists what each
 package gives, or why it did not load. Start a resident program, such as
-`ish-mcp` or `ish-serve`, again after you install or update a package.
+`ish-mcp` or `ish-daemon`, again after you install or update a package.
 The next refresh that reaches a file then reads it again when a package with
 a parser came, went, or has another version. When you change a parser and
 keep its version, run `ish index --reindex`.

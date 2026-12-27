@@ -796,7 +796,7 @@ class TestSourceGlobs:
 class TestAScanAboveTheSourcesAppliesTheirGlobs:
     """A scan of the folder that holds several sources read each one whole.
 
-    ish-serve refreshes /docs, which holds three sources, before it
+    ish-daemon refreshes /docs, which holds three sources, before it
     refreshes each source. That pass wrote back the 4,869 chunks of the
     files the sources exclude, and the pass of each source pruned them
     again, every 30 s.

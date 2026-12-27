@@ -2,7 +2,7 @@
 
 Three cards sit at the top: the service, the embedder, and the health
 of ish. Below them, each tree of this machine shows how fresh its index
-is, and whether ``ish serve`` keeps it current. A last row signs this
+is, and whether ``ish daemon`` keeps it current. A last row signs this
 machine in to the server that ``remote`` names.
 
 When the window opens a tree, the index of the tree refreshes on a
@@ -69,7 +69,7 @@ REFRESHING_NOW = "The index of this tree refreshes now."
 
 # What the window says when a server would build a deleted index again.
 KEPT = (
-    "ish serve keeps {name} current and would build its index again. "
+    "ish daemon keeps {name} current and would build its index again. "
     "Turn off Keep current for it first."
 )
 
@@ -228,8 +228,9 @@ def freshness(
     servers = [s for s in keepers.servers.values() if s is not None]
     if servers and not keepers.unkept:
         finished = [s.last_finished for s in servers if s.last_finished]
-        if finished:
-            held += f" · {ago(now - max(finished))} ago"
+        if len(finished) == len(servers):
+            # Of several, tell of the one that waits longest.
+            held += f" · {ago(now - min(finished))} ago"
         return Fresh(doctor.OK, sentence(index_words(Index.UP_TO_DATE)), held)
     if left:
         return Fresh(doctor.WARN, sentence(index_words(Index.LEFT)), held)
@@ -239,7 +240,7 @@ def freshness(
         return Fresh(
             doctor.OK,
             sentence(index_words(Index.INDEXED)),
-            f"{held} · ish serve does not run",
+            f"{held} · ish daemon does not run",
         )
     return Fresh(
         doctor.OK,
@@ -894,8 +895,8 @@ class TreesView:
         self.render_rows()
         if shown:
             self._say(
-                f"{name} stays in the list while ish serve keeps it. "
-                "Stop that server to remove the row."
+                f"{name} stays in the list while ish daemon keeps it. "
+                "Stop the daemon to remove the row."
             )
         elif tree == self.home.session.path:
             self._say(f"{name} stays open until you open another tree.")
@@ -967,17 +968,17 @@ class TreesView:
             return None
         if server.left:
             return (
-                f"ish serve runs for {server.tree} and would build the index of "
-                f"{name} again. Stop that server first."
+                f"ish daemon runs for {server.tree} and would build the index of "
+                f"{name} again. Stop the daemon first."
             )
         if server.tree == tree:
             return (
-                f"ish serve keeps {name} current and would build its index again. "
-                "Stop that server first."
+                f"ish daemon keeps {name} current and would build its index again. "
+                "Stop the daemon first."
             )
         return (
-            f"ish serve keeps {server.tree} current, which holds {name}. "
-            "Stop that server first."
+            f"ish daemon keeps {server.tree} current, which holds {name}. "
+            "Stop the daemon first."
         )
 
     @anchored
@@ -1080,12 +1081,12 @@ class TreesView:
                     "  ".join(f"{name} {count}" for name, count in languages.items())
                 ).classes("ish-muted text-sm")
             if not keepers.unkept:
-                ui.label("ish-serve keeps this index current.").classes(
+                ui.label("ish-daemon keeps this index current.").classes(
                     "ish-muted text-sm"
                 )
             elif keepers.kept:
                 ui.label(
-                    f"ish-serve keeps {len(keepers.kept)} of "
+                    f"ish-daemon keeps {len(keepers.kept)} of "
                     f"{len(keepers.servers)} indexes current."
                 ).classes("ish-muted text-sm")
             if status.get("missing"):
@@ -1093,7 +1094,7 @@ class TreesView:
 
     @anchored
     async def keep(self, tree: Path, on: bool) -> None:
-        """Keep *tree* current with ish serve, or stop keeping it."""
+        """Keep *tree* current with ish daemon, or stop keeping it."""
         if on:
             await self.service.change_served(add=[str(tree)])
         else:
@@ -1228,7 +1229,7 @@ class TreesView:
         the refresh runs, or why it failed. The status line and the pill
         show each step, as for Refresh. A refresh that showed a step
         shows the results and the status again at its end. The session
-        refreshes nothing for a tree that ``ish serve`` keeps, and builds
+        refreshes nothing for a tree that ``ish daemon`` keeps, and builds
         no index for a tree with none.
 
         A Refresh that a person asked for and that waits for another

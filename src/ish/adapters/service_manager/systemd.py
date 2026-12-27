@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from ish.adapters.service_manager._manager import NAME, Manager
+from ish.adapters.service_manager._manager import NAME, REPLACED, Manager
 from ish.application.ports.service_manager import ServiceState
 
 
@@ -13,15 +13,18 @@ class Systemd(Manager):
     @property
     def unit(self) -> Path:
         """Return the file of the unit."""
+        return self._unit(NAME)
+
+    def _unit(self, name: str) -> Path:
         config = os.environ.get("XDG_CONFIG_HOME") or str(self._home / ".config")
-        return Path(config) / "systemd" / "user" / f"{NAME}.service"
+        return Path(config) / "systemd" / "user" / f"{name}.service"
 
     def text(self, path: str) -> str:
         """Return the unit, which runs the server with *path* as its PATH."""
         words = " ".join(f'"{word}"' for word in self._command)
         return (
             "[Unit]\n"
-            "Description=ish serve: keep the indexes of serve_trees current\n"
+            "Description=ish daemon: keep the indexes of serve_trees current\n"
             "\n"
             "[Service]\n"
             f"ExecStart={words}\n"
@@ -34,18 +37,27 @@ class Systemd(Manager):
         )
 
     def install(self, path: str) -> None:
+        self._remove_replaced()
         self.unit.parent.mkdir(parents=True, exist_ok=True)
         self.unit.write_text(self.text(path), encoding="utf-8")
         self._call(["systemctl", "--user", "daemon-reload"])
         self._call(["systemctl", "--user", "enable", "--now", f"{NAME}.service"])
 
     def uninstall(self) -> None:
+        self._remove_replaced()
+        self._remove(NAME)
+        self._call(["systemctl", "--user", "daemon-reload"])
+
+    def _remove_replaced(self) -> None:
+        if self._unit(REPLACED).is_file():
+            self._remove(REPLACED)
+
+    def _remove(self, name: str) -> None:
         self._call(
-            ["systemctl", "--user", "disable", "--now", f"{NAME}.service"],
+            ["systemctl", "--user", "disable", "--now", f"{name}.service"],
             check=False,
         )
-        self.unit.unlink(missing_ok=True)
-        self._call(["systemctl", "--user", "daemon-reload"])
+        self._unit(name).unlink(missing_ok=True)
 
     def start(self) -> None:
         self._call(["systemctl", "--user", "start", f"{NAME}.service"])

@@ -1,4 +1,4 @@
-"""Test the trees that ish serve keeps as a service of the user."""
+"""Test the trees that ish daemon keeps as a service of the user."""
 
 import time
 from pathlib import Path
@@ -52,7 +52,7 @@ class TestTrees:
         tree = Path("/fw")
         status = heartbeat.Status(tree=tree, pid=7, updated=1.0, left={tree: "why"})
         assert services.describe(services.Kept(tree, status), 1.0) == (
-            f"{tree}  ish-serve 7, waiting, leaves an index as it is"
+            f"{tree}  ish-daemon 7, waiting, leaves an index as it is"
         )
 
     def test_each_tree_with_what_keeps_it_and_the_others(
@@ -74,7 +74,7 @@ class TestTrees:
             ("other", 8),
         ]
         assert services.describe(found[0], now).endswith(
-            "ish-serve 7, waiting, last refresh 40 s ago"
+            "ish-daemon 7, waiting, last refresh 40 s ago"
         )
         assert services.describe(found[1], now).endswith("not kept current")
         assert services.kept([]) != []

@@ -1172,11 +1172,11 @@ class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
         finally:
             running.close()
             tools.close()
-        assert "  kept by  : ish-serve 4242 for its tree\n" in shown
+        assert "  kept by  : ish-daemon 4242 for its tree\n" in shown
         assert (
             "  refreshing: Refreshing 1 of 2: its tree, Reading 3 of 9 files\n" in shown
         )
-        assert asked == "Asked ish-serve to refresh its tree in the background."
+        assert asked == "Asked ish-daemon to refresh its tree in the background."
 
 
 class TestAnIncludeOutOfTheServedTreeStaysOutOfAReply:

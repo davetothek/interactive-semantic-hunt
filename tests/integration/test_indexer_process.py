@@ -1,7 +1,7 @@
-"""Test the process that refreshes an index, and ``ish-serve`` that starts it.
+"""Test the process that refreshes an index, and ``ish-daemon`` that starts it.
 
 Each test starts the real programs. No test sleeps: a daemon that holds an
-answer stops a refresh at a known place. ``ish-serve`` and its indexer share
+answer stops a refresh at a known place. ``ish-daemon`` and its indexer share
 one standard error, so its end says that both processes are gone.
 """
 
@@ -9,15 +9,17 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
+from ish import bootstrap
 from ish.adapters.indexer.process import ChildIndexer
 from ish.application.index import EMBED_BATCH
 from ish.application.ports.daemon import ProblemKind
-from ish.application.ports.indexer import IndexerFailed, Job
+from ish.application.ports.indexer import IndexerFailed, Job, Owner
 from ish.application.progress import READY, REFRESH, Progress
 from ish.interfaces import heartbeat
 from ish.interfaces.python.api import Ish
@@ -63,9 +65,16 @@ def indexer(build_indexer) -> Iterator[ChildIndexer]:
 def refresh(indexer: ChildIndexer, tree: Path) -> list[Progress]:
     """Refresh the index of *tree*, and return the steps."""
     steps: list[Progress] = []
-    (owner,) = indexer.plan(tree, create=True)
-    indexer.refresh(Job(owner, create=True), steps.append)
+    indexer.refresh(Job(owner_of(indexer, tree), create=True), steps.append)
     return steps
+
+
+def owner_of(indexer: ChildIndexer, tree: Path) -> Owner:
+    """Return the only index that a refresh of *tree* visits."""
+    plan = indexer.plan(tree, create=True)
+    assert plan is not None
+    (owner,) = plan.owners
+    return owner
 
 
 def stored_files(tree: Path) -> int:
@@ -79,7 +88,7 @@ class TestTheChild:
         self, indexer: ChildIndexer, tree: Path, ollama
     ) -> None:
         ollama()
-        assert [owner.tree for owner in indexer.plan(tree)] == []
+        assert indexer.plan(tree / "gone") is None
         steps = refresh(indexer, tree)
         assert steps[0].stage == REFRESH
         assert stored_files(tree) == FILES
@@ -109,7 +118,7 @@ class TestTheChild:
                 assert indexer._child is not None
                 indexer._child._kill()
 
-        (owner,) = indexer.plan(tree, create=True)
+        owner = owner_of(indexer, tree)
         with pytest.raises(IndexerFailed) as failed:
             indexer.refresh(Job(owner, create=True), kill)
         assert failed.value.problem.kind == ProblemKind.CRASH
@@ -134,7 +143,7 @@ class TestTheChild:
                 assert indexer._child is not None
                 indexer._child._process.terminate()
 
-        (owner,) = indexer.plan(tree, create=True)
+        owner = owner_of(indexer, tree)
         with pytest.raises(IndexerFailed) as failed:
             indexer.refresh(Job(owner, create=True), terminate)
         assert failed.value.problem.fields == {"status": "1"}
@@ -149,7 +158,7 @@ class TestTheChild:
             f"tree = Path({str(tree)!r})\n"
             "for _round in range(2):\n"
             "    indexer = InProcess()\n"
-            "    (owner,) = indexer.plan(tree, create=True)\n"
+            "    (owner,) = indexer.plan(tree, create=True).owners\n"
             "    indexer.refresh(Job(owner, create=True, warm=tree), lambda _: None)\n"
             "    print(indexer.changed, 'numpy' in sys.modules)\n"
         )
@@ -161,15 +170,20 @@ class TestTheChild:
 
 
 class Serving:
-    """A real ``ish-serve`` of one tree."""
+    """A real ``ish-daemon`` of one tree, as the service starts it."""
 
-    def __init__(self, tree: Path) -> None:
+    def __init__(self, tree: Path, monkeypatch) -> None:
+        monkeypatch.setenv("ISH_SERVE_TREES", str(tree))
         self.process = subprocess.Popen(
-            [sys.executable, "-P", "-m", "ish.interfaces.daemon", str(tree)],
-            stderr=subprocess.PIPE,
-            text=True,
+            bootstrap.daemon_command(), stderr=subprocess.PIPE, text=True
         )
         self.status = heartbeat.status_for(tree)
+
+    def wait_for_status(self) -> None:
+        """Return once the thread of the status files wrote one."""
+        deadline = time.monotonic() + 30
+        while not self.status.exists():
+            assert time.monotonic() < deadline and self.process.poll() is None
 
     def end(self) -> tuple[int, str]:
         """Wait until the server and its indexer are gone. Return the exit and the log.
@@ -186,23 +200,23 @@ class TestTheServer:
 
     @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
     def test_a_signal_while_the_model_embeds_ends_both_processes(
-        self, tree: Path, ollama, signum: signal.Signals
+        self, tree: Path, ollama, monkeypatch, signum: signal.Signals
     ) -> None:
         stub = ollama(EMBED_BATCH)
-        serving = Serving(tree)
+        serving = Serving(tree, monkeypatch)
         assert stub.holding.wait(30)
-        assert serving.status.exists()
+        serving.wait_for_status()
         serving.process.send_signal(signum)
         assert serving.end() == (0, "")
         assert not serving.status.exists()
         assert stored_files(tree) == EMBED_BATCH
 
     def test_a_killed_server_takes_its_child_with_it(
-        self, indexer: ChildIndexer, tree: Path, ollama
+        self, indexer: ChildIndexer, tree: Path, ollama, monkeypatch
     ) -> None:
         """The child has nobody to report to, and it holds the lock."""
         stub = ollama(EMBED_BATCH)
-        serving = Serving(tree)
+        serving = Serving(tree, monkeypatch)
         assert stub.holding.wait(30)
         serving.process.kill()
         assert serving.end() == (-signal.SIGKILL, "")

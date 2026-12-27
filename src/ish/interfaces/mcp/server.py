@@ -9,7 +9,7 @@ A host keeps its server for as long as it runs, often for days. After
 stops its watches, and the next call opens them again.
 
 The server refreshes each tree it is asked about on a thread of its
-own, unless ``ish-serve`` keeps the tree current. Then it reads what
+own, unless ``ish-daemon`` keeps the tree current. Then it reads what
 that process writes, and passes a request for a refresh on to it.
 """
 
@@ -613,7 +613,7 @@ class IshTools:
         refreshing through it did nothing at all. Refresh each tree
         beneath it, which is what brings an edit into view.
 
-        Start nothing while ``ish-serve`` keeps every tree under *root*
+        Start nothing while ``ish-daemon`` keeps every tree under *root*
         current. A thread here would walk and embed the same files beside
         it. Start nothing for a tree with no index unless *build* asks:
         the thread refreshes with a build, and a read builds no index.
@@ -707,7 +707,7 @@ class IshTools:
         return not self._closing.is_set() and self._watched.get(root) is wake
 
     def _refresh_once(self, root: Path) -> None:
-        """Refresh each tree under *root* that no ``ish-serve`` keeps current.
+        """Refresh each tree under *root* that no ``ish-daemon`` keeps current.
 
         Record what the refresh is doing as it goes. Ask again on each
         round, because a server can start or stop while the watch runs.
@@ -719,7 +719,7 @@ class IshTools:
         session = self._by_root.get(root)
         kept = session.keepers() if session is not None else None
         if kept is not None and not kept.unkept:
-            log.info("ish-serve keeps %s current now. Leaving it the refresh.", root)
+            log.info("ish-daemon keeps %s current now. Leaving it the refresh.", root)
             return
         self._progress[root] = "starting"
 
@@ -760,13 +760,13 @@ class IshTools:
         An editor opens a picker over code it has been changing, so this
         is the moment to look, and the answers must keep coming while it
         does. Report progress through ``index_status``. Pass the request
-        on to each ``ish-serve`` that keeps a tree under the path, and
+        on to each ``ish-daemon`` that keeps a tree under the path, and
         refresh the other trees here.
         """
         root = self._resolve(arguments.get("path"))
         keepers = self._session_for(root).keepers()
         lines = [
-            f"Asked ish-serve to refresh {self._shown(status.tree)} in the background."
+            f"Asked ish-daemon to refresh {self._shown(status.tree)} in the background."
             for status in keepers.nudge()
         ]
         if keepers.unkept:
@@ -1282,7 +1282,7 @@ class IshTools:
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
 
-        Say what ``ish-serve`` is doing when one keeps the tree, and
+        Say what ``ish-daemon`` is doing when one keeps the tree, and
         what the watch thread is doing otherwise. Report the tree itself,
         as ``Ish.status()`` does. Start no watch and no refresh: a client
         polls this, and a poll is a cheap read. Over HTTP, name a tree
@@ -1307,7 +1307,7 @@ class IshTools:
         keeper = (
             ""
             if kept is None
-            else f"  kept by  : ish-serve {kept.pid} for {self._shown(kept.tree)}\n"
+            else f"  kept by  : ish-daemon {kept.pid} for {self._shown(kept.tree)}\n"
         )
         gaps = self._gaps(replace(session.reach(), missing=None))
         left_out = f"  left out : {gaps}\n" if gaps else ""
@@ -1360,7 +1360,7 @@ class IshTools:
         return self._progress.get(root, waiting)
 
     def _step(self, kept: heartbeat.Status) -> str | None:
-        """Return the step of the refresh of an ``ish-serve``, as a reply shows it.
+        """Return the step of the refresh of an ``ish-daemon``, as a reply shows it.
 
         Over HTTP, write "its tree" in place of the name of a tree that
         the gate does not pass.
@@ -1372,7 +1372,7 @@ class IshTools:
         return text.replace(f": {tree.name}", ": its tree", 1)
 
     def _shown(self, tree: Path) -> str:
-        """Return the name of the tree of an ``ish-serve`` in a reply.
+        """Return the name of the tree of an ``ish-daemon`` in a reply.
 
         Over HTTP, write "its tree" for a tree that the gate does not
         pass, such as a tree above the served tree.
@@ -1387,7 +1387,7 @@ class IshTools:
         Counting by language builds every chunk, which on a root over
         73,000 chunks costs about a second, and a picker asks while it
         waits. The count of chunks, and the end of the last refresh of
-        ``ish-serve``, tell a change from a repeat.
+        ``ish-daemon``, tell a change from a repeat.
         """
         key = (session.held(), None if kept is None else kept.last_change)
         cached = self._status.get(root)

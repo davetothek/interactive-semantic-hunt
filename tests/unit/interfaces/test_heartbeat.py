@@ -1,4 +1,4 @@
-"""Test the status file ish-serve keeps written, and the nudge beside it."""
+"""Test the status file ish-daemon keeps written, and the nudge beside it."""
 
 import json
 import os
@@ -61,6 +61,7 @@ class TestWriteAndRead:
             refreshing="Reading 3 of 9 files",
             last_finished=12.5,
             last_round=14.5,
+            incomplete=True,
             stage="read",
             done=3,
             total=9,

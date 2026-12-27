@@ -371,10 +371,10 @@ class Nvim(Files):
 
 
 class Service(Target):
-    """ish serve as a service of the user, which keeps ``serve_trees`` current."""
+    """ish daemon as a service of the user, which keeps ``serve_trees`` current."""
 
     name = "service"
-    summary = "ish serve as a service of the user, which starts at login"
+    summary = "ish daemon as a service of the user, which starts at login"
 
     def __init__(
         self,

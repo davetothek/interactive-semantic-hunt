@@ -497,12 +497,12 @@ def simulate(
 
 
 def server(tree: Path = Path("/tree"), **status: Any) -> heartbeat.Status:
-    """Return the status of a live ish-serve that keeps *tree*."""
+    """Return the status of a live ish-daemon that keeps *tree*."""
     return heartbeat.Status(tree=tree, pid=1, updated=time.time(), **status)
 
 
 def at_step(tree: Path, step: Progress, **status: Any) -> heartbeat.Status:
-    """Return the status of a live ish-serve of *tree* at *step* of its refresh."""
+    """Return the status of a live ish-daemon of *tree* at *step* of its refresh."""
     return server(
         tree,
         refreshing=str(step),
@@ -515,7 +515,7 @@ def at_step(tree: Path, step: Progress, **status: Any) -> heartbeat.Status:
 
 
 def serve(tree: Path, **status: Any) -> heartbeat.Status:
-    """Write the status file of a live ish-serve of *tree*, as the server does."""
+    """Write the status file of a live ish-daemon of *tree*, as the server does."""
     written = heartbeat.Status(
         tree=tree, pid=os.getpid(), updated=time.time(), **status
     )
@@ -702,7 +702,7 @@ class TestStartup:
             await ready(window)
             await user.should_see("2 chunks in 2 files", marker="tree")
             await user.should_see("python 2")
-            await user.should_see("ish-serve keeps this index current.")
+            await user.should_see("ish-daemon keeps this index current.")
 
         simulate(session, test, tmp_path)
 
@@ -715,8 +715,8 @@ class TestStartup:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await user.should_see("ish-serve keeps 1 of 2 indexes current.")
-            await user.should_not_see("ish-serve keeps this index current.")
+            await user.should_see("ish-daemon keeps 1 of 2 indexes current.")
+            await user.should_not_see("ish-daemon keeps this index current.")
 
         simulate(session, test, tmp_path)
 
@@ -3493,7 +3493,7 @@ class TestService:
 
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
-            await user.should_see("ish-serve 7, waiting, started outside the service")
+            await user.should_see("ish-daemon 7, waiting, started outside the service")
 
         simulate(FakeSession(), test, home)
 
@@ -4932,9 +4932,9 @@ class TestServiceCard:
     @pytest.mark.parametrize(
         ("state", "title", "step"),
         [
-            (ServiceState(True, True, True), "ish serve is running", "restart"),
-            (ServiceState(True, True, False), "ish serve is stopped", "start"),
-            (ServiceState(True, False, True), "ish serve is running", "install"),
+            (ServiceState(True, True, True), "ish daemon is running", "restart"),
+            (ServiceState(True, True, False), "ish daemon is stopped", "start"),
+            (ServiceState(True, False, True), "ish daemon is running", "install"),
             (ServiceState(False, False, False), "not installed", "install"),
         ],
     )
@@ -6187,7 +6187,7 @@ class TestRemoveATree:
             await ready(window)
             with user:
                 await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Stop that server first.")
+            await user.should_see("Stop the daemon first.")
             await user.should_not_see("Turn off Keep current")
             assert session.forgotten == 0
 
@@ -6204,7 +6204,7 @@ class TestRemoveATree:
             await ready(window)
             with user:
                 await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Stop that server first.")
+            await user.should_see("Stop the daemon first.")
             await user.should_not_see("keeps tree current")
             assert session.forgotten == 0
 
@@ -6220,7 +6220,7 @@ class TestRemoveATree:
             await ready(window)
             with user:
                 await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Stop that server first.")
+            await user.should_see("Stop the daemon first.")
             await user.should_not_see("would build its index again")
             assert session.forgotten == 0
 
@@ -6559,7 +6559,7 @@ class TestRemoveATree:
             await view.show_trees()
             with user:
                 await view.remove_tree(other)
-            await user.should_see("stays in the list while ish serve keeps it")
+            await user.should_see("stays in the list while ish daemon keeps it")
             assert str(other) not in window.trees
             assert other in view._listed
 

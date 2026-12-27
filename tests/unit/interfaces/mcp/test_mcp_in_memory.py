@@ -1,4 +1,4 @@
-"""Test ish-mcp with its index in memory, beside a live ish-serve of the tree."""
+"""Test ish-mcp with its index in memory, beside a live ish-daemon of the tree."""
 
 import time
 from pathlib import Path
@@ -28,7 +28,7 @@ def tools(project: Path, tmp_path_factory, monkeypatch):
 
 
 class TestAnIndexInMemoryBesideAServer:
-    """The server left an index in memory to an ish-serve that cannot fill it."""
+    """The server left an index in memory to an ish-daemon that cannot fill it."""
 
     @pytest.fixture()
     def kept(self, project: Path, tools: IshTools) -> heartbeat.Status:

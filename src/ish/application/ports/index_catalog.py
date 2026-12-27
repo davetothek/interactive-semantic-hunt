@@ -69,7 +69,7 @@ class IndexCatalog(Protocol):
 
         Give it in seconds of the wall clock. *index* is an ``IndexEntry.path``.
         Return None when no such pass is on record, as for an index of an ish
-        that records none. Open no store.
+        that records none, and when the index is gone. Open no store.
         """
         ...
 

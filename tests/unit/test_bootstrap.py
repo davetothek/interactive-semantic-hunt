@@ -1441,7 +1441,7 @@ class TestRefreshIndexes:
     def test_a_kept_tree_is_left_to_its_server(
         self, nested: Path, offline, caplog
     ) -> None:
-        """A second walk beside ish-serve would embed the same files again."""
+        """A second walk beside ish-daemon would embed the same files again."""
         settings = self._settings()
         for sub in ("a", "b"):
             search = bootstrap.build_search(
@@ -1695,7 +1695,7 @@ class TestARefreshTakesTheIndexFromTheFiles:
     """Two programs with different variables read every file of one index in turn.
 
     ``ISH_MAX_CHUNKS`` in one shell gave the index another division, and the
-    next refresh of ``ish serve`` gave it back.
+    next refresh of ``ish daemon`` gave it back.
     """
 
     @pytest.fixture()
@@ -1940,7 +1940,7 @@ class TestASourceThatTheUserFileDoesNotName:
     def test_a_program_that_names_no_source_leaves_it_too(
         self, home, monkeypatch, caplog
     ) -> None:
-        """``ish serve`` of a home directory has no variable of a shell."""
+        """``ish daemon`` of a home directory has no variable of a shell."""
         monkeypatch.delenv("ISH_SOURCES")
         done = bootstrap.refresh_indexes(load_settings(start=home), home, create=True)
         assert done == [home / "tree"]
@@ -2051,7 +2051,7 @@ class TestFederationWarning:
         assert "without refreshing" not in caplog.text
 
     def test_a_kept_parent_stays_quiet(self, nested: Path, monkeypatch, caplog):
-        """ish-serve keeps the indexes current, so there is nothing to ask for."""
+        """ish-daemon keeps the indexes current, so there is nothing to ask for."""
         monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: self._Fake())
         settings = self._seed_child(nested)
         kept = {(nested / "child").resolve()}
@@ -3896,7 +3896,7 @@ class TestTheServiceOfTheUser:
     def test_the_service_runs_the_module_of_the_server(self) -> None:
         assert bootstrap.daemon_command(
             "linux",
-        )[1:] == ["-P", "-m", "ish.interfaces.daemon", "--service"]
+        )[1:] == ["-P", "-m", "ish.interfaces.daemon"]
 
     def test_each_system_has_its_manager(self, monkeypatch) -> None:
         """Each manager runs the Python of its own system."""

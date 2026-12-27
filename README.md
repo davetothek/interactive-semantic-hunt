@@ -164,8 +164,8 @@ Press Tab to finish a filter word: `ty` becomes `type:`, `lang:cp` becomes
 | an agent | `ish mcp`, a Model Context Protocol server | [clients](https://davetothek.github.io/interactive-semantic-hunt/clients/#use-from-an-agent) |
 | a server | `ish remote search`, `ish remote ask`, and `ish remote mcp` read the tree of an `ish mcp --http` server. `ish remote login` signs in | [ask a server](https://davetothek.github.io/interactive-semantic-hunt/usage/#ask-a-server) |
 
-To keep the indexes of large trees current in the background, run
-`ish serve TREE...`, or let a service of the user start it at login:
+To keep the indexes of large trees current in the background, name them once
+and let a service of the user start `ish daemon` at login:
 
 ```sh
 ish service add ~/src/firmware ~/src/specs
@@ -206,7 +206,7 @@ tree you cloned would choose where your token goes. Set it in
   config files and their order, keeping generated code out, the model's
   context window.
 - [Index](https://davetothek.github.io/interactive-semantic-hunt/indexing/):
-  where the index lives, federation, worktrees, `ish serve`, and
+  where the index lives, federation, worktrees, `ish daemon`, and
   `ish service`.
 - [Extend](https://davetothek.github.io/interactive-semantic-hunt/extending/):
   add a language or an embedding backend.

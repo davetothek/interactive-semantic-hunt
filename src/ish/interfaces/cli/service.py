@@ -1,4 +1,4 @@
-"""``ish service``: run ish serve as a service of the user, and choose its trees.
+"""``ish service``: run ish daemon as a service of the user, and choose its trees.
 
     ish service                 the service, and each tree it keeps
     ish service install         the same as: ish install service
@@ -54,7 +54,7 @@ def status_lines(manager: ServiceManager, color: bool) -> list[str]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ish service",
-        description="Run ish serve as a service of the user, and choose its trees.",
+        description="Run ish daemon as a service of the user, and choose its trees.",
     )
     parser.add_argument(
         "action",

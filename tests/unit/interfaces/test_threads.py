@@ -77,7 +77,7 @@ class TestEachProgramCapsTheThreads:
     ) -> None:
         """A refresh with no change loads no numpy, so it calls no cap."""
         from ish import bootstrap
-        from tests.unit.interfaces.test_daemon import StubEmbedder
+        from tests.unit.interfaces.daemon.stub import StubEmbedder
 
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", StubEmbedder)
         from ish.application.ports.indexer import Job, Owner

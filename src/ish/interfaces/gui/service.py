@@ -1,4 +1,4 @@
-"""The Service card of the Trees view: ish serve as a service of the user.
+"""The Service card of the Trees view: ish daemon as a service of the user.
 
 The card shows whether the service runs and offers the next step. Its
 dialog installs, starts, and stops the service through the
@@ -80,7 +80,7 @@ class ServiceCard:
                 ui.label("Service").classes("text-xl grow")
                 self.service_state = ui.label("").mark("service-state")
             ui.label(
-                "ish serve keeps the trees below current, and starts at login "
+                "ish daemon keeps the trees below current, and starts at login "
                 "as a service of the user."
             ).classes("ish-muted text-sm")
             with ui.row().classes("gap-2"):
@@ -170,15 +170,15 @@ class ServiceCard:
         self._show_served(trees, kept)
 
     def _show_card(self, state: Any, trees: list[Path]) -> None:
-        """Say in the card whether ish serve runs, and offer the next step."""
+        """Say in the card whether ish daemon runs, and offer the next step."""
         count = len(trees)
         keeps = f"Keeps {count} tree{'' if count == 1 else 's'} current"
         if state.running:
-            title, level, action = "ish serve is running", doctor.OK, "restart"
+            title, level, action = "ish daemon is running", doctor.OK, "restart"
         elif state.installed:
-            title, level, action = "ish serve is stopped", doctor.WARN, "start"
+            title, level, action = "ish daemon is stopped", doctor.WARN, "start"
         else:
-            title, level, action = "ish serve is not installed", doctor.INFO, "install"
+            title, level, action = "ish daemon is not installed", doctor.INFO, "install"
         if state.installed and not state.enabled:
             # Install enables a service that someone disabled.
             level, action = doctor.WARN, "install"

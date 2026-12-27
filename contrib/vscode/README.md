@@ -14,9 +14,9 @@ command line of the same package, or `ish remote ask` for a server.
 [client guide](https://davetothek.github.io/interactive-semantic-hunt/clients/#this-tree-a-server-or-both)
 says.
 
-When `ish-serve` keeps the workspace folder current, or a folder above
+When `ish-daemon` keeps the workspace folder current, or a folder above
 it, the `ish-mcp` this extension starts refreshes nothing itself and
-reads the index the server fills, so several windows, Neovim, and the
+reads the index the daemon fills, so several windows, Neovim, and the
 command line share one current index. Nothing in the extension changes
 for that.
 

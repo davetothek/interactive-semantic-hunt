@@ -68,7 +68,7 @@ def _run_query(args: CliArgs) -> int:
     """Search for the query and print the ranked results.
 
     Bring the index up to date first, behind a line that says what is
-    happening, unless ``ish-serve`` keeps it current. The run then reads
+    happening, unless ``ish-daemon`` keeps it current. The run then reads
     what the server wrote, and says so while the server is mid-refresh,
     because the answer may not hold the latest edit yet. Return 1 for a
     tree with no index, and build none. Return 3 when only the sources
@@ -82,7 +82,7 @@ def _run_query(args: CliArgs) -> int:
             return 1
         kept = ish.kept_by()
         if kept is not None and kept.refreshing:
-            line.note(f"ish-serve: {kept.refreshing}")
+            line.note(f"ish-daemon: {kept.refreshing}")
         shape = args.settings.format
         results = ish.search(args.query)
         found = [chunk for chunk, _ in results]
@@ -684,7 +684,7 @@ def _print_selection(chunk: Chunk, now: Opened) -> int:
 def _run_index(args: CliArgs) -> int:
     """Build or refresh the index of the path, and say how many chunks it holds.
 
-    Name ``ish-serve`` when it keeps the tree. It does the work then, and
+    Name ``ish-daemon`` when it keeps the tree. It does the work then, and
     the count is what it has stored so far. For a folder inside an indexed
     tree, say which tree holds its files, or that the index leaves them out.
     A folder with indexes below it alone gets none of its own, so say that
@@ -706,7 +706,7 @@ def _run_index(args: CliArgs) -> int:
         doing = f", {kept.refreshing}" if kept.refreshing else ""
         print(
             plain_line(
-                f"ish-serve {kept.pid} keeps {kept.tree} current{doing}. "
+                f"ish-daemon {kept.pid} keeps {kept.tree} current{doing}. "
                 f"The index holds {chunks}."
             ),
             file=sys.stderr,
@@ -714,7 +714,7 @@ def _run_index(args: CliArgs) -> int:
         for tree in kept.left:
             if args.path.resolve() in tree.parents:
                 log.warning(
-                    "ish-serve %d leaves the index of %s as it is. "
+                    "ish-daemon %d leaves the index of %s as it is. "
                     "Run: ish --refresh %s",
                     kept.pid,
                     tree,

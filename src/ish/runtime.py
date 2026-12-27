@@ -1,6 +1,6 @@
 """Name the directory where the processes of one user share files while they run.
 
-``ish-serve`` writes its status file there, and a search leaves the marker
+``ish-daemon`` writes its status file there, and a search leaves the marker
 there that holds a document batch back. The directory follows the XDG
 rule: ``$XDG_RUNTIME_DIR/ish``, or a directory of the user under the
 temporary directory when no runtime directory is set. Windows has no

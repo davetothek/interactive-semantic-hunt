@@ -575,7 +575,7 @@ gets 401 and runs nothing. The server refuses to start without a token.
 `token`, the default, admits the token in `ISH_MCP_TOKEN`. A
 bare port, such as `--http 8765`, listens on `127.0.0.1` only. Each request
 runs on its own thread, so a slow search for one client does not hold up
-another. Run it in the tree it serves, beside an `ish-serve` that keeps the
+another. Run it in the tree it serves, beside an `ish-daemon` that keeps the
 index current.
 
 The server serves the directory it starts in, and each place and tree of
@@ -729,7 +729,7 @@ The path of each chunk that a tool sends over HTTP resolves inside a
 served place, links and junctions included. The server drops each other
 chunk before it replies, and counts only the chunks that it keeps. A
 reply names no other path of the server: no index file, no place of a
-source, and no tree of an `ish-serve` outside the served places. An
+source, and no tree of an `ish-daemon` outside the served places. An
 index can hold chunks of other paths. The index of a tree above the
 served tree holds that whole tree. The scan follows a link to a file, so
 an index holds a chunk of the file that a link in the tree points to.

@@ -54,7 +54,8 @@ class _Index:
     failed: float = -math.inf
     begun: int = 0
     ended: int = 0
-    # The first request that waits for a round.
+    # When the first request that waits wants its round. ``passed()`` sets a
+    # time that is still to come.
     asked: float | None = None
     # What the next round must do: for each request that waits, and for the
     # requests of a round that failed.
@@ -71,10 +72,10 @@ class Watching:
 
     Any thread can call any method, and none waits for a round. One lock
     guards the schedule, for the time of one call. The loop that does the
-    rounds calls ``due()``, ``begin()``, ``succeeded()``, and ``failed()``.
-    Another thread that calls ``keep()``, ``use()``, ``ask()``, or
-    ``learn()`` wakes that loop itself, because this class starts no thread
-    and wakes none.
+    rounds calls ``due()``, ``begin()``, and one of ``succeeded()``,
+    ``failed()``, and ``passed()``. Another thread that calls ``keep()``,
+    ``use()``, ``ask()``, or ``learn()`` wakes that loop itself, because this
+    class starts no thread and wakes none.
     """
 
     def __init__(self, clock: Callable[[], float]) -> None:
@@ -138,7 +139,7 @@ class Watching:
         with self._lock:
             index = self._index(tree)
             index.used = self._clock()
-            if index.asked is None:
+            if index.asked is None or index.asked > index.used:
                 index.asked = index.used
             index.create = index.create or create
             index.reindex = index.reindex or reindex
@@ -227,6 +228,24 @@ class Watching:
             create, reindex = index.taken
             index.create = index.create or create
             index.reindex = index.reindex or reindex
+
+    def passed(self, finished: Round, seconds: float) -> None:
+        """End *finished*, which left its index to another program that writes it.
+
+        That program read the tree before the last edits, so the round is still
+        owed. Do it again after *seconds*, also with an interval of 0. This is no
+        failure and no use. Change nothing when *finished* ended before.
+        """
+        with self._lock:
+            index = self._index(finished.tree)
+            if not _runs(index, finished):
+                return
+            index.ended = finished.number
+            create, reindex = index.taken
+            index.create = index.create or create
+            index.reindex = index.reindex or reindex
+            if index.asked is None:
+                index.asked = self._clock() + seconds
 
     def _index(self, tree: Path) -> _Index:
         """Return the entry of *tree*. The caller holds the lock.

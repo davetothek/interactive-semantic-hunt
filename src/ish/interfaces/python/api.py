@@ -285,7 +285,7 @@ class Ish:
     date again; a resident interface does that on a thread, so a
     question never waits for a walk of the tree. Once a caller marks a
     refresh with `refresh_pending()`, a question reads what is stored and
-    never refreshes on its way. When `ish-serve` keeps the tree current,
+    never refreshes on its way. When `ish-daemon` keeps the tree current,
     `refresh()` reads what it wrote and refreshes nothing.
 
     Only `index()` and `refresh_all()` build an index. Every other
@@ -879,7 +879,7 @@ class Ish:
 
     @_one_listing
     def kept_by(self, *, leaving: bool = False) -> heartbeat.Status | None:
-        """Return the status of the `ish-serve` that keeps this tree current.
+        """Return the status of the `ish-daemon` that keeps this tree current.
 
         None when no live server's refresh reaches this path, or when it
         leaves the index of this path as it is. With *leaving*, return that
@@ -1029,10 +1029,10 @@ class Ish:
         """Build or refresh this tree's index. Return the chunks it holds.
 
         Report progress through *on_progress*, since a first index of a
-        large tree runs for minutes. Leave the work to `ish-serve` when
+        large tree runs for minutes. Leave the work to `ish-daemon` when
         one keeps the tree current: ask it to refresh now, and read what
         it wrote. Read a tree on a server as it is stored: only
-        ``refresh_all()`` and `ish-serve` ask a server.
+        ``refresh_all()`` and `ish-daemon` ask a server.
 
         Wait for another program that refreshes the index. Without *wait*,
         read what is stored then, as ``refresh()`` does, and ``passed_by``
@@ -1134,10 +1134,10 @@ class Ish:
         else:
             if create:
                 heartbeat.nudge(kept.tree)
-                log.info("Asked ish-serve %d to refresh %s.", kept.pid, kept.tree)
+                log.info("Asked ish-daemon %d to refresh %s.", kept.pid, kept.tree)
             if not self._indexed:
                 log.info(
-                    "ish-serve keeps %s current. Reading what it wrote.", kept.tree
+                    "ish-daemon keeps %s current. Reading what it wrote.", kept.tree
                 )
             held = self.held()
         self._indexed = True
@@ -1198,7 +1198,7 @@ class Ish:
         above it. An indexed source beside the tree is not an index of
         the tree, so a search that reads only such a source still gets
         the text. A run that keeps no index on disk always has one.
-        Name the ``ish-serve`` that keeps the tree, because it builds
+        Name the ``ish-daemon`` that keeps the tree, because it builds
         the index now.
         """
         if self._has_index():
@@ -1417,7 +1417,7 @@ class Ish:
 
         A search of a parent reads the indexes beneath it and writes to
         none, so refreshing means visiting each tree in turn. Ask each
-        ``ish-serve`` that keeps a tree to refresh it, and visit only
+        ``ish-daemon`` that keeps a tree to refresh it, and visit only
         the trees that no server keeps. Each tree reads the *flags* of this
         session over its own config, but for those that decide what an
         index holds.
@@ -1433,7 +1433,7 @@ class Ish:
         self.close()
         for status in keepers.nudge():
             log.warning(
-                "ish-serve %d keeps %s current. Asked it to refresh.",
+                "ish-daemon %d keeps %s current. Asked it to refresh.",
                 status.pid,
                 status.tree,
             )

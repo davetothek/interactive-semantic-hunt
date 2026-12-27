@@ -186,22 +186,24 @@ paths:
   `sqlite/_lock.py`, the one place that locks. The store in memory locks
   nothing.
 - A held lock raises `StoreBusy`. Only a caller that passes `wait` waits:
-  `Ish.index()`, `Ish.refresh_all()`, `Ish.forget()`, `Ish.sweep()`, and
-  `ish-serve --once`. The window calls `Ish.index(wait=False)`. Every other
+  `Ish.index()`, `Ish.refresh_all()`, `Ish.forget()`, and `Ish.sweep()`.
+  The window calls `Ish.index(wait=False)`. Every other
   refresh leaves the index out, logs the text of the error at INFO, and
   reads what is stored. It is no failed refresh.
 - A refresh that passed an index by is still owed, because the other program
   read the tree before the last edits. `Ish.passed_by` says so, and
-  `Refresher` asks again until it is False. `ish-serve` and the watch of
+  `Refresher` asks again until it is False. `ish-daemon` and the watch of
   `ish-mcp` look again after `next_look()`. No question waits for that.
 - `refresh_trees()` reports one step with `left_out` for each tree that it
   did not refresh: `HELD` for an index that another program writes, `LEFT`
   for one that this ish must not write, with its tree and the reason, and
-  `FAILED` for every other reason. `ish-serve` sets `last_finished` only
+  `FAILED` for every other reason. `ish-daemon` sets `last_finished` only
   after a round with no such step, and `last_round` after each round. A
   client that keeps what it read of an index compares
   `Status.last_change`, because a round that left one index out changed the
-  others. A round with no `HELD` runs again on the interval.
+  others. A round with no `HELD` runs again on the interval, and one of
+  `ish-daemon` that failed or left the index waits as `WAITS` of
+  `application/watching.py` says.
 - A writer looks under the lock whether its open file still has its name, and
   raises `StoreReplaced` when a forget came first. Open the index through
   `again_when_replaced()`, which decides again what to open. Where two looks
@@ -342,7 +344,8 @@ paths:
   of the disk that nobody can read, because its tree would never get a time.
   The time is in a file beside the index, so a pass with no change writes no
   row and bumps no `generation`. `IndexCatalog.checked()` reads it. None means
-  that nobody knows. Never show such an index as fresh.
+  that nobody knows, or that the index is gone. Never show such an index as
+  fresh.
 - The user alone reads a file of an index: mode 0600, and 0700 for a
   directory that ish makes. The first write of a store sets the mode of
   an index that is there. Opening one changes no mode.
