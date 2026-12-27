@@ -24,12 +24,12 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ish import bootstrap
 from ish.application.ports.embedder import Embedder
-from ish.application.progress import HELD, Progress
+from ish.application.progress import HELD, LEFT, Progress
 from ish.application.refresh import next_look
 from ish.application.search import WARM_QUERY
 from ish.interfaces import heartbeat
@@ -96,9 +96,15 @@ class Keeper:
         # program refreshes, or None when the last refresh passed none by.
         self._look: float | None = None
         # Whether the refresh that runs passed by an index that another
-        # program refreshes, and whether it left one out for any reason.
+        # program refreshes, and the trees it left out for any reason.
         self._passed_by = False
-        self._left_out = False
+        self._left_out: set[Path | None] = set()
+        # What each tree that the refresh visits left as it is, and why: the
+        # index of a newer ish, or one that needs a package.
+        self._left: dict[Path | None, Mapping[Path, str]] = {}
+        # Each index of the status that a refresh would leave, and why, as of
+        # the last look. It can be one that this keeper never visits.
+        self._to_leave: Mapping[Path, str] = {}
 
     @property
     def root(self) -> Path:
@@ -143,6 +149,9 @@ class Keeper:
         batch, so the thread writes the file on its own clock and a
         client never reads a live server as dead.
         """
+        # Claim the tree first, because another server can start now.
+        self.write()
+        self._look_ahead()
         self.write()
         self._beat = threading.Thread(
             target=self._keep_written, name="ish-heartbeat", daemon=True
@@ -178,7 +187,33 @@ class Keeper:
             total=0 if step is None else step.total,
             step_tree=None if step is None else step.tree,
             last_round=self._last_round,
+            left={
+                tree: why
+                for of in (self._to_leave, *self._left.values())
+                for tree, why in of.items()
+            },
         )
+
+    def _look_ahead(self) -> None:
+        """Find each index that a refresh would leave, before any refresh reaches it.
+
+        A client then refreshes that index itself, and does not wait for the
+        trees before it, which can take hours. Look at each index that the
+        status covers. A server of another tree of the repository covers it
+        too, and never visits it. Look also at the index above the tree of the
+        server that holds the files of this tree, because a refresh visits it.
+        """
+        status = self.status()
+        try:
+            owner = Ish(self._root, settings=self._settings).owner
+            self._to_leave = bootstrap.indexes_to_leave(
+                self._settings,
+                lambda entry: (
+                    entry.tree == owner or status.covers(entry.tree, entry.repository)
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - the refresh says why it fails
+            log.info("Cannot look at the indexes of %s: %s", self._root, exc)
 
     def write(self) -> None:
         """Write the status now."""
@@ -191,12 +226,21 @@ class Keeper:
             self._written = self._clock()
 
     def _note(self, step: Progress) -> None:
-        """Record what the refresh is doing, and write it when enough time passed."""
+        """Record what the refresh is doing, and write it when enough time passed.
+
+        Write at once that it leaves an index, which can be one that a newer
+        ish took after ``_look_ahead()``.
+        """
         self._passed_by = self._passed_by or step.stage == HELD
-        self._left_out = self._left_out or step.left_out
+        if step.left_out:
+            self._left_out.add(step.tree)
+        news = step.stage == LEFT and self._left.get(step.tree) != step.left
+        if news:
+            # The thread that writes the status reads the one before.
+            self._left = {**self._left, step.tree: step.left}
         self._doing = self._pacer.describe(step)
         self._step = step
-        if self._clock() - self._written >= WRITE_SECONDS:
+        if news or self._clock() - self._written >= WRITE_SECONDS:
             self.write()
 
     def refresh(self, *, wait: bool = False) -> bool:
@@ -215,11 +259,14 @@ class Keeper:
         A refresh that left an index out for another reason, such as a lock
         file that does not open, is not finished either. Try again on the
         interval, because the reason seldom goes by itself. The status keeps
-        the time of the last refresh that left no index out.
+        the time of the last refresh that left no index out, and names each
+        index that this ish must not write.
         """
-        self._passed_by = self._left_out = complete = False
+        self._passed_by = complete = False
+        self._left_out = set()
         self._doing = "starting"
         self._step = None
+        self._look_ahead()
         self.write()
         try:
             bootstrap.refresh_indexes(
@@ -231,6 +278,9 @@ class Keeper:
                 wait=wait,
             )
             complete = not self._left_out
+            # The server keeps each index again that this refresh reached. One
+            # that another program holds now can still be one to leave.
+            self._left = {t: of for t, of in self._left.items() if t in self._left_out}
             self._warm()
         except Exception as exc:  # noqa: BLE001 - the server outlives one bad cycle
             log.warning("Cannot refresh %s: %s", self._root, exc)
@@ -244,6 +294,7 @@ class Keeper:
             self._look = next_look(self._look, seconds) if self._passed_by else None
             due = self._look if self._look is not None else seconds
             self._next = math.inf if due <= 0 else self._clock() + due
+            self._look_ahead()
             self.write()
         return complete
 
@@ -397,6 +448,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
     cap_blas_threads()
 
     keepers: list[Keeper] = []
+    complete = True
     for root in roots:
         mine = next((k for k in keepers if k.reaches(root)), None)
         if mine is not None:
@@ -409,6 +461,18 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         )
         keeper = Keeper(_settings_of(root), root, checkouts=not shared)
         other = keeper.other()
+        if other is not None and other.left:
+            # Two servers of one tree would write one status file.
+            log.warning(
+                "ish-serve %d runs for %s, and leaves an index there as it is: %s "
+                "Stop that server, and start this one again.",
+                other.pid,
+                other.tree,
+                " ".join(other.left.values()),
+            )
+            # A run of --once says with its exit code that an index stays.
+            complete = not args.once
+            continue
         if other is not None:
             log.info(
                 "ish-serve %d already keeps %s current, which reaches %s",
@@ -426,16 +490,15 @@ def main(argv: list[str] | None = None, prog: str = "ish-serve") -> int:
         )
         keepers.append(keeper)
     if not keepers:
-        return 0
+        return 0 if complete else 1
 
-    complete = True
     # SIGTERM leaves as an interrupt does, so the status file goes too.
     with terminated_as_interrupt():
         try:
             if args.once:
                 # Refresh every tree, also after one that failed.
                 rounds = [keeper.refresh(wait=True) for keeper in keepers]
-                complete = all(rounds)
+                complete = complete and all(rounds)
             else:
                 Ward(keepers).serve_forever()
         except KeyboardInterrupt:

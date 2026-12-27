@@ -38,6 +38,7 @@ from ish.adapters.parser import (
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import named_servers, stored
 from ish.application.categories import DOC, Categorizer, compile_categories
+from ish.application.division import reason_to_leave
 from ish.application.files import (
     Confined,
     Files,
@@ -67,6 +68,8 @@ from ish.application.ports.parser import FileReader, Parser
 from ish.application.ports.vector_store import (
     STALE,
     ResultFilter,
+    StoreTooNew,
+    StoreUnreadable,
     VectorReader,
     VectorStore,
 )
@@ -1222,6 +1225,7 @@ def build_stores(
     *,
     create: bool = False,
     entries: Sequence[IndexEntry] | None = None,
+    on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
 
@@ -1233,7 +1237,8 @@ def build_stores(
     the checkout of *root*, when the caller knows them. *kept* names the
     trees that another process keeps current. *files* names the trees on
     a server. Build a new index only with *create*. *entries* is a
-    listing of the catalog the caller already holds.
+    listing of the catalog the caller already holds. *on_unread* gets the error
+    of each index that the reader leaves out.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -1253,6 +1258,7 @@ def build_stores(
         kept=kept,
         refreshed=settings.refresh,
         known=entries,
+        on_unread=on_unread,
     )
 
 
@@ -1431,6 +1437,7 @@ def build_search(
     create: bool = False,
     entries: Sequence[IndexEntry] | None = None,
     served: Callable[[Path], bool] | None = None,
+    on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1447,6 +1454,7 @@ def build_search(
     narrowed to the path. A search of a folder of names reads each
     source and place in it. With *served*, the gate of a server over
     HTTP, a read gives only a chunk of a path that the gate passes.
+    *on_unread* gets the error of each index that the search leaves out.
 
     The includes of an index run stay in the tree of the index that it
     writes, and in the sources. That index can belong to a tree above
@@ -1503,6 +1511,7 @@ def build_search(
         files=files,
         create=create,
         entries=entries,
+        on_unread=on_unread,
     )
     index = None
     if primary is not None:
@@ -1522,6 +1531,9 @@ def build_search(
             vector_store=primary,
             rebuild=settings.reindex,
             chunking=chunking,
+            extensions=settings.extensions,
+            tree=tree,
+            on_a_server=virtual,
             windowed=windowed(settings),
             holds=lambda path: settings.no_cache or storable(str(path)) == str(path),
             after_refresh=_kept_prune(settings),
@@ -1696,6 +1708,43 @@ def refresh_indexes(
     return refresh.refresh_trees(
         trees, identities, files, open_search, on_progress, kept, wait=wait
     )
+
+
+def indexes_to_leave(
+    settings: Settings, among: Callable[[IndexEntry], bool]
+) -> dict[Path, str]:
+    """Return the tree of each stored index that a refresh would leave, and why.
+
+    Ask about the indexes that *among* takes. Read one listing of the catalog
+    and the config files of each tree, and open no index. Leave out a tree
+    whose config nobody can read, because its refresh fails and says so.
+    """
+    from ish.settings import ConfigError, index_settings, load_settings
+
+    base = tree_base(settings)
+    found: dict[Path, str] = {}
+    for entry in catalog(settings).entries():
+        tree = entry.tree
+        if not entry.present or not among(entry):
+            continue
+        if entry.newer:
+            found[tree] = str(StoreTooNew(tree))
+            continue
+        try:
+            own = index_settings(load_settings(start=tree), tree)
+        except ConfigError:
+            continue
+        why = reason_to_leave(
+            chunking_stamp(own),
+            entry.chunking,
+            tree,
+            extensions=own.extensions,
+            asked=own.reindex,
+            on_a_server=base in tree.parents,
+        )
+        if why:
+            found[tree] = why
+    return found
 
 
 def build_result_filter(

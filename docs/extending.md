@@ -123,8 +123,13 @@ name of the entry.
 When two parsers read one language, the parser of a package replaces the
 built-in one, and a parser in `~/.config/ish/parsers/` replaces both. Of
 two packages, the first in `extensions` wins, with a warning. An entry that
-does not load gives one warning and no parser. A refresh then removes the
-files that only this parser reads from the index.
+does not load gives one warning and no parser.
+
+When no parser of a package loads, or the package is not installed, ish leaves
+each index that holds files of the package as it is. A search still reads it.
+Install the package again, or remove its name from `extensions`. The next refresh
+then removes the files that only the package reads. When another parser of the
+package still loads, a refresh removes the files that only the failed one reads.
 
 A suffix belongs to one parser. When a package brings a new language with a
 suffix that a built-in parser reads, such as `.md`, each search stops with

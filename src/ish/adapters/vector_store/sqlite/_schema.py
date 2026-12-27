@@ -2,7 +2,8 @@
 
 # Bump when the tables change. An index of another schema is built again
 # from its files, and keeps its vectors while VECTORS_VERSION stays, so
-# the rebuild costs parsing and not embedding. An index at MIGRATES_FROM
+# the rebuild costs parsing and not embedding. No release opens an index of
+# a higher schema, or of higher vectors. An index at MIGRATES_FROM
 # keeps its rows as well, and moves its vectors into the shared store of
 # its repository.
 SCHEMA_VERSION = "5"
@@ -18,7 +19,8 @@ VECTORS_VERSION = "1"
 # writes the words of each name past ASCII again, and embeds nothing.
 # The words of an ASCII name stay the same from one version to the next.
 # The version is a row of ``meta``, not a schema, so an older release
-# opens the index too.
+# opens the index too. A release leaves the words of a higher version, and
+# a file that it reads again gets the words of that release.
 WORDS_VERSION = "2"
 
 # The first schema whose index holds vectors of a known version. An index
@@ -30,6 +32,16 @@ VECTORS_NAMED_FROM = "5"
 # digest of the repository's common directory. A store of vectors after
 # version 1 carries the version in its name as well.
 SHARED_PREFIX = "vectors-"
+
+
+def higher(stored: str | None, own: str) -> bool:
+    """Return True when the version *stored* in an index is higher than *own*.
+
+    A version that is no number has no order, so it is not higher.
+    """
+    if stored is None or not (stored.isdecimal() and own.isdecimal()):
+        return False
+    return int(stored) > int(own)
 
 
 def shared_name(digest: str, version: str = "") -> str:
@@ -139,6 +151,21 @@ CREATE TABLE IF NOT EXISTS {schema}.vectors (
     data         BLOB NOT NULL,
     PRIMARY KEY (content_hash, model_id)
 );
+"""
+
+# Read each vector of *source*.
+VECTORS_OF = "SELECT content_hash, model_id, dim, data FROM {source}"
+
+# Copy each vector that *target* does not have. A second copy changes nothing.
+COPY_VECTORS = f"""
+INSERT OR IGNORE INTO {{target}} (content_hash, model_id, dim, data)
+{VECTORS_OF}
+"""
+
+# Read from a shared store each vector that the index ``tree`` holds too.
+SHARED_VECTORS = """
+SELECT kept.data FROM tree.vectors AS own
+CROSS JOIN main.vectors AS kept USING (content_hash, model_id)
 """
 
 # What a shared store says about itself, so a reader of the directory

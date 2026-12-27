@@ -319,6 +319,8 @@ def describe(item: Kept, now: float) -> str:
     last = ""
     if item.status.last_finished:
         last = f", last refresh {ago(now - item.status.last_finished)} ago"
+    if item.status.left:
+        last += ", leaves an index as it is"
     return f"{item.tree}  ish-serve {item.status.pid}, {doing}{last}"
 
 

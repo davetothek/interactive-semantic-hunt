@@ -24,6 +24,11 @@ class IndexEntry:
     ``present`` says whether the tree is still there. An index outlives
     a worktree made for one branch and deleted with it, and a search
     must not answer from it, nor a preview try to open its files.
+    ``newer`` says that a newer ish wrote the index, so no store of this
+    ish opens it. ``chunking`` is the chunking stamp that its files were read
+    under, or empty. ``mark`` tells when to open an index again that this ish
+    could not read. It changes once another program repairs the index or builds
+    it again. It stays while a newer ish writes to an index of its own.
     """
 
     tree: Path
@@ -31,6 +36,9 @@ class IndexEntry:
     repository: Path | None = None
     checkout: Path | None = None
     present: bool = True
+    newer: bool = False
+    chunking: str = ""
+    mark: str = ""
 
 
 @runtime_checkable
@@ -45,6 +53,14 @@ class IndexCatalog(Protocol):
         """Return the stored index of *tree*, or None when it has none.
 
         Read no other index, so the cost does not grow with their number.
+        """
+        ...
+
+    def mark(self, index: Path) -> str | None:
+        """Return ``IndexEntry.mark`` of the file *index*, or None when it is gone.
+
+        *index* is an ``IndexEntry.path``. The tree cannot name the file: a link
+        can take the place of its folder, and then leads to another tree.
         """
         ...
 

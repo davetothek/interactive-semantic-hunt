@@ -1,5 +1,6 @@
 """Test the status file ish-serve keeps written, and the nudge beside it."""
 
+import json
 import os
 import subprocess
 import sys
@@ -274,6 +275,40 @@ class TestKeepers:
         found = heartbeat.keepers({tmp_path: None}, index=tmp_path / "other")
         assert found.kept == frozenset()
 
+    def test_a_server_keeps_no_index_that_it_leaves(self, tmp_path: Path) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        heartbeat.write(status_for(tmp_path), _status(tmp_path, left={a: "why"}))
+        found = heartbeat.keepers({a: None, b: None})
+        assert (found.unkept, found.kept) == ([a], {b})
+        assert heartbeat.keepers({a: None}, leaving=True).kept == {a}
+
+    def test_a_folder_of_an_index_that_a_server_leaves_is_not_kept(
+        self, tmp_path: Path
+    ) -> None:
+        """The status names the tree of the index, not each folder in it."""
+        folder = tmp_path / "a" / "src"
+        status = _status(tmp_path, left={tmp_path / "a": "why"})
+        heartbeat.write(status_for(tmp_path), status)
+        found = heartbeat.keepers({folder: None}, index_of=lambda tree: tree.parent)
+        assert found.unkept == [folder]
+
+    def test_another_server_can_keep_what_one_leaves(self, tmp_path: Path) -> None:
+        a = tmp_path / "a"
+        heartbeat.write(status_for(a), _status(a, pid=1, left={a: "why"}))
+        heartbeat.write(status_for(tmp_path), _status(tmp_path, pid=2))
+        server = heartbeat.keepers({a: None}).servers[a]
+        assert server is not None and server.pid == 2
+
+    def test_a_server_that_leaves_nothing_needs_no_look_at_the_index(
+        self, tmp_path: Path
+    ) -> None:
+        heartbeat.write(status_for(tmp_path), _status(tmp_path))
+
+        def index_of(tree: Path) -> Path:
+            raise AssertionError("the catalog was read")
+
+        assert heartbeat.keepers({tmp_path: None}, index_of=index_of).kept
+
     def test_each_server_is_nudged_once(self, tmp_path: Path) -> None:
         a = tmp_path / "a"
         heartbeat.write(status_for(tmp_path), _status(tmp_path))
@@ -312,6 +347,25 @@ class TestTheIndexOfTheServer:
         heartbeat.write(status_for(tmp_path), _status(tmp_path, index=tmp_path / "i"))
         found = heartbeat.find(tmp_path)
         assert found is not None and found.index == tmp_path / "i"
+
+
+class TestWhatAServerLeaves:
+    def test_it_survives_a_write_and_a_read(self, tmp_path: Path) -> None:
+        path = tmp_path / "x.status"
+        heartbeat.write(path, _status(tmp_path, left={tmp_path / "a": "why"}))
+        found = heartbeat.read(path)
+        assert found is not None and found.left == {tmp_path / "a": "why"}
+
+    def test_the_status_of_a_release_with_no_such_field_is_read(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "x.status"
+        heartbeat.write(path, _status(tmp_path))
+        held = json.loads(path.read_text())
+        del held["left"]
+        path.write_text(json.dumps(held))
+        found = heartbeat.read(path)
+        assert found is not None and found.left == {}
 
 
 class TestStatuses:

@@ -12,7 +12,7 @@ import hashlib
 import logging
 import os
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
@@ -73,7 +73,12 @@ def _entry(db_path: Path) -> IndexEntry | None:
 
     Say once that a tree is gone.
     """
-    identity = SqliteVectorStore.read_identity(db_path)
+    written = 0
+    # Ask before the read, so a write in between moves the next mark.
+    with suppress(OSError):
+        written = os.stat(db_path).st_mtime_ns
+    record = SqliteVectorStore.read_record(db_path)
+    identity = record.identity
     tree = identity.get("root")
     if tree is None:
         return None
@@ -92,6 +97,11 @@ def _entry(db_path: Path) -> IndexEntry | None:
         repository=identity.get("repository"),
         checkout=identity.get("checkout"),
         present=present,
+        newer=record.newer,
+        chunking=record.chunking,
+        # A change of the tables can wait in the WAL file, and the time of the
+        # index file then stays. So the version of the tables counts too.
+        mark="newer" if record.newer else f"{record.schema} {written}",
     )
 
 
@@ -130,7 +140,8 @@ class IndexCatalog:
         listings, the stamp changes on each call, and a session builds
         its search again each time. On a file system that gives each
         inode as 0, the stamp holds the names alone, and a file built
-        again under its name goes unseen.
+        again under its name goes unseen. For an index that no session holds
+        open, compare ``IndexEntry.mark`` too.
         """
         if not self.directory.is_dir():
             return frozenset()
@@ -154,6 +165,11 @@ class IndexCatalog:
     def entry(self, tree: Path) -> IndexEntry | None:
         """Return the index of *tree*, or None. Read that one file alone."""
         return _entry(self.path_for(tree))
+
+    def mark(self, index: Path) -> str | None:
+        """Return ``IndexEntry.mark`` of the index file *index*, or None for none."""
+        found = _entry(index)
+        return None if found is None else found.mark
 
     def holds(
         self, tree: Path, path: Path, part: Sequence[int | str | None] = ()

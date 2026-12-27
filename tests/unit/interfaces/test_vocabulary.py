@@ -25,6 +25,7 @@ class TestTheStateOfAnIndex:
             "up to date",
             "indexed",
             "partial",
+            "left as it is",
             "no index",
             "index failed",
         ]
@@ -37,6 +38,10 @@ class TestTheStateOfAnIndex:
 
     def test_a_tree_read_through_the_sources_beside_it_is_partial(self) -> None:
         assert state_of(Reach(missing="Run ish index.", beside=True)) is Index.PARTIAL
+
+    def test_an_index_that_ish_must_not_write_is_left(self) -> None:
+        assert state_of(Reach(left="why")) is Index.LEFT
+        assert state_of(Reach(missing="Run ish index.", left="why")) is Index.NO_INDEX
 
 
 class TestTheSide:

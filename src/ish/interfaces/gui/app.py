@@ -67,7 +67,7 @@ from ish.interfaces.places import (
     needs_login,
     short_path,
 )
-from ish.interfaces.python.session import Session
+from ish.interfaces.python.session import Session, joined
 from ish.interfaces.results import whole_marks
 from ish.interfaces.vocabulary import (
     Index,
@@ -610,15 +610,16 @@ class Window:
         """Show what the index of the tree stores, and how fresh it is."""
         loop = asyncio.get_running_loop()
         try:
-            reach = await self.indexer.submit(loop, self.session.reach)
+            # Only an open finds a damaged index, so read before the reach.
             held = await self.indexer.submit(loop, self._held)
+            reach = await self.indexer.submit(loop, self.session.reach)
             left_out = await self.indexer.submit(loop, self.session.left_out, held)
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             self.status.set_text(f"Cannot read the index: {exc}")
             return
         self._ready = self.stored = True
-        self.note = reach.missing if reach.partial else left_out
+        self.note = None if reach.empty else joined(reach.gaps, left_out)
         if reach.empty or not held:
             missing = reach.missing or left_out
             self.status.set_text(missing or "The index holds no chunk yet.")
@@ -1086,6 +1087,14 @@ class Window:
         """
         with self.anchor:
             self._reset_views()
+        await self.show_index_again()
+
+    async def show_index_again(self) -> None:
+        """Read the index of the open tree again, and keep the chat and the query.
+
+        Call it when the views read another index of the tree meanwhile.
+        """
+        with self.anchor:
             await self.load_filters()
             await self.open_index()
 

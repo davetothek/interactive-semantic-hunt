@@ -11,7 +11,7 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters.vector_store.sqlite._lock import lock_file
-from ish.application.progress import EMBED, FAILED, HELD, READ, Progress
+from ish.application.progress import EMBED, FAILED, HELD, LEFT, READ, Progress
 from ish.application.search import WARM_QUERY
 from ish.interfaces import daemon, heartbeat, signals
 from ish.interfaces.daemon import Keeper
@@ -171,6 +171,80 @@ class TestTheStatusFile:
         assert keeper.status_path.exists()
         keeper.close()
         assert not keeper.status_path.exists()
+
+
+class TestAnIndexThatTheServerLeaves:
+    """A client waited for a server that never wrote the index."""
+
+    @pytest.fixture()
+    def rounds(self, monkeypatch) -> list[list[Progress]]:
+        """The steps of each round to come."""
+        steps: list[list[Progress]] = []
+
+        def refresh(settings, root, on_progress=None, **_options):
+            for step in steps.pop(0):
+                on_progress(step)
+            return []
+
+        monkeypatch.setattr(bootstrap, "refresh_indexes", refresh)
+        return steps
+
+    def test_the_status_says_so_at_once(
+        self, keeper: Keeper, tree: Path, monkeypatch
+    ) -> None:
+        """A round of many trees can take hours after it."""
+        seen: list[heartbeat.Status | None] = []
+        step = Progress(LEFT, left={tree: "why"}).within(tree, 1, 2)
+
+        def refresh(settings, root, on_progress=None, **_options):
+            on_progress(Progress(READ))
+            on_progress(step)
+            seen.append(heartbeat.read(keeper.status_path))
+            return []
+
+        monkeypatch.setattr(daemon, "WRITE_SECONDS", 3600.0)
+        monkeypatch.setattr(bootstrap, "refresh_indexes", refresh)
+        assert keeper.refresh() is False
+        (status,) = seen
+        assert status is not None and status.left == {tree: "why"}
+
+    def test_it_stays_until_a_round_refreshes_the_index(
+        self, keeper: Keeper, tree: Path, rounds
+    ) -> None:
+        left = Progress(LEFT, left={tree: "why"}).within(tree, 1, 1)
+        held = Progress(HELD).within(tree, 1, 1)
+        # Another program can hold an index that is still one to leave.
+        rounds.extend([[left], [held], []])
+        found = []
+        for _round in range(3):
+            keeper.refresh()
+            found.append(dict(keeper.status().left))
+        assert found == [{tree: "why"}, {tree: "why"}, {}]
+
+    def test_a_round_that_fails_forgets_nothing(
+        self, keeper: Keeper, tree: Path, rounds
+    ) -> None:
+        rounds.append([Progress(LEFT, left={tree: "why"}).within(tree, 1, 1)])
+        keeper.refresh()
+        # The next round raises, because it has no steps.
+        keeper.refresh()
+        assert keeper.status().left == {tree: "why"}
+
+    @pytest.mark.parametrize(("line", "code"), [(["--once"], 1), ([], 0)])
+    def test_a_second_server_says_that_the_first_leaves_it(
+        self, tree: Path, monkeypatch, capsys, line: list[str], code: int
+    ) -> None:
+        """It ended with no word, as if the first one kept the tree current."""
+        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
+        first = heartbeat.Status(
+            tree=tree, pid=os.getpid() + 1, updated=time.time(), left={tree: "why."}
+        )
+        heartbeat.write(heartbeat.status_for(tree), first)
+        assert daemon.main(line) == code
+        said = capsys.readouterr().err
+        assert f"ish-serve {first.pid} runs for {tree}, and leaves an index" in said
+        assert "why. Stop that server, and start this one again." in said
+        assert heartbeat.read(heartbeat.status_for(tree)) == first
 
 
 class TestTheCycle:

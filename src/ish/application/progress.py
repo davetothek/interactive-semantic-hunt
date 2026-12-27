@@ -8,8 +8,8 @@ a message to parse, so the event carries the stage and the counts and
 renders itself only when asked.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 DISCOVER = "discover"
@@ -28,6 +28,8 @@ HELD = "held"
 """Left an index as it is, because another program writes it."""
 FAILED = "failed"
 """Left an index as it is, because its refresh is not possible now."""
+LEFT = "left"
+"""Left an index as it is, because this ish must not write it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +38,9 @@ class Progress:
 
     *done* and *total* count the unit the stage works in: files while
     reading, chunks while embedding. *tree* names the tree being
-    refreshed when several are, with its position among them.
+    refreshed when several are, with its position among them. *left* maps
+    the tree of each index that this ish must not write to the reason, for
+    the stage ``LEFT``. That tree can lie above *tree*.
     """
 
     stage: str
@@ -46,6 +50,7 @@ class Progress:
     tree: Path | None = None
     tree_number: int = 0
     tree_count: int = 0
+    left: Mapping[Path, str] = field(default_factory=dict)
 
     def within(self, tree: Path, number: int, count: int) -> "Progress":
         """Return this step, placed inside a refresh of several trees."""
@@ -54,7 +59,7 @@ class Progress:
     @property
     def left_out(self) -> bool:
         """Return True when the refresh left an index as it is, for any reason."""
-        return self.stage in (HELD, FAILED)
+        return self.stage in (HELD, FAILED, LEFT)
 
     def __str__(self) -> str:
         """Render the step as one line a person can read."""
@@ -67,6 +72,8 @@ class Progress:
             parts.append("Waiting for another ish program")
         elif self.stage == FAILED:
             parts.append("Cannot refresh the index")
+        elif self.stage == LEFT:
+            parts.append("Leaving the index as it is")
         elif self.stage == DISCOVER:
             parts.append("Looking for source files")
         elif self.stage == READ:

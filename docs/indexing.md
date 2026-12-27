@@ -84,6 +84,53 @@ complete one. A client of a live server leaves the refresh to it and sees no
 error. The log of the server names the index, and `ish doctor` says that the
 last round of the server did not refresh each index.
 
+## Two releases of ish and one index
+
+Two releases of ish can run at once, such as a new `ish` beside an old
+`ish-mcp` that nobody started again. The newer release wins, and an older one
+takes no index back:
+
+| The index | What an older ish does |
+|---|---|
+| A newer ish divided its files in another way | It leaves the index as it is and warns once in a process. It adds, updates, and removes no file. A search still answers from the index. |
+| It holds the files of a package of `extensions` that this ish does not have | The same. |
+| A newer ish wrote its tables or its vectors in a new form | It cannot read the index. It changes nothing, and says so. The other indexes of the search still answer. |
+
+`ish index` ends with an error and exit 1 for such an index. The picker, a chat,
+and the window say why it stays as it is, and show its results when they can read
+it. `ish serve` and `ish mcp` go on with their other trees. Update the older ish
+to end each case, or install the package that is not there. `ish --version` gives
+the release.
+
+An `ish-serve` that leaves an index says so in its status, before it refreshes
+its first tree. Each client of this release then refreshes that index itself,
+and does not wait for the server.
+`ish doctor` names the server and its reason. Update the ish of that server, and
+start the server again.
+
+To give the files of an index to the older ish all the same, run
+`ish index --reindex PATH` with it. The newer ish then divides them again on its
+next refresh. For a tree on a server, run `ish --refresh --reindex PATH`. The
+command leaves the work to an `ish-serve` that keeps the tree. So stop an
+`ish-serve` of the newer ish first. `--reindex` does not take an index that
+needs a package, and cannot take one whose tables are too new. To use the older
+ish there, delete the index with `ish --forget PATH`, and build it again with
+`ish index PATH`.
+
+A release up to 0.29.0 does not know this rule. It takes the index of a newer ish
+and builds it again. So start each `ish serve` and `ish mcp` again after an
+update. Two installs of one release with other options in their config files, or
+with other versions of a package, still take one index from each other in turn.
+
+When a file of the index is damaged, ish cannot change the tables for a new
+release. It changes nothing, and each command of the tree names the file. A search
+of a folder above it warns once and answers from the other indexes. `ish serve`
+goes on with its other trees. For a damaged index, run the command that ish gives,
+`ish --forget PATH`, and build the index again. That command also deletes each
+index of a folder below `PATH`. For a damaged store of vectors, delete the file
+that ish names. Each index that has no copy of its vectors then embeds them again
+on its next refresh.
+
 ## Keep the index current
 
 `ish-serve` keeps the indexes of a tree current, for every client that

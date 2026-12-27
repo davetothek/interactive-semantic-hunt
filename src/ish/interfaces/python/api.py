@@ -22,7 +22,7 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 import logging
 import re
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import replace
 from functools import partial, wraps
@@ -37,6 +37,7 @@ from ish.application.answer import (
     AnswerBlock,
     AnswerCallback,
 )
+from ish.application.division import IndexLeft
 from ish.application.files import (
     Files,
     Served,
@@ -54,9 +55,16 @@ from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
-from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreReplaced
+from ish.application.ports.vector_store import (
+    LockFailed,
+    StoreBusy,
+    StoreReplaced,
+    StoreTooNew,
+    StoreUnreadable,
+)
 from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.progress import ProgressCallback
+from ish.application.refresh import note_left_out, note_not_ours
 from ish.application.search import Search, again_when_replaced
 from ish.application.sources import read_sources
 from ish.domain.address import shown_url
@@ -242,6 +250,16 @@ LISTINGS = ("sources", "labels", "types")
 """What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
 
+def _trees_of(unread: Sequence[StoreUnreadable]) -> set[Path]:
+    """Return the tree of each index that *unread* is about."""
+    return {tree for exc in unread for tree in exc.reasons}
+
+
+def _text_of(unread: Sequence[StoreUnreadable]) -> str | None:
+    """Return the text of *unread* as one, or None for none."""
+    return str(stored.together(unread)) if unread else None
+
+
 def _one_listing[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """Make *method* of ``Ish`` share one listing of the catalog for its call."""
 
@@ -327,6 +345,10 @@ class Ish:
         # or is built again in place changes it, and the search is then
         # built again.
         self._stamp: frozenset[str] = frozenset()
+        # Why the open search leaves out each index that this ish cannot read.
+        self._unread: list[StoreUnreadable] = []
+        # The mark of each of those index files, from before the search opened.
+        self._unread_marks: dict[Path, str | None] = {}
         # Searches a new index replaced. Another thread can still read
         # one, so each stays open until the session closes.
         self._retired: list[Search] = []
@@ -348,6 +370,8 @@ class Ish:
         self._passed_by = False
         # Why the last refresh that a caller marked failed, or None.
         self._failed: str | None = None
+        # Why the last refresh left the index as it is on purpose, or None.
+        self._left: str | None = None
         self._vocabulary: bootstrap.Vocabulary | None = None
         self._identity: bootstrap.RepositoryCheckout | None = None
         self._models: dict[bool, LanguageModel] = {}
@@ -629,15 +653,15 @@ class Ish:
     def _opened(self, *, create: bool) -> Search:
         """Return the use case, building it on first use.
 
-        Build it again when the stamp of the catalog changed since: an
-        index file appeared, went, or was built again under its name.
-        The search reads the indexes the catalog held when it was built,
-        and a server that outlives a refresh of a new source must read
-        it.
+        Build it again when ``_outdated()`` says that the indexes changed
+        since. The search reads the indexes the catalog held when it was
+        built, and a server that outlives a refresh of a new source must
+        read it.
         Build it again also when *create* asks for the index of this
         tree, the search was built to read alone, and no index of the
         tree is stored. A read opens every index that is stored, so only
-        a missing one needs the build.
+        a missing one needs the build, and one that this ish cannot read. The
+        build then raises ``StoreUnreadable`` in place of a silent read.
         """
         self._compared.clear()
         with self._building:
@@ -647,7 +671,7 @@ class Ish:
                 and create
                 and not self._creates
                 and not self._given.no_cache
-                and not self.stored()
+                and (not self.stored() or self._unread)
             ):
                 self._retired.append(self._search)
                 self._search = None
@@ -657,6 +681,9 @@ class Ish:
                 in_memory = self._given.no_cache
                 if not in_memory:
                     self._warn_of_unheeded()
+                self._unread, self._unread_marks = [], {}
+                # List them before the open, so a repair during it is seen.
+                entries = None if in_memory else self._entries()
                 self._search = bootstrap.build_search(
                     self.settings,
                     self.path,
@@ -664,9 +691,14 @@ class Ish:
                     kept=self.keepers().kept,
                     files=self.files if in_memory else self._index_files,
                     create=create,
-                    entries=None if in_memory else self._entries(),
+                    entries=entries,
                     served=self._served,
+                    on_unread=self._unread.append,
                 )
+                trees = _trees_of(self._unread)
+                self._unread_marks = {
+                    e.path: e.mark for e in entries or () if e.tree in trees
+                }
                 self._creates = create
                 with self._listing_trees:
                     self._text_trees = None
@@ -681,8 +713,8 @@ class Ish:
         The caller holds ``_building``.
         """
         stamp = self._catalog_stamp()
-        if self._search is not None and stamp != self._stamp:
-            log.info("A new index is stored. Opening the indexes again.")
+        if self._search is not None and self._outdated(self._search, stamp):
+            log.info("The stored indexes changed. Opening them again.")
             self._retired.append(self._search)
             self._search = None
         if self._decided is not None and stamp != self._decided_on:
@@ -715,7 +747,7 @@ class Ish:
             search = self._opened(create=create)
             try:
                 yield search, self.path
-            except StoreReplaced:
+            except (StoreReplaced, StoreUnreadable):
                 self._retire(search)
                 raise
             return
@@ -780,15 +812,61 @@ class Ish:
             return frozenset()
         return bootstrap.catalog(self._given).stamp()
 
+    def _marks_of(self, files: Iterable[Path]) -> dict[Path, str | None]:
+        """Return ``IndexEntry.mark`` of each of *files*, the index files, now.
+
+        No session holds an index open that this ish cannot read, so the next
+        file can get its inode, and the stamp of the catalog then stays.
+        """
+        indexes = bootstrap.catalog(self._given)
+        return {file: indexes.mark(file) for file in files}
+
+    @_one_listing
+    def index_stamp(self) -> tuple[frozenset[str], frozenset[tuple[Path, str | None]]]:
+        """Return what changes once this ish can read an index that it could not.
+
+        A front end compares it before it reads the tree again. It covers the
+        indexes that the open search leaves out, or all with no search. Another
+        index can change with each write of a server.
+        """
+        files = list(self._unread_marks)
+        if self._search is None:
+            entries = self._entries()
+            read = stored.text_trees(
+                entries,
+                self.path,
+                self.identity,
+                self._index_files,
+                federate=self._given.federate,
+            )
+            trees = {self.owner, *read}
+            files = [entry.path for entry in entries if entry.tree in trees]
+        return self._catalog_stamp(), frozenset(self._marks_of(files).items())
+
+    def _outdated(self, search: Search, stamp: frozenset[str]) -> bool:
+        """Return True when *search* no longer reads what is stored.
+
+        *stamp* is that of the catalog now. An index file appeared, went, or was
+        built again under its name. Or a newer ish made its tables in a file
+        that the search holds open. Or an index changed that the search leaves
+        out.
+        """
+        marks = self._unread_marks
+        return (
+            stamp != self._stamp or search.outgrown() or self._marks_of(marks) != marks
+        )
+
     # ------------------------------------------------------------------
     # Indexing
     # ------------------------------------------------------------------
 
     @_one_listing
-    def kept_by(self) -> heartbeat.Status | None:
+    def kept_by(self, *, leaving: bool = False) -> heartbeat.Status | None:
         """Return the status of the `ish-serve` that keeps this tree current.
 
-        None when no live server's refresh reaches this path. The
+        None when no live server's refresh reaches this path, or when it
+        leaves the index of this path as it is. With *leaving*, return that
+        server too, because it builds the index again once it is forgotten. The
         status names what the server is doing, so an interface can say
         when the index is still catching up. Ask ``keepers()`` for the
         trees below the path.
@@ -800,7 +878,8 @@ class Ish:
             repository = stored.refreshed_with(entry, self.identity)
         # The key is the path as it resolves now, which can differ from the
         # path of the session once a link takes the place of the folder.
-        (server,) = self._keepers_of({self.path: repository}).servers.values()
+        found = self._keepers_of({self.path: repository}, leaving=leaving)
+        (server,) = found.servers.values()
         return server
 
     @_one_listing
@@ -825,7 +904,17 @@ class Ish:
             return replace(found, servers={above[0]: self.kept_by()})
         return found
 
-    def _keepers_of(self, trees: Mapping[Path, Path | None]) -> heartbeat.Keepers:
+    def _index_of(self, tree: Path) -> Path:
+        """Return the tree whose index holds *tree*, one that ``keepers()`` names.
+
+        That is the owner for the path of the session. Each other one has an
+        index of its own.
+        """
+        return self.owner if tree == self.path.resolve() else tree
+
+    def _keepers_of(
+        self, trees: Mapping[Path, Path | None], *, leaving: bool = False
+    ) -> heartbeat.Keepers:
         """Return the live server that keeps the index of each of *trees* here.
 
         ``kept_by()`` and ``keepers()`` both ask here, so every caller
@@ -839,6 +928,8 @@ class Ish:
             trees,
             index=bootstrap.index_dir(self._given),
             default_index=bootstrap.index_dir(replace(self._given, cache_dir="")),
+            index_of=self._index_of,
+            leaving=leaving,
         )
 
     def forget(self) -> dict[Path, list[Path]]:
@@ -1000,19 +1091,29 @@ class Ish:
             try:
                 with self._writer(create) as (search, folder):
                     held = search.build_index(folder, on_progress, wait=wait)
+                    wrote = search.writes
             except StoreBusy as exc:
                 if not self._passed_by:
                     log.info("%s", exc)
                 self._passed_by = True
-                self._failed = None
+                self._failed = self._left = None
                 return self.held()
             except LockFailed as exc:
                 if create:
                     raise
-                log.warning("%s", exc)
+                note_left_out(self.owner, str(exc))
                 self._passed_by = False
-                self._failed = str(exc)
+                self._failed, self._left = str(exc), None
                 return self.held()
+            except IndexLeft as exc:
+                if create:
+                    raise
+                note_not_ours(exc)
+                self._passed_by = False
+                self._failed, self._left = None, str(exc)
+                return self.held()
+            if wrote:
+                note_left_out(self.owner, None)
         else:
             if create:
                 heartbeat.nudge(kept.tree)
@@ -1024,7 +1125,7 @@ class Ish:
             held = self.held()
         self._indexed = True
         self._passed_by = False
-        self._failed = None
+        self._failed = self._left = None
         return held
 
     def _retire(self, search: Search) -> None:
@@ -1135,13 +1236,70 @@ class Ish:
 
         A tree with an index gives a full answer. A tree with none gives
         a partial answer from the indexed sources beside it, or nothing.
-        Both carry the text of ``no_index()``. While a refresh that
+        Both carry the text of ``no_index()``. The reach names each index
+        that this ish cannot read. Only an open finds a damaged one, so call
+        ``unread()`` for all before the first read. While a refresh that
         ``refresh_pending()`` marked runs, the reach is stale. After such
-        a refresh failed, the reach names why.
+        a refresh failed, or left the index as it is, the reach names why.
         """
         missing = self.no_index()
         beside = missing is not None and self.reads_beside()
-        return Reach(missing, beside, stale=self.refreshing, failed=self._failed)
+        unread = self._unread_now()
+        return Reach(
+            missing,
+            beside,
+            stale=self.refreshing,
+            failed=self._failed,
+            left=self._left,
+            unread=_text_of(unread),
+            own_unread=self._own_among(unread),
+        )
+
+    def unread(self) -> str | None:
+        """Open the indexes, and name each one that a search leaves out, or None.
+
+        Raise ``StoreUnreadable`` when no other index answers.
+        """
+        self._opened(create=False)
+        return _text_of(self._unread_now())
+
+    def _own_among(self, unread: Sequence[StoreUnreadable]) -> bool:
+        """Return True when *unread* leaves no index of the tree itself to answer.
+
+        That is the index of the owner, or each index below a tree with none.
+        """
+        left = _trees_of(unread)
+        if not left or self.owner in left:
+            return bool(left)
+        own = stored.stored_trees(
+            self._entries(),
+            self.path,
+            self.identity,
+            self._index_files,
+            federate=self._given.federate,
+        )
+        return own.keys() <= left
+
+    def _unread_now(self) -> Sequence[StoreUnreadable]:
+        """Return why a search leaves out each index that this ish cannot read.
+
+        An open search knows them. A listing of the catalog for each reply
+        would cost one read of every index file. Without a search, that listing
+        names the indexes of a newer ish.
+        """
+        if self._given.no_cache:
+            return []
+        found, search = self._unread, self._search
+        if search is None or self._outdated(search, self._catalog_stamp()):
+            newer = stored.newer_trees(
+                self._entries(),
+                self.path,
+                self.identity,
+                self.files,
+                federate=self._given.federate,
+            )
+            found = [StoreTooNew(tree) for tree in newer]
+        return found
 
     def refresh_pending(self) -> AbstractContextManager[None]:
         """Mark a refresh of this session as under way, until the context ends.
@@ -1164,8 +1322,11 @@ class Ish:
         """Keep why the refresh in the context failed, and end its mark."""
         try:
             yield
+        except IndexLeft as exc:
+            self._failed, self._left = None, str(exc)
+            raise
         except Exception as exc:
-            self._failed = str(exc) or type(exc).__name__
+            self._failed, self._left = str(exc) or type(exc).__name__, None
             raise
         finally:
             with self._pending_lock:

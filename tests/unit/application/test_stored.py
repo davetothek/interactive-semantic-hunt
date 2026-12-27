@@ -20,6 +20,7 @@ from ish.application.stored import (
     forget_index,
     forget_own_index,
     indexes_for,
+    newer_trees,
     owner,
     recorded_scope,
     rules_trees,
@@ -102,6 +103,9 @@ class FakeCatalog:
         )
 
     def entry(self, tree: Path) -> IndexEntry | None:
+        raise AssertionError("no rule of a tree asks this")
+
+    def mark(self, index: Path) -> str | None:
         raise AssertionError("no rule of a tree asks this")
 
     def holds_below(
@@ -619,3 +623,27 @@ class TestSourcesBeside:
     def test_a_source_with_no_index_or_a_gone_tree_adds_nothing(self) -> None:
         entries = [at(self.docs, present=False)]
         assert sources_beside(entries, REPO, self.files(), federate=True) == {}
+
+
+class TestTheIndexesOfANewerIsh:
+    def test_each_one_that_the_search_reads_is_named(self) -> None:
+        def entry(tree: Path, *, newer: bool = True, **fields) -> IndexEntry:
+            return IndexEntry(tree, Path("/tmp/i.db"), newer=newer, **fields)
+
+        entries = [
+            entry(REPO / "a"),
+            entry(REPO / "b", newer=False),
+            entry(REPO / "gone", present=False),
+            entry(REPO.parent / "other"),
+        ]
+        found = newer_trees(entries, REPO, (None, None), Files(), federate=True)
+        assert found == [REPO / "a"]
+        assert newer_trees(entries, REPO, (None, None), Files(), federate=False) == []
+
+    def test_the_index_above_is_one_of_them(self) -> None:
+        above = IndexEntry(REPO, Path("/tmp/i.db"), newer=True)
+        for federate in (True, False):
+            found = newer_trees(
+                [above], REPO / "a", (None, None), Files(), federate=federate
+            )
+            assert found == [REPO]

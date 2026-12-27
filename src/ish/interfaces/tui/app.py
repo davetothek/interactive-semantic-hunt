@@ -49,7 +49,7 @@ from ish.interfaces.places import (
     short_path,
 )
 from ish.interfaces.plain import plain, plain_line
-from ish.interfaces.python.session import Reach, Session
+from ish.interfaces.python.session import Reach, Session, joined
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.results import (
     asks_about,
@@ -93,6 +93,7 @@ from ish.interfaces.vocabulary import (
     nothing_to_ask,
     sentence,
     shared_bar,
+    state_of,
 )
 from ish.interfaces.worker import DaemonWorker
 
@@ -465,10 +466,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             return
         self._all_chunks = list(self.session.chunks())
         if self._still_here():
-            self.call_from_thread(self._on_index_ready, reach.partial)
-            # The listing comes from the sources beside the tree, or it is
-            # empty. The preview follows the highlight, so say it apart.
-            said = reach.missing or self.session.left_out(self._all_chunks)
+            self.call_from_thread(self._on_index_ready, state_of(reach))
+            # The listing leaves out the tree, the folder, or an index, or the
+            # index stays as it is. The preview follows the highlight, so say
+            # it apart.
+            said = joined(reach.notice, self.session.left_out(self._all_chunks))
             if said is not None:
                 self.call_from_thread(
                     self.notify, plain(said), severity="warning", markup=False
@@ -628,20 +630,15 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             return
         self._show_listing(chunks)
 
-    def _on_index_ready(self, partial: bool = False) -> None:
+    def _on_index_ready(self, state: Index = Index.UP_TO_DATE) -> None:
         """Show what the index holds, and answer anything typed meanwhile."""
         if self._pane() is None:
             return
         self._index_ready = True
         count = f" · {len(self._all_chunks):,} chunks"
-        self._state = (
-            Content.assemble(
-                (index_words(Index.PARTIAL), "$warning"), (count, "$text-muted")
-            )
-            if partial
-            else Content.assemble(
-                (index_words(Index.UP_TO_DATE), "$success"), (count, "$text-muted")
-            )
+        level = "$success" if state is Index.UP_TO_DATE else "$warning"
+        self._state = Content.assemble(
+            (index_words(state), level), (count, "$text-muted")
         )
         self.show_status()
         typed = self.query_one(Input).value

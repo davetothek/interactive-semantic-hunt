@@ -201,6 +201,13 @@ class TestTrees:
         with pytest.raises(ConfigError, match="no folder"):
             services.change_trees(add=[str(home / "gone")])
 
+    def test_a_server_that_leaves_an_index_says_so(self) -> None:
+        tree = Path("/fw")
+        status = heartbeat.Status(tree=tree, pid=7, updated=1.0, left={tree: "why"})
+        assert services.describe(services.Kept(tree, status), 1.0) == (
+            f"{tree}  ish-serve 7, waiting, leaves an index as it is"
+        )
+
     def test_each_tree_with_what_keeps_it_and_the_others(
         self, home: Path, monkeypatch
     ) -> None:

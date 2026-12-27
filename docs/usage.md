@@ -1093,7 +1093,7 @@ stored index, set the option in
 | `--model NAME` | Override the backend model |
 | `--ollama-pull`, `--no-ollama-pull` | Pull the embedding model when the Ollama daemon does not have it (default: on) |
 | `--refresh` | Bring every stored index at or below the path, and each of the trees, up to date first |
-| `--reindex` | Read every file again. A search finds the stored index until then |
+| `--reindex` | Read every file again. A search finds the stored index until then. It also takes an index whose files a newer ish divided |
 | `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |
 | `--no-cache` | Index in memory only, leaving nothing on disk |
@@ -1510,13 +1510,19 @@ The rail on the left holds three places:
   Below the cards, each tree of this machine has a row: the trees opened
   last, the trees that `serve_trees` names, and the trees a running
   `ish serve` keeps. A pill says how fresh the index is: up to date, a
-  refresh with its bar, no index with Build the index, or a folder
-  that is gone. The pill follows a refresh of a server while any view
-  shows. The switch Keep current adds the tree to `serve_trees`, or
-  removes it, and starts an installed service again, which reads
-  `serve_trees` as it starts. A row of a tree that is not open shows an
-  Open button. The menu of a row opens the tree, refreshes its index, or
-  removes the tree from the list. The tree that is open stays in the
+  refresh with its bar, no index with Build the index, left as it is, cannot
+  read, or a folder that is gone. ish leaves an index as it is when [a
+  newer ish](indexing.md#two-releases-of-ish-and-one-index) divided its
+  files. ish cannot read an index whose tables a newer ish wrote, or
+  whose tables it cannot change because the file is damaged. The pill says
+  so also when a search still answers from a source. The window looks
+  again when that file changes. The pill follows a refresh of a server
+  while any view shows. The switch Keep current adds the tree to
+  `serve_trees`, or removes it, and starts an installed service again,
+  which reads `serve_trees` as it starts. A row of a tree that is not
+  open shows an Open button. The menu of a row opens the tree, refreshes
+  its index, or removes the tree from the list. The tree that is open
+  stays in the
   list, marked open, until another tree opens. A tree with an index of
   its own also offers Delete the index. It asks first, and names the tree
   and the chunks of that index. It removes the index of that tree alone,
@@ -2022,8 +2028,9 @@ warn  ish-mcp: ish-mcp 39870 of systemd, 16 d old, 240 MB, 19.0 s of CPU, in ~/s
 ```
 
 It reads each config file and names a key that no option has. It
-names each ish-serve that runs, and says whether a service keeps trees
-current. It lists each `ish-mcp` of the user: the host that started
+names each ish-serve that runs, and warns of one that leaves an index as
+it is. It says whether a service keeps trees current. It lists each
+`ish-mcp` of the user: the host that started
 it, its age, its memory, its CPU time, and the tree it reads. It warns
 of a server whose host is gone, and suggests the service when two or
 more servers read one tree that no ish-serve keeps. Linux shows all of

@@ -36,14 +36,16 @@ import json
 import logging
 import math
 import os
+import shlex
 import sqlite3
 import stat
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from functools import wraps
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Concatenate, NamedTuple
 
 from ish.adapters.vector_store._words import terms_of
 from ish.adapters.vector_store.sqlite._lock import sweeping, warn_once, writing
@@ -58,18 +60,22 @@ from ish.adapters.vector_store.sqlite._matrix import (
     updated,
 )
 from ish.adapters.vector_store.sqlite._schema import (
+    COPY_VECTORS,
     FILE_VERSIONS_SCHEMA,
     MIGRATES_FROM,
     PLACES_SCHEMA,
     SCHEMA,
     SCHEMA_VERSION,
     SHARED_META_SCHEMA,
+    SHARED_VECTORS,
     TOKENIZER,
     VECTORS_NAMED_FROM,
+    VECTORS_OF,
     VECTORS_SCHEMA,
     VECTORS_VERSION,
     WINDOWS_SCHEMA,
     WORDS_VERSION,
+    higher,
 )
 from ish.application.ports.vector_store import (
     STALE,
@@ -78,7 +84,10 @@ from ish.application.ports.vector_store import (
     Ranker,
     ResultFilter,
     StoreBusy,
+    StoreDamaged,
     StoreReplaced,
+    StoreTooNew,
+    StoreUnreadable,
     file_test,
 )
 from ish.domain.chunk import Chunk
@@ -118,6 +127,10 @@ OTHERS = stat.S_IRWXG | stat.S_IRWXO
 # pastes repeats one name hundreds of times, and this bounds the weight of
 # that name against the other words.
 MAX_REPEATS = 8
+
+# The errors of a table that nobody can read: one of another form, and a
+# damaged one.
+UNREADABLE = (sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT)
 
 # Ask FTS5 for a query of at most this many words in one expression, which
 # sorts the matches inside SQLite and reads the first rows alone. The time
@@ -217,7 +230,8 @@ def _referenced_by(index_path: Path) -> set[str] | None:
     """Return the content hashes the index at *index_path* references.
 
     Return an empty set for an index that is gone, and None for one
-    that is there but cannot be read.
+    that is there but cannot be read. The index of a newer ish can name a
+    vector in a table that this ish does not know, so it cannot be read.
     """
     if not index_path.exists():
         return set()
@@ -226,6 +240,8 @@ def _referenced_by(index_path: Path) -> set[str] | None:
     except sqlite3.Error:
         return None
     try:
+        if _too_new(dict(db.execute("SELECT key, value FROM meta"))):
+            return None
         rows = db.execute("SELECT DISTINCT content_hash FROM chunks").fetchall()
         rows += _window_hashes(db)
     except sqlite3.Error:
@@ -235,15 +251,30 @@ def _referenced_by(index_path: Path) -> set[str] | None:
     return {str(row[0]) for row in rows}
 
 
+def _too_new(meta: Mapping[str, str]) -> bool:
+    """Return True when a newer ish wrote the index that holds *meta*.
+
+    Its tables can have another form, or its vectors another meaning. A
+    store that opened it would drop the first and mix the second.
+    """
+    return higher(meta.get("schema_version"), SCHEMA_VERSION) or higher(
+        meta.get("vectors_version"), VECTORS_VERSION
+    )
+
+
 def count_chunks(index_path: Path) -> int:
     """Return how many chunks the index at *index_path* holds, and open it read-only.
 
     Count the one file and no index beside it. Open no store and
     write nothing, so an index run that holds the file does not wait
-    for this call. Raise ``sqlite3.Error`` for a file that cannot be read.
+    for this call. Raise ``sqlite3.Error`` for a file that cannot be read,
+    and ``StoreTooNew`` for the index of a newer ish.
     """
     db = read_only(index_path)
     try:
+        meta = dict(db.execute("SELECT key, value FROM meta"))
+        if _too_new(meta):
+            raise StoreTooNew(meta.get("root", index_path))
         return int(db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
     finally:
         db.close()
@@ -338,6 +369,11 @@ def _busy(path: Path, exc: sqlite3.OperationalError) -> Exception:
     )
 
 
+def _code_of(exc: sqlite3.DatabaseError) -> int:
+    """Return the code of *exc* without its variant, which the high bytes hold."""
+    return exc.sqlite_errorcode & 0xFF
+
+
 def _wrong_width(found: int, width: int) -> ValueError:
     """Return the error for a vector of *found* dimensions in a query of *width*."""
     return ValueError(
@@ -376,6 +412,18 @@ def _make_private(path: Path) -> None:
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, FILE_MODE))
 
 
+class Record(NamedTuple):
+    """What an index file says of itself: its places, and whether ish is too old."""
+
+    identity: dict[str, Path]
+    # Whether a newer ish wrote it, so this ish does not open it.
+    newer: bool
+    # The chunking stamp that its files were read under, or empty.
+    chunking: str = ""
+    # The version of its tables, or empty.
+    schema: str = ""
+
+
 class _Kept(NamedTuple):
     """The matrix that a store keeps between queries, and the state it is of."""
 
@@ -394,6 +442,28 @@ class _Kept(NamedTuple):
         of vectors, the last part of *token*, makes only the other kind old.
         """
         return self.token == token or (self.whole and self.token[:2] == token[:2])
+
+
+def _readable[**P, R](
+    read: Callable[Concatenate["SqliteVectorStore", P], R],
+) -> Callable[Concatenate["SqliteVectorStore", P], R]:
+    """Make *read* raise ``StoreTooNew`` once a newer ish made the tables.
+
+    A newer ish makes its tables in the same file, while this store is open.
+    It can do so between the look and the read, so look again after an error.
+    """
+
+    @wraps(read)
+    def call(store: "SqliteVectorStore", *args: P.args, **kwargs: P.kwargs) -> R:
+        store._look_at_version()
+        try:
+            return read(store, *args, **kwargs)
+        except Exception:
+            with contextlib.suppress(sqlite3.Error):
+                store._look_at_version()
+            raise
+
+    return call
 
 
 class SqliteVectorStore:
@@ -424,6 +494,10 @@ class SqliteVectorStore:
         own. *siblings* names the other indexes of the repository, which
         a sweep of the shared store asks before it deletes anything.
         *ranker* is the ranking policy a search runs.
+
+        Raise ``StoreTooNew``, and change nothing, for an index that a newer
+        ish wrote. Raise ``StoreDamaged``, and change nothing, when damage in a
+        file stops the change to the tables of this ish.
         """
         self._rank = ranker
         self._model_id = model_id
@@ -459,6 +533,9 @@ class SqliteVectorStore:
         # Whether a query brought the matrix up to date from the rows that
         # changed. Such a matrix waits for close to reach the file.
         self._brought_up_to_date = False
+        # The count of the commits of other connections at the last look at
+        # the version of the index. A version changes only with a commit.
+        self._looked: int | None = None
         # A second close finds the connection gone, so it does nothing.
         self._closed = False
         self._matrix_file = MatrixFile(
@@ -475,10 +552,15 @@ class SqliteVectorStore:
         )
         self._file = self._file or _file_at(db_path)
         try:
+            meta = self._meta()
+            self._refuse_newer(meta)
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.execute("PRAGMA foreign_keys=ON")
-            self._prepare()
+            self._prepare(meta)
+        except StoreUnreadable:
+            self._db.close()
+            raise
         except sqlite3.OperationalError as exc:
             # Opening is where a caller met the writer and waited. Say
             # which file is held, and let the caller decide what to do.
@@ -489,36 +571,117 @@ class SqliteVectorStore:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    def _prepare(self) -> None:
-        """Create or migrate the schema, discarding a build this version cannot read."""
+    def _meta(self) -> dict[str, str] | None:
+        """Return what the index says about itself, or None for a new file."""
         found = self._db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='meta'"
+            "SELECT name FROM main.sqlite_master WHERE type='table' AND name='meta'"
         ).fetchone()
-        meta: dict[str, str] = {}
-        if found:
-            meta = dict(self._db.execute("SELECT key, value FROM main.meta").fetchall())
+        if found is None:
+            return None
+        return dict(self._db.execute("SELECT key, value FROM main.meta").fetchall())
+
+    def _refuse_newer(self, meta: Mapping[str, str] | None) -> None:
+        """Raise ``StoreTooNew`` when *meta* says that a newer ish wrote the index."""
+        if meta is not None and _too_new(meta):
+            raise StoreTooNew(self._identity["root"] or self._path)
+
+    def _look_at_version(self) -> None:
+        """Raise ``StoreTooNew`` when a newer ish wrote the index since the open.
+
+        Ask SQLite for its count of the commits of others, and read the
+        version only when it moved.
+        """
+        with self._lock:
+            row = self._db.execute("PRAGMA main.data_version").fetchone()
+            if row[0] != self._looked:
+                self._refuse_newer(self._meta())
+                self._looked = row[0]
+
+    @contextlib.contextmanager
+    def _alone(self) -> Generator[dict[str, str] | None]:
+        """Change the tables in one transaction, and give what ``_meta()`` reads in it.
+
+        Another ish can write the index after the first look at its version.
+        So take the write lock of SQLite, look again, and raise
+        ``StoreTooNew`` before the first change. No other program sees the
+        index with half of its tables.
+
+        A script of SQL would commit an open transaction, so hold the
+        automatic commits of ``sqlite3`` back until the end.
+        """
+        self._db.autocommit = True
+        try:
+            self._db.execute("BEGIN")
+            try:
+                # Write the header of the index, which locks this file alone.
+                # BEGIN IMMEDIATE would also wait for each sibling that writes
+                # the shared store.
+                self._db.execute("PRAGMA main.user_version = 0")
+                meta = self._meta()
+                self._refuse_newer(meta)
+                yield meta
+                self._db.execute("COMMIT")
+            finally:
+                # SQLite can end the transaction itself after an error.
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+        finally:
+            self._db.autocommit = sqlite3.LEGACY_TRANSACTION_CONTROL
+
+    def _prepare(self, held: Mapping[str, str] | None) -> None:
+        """Create or migrate the schema, discarding a build of an older version.
+
+        *held* is what ``_meta()`` gave for the index.
+        """
+        meta = held or {}
         # An index that moved its vectors into a shared store names it,
         # so the store is reached again when nothing else names it.
         if self._shared is None and "shared" in meta:
             self._shared = Path(meta["shared"])
         self._attach()
 
-        version = meta.get("schema_version")
-        if found and version == SCHEMA_VERSION:
-            self._ensure_places()
-            self._ensure_file_versions()
-            self._ensure_windows()
-            self._record_identity()
-            return
-        if found and version == MIGRATES_FROM:
-            self._migrate_vectors()
-            self._ensure_places()
-            self._ensure_file_versions()
-            self._ensure_windows()
-            self._record_identity()
-            return
+        if meta.get("schema_version") != SCHEMA_VERSION:
+            try:
+                if self._bring_to_schema():
+                    # Dropping a table frees its pages but leaves what they
+                    # held. An index built before the source stopped being
+                    # stored would keep that source readable on disk for ever.
+                    self._db.execute("VACUUM main")
+            except sqlite3.DatabaseError as exc:
+                if _code_of(exc) != sqlite3.SQLITE_CORRUPT:
+                    raise
+                # SQLite cannot drop a damaged table, so each open meets it.
+                tree = self._identity["root"] or self._path
+                raise StoreDamaged(
+                    f"The index {self._path} is damaged. "
+                    "Before you build it again, run: "
+                    f"ish --forget {shlex.quote(str(tree))} "
+                    "This also deletes each index of a folder below that tree.",
+                    tree,
+                ) from exc
+        self._ensure_places()
+        self._ensure_file_versions()
+        self._ensure_windows()
+        self._record_identity()
+
+    def _bring_to_schema(self) -> bool:
+        """Make the tables of this schema. Return True when a table was dropped."""
+        with self._alone() as found:
+            meta = found or {}
+            version = meta.get("schema_version")
+            if version == SCHEMA_VERSION:
+                # Another program made the tables after the first look.
+                return False
+            if version == MIGRATES_FROM:
+                return self._migrate_vectors()
+            self._make_tables(found)
+            return found is not None
+
+    def _make_tables(self, held: Mapping[str, str] | None) -> None:
+        """Make every table, in place of those of the index that *held* describes."""
+        meta = held or {}
         kept = False
-        if found:
+        if held is not None:
             log.info("Index schema changed. Rebuilding %s", self._path)
             kept = self._set_vectors_aside(meta)
             for trigger in ("chunks_fts_insert", "chunks_fts_delete"):
@@ -532,12 +695,6 @@ class SqliteVectorStore:
                 "meta",
             ):
                 self._db.execute(f"DROP TABLE IF EXISTS main.{table}")
-            self._db.commit()
-            # Dropping a table frees its pages but leaves what they held.
-            # An index built before the source stopped being stored would
-            # keep that source readable on disk for ever.
-            self._db.execute("VACUUM main")
-
         self._db.executescript(SCHEMA)
         if self._shared is None:
             self._db.executescript(VECTORS_SCHEMA.format(schema="main"))
@@ -552,20 +709,22 @@ class SqliteVectorStore:
             rows.append(("generation", str(int(meta["generation"]) + 1)))
         self._db.executemany("INSERT INTO main.meta (key, value) VALUES (?, ?)", rows)
         self._record_shared()
-        self._db.commit()
         if kept:
             self._restore_vectors()
-        self._ensure_windows()
-        self._record_identity()
 
     def _set_vectors_aside(self, meta: Mapping[str, str]) -> bool:
         """Keep the vectors of an index of another schema, when they still apply.
 
-        Rename the table, so the rebuild does not drop it. Return True
-        when there was a table to keep. A rebuild then parses every file
+        Copy them into the shared store when there is one. Otherwise rename
+        the table, so the rebuild does not drop it, and return True for
+        ``_restore_vectors()``. A rebuild then parses every file
         again and embeds nothing it already had. A tree on a server
         holds its vectors in its index, and embedding them again takes
         hours.
+
+        Go on without the vectors only when nobody can read their table. Raise
+        every other error, such as a full disk or a store that another program
+        holds. The rebuild then stops, and the index stays as it is.
         """
         schema = meta.get("schema_version", "")
         version = meta.get("vectors_version")
@@ -578,32 +737,88 @@ class SqliteVectorStore:
         ).fetchone()
         if held is None:
             return False
+        # Ask before the copy. After SQLite meets damage in a transaction, it
+        # writes nothing more in it.
+        error = self._unreadable_vectors()
+        if error is not None:
+            self._db.execute("DROP TABLE main.vectors")
+            log.warning(
+                "Cannot keep the vectors of %s: %s. They are embedded again.",
+                self._path,
+                error,
+            )
+            return False
+        if self._shared is not None:
+            log.info("Kept %d vectors of %s", self._share_vectors(), self._path)
+            return False
         self._db.execute("DROP TABLE IF EXISTS main.kept_vectors")
         self._db.execute("ALTER TABLE main.vectors RENAME TO kept_vectors")
         return True
 
     def _restore_vectors(self) -> None:
-        """Copy the vectors set aside into the table of this schema.
-
-        A table that the copy cannot read is dropped, and its vectors
-        are embedded again. The vacuum gives back the pages it held.
-        """
-        try:
-            moved = self._db.execute(
-                f"INSERT OR IGNORE INTO {self._vectors} "
-                "(content_hash, model_id, dim, data) "
-                "SELECT content_hash, model_id, dim, data FROM main.kept_vectors"
-            ).rowcount
-            log.info("Kept %d vectors of %s", moved, self._path)
-        except sqlite3.Error as exc:
-            log.warning(
-                "Cannot keep the vectors of %s: %s. They are embedded again.",
-                self._path,
-                exc,
-            )
+        """Copy the vectors set aside into the table of this schema."""
+        copy = COPY_VECTORS.format(target="main.vectors", source="main.kept_vectors")
+        kept = self._db.execute(copy).rowcount
         self._db.execute("DROP TABLE main.kept_vectors")
-        self._db.commit()
-        self._db.execute("VACUUM main")
+        log.info("Kept %d vectors of %s", kept, self._path)
+
+    def _unreadable_vectors(self) -> sqlite3.DatabaseError | None:
+        """Return why nobody can read the vectors of the index, or None.
+
+        A table of another form gives such an error, and so does a damaged
+        one. Raise every other error, which says nothing about the table. Read
+        each row on a connection of its own, so an error ends no transaction.
+        """
+        with contextlib.closing(read_only(self._path)) as db:
+            try:
+                for _row in db.execute(VECTORS_OF.format(source="vectors")):
+                    pass
+            except sqlite3.DatabaseError as exc:
+                if _code_of(exc) not in UNREADABLE:
+                    raise
+                return exc
+        return None
+
+    def _share_vectors(self) -> int:
+        """Copy the vectors of the index into the shared store, and commit the copy.
+
+        Return how many the store did not have. Call it inside ``_alone()``,
+        before the table of the index goes. No vector then joins that table
+        after the copy.
+
+        SQLite commits the two files of one transaction one after the other. A
+        full disk between the two commits would leave the vectors in no file.
+        So the copy has a connection and a commit of its own. A copy that runs
+        again changes nothing.
+
+        Raise ``StoreDamaged`` when the damage is in the shared store. The index
+        then keeps its table.
+        """
+        copy = COPY_VECTORS.format(target="main.vectors", source="tree.vectors")
+        store = sqlite3.connect(str(self._shared), timeout=BUSY_SECONDS)
+        with contextlib.closing(store) as db:
+            # The copy must be on the disk before the index drops its table.
+            db.execute("PRAGMA main.synchronous=FULL")
+            db.execute("ATTACH DATABASE ? AS tree", (str(self._path),))
+            try:
+                with db:
+                    copied = db.execute(copy).rowcount
+                # The copy passes over a vector whose key the store has, and so
+                # over damage in its row.
+                for _row in db.execute(SHARED_VECTORS):
+                    pass
+                return copied
+            except sqlite3.DatabaseError as exc:
+                damaged = _code_of(exc) == sqlite3.SQLITE_CORRUPT
+                if damaged and self._unreadable_vectors() is None:
+                    raise StoreDamaged(
+                        f"The store of vectors {self._shared} is damaged. "
+                        f"The index {self._path} stays as it is. Delete that "
+                        "store, and a refresh of each tree of the repository "
+                        "fills a new one.",
+                        self._identity["root"] or self._path,
+                    ) from exc
+                raise
 
     def _ensure_places(self) -> None:
         """Add the place column to an index made before it existed.
@@ -612,8 +827,8 @@ class SqliteVectorStore:
         """
         columns = self._db.execute("PRAGMA main.table_info(chunks)").fetchall()
         if all(column[1] != "place" for column in columns):
-            self._db.execute(PLACES_SCHEMA)
-            self._db.commit()
+            with self._alone():
+                self._db.execute(PLACES_SCHEMA)
 
     def _ensure_file_versions(self) -> None:
         """Add the version column of a file to an index made before it existed.
@@ -622,8 +837,8 @@ class SqliteVectorStore:
         """
         columns = self._db.execute("PRAGMA main.table_info(files)").fetchall()
         if all(column[1] != "version" for column in columns):
-            self._db.execute(FILE_VERSIONS_SCHEMA)
-            self._db.commit()
+            with self._alone():
+                self._db.execute(FILE_VERSIONS_SCHEMA)
 
     def _ensure_windows(self) -> None:
         """Add the table of windows to an index made before it existed.
@@ -634,8 +849,8 @@ class SqliteVectorStore:
             "SELECT name FROM main.sqlite_master WHERE type='table' AND name='windows'"
         ).fetchone()
         if made is None:
-            self._db.executescript(WINDOWS_SCHEMA)
-            self._db.commit()
+            with self._alone():
+                self._db.executescript(WINDOWS_SCHEMA)
 
     def _attach(self) -> None:
         """Reach the shared store, when this index has one, and make sure it exists."""
@@ -674,20 +889,17 @@ class SqliteVectorStore:
             (str(self._shared),),
         )
 
-    def _migrate_vectors(self) -> None:
+    def _migrate_vectors(self) -> bool:
         """Bring an index at MIGRATES_FROM to this version, keeping every vector.
 
         Copy the vectors into the shared store of the repository and
         drop the table they came from. An index outside any repository
         keeps its table. Nothing is embedded again either way: a vector
         is a second of embedding, and an index holds tens of thousands.
+        Return True when the table went.
         """
         if self._shared is not None:
-            moved = self._db.execute(
-                f"INSERT OR IGNORE INTO {self._vectors} "
-                "SELECT content_hash, model_id, dim, data FROM main.vectors"
-            ).rowcount
-            self._db.commit()
+            moved = self._share_vectors()
             log.info("Moved %d vectors of %s into %s", moved, self._path, self._shared)
             self._db.execute("DROP TABLE main.vectors")
             self._record_shared()
@@ -695,10 +907,7 @@ class SqliteVectorStore:
             "UPDATE main.meta SET value = ? WHERE key = 'schema_version'",
             (SCHEMA_VERSION,),
         )
-        self._db.commit()
-        if self._shared is not None:
-            # The pages the table held stay in the file until a vacuum.
-            self._db.execute("VACUUM main")
+        return self._shared is not None
 
     def _record_identity(self) -> None:
         """Store the tree this index was built from, and where it belongs.
@@ -747,27 +956,39 @@ class SqliteVectorStore:
                 )
 
     @staticmethod
-    def read_identity(db_path: Path) -> dict[str, Path]:
-        """Return the tree, repository, and checkout an index records.
+    def read_record(db_path: Path) -> Record:
+        """Return what an index says of itself, without opening it fully.
 
-        Read without opening the index fully, and return what is there:
-        an index made before repositories were recorded names only its
+        An index made before repositories were recorded names only its
         tree, and a file that is not an index names nothing.
         """
+        nothing = Record({}, newer=False)
         try:
             db = read_only(db_path)
         except sqlite3.Error:
-            return {}
+            return nothing
         try:
-            rows = db.execute(
-                "SELECT key, value FROM meta "
-                "WHERE key IN ('root', 'repository', 'checkout')"
-            ).fetchall()
+            meta = {
+                str(key): str(value)
+                for key, value in db.execute("SELECT key, value FROM meta")
+            }
         except sqlite3.Error:
-            return {}
+            return nothing
         finally:
             db.close()
-        return {str(key): Path(str(value)) for key, value in rows}
+        places = ("root", "repository", "checkout")
+        identity = {key: Path(meta[key]) for key in places if key in meta}
+        return Record(
+            identity,
+            _too_new(meta),
+            meta.get("chunking", ""),
+            meta.get("schema_version", ""),
+        )
+
+    @staticmethod
+    def read_identity(db_path: Path) -> dict[str, Path]:
+        """Return the tree, repository, and checkout an index records."""
+        return SqliteVectorStore.read_record(db_path).identity
 
     @staticmethod
     def read_stamp(db_path: Path, path: Path) -> FileStamp | None:
@@ -814,14 +1035,15 @@ class SqliteVectorStore:
         """Write the words of each name past ASCII, once for each index.
 
         An index holds the words that the release that wrote it made of
-        each name. Write them again when the index records no version of
-        this release. Leave an index that another writer holds, or that
-        this process cannot write, and try again on the next call. A search
-        needs no current words to answer.
+        each name. Write them again when the index records an older version
+        or none, and leave the words of a newer release. Leave an index that
+        another writer holds, or that this process cannot write, and try
+        again on the next call. A search needs no current words to answer.
         """
         version = "SELECT value FROM meta WHERE key = 'words_version'"
         with self._lock:
-            if self._db.execute(version).fetchone() == (WORDS_VERSION,):
+            row = self._db.execute(version).fetchone()
+            if row == (WORDS_VERSION,) or (row and higher(row[0], WORDS_VERSION)):
                 return
             try:
                 with self._db:
@@ -943,7 +1165,8 @@ class SqliteVectorStore:
 
         Look under the lock whether the open file still has its name. A
         forget that held the lock first deleted it, and SQLite then writes
-        to a file that nobody finds.
+        to a file that nobody finds. Look at the version there too. A newer
+        ish makes its tables in the same file, while this store is open.
         """
         tree = self._identity["root"]
         joined = self._joined()
@@ -957,6 +1180,8 @@ class SqliteVectorStore:
                     f"Another ish program deleted the index of {tree or self._path}, "
                     "or built it again, before this one could write it."
                 )
+            with self._lock:
+                self._refuse_newer(self._meta())
             if joined:
                 with self._lock, self._db:
                     self._db.execute("DELETE FROM meta WHERE key = ?", (JOINED,))
@@ -1044,6 +1269,7 @@ class SqliteVectorStore:
             ).fetchall()
         return {path for (path,) in rows}
 
+    @_readable
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         """Return the vector of each of *hashes* this model has stored."""
         found: dict[str, Sequence[float]] = {}
@@ -1249,6 +1475,7 @@ class SqliteVectorStore:
     # Query
     # ------------------------------------------------------------------
 
+    @_readable
     def chunks(self) -> Sequence[Chunk]:
         """Return every chunk the store holds, ordered by path then line."""
         with self._lock:
@@ -1258,18 +1485,21 @@ class SqliteVectorStore:
             ).fetchall()
         return [self._to_chunk(row) for row in rows]
 
+    @_readable
     def count(self) -> int:
         """Return how many chunks the store holds."""
         with self._lock:
             row = self._db.execute("SELECT COUNT(*) FROM chunks").fetchone()
         return int(row[0])
 
+    @_readable
     def indexed_paths(self) -> Sequence[Path]:
         """Return every file the store has read, chunks or none."""
         with self._lock:
             rows = self._db.execute("SELECT path FROM files ORDER BY path").fetchall()
         return [Path(str(row[0])) for row in rows]
 
+    @_readable
     def chunk_paths(self) -> Sequence[Path]:
         """Return every file that holds at least one chunk."""
         with self._lock:
@@ -1303,6 +1533,7 @@ class SqliteVectorStore:
             found = self._paths.setdefault(name, Path(name))
         return found
 
+    @_readable
     def search(
         self,
         query_vector: Sequence[float],
@@ -1783,6 +2014,11 @@ class SqliteVectorStore:
         and the matrix is still current. Write no matrix that lacks a row.
         """
         if not self._writes and not self._brought_up_to_date:
+            return
+        try:
+            self._look_at_version()
+        except StoreTooNew:
+            # A newer ish keeps the matrix file of its own index.
             return
         cache = self._matrix_cache
         begins = not self._db.in_transaction

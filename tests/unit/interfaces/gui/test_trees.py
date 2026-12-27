@@ -185,6 +185,10 @@ class TestFreshness:
         fresh = trees.freshness(TREE, 3, kept(None), NOW, refreshed=True)
         assert (fresh.label, fresh.detail) == ("Up to date", "3 chunks")
 
+    def test_a_tree_whose_index_ish_must_not_write_says_so(self) -> None:
+        fresh = trees.freshness(TREE, 3, kept(None), NOW, refreshed=True, left=True)
+        assert (fresh.label, fresh.level) == ("Left as it is", doctor.WARN)
+
     def test_a_folder_that_is_gone_says_so(self) -> None:
         fresh = trees.GONE
         assert (fresh.label, fresh.level, fresh.gone) == (

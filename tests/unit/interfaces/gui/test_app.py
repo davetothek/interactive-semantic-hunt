@@ -8,9 +8,11 @@ tests free of a model and a daemon.
 import ast
 import asyncio
 import contextlib
+import functools
 import inspect
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -31,12 +33,14 @@ from nicegui.testing.user_simulation import user_simulation
 
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.categories import by_language
+from ish.application.division import IndexLeft
 from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
 from ish.application.index import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
+from ish.application.ports.vector_store import StoreTooNew
 from ish.application.preview import Whole
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
@@ -145,6 +149,8 @@ class FakeSession:
         # What holds the first read of what is stored, as a slow disk does.
         self.listing_hold: threading.Event | None = None
         self.fail_refresh = ""
+        # Why this ish must not write the index, as reach() and index() say it.
+        self.left: str | None = None
         self._pending = 0
         self.wrote_closed = False
 
@@ -168,8 +174,9 @@ class FakeSession:
             raise OSError("unable to open database file")
         return len(self._chunks) if path == self.path else self.owns.get(path, 0)
 
-    def kept_by(self) -> heartbeat.Status | None:
-        return self.kept
+    def kept_by(self, *, leaving: bool = False) -> heartbeat.Status | None:
+        leaves = self.kept is not None and self.kept.left and not leaving
+        return None if leaves else self.kept
 
     def forget_own(self) -> dict[Path, list[Path]]:
         if not self.own:
@@ -211,9 +218,12 @@ class FakeSession:
     def left_out(self, found: Sequence[Chunk] = ()) -> str | None:
         return self.outside
 
+    def index_stamp(self) -> int:
+        return 0
+
     def reach(self) -> Reach:
         missing = None if self._stored else no_index(self.path)
-        return Reach(missing, missing is not None and self._beside)
+        return Reach(missing, missing is not None and self._beside, left=self.left)
 
     def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
         if stored and self.listing_hold is not None:
@@ -242,6 +252,8 @@ class FakeSession:
         self.indexed += 1
         if on_progress is not None:
             on_progress(Progress(EMBED, done=1, total=2))
+        if self.left is not None:
+            raise IndexLeft(self.left, self.path)
         if self._fail_index:
             raise RuntimeError(self._fail_index)
         self._stored = True
@@ -592,6 +604,32 @@ class TestStartup:
             assert session.indexed == 0
 
         simulate(session, test, tmp_path)
+
+    def test_the_index_of_a_newer_ish_shows_after_the_count(
+        self, tmp_path: Path
+    ) -> None:
+        """Refresh reads the other indexes, so the note stays after it."""
+        text = "A newer ish wrote the index of /tree/a. Update ish to read it."
+
+        class Older(FakeSession):
+            opened = False
+
+            def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
+                self.opened = True
+                return super().chunks(query, stored=stored)
+
+            def reach(self) -> Reach:
+                # Only an open finds a damaged index.
+                return Reach(unread=text if self.opened else None)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see(f"2 chunks. {text}", marker="status")
+            await window.trees_view.refresh()
+            await window.search_view.search_now("a")
+            await user.should_see(f"2 results. {text}", marker="status")
+
+        simulate(Older(), test, tmp_path)
 
     def test_the_tree_status_names_a_tree_with_no_index(self, tmp_path: Path) -> None:
         session = FakeSession(stored=False)
@@ -5140,6 +5178,26 @@ class TestTreeRows:
 
         simulate(session, test, tmp_path)
 
+    def test_a_row_whose_index_ish_must_not_write_says_so(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        def newer(tree: Path) -> FakeSession:
+            session = FakeSession()
+            session.path, session.left = tree, "A newer ish divided the files."
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            with user:
+                await view.build_index(trees["kept"])
+            assert window.status.text == "A newer ish divided the files."
+            assert view._shown(trees["kept"]).label == "Left as it is"
+            await view.tick()
+            assert view._shown(trees["kept"]).label == "Left as it is"
+
+        simulate(FakeSession(), test, tmp_path, open_session=newer)
+
     def test_a_build_that_fails_says_why(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
@@ -5581,6 +5639,60 @@ class TestTheWindowRefreshesBehindItsViews:
         finally:
             session.refresh_hold.set()
 
+    @pytest.mark.parametrize("read", [False, True], ids=["first", "again"])
+    def test_a_row_of_an_index_that_a_server_leaves_is_not_kept(
+        self, tmp_path: Path, read: bool
+    ) -> None:
+        """The row said "Up to date" of an index that nothing refreshes."""
+        from ish.interfaces.gui.trees import UNREAD, Read
+
+        other = tmp_path / "other"
+        other.mkdir()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            view._listed = [other]
+            if read:
+                view._reads[other] = Read(UNREAD, 2, ((other, other),))
+            serve(other)
+            assert view._read_servers()[1][other][0].kept == {other}
+            serve(other, left={other: "why"})
+            assert view._read_servers()[1][other][0].unkept == [other]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    @pytest.mark.parametrize("asked", [False, True], ids=["opened", "refresh"])
+    def test_an_index_that_ish_must_not_write_is_no_failure(
+        self, tmp_path: Path, asked: bool
+    ) -> None:
+        """The window said that the refresh failed, and the index answers."""
+        session = FakeSession()
+        session.left = "A newer ish divided the files of /tree."
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: session.left in window.status.text,
+                f"No reason showed: {window.status.text}",
+                THREAD_SECONDS,
+            )
+            if asked:
+                with user:
+                    await window.trees_view.refresh()
+                assert window.status.text == session.left
+                window.trees_view._show_open(session.keepers())
+            await user.should_see(marker="fresh-label", content="Left as it is")
+            assert "2 chunks" in window.status.text or asked
+
+            # A refresh that this ish may do again ends that state.
+            session.left = None
+            with user:
+                await window.trees_view.refresh()
+            await user.should_see(marker="fresh-label", content="Up to date")
+
+        simulate(session, test, tmp_path)
+
     def test_refresh_during_the_refresh_starts_no_second(self, tmp_path: Path) -> None:
         from ish.interfaces.gui.trees import REFRESHING_NOW
 
@@ -5623,8 +5735,12 @@ class TestTheWindowRefreshesBehindItsViews:
 
         simulate(session, test, tmp_path)
 
-    def test_a_model_that_fails_to_load_says_so_apart(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("left", [None, "A newer ish divided the files."])
+    def test_a_model_that_fails_to_load_says_so_apart(
+        self, tmp_path: Path, left: str | None
+    ) -> None:
         session = FakeSession()
+        session.left = left
         session.refresh_steps = [Progress(EMBED, done=1, total=2)]
 
         def no_model() -> None:
@@ -5639,6 +5755,8 @@ class TestTheWindowRefreshesBehindItsViews:
                 f"No failure of the model showed: {window.status.text}",
                 THREAD_SECONDS,
             )
+            label = "Up to date" if left is None else "Left as it is"
+            await user.should_see(marker="fresh-label", content=label)
 
         simulate(session, test, tmp_path)
 
@@ -6069,6 +6187,23 @@ class TestRemoveATree:
                 await window.trees_view.delete_index(Path("/tree"))
             await user.should_see("Stop that server first.")
             await user.should_not_see("Turn off Keep current")
+            assert session.forgotten == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_a_server_that_leaves_the_index_refuses_the_delete(
+        self, tmp_path: Path
+    ) -> None:
+        """The server builds an index again once the one it leaves is gone."""
+        session = FakeSession()
+        session.kept = replace(server(Path("/tree")), left={Path("/tree"): "why"})
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                await window.trees_view.delete_index(Path("/tree"))
+            await user.should_see("Stop that server first.")
+            await user.should_not_see("keeps tree current")
             assert session.forgotten == 0
 
         simulate(session, test, tmp_path)
@@ -6601,6 +6736,532 @@ class TestARefreshBesideAnotherProgram:
             )
         finally:
             session.close()
+
+    @pytest.mark.parametrize("opened", [True, False], ids=["open", "row"])
+    def test_an_index_that_the_other_program_divided_is_no_failure(
+        self, tmp_path: Path, row: Path, other: threading.Event, opened: bool
+    ) -> None:
+        """A newer ish holds the index while it divides the files again."""
+        text = "A newer ish divided the files."
+        session = FakeSession()
+        session.other = other if opened else None
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            view = window.trees_view
+            tree = session.path if opened else row
+            with user:
+                build = asyncio.create_task(view.build_index(tree))
+            await self.waits(window, tree)
+            (session if opened else made[0]).left = text
+            other.set()
+            await build
+            await until(
+                lambda: view._shown(tree).label == "Left as it is",
+                f"The row says {view._shown(tree).label}: {window.status.text}",
+                THREAD_SECONDS,
+            )
+            assert text in window.status.text
+            assert "failed" not in window.status.text
+            assert "Error" not in window.status.text
+
+        open_session = self.opener(made, other)
+        simulate(session, test, tmp_path, open_session=open_session)
+
+    @pytest.fixture()
+    def pair(self, tmp_path: Path, monkeypatch) -> tuple[Settings, list[Path]]:
+        """Two indexed trees, and the settings that name the directory of both."""
+        from ish import bootstrap
+        from tests.paused_refresh import StubEmbedder
+
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: StubEmbedder()
+        )
+        settings = Settings(cache_dir=str(tmp_path / "idx"), git=False)
+        trees = [tmp_path / "one", tmp_path / "two"]
+        for path in trees:
+            path.mkdir()
+            (path / "a.py").write_text("def alpha():\n    return 1\n")
+            with Ish(path, settings=settings) as built:
+                built.index()
+        return settings, trees
+
+    @staticmethod
+    def new_tables(file: Path) -> None:
+        """Give the index in *file* tables that only a newer ish reads."""
+        db = sqlite3.connect(file)
+        with db:
+            db.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+        db.close()
+
+    @pytest.mark.parametrize("shown", ["open", "plain", "row", "start"])
+    def test_an_index_that_the_other_program_gave_new_tables_is_not_up_to_date(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], shown: str
+    ) -> None:
+        """The window said "failed" and "Up to date" of an index nobody here reads."""
+        from ish import bootstrap
+        from ish.adapters.vector_store.sqlite import writing
+
+        settings, trees = pair
+        tree = trees[shown == "row"]
+        file = bootstrap.catalog(settings).path_for(tree)
+        text = str(StoreTooNew(tree))
+        new_tables = functools.partial(self.new_tables, file)
+
+        if shown == "start":
+            new_tables()
+        session = Ish(trees[0], settings=settings)
+
+        async def test(user: User, window: app.Window) -> None:
+            if shown != "start":
+                await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", 20.0)
+            view = window.trees_view
+
+            async def says_so() -> None:
+                await until(
+                    lambda: (
+                        window.status.text == text
+                        and view._shown(tree).label == "Cannot read"
+                    ),
+                    f"{view._shown(tree)}: {window.status.text}",
+                    20.0,
+                )
+                await view.tick()
+                assert view._shown(tree).label == "Cannot read"
+                assert view._shown(tree).detail == text
+                if shown != "row":
+                    await user.should_see(marker="fresh-label", content="Cannot read")
+
+            if shown == "plain":
+                # No program holds the index, so this Refresh waits for none.
+                new_tables()
+                with user:
+                    await view.refresh()
+            elif shown != "start":
+                with writing(file, tree):
+                    with user:
+                        click = asyncio.create_task(view.build_index(tree))
+                    await self.waits(window, tree)
+                    new_tables()
+                await click
+            await says_so()
+            # A plain Refresh meets the same index.
+            window.status.set_text("")
+            with user:
+                await view.build_index(tree)
+            await says_so()
+            # The person deletes the index, and Refresh builds one.
+            with Ish(tree, settings=settings) as other:
+                other.forget()
+            with user:
+                await view.build_index(tree)
+            assert view._shown(tree).label == "Up to date"
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            session.close()
+
+    @pytest.mark.parametrize("built", [True, False], ids=["built", "deleted"])
+    @pytest.mark.parametrize("seen", [True, False], ids=["read", "start"])
+    def test_a_tick_shows_an_index_that_this_ish_can_read_again(
+        self,
+        tmp_path: Path,
+        pair: tuple[Settings, list[Path]],
+        monkeypatch,
+        seen: bool,
+        built: bool,
+    ) -> None:
+        """The window said "Cannot read" until somebody clicked Refresh."""
+        from ish import bootstrap
+
+        settings, (tree, _other) = pair
+        file = bootstrap.catalog(settings).path_for(tree)
+        if not seen:
+            self.new_tables(file)
+        session = Ish(tree, settings=settings)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.trees_view
+
+            async def shows(label: str) -> None:
+                await until(
+                    lambda: view._shown(tree).label == label,
+                    f"{view._shown(tree)}: {window.status.text}",
+                    20.0,
+                )
+
+            if seen:
+                await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", 20.0)
+            if seen:
+                self.new_tables(file)
+                with user:
+                    await view.refresh()
+            await shows("Cannot read")
+            # A tick with no change opens no index.
+            with monkeypatch.context() as closed:
+                closed.setattr(session, "status", None)
+                await view.tick()
+            assert view._shown(tree).label == "Cannot read"
+            (tree / "b.py").write_text("def beta():\n    return 2\n")
+            with Ish(tree, settings=settings) as other:
+                other.forget()
+                if built:
+                    other.index()
+            await view.tick()
+            await shows("Up to date" if built else "No index")
+            if built:
+                await until(
+                    lambda: "2 chunks" in window.status.text, window.status.text, 20.0
+                )
+            else:
+                assert "no index" in window.status.text
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            session.close()
+
+    def answered_by_others(
+        self,
+        tmp_path: Path,
+        session: Ish,
+        settings: Settings,
+        tree: Path,
+        label: str,
+        after: str,
+    ) -> None:
+        """Repair the index of *tree* behind a window that other indexes answer.
+
+        The pill shows *label* before the repair, and *after* with it.
+        """
+        text = str(StoreTooNew(tree))
+
+        async def test(user: User, window: app.Window) -> None:
+            await until(lambda: window.listed and not session.refreshing, "", 20.0)
+            view = window.trees_view
+
+            async def shows(chunks: str, label: str) -> None:
+                await until(
+                    lambda: (
+                        window.status.text == chunks
+                        and view._shown(session.path).label == label
+                    ),
+                    f"{view._shown(session.path)}: {window.status.text}",
+                    20.0,
+                )
+
+            await shows(f"1 chunks. {text}", label)
+            # The menu of the row offers to delete its own index alone.
+            assert view._own[session.path] is session.has_own_index()
+            window.search_view.query.value = "alpha"
+            await shows(f"1 results. {text}", label)
+            # A person can be in a chat about the other index.
+            conversation = window.chat_view.conversation = object()
+            # An index of another tree says nothing new of this one.
+            elsewhere = tmp_path / "elsewhere"
+            elsewhere.mkdir()
+            with Ish(elsewhere, settings=replace(settings, sources=())) as other:
+                other.index()
+            window.status.set_text("mine")
+            await view.tick()
+            await shows("mine", label)
+
+            with Ish(tree, settings=settings) as other:
+                other.forget()
+                other.index()
+            await view.tick()
+            await shows("2 results", after)
+            assert view._unread is None
+            assert window.chat_view.conversation is conversation
+            window.chat_view.conversation = None
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            session.close()
+
+    def test_an_unreadable_index_below_the_tree_shows_once_it_is_repaired(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]]
+    ) -> None:
+        """The window named the index for as long as it was open."""
+        from ish import bootstrap
+
+        settings, (tree, other) = pair
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        for path in (tree, other):
+            path.rename(folder / path.name)
+            with Ish(folder / path.name, settings=settings) as built:
+                built.index()
+        tree = folder / tree.name
+        self.new_tables(bootstrap.catalog(settings).path_for(tree))
+        session = Ish(folder, settings=settings)
+        self.answered_by_others(
+            tmp_path, session, settings, tree, "Up to date", "Up to date"
+        )
+
+    @pytest.fixture()
+    def with_source(self, pair: tuple[Settings, list[Path]]) -> Settings:
+        """Settings with the second tree as a source, and the first index newer."""
+        from ish import bootstrap
+        from tests.config_files import of_the_user
+
+        settings, (tree, other) = pair
+        self.new_tables(bootstrap.catalog(settings).path_for(tree))
+        return of_the_user(replace(settings, sources=(f"other={other}",)))
+
+    def test_the_chunks_of_a_source_are_not_those_of_an_unreadable_index(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], with_source: Settings
+    ) -> None:
+        """The window said "Up to date" with the count of the source."""
+        tree = pair[1][0]
+        session = Ish(tree, settings=with_source)
+        self.answered_by_others(
+            tmp_path, session, with_source, tree, "Cannot read", "Up to date"
+        )
+
+    def test_a_repair_during_the_refresh_of_the_window_ends_the_note(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], monkeypatch
+    ) -> None:
+        """The window named the index for good, and told a person to delete it."""
+        from ish import bootstrap
+        from tests.config_files import of_the_user
+        from tests.paused_refresh import StubEmbedder
+
+        settings, (tree, other) = pair
+        self.new_tables(bootstrap.catalog(settings).path_for(other))
+        settings = of_the_user(replace(settings, sources=(f"other={other}",)))
+        (tree / "late.py").write_text("def late():\n    return 2\n")
+        embeds, goes_on = threading.Event(), threading.Event()
+
+        class Waits(StubEmbedder):
+            def embed_documents(self, texts, *args, **kwargs):
+                if any("late" in text for text in texts):
+                    embeds.set()
+                    assert goes_on.wait(20)
+                return super().embed_documents(texts, *args, **kwargs)
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Waits())
+        session = Ish(tree, settings=settings)
+
+        async def test(user: User, window: app.Window) -> None:
+            view, text = window.trees_view, str(StoreTooNew(other))
+            await until(
+                lambda: embeds.is_set() and view._unread is not None, "refresh", 20.0
+            )
+            assert text in (window.note or "")
+            with Ish(other, settings=replace(settings, sources=())) as built:
+                built.forget()
+                built.index()
+            goes_on.set()
+            await until(lambda: not session.refreshing, "end", 20.0)
+            await until(
+                lambda: window.status.text == "3 chunks", window.status.text, 20.0
+            )
+            assert window.note is None
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            goes_on.set()
+            session.close()
+
+    def test_the_end_of_a_refresh_keeps_the_text_of_a_newer_one(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], monkeypatch
+    ) -> None:
+        """The older one searched again, and wrote "The search failed" over it."""
+        from ish import bootstrap
+        from tests.paused_refresh import StubEmbedder
+
+        settings, (tree, _other) = pair
+        (tree / "late.py").write_text("def late():\n    return 2\n")
+        file = bootstrap.catalog(settings).path_for(tree)
+        session = Ish(tree, settings=settings)
+        ended, goes_on = asyncio.Event(), threading.Event()
+
+        class Waits(StubEmbedder):
+            def embed_documents(self, texts, *args, **kwargs):
+                assert goes_on.wait(20)
+                return super().embed_documents(texts, *args, **kwargs)
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Waits())
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.trees_view
+            read = view._note
+
+            async def note(left: str | None = None) -> str | None:
+                self.new_tables(file)
+                await view.refresh()
+                asyncio.get_running_loop().call_soon(ended.set)
+                return "another note"
+
+            view._note = note  # type: ignore[method-assign]
+            goes_on.set()
+            await asyncio.wait_for(ended.wait(), 20)
+            view._note = read  # type: ignore[method-assign]
+            await window.search_view._searcher.submit(
+                asyncio.get_running_loop(), lambda: None
+            )
+            await asyncio.sleep(0)
+            assert window.status.text == str(StoreTooNew(tree))
+            assert window.note != "another note"
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            goes_on.set()
+            session.close()
+
+    def test_a_row_does_not_count_the_chunks_of_a_source(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], with_source: Settings
+    ) -> None:
+        tree = pair[1][0]
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            read = window.trees_view._read_trees([tree])[tree]
+            assert (read.fresh.label, read.fresh.detail, read.own) == (
+                "Cannot read",
+                str(StoreTooNew(tree)),
+                True,
+            )
+
+        with contextlib.closing(FakeSession()) as session:
+            session.owns[tree] = 1
+            simulate(
+                session,
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=with_source),
+            )
+
+    @pytest.mark.parametrize("shown", ["open", "plain", "row"])
+    def test_a_repaired_index_is_not_left_as_it_is(
+        self,
+        tmp_path: Path,
+        pair: tuple[Settings, list[Path]],
+        monkeypatch,
+        shown: str,
+    ) -> None:
+        """An index that nobody here could read is no index that ish leaves."""
+        from ish import bootstrap
+        from ish.adapters.vector_store.sqlite import writing
+        from ish.interfaces.gui.trees import Fresh
+
+        settings, trees = pair
+        tree = trees[shown == "row"]
+        file = bootstrap.catalog(settings).path_for(tree)
+        session = Ish(trees[0], settings=settings)
+
+        def fails(on_progress: object = None) -> int:
+            raise OSError("no daemon")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", 20.0)
+            view = window.trees_view
+            window.trees = [str(path) for path in trees]
+
+            async def shows(label: str) -> None:
+                await until(
+                    lambda: view._shown(tree).label == label,
+                    f"{view._shown(tree)}: {window.status.text}",
+                    20.0,
+                )
+
+            if shown == "open":
+                with writing(file, tree):
+                    with user:
+                        click = asyncio.create_task(view.build_index(tree))
+                    await self.waits(window, tree)
+                    self.new_tables(file)
+                await click
+            else:
+                self.new_tables(file)
+                with user:
+                    await view.build_index(tree)
+            await shows("Cannot read")
+            with Ish(tree, settings=settings) as other:
+                other.forget()
+                other.index()
+            # The refresh of the window fails, so it says nothing of the index.
+            monkeypatch.setattr(session, "refresh", fails)
+            said: list[str] = []
+            keep = view._set_fresh
+
+            def noted(of: Path, fresh: Fresh) -> None:
+                said.append(fresh.label)
+                keep(of, fresh)
+
+            monkeypatch.setattr(view, "_set_fresh", noted)
+            with user:
+                await view.show_trees()
+            await view.tick()
+            await until(lambda: not session.refreshing, "Never ended.", 20.0)
+            await shows("Indexed")
+            assert "Left as it is" not in said
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            session.close()
+
+    def test_a_tick_leaves_the_index_to_the_refresh_that_runs(
+        self, tmp_path: Path
+    ) -> None:
+        """The end of that refresh shows the index."""
+        from ish.interfaces.gui.trees import Unread
+
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            view = window.trees_view
+            view._status, view._unread = {}, Unread(1, "why", answers=False)
+            with session.refresh_pending():
+                await view.tick()
+            assert view._status == {}
+            await view.tick()
+            assert view._status
+
+        simulate(session, test, tmp_path)
 
     def test_the_open_tree_refreshes_when_the_other_program_ends(
         self, tmp_path: Path, other: threading.Event

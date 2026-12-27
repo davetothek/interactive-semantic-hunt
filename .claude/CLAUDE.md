@@ -127,7 +127,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/programs.py` | Start another program, never one that the working directory holds, and name the directory outside every tree for a program that reads the one it starts in |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol, and `ModelUnavailable`, the error of a model that this machine does not have |
-| Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, and `Ranker`, the policy a store runs |
+| Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, `Ranker`, the policy a store runs, and `StoreUnreadable`, the error of an index that this ish cannot read |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply`, and `Title`, the short name a model writes for a chat |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
 | Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server. `Credited`, the optional credit of a source |
@@ -145,6 +145,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/named_servers.py` | `NamedServer`, `parse_servers()`: the servers of the `remotes` option, the one that `remote` chooses, and the token variable and login line of each |
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
+| Application | `src/ish/application/division.py` | `reason_to_leave()`: whether this ish may divide the files of a stored index again. `IndexLeft`, the refresh that must not |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
 | Application | `src/ish/application/ranking.py` | The one ranking policy every store runs |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
@@ -813,6 +814,58 @@ something broke. This is that record, so a rule is never argued from taste.
   copied into the new tables: 0 embedded, 0.2 s. At the 1.5 a second of
   the server above, 41,156 vectors are 7.6 hours. Hence
   `VECTORS_VERSION` apart from `SCHEMA_VERSION`.
+- Two releases that divide files in another way took one index from each
+  other in turn, and so did two installs, one without a package of
+  `extensions`. An index of 736 chunks, a copy of the code with a higher
+  `CHUNKING_VERSION`: each turn read every file again and moved the
+  generation by 53. With the older one leaving the index, two turns left
+  every row as it was. The older code also dropped every table of an index
+  with a higher schema. In one process, on 17,660 chunks, a refresh with
+  no change took 27.3 ms against 26.5, a cold search 29.4 against 28.7,
+  and a warm one 0.50 against 0.48, median of 9 runs of 25, or of 50 warm
+  searches, in turns. Hence `division.py` and `StoreTooNew`.
+- A server of an older ish left such an index and stayed the server that
+  keeps it. A newer client then left each refresh to it: a new file was in
+  no search, and `ish index` ended with exit 0, until the server stopped.
+  Hence `Status.left`. The status named the index only once a round reached
+  it, which can take hours, and a server of another tree of the repository
+  never named it. A look at the stamp of each index takes 8 ms for 10 indexes
+  and 40 ms for 50, against 290 ms and 1.4 s for a round with no change. Hence
+  `indexes_to_leave()`.
+- Beside a server that leaves an index, a client listed the catalog again for
+  each tree. With one listing, `Ish.keepers()` over 50 indexes takes 14 ms
+  against 400, and a search of `ish-mcp` 38 ms against 441, median of 25.
+- A newer ish built its tables after an older one had read the version and
+  before it dropped a table. The older one then dropped the new tables. In
+  a server that held the file open, each search gave "no such column".
+  Hence `_alone()` and `_readable()` in `store.py`.
+- A move of the vectors to the shared store in one transaction with the drop of
+  the old table lost all of them. With a bound on the file size in place of a
+  full disk, the index committed the drop and the shared store failed: 3,000 of
+  3,000 vectors gone. A rebuild for a new schema lost 300 of 300 when another
+  program held the shared store, or when the disk was full. With a copy that
+  commits first, and a failed copy that stops the move: 0 in each case. Hence
+  `_share_vectors()`.
+- With every drop in one transaction, an index of an older schema with one
+  damaged page of 300 vectors never opened again, and each open said that ish
+  embeds the vectors again. SQLite takes no write in a transaction after it
+  met damage. A server refreshed no tree after the damaged one. A shared store
+  with such a page cost an index its 300 good vectors. With the table read
+  first, and an error that names the file: the good vectors stay, and the next
+  tree is current. Hence `StoreDamaged`.
+- The copy to a shared store passes over each key that the store has. With a
+  damaged page of data there, 299 of 300 vectors came out, and the index had
+  dropped its own. With each vector read back before the drop, the index keeps
+  its 300. On 20,000 vectors of 768 dimensions, the one move takes 374 ms
+  against 335, median of 7. Hence `SHARED_VECTORS`.
+- One damaged index gave a search of the folder above it exit 1 and no result,
+  while one with newer tables gave a warning and 5 results. Hence
+  `StoreUnreadable`, the base that each caller catches.
+- An open session of that folder gave 0 of 50 chunks of the index after a person
+  deleted it and built it again, because the new file got the same inode. After
+  the delete of a damaged shared store, the index file itself stays the same one.
+  A look at the mark of an index that a search leaves out takes 0.3 ms, and a
+  session that leaves out none takes no look. Hence `IndexEntry.mark`.
 - An index run parsed every stale file before it embedded any. The
   tree was three PDFs: FIPS 197 and its two halves. docling read them,
   with a stub embedder of 2 ms a text. The first PDF chunk came at the

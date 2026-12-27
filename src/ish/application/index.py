@@ -14,6 +14,12 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish.application.division import (
+    UNFINISHED,
+    IndexLeft,
+    division_of,
+    reason_to_leave,
+)
 from ish.application.ports.embedder import Embedder
 from ish.application.ports.vector_store import VectorStore
 from ish.application.progress import (
@@ -61,7 +67,7 @@ def not_refreshed(reason: str) -> str:
     Every chat shows this text. A new refresh tries again.
     """
     return (
-        f"The refresh of the index failed: {reason}. This answer reads the "
+        f"The refresh of the index failed: {reason.rstrip('.')}. This answer reads the "
         "index as it was before, which can be out of date."
     )
 
@@ -91,10 +97,6 @@ PARSE_SECONDS = 30.0
 # run holds what it parsed until it writes it. The bound counts the text of
 # the last file only after its parse.
 BATCH_CHARS = 64 * 1024 * 1024
-
-# Starts the chunking stamp of a store while a pass reads every file again.
-# The store then holds chunks of two divisions, so no settings may match it.
-UNFINISHED = "unfinished"
 
 
 def embed_text(chunk: Chunk) -> str:
@@ -145,23 +147,22 @@ def content_hash(text: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class IndexStats:
-    """Report what one refresh did."""
+    """Report what one refresh did.
+
+    *left* says why the refresh left the index as it is, or is None.
+    """
 
     files_seen: int = 0
     files_parsed: int = 0
     files_removed: int = 0
     chunks_indexed: int = 0
     vectors_embedded: int = 0
+    left: IndexLeft | None = None
 
     @property
     def changed(self) -> bool:
         """Return True when the refresh altered the store."""
         return bool(self.files_parsed or self.files_removed)
-
-
-def _division(stamp: str) -> str:
-    """Return the chunking stamp that *stamp* names, also for an unfinished pass."""
-    return stamp.split(":", 2)[2] if stamp.startswith(f"{UNFINISHED}:") else stamp
 
 
 class _Batch:
@@ -244,6 +245,9 @@ class Index:
         vector_store: VectorStore,
         rebuild: bool = False,
         chunking: str = "",
+        extensions: Sequence[str] = (),
+        tree: Path | None = None,
+        on_a_server: bool = False,
         windowed: Callable[[Chunk], bool] = _no_windows,
         holds: Callable[[Path], bool] = _any_path,
         after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
@@ -259,6 +263,13 @@ class Index:
         # under another stamp reads every file again, the same way. Empty
         # means the caller does not track it.
         self._chunking = chunking
+        # The packages that the settings take parsers from. The stamp names
+        # those that this install has.
+        self._extensions = extensions
+        # The tree that the store describes, when a refresh can name a folder
+        # of it, and whether a server holds that tree. A message names both.
+        self._tree = tree
+        self._on_a_server = on_a_server
         # What the store holds as its stamp while this run reads every file
         # again under a new one. Empty when it does not.
         self._pass = ""
@@ -307,6 +318,10 @@ class Index:
         could read, decode, or parse here does not stop the pass. It
         stays stale on its own, and the next refresh asks about it alone.
 
+        Change nothing in a store that this run must not divide, as
+        ``division.reason_to_leave()`` decides. Walk nothing then, and give
+        the reason in ``left``.
+
         Read a file again too when the store has no vector of the model of
         this run for one of its chunks. A change of the model then embeds
         each text once, and the vectors of the other model stay.
@@ -333,6 +348,17 @@ class Index:
 
     def _refresh(self, root: Path) -> IndexStats:
         """Do the work of ``refresh()`` while no other writer is in the store."""
+        tree = self._tree or root
+        why = reason_to_leave(
+            self._chunking,
+            self._store.chunking(),
+            tree,
+            extensions=self._extensions,
+            asked=self._rebuild,
+            on_a_server=self._on_a_server,
+        )
+        if why:
+            return IndexStats(left=IndexLeft(why, tree))
         self._store.renew_words()
         every = self._rechunks(root) or self._rebuild
         self._report(Progress(DISCOVER))
@@ -442,7 +468,7 @@ class Index:
             self._chunking,
             root,
         )
-        if _division(stored) == self._chunking:
+        if division_of(stored) == self._chunking:
             self._pass = stored
         else:
             self._pass = f"{UNFINISHED}:{secrets.token_hex(4)}:{self._chunking}"
@@ -471,7 +497,7 @@ class Index:
         of this run would then hold the old division under the new stamp, so
         the store leaves each file that it writes after that stale.
         """
-        return not self._chunking or _division(stamp) == self._chunking
+        return not self._chunking or division_of(stamp) == self._chunking
 
     def _prune(self, absent: Collection[str], root: Path) -> int:
         """Drop the files of *absent* that are gone or no longer wanted.
