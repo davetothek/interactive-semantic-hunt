@@ -1291,7 +1291,7 @@ class TestNoOldDivisionUnderANewStamp:
         from ish.application import index as module
 
         monkeypatch.setattr(module, "EMBED_BATCH", 1)
-        self._index(store, "1", LineParser()).refresh(tree)
+        self._index(store, "1:a", LineParser()).refresh(tree)
 
         class Down(RecordingEmbedder):
             def embed_documents(self, texts):
@@ -1300,13 +1300,13 @@ class TestNoOldDivisionUnderANewStamp:
                 return super().embed_documents(texts)
 
         with pytest.raises(ConnectionError):
-            self._index(store, "2", UpperParser(), Down()).refresh(tree)
+            self._index(store, "1:b", UpperParser(), Down()).refresh(tree)
         assert self._texts(store) == {"ALPHA0", "ALPHA1", "alpha2", "alpha3"}
 
-        stats = self._index(store, "1", LineParser()).refresh(tree)
+        stats = self._index(store, "1:a", LineParser()).refresh(tree)
         assert stats.files_parsed == 4
         assert self._texts(store) == {f"alpha{n}" for n in range(4)}
-        assert store.chunking() == "1"
+        assert store.chunking() == "1:a"
 
     def test_a_run_that_ends_after_a_pass_of_another_parser(
         self, store, tree: Path
@@ -1405,7 +1405,7 @@ class TestNoOldDivisionUnderANewStamp:
         from ish.application import index as module
 
         monkeypatch.setattr(module, "EMBED_BATCH", 1)
-        self._index(store, "0", LineParser()).refresh(tree)
+        self._index(store, "1:a", LineParser()).refresh(tree)
 
         class Down(RecordingEmbedder):
             def embed_documents(self, texts):
@@ -1414,19 +1414,19 @@ class TestNoOldDivisionUnderANewStamp:
         class OvertakenLater(RecordingEmbedder):
             def embed_documents(inner, texts):
                 if len(inner.seen) == 2:
-                    self._index(store, "1", LineParser()).refresh(tree)
+                    self._index(store, "1:b", LineParser()).refresh(tree)
                     (tree / "f3.py").write_text("new\n")
                     with pytest.raises(ConnectionError):
-                        self._index(store, "2", UpperParser(), Down()).refresh(tree)
+                        self._index(store, "1:c", UpperParser(), Down()).refresh(tree)
                 return super().embed_documents(texts)
 
-        self._index(store, "2", UpperParser(), OvertakenLater()).refresh(tree)
-        assert re.fullmatch("unfinished:[0-9a-f]{8}:2", store.chunking())
+        self._index(store, "1:c", UpperParser(), OvertakenLater()).refresh(tree)
+        assert re.fullmatch("unfinished:[0-9a-f]{8}:1:c", store.chunking())
         assert {"alpha0", "alpha1"} < self._texts(store)
 
-        last = self._index(store, "2", UpperParser())
+        last = self._index(store, "1:c", UpperParser())
         assert last.refresh(tree).files_parsed == 4
-        assert store.chunking() == "2"
+        assert store.chunking() == "1:c"
         assert self._texts(store) == {"ALPHA0", "ALPHA1", "ALPHA2", "NEW"}
 
     def test_a_pass_that_starts_as_another_records_its_stamp(

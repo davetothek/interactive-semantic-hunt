@@ -27,6 +27,11 @@ if TYPE_CHECKING:
     from ish.interfaces.copies import Opening
 
 
+def joined(*texts: str | None) -> str | None:
+    """Return each text of *texts* that is there as one, or None for none."""
+    return " ".join(text for text in texts if text is not None) or None
+
+
 @dataclass(frozen=True)
 class Reach:
     """What a read of a tree reaches.
@@ -35,26 +40,52 @@ class Reach:
     says that a search still reads an indexed source beside the tree.
     *stale* says that a refresh of the index runs on a thread, so a read
     reaches the index as it was before the refresh. *failed* says why the
-    last such refresh failed, or is None.
+    last such refresh failed, or is None. *left* says why it left the index
+    as it is, which is no failure, or is None. *unread* names each index that this
+    ish cannot read, and that a read leaves out, or is None. *own_unread* says
+    that no index of the tree itself is left to answer, or that its own is one
+    of them. Another index, such as that of a source, can still answer.
     """
 
     missing: str | None = None
     beside: bool = False
     stale: bool = False
     failed: str | None = None
+    unread: str | None = None
+    left: str | None = None
+    own_unread: bool = False
 
     @property
     def note(self) -> str | None:
         """Return the text a reply shows beside it, or None.
 
-        The text of a tree with no index comes first. A refresh that
-        runs gives ``REFRESHING``, and a refresh that failed says why.
+        The text of ``gaps`` comes first. A refresh that runs gives
+        ``REFRESHING``. A refresh that failed says why, and so does one that
+        left the index as it is.
         """
-        if self.missing is not None:
-            return self.missing
-        if self.stale:
-            return REFRESHING
-        return None if self.failed is None else not_refreshed(self.failed)
+        if self.missing is None and self.stale:
+            return joined(self.gaps, REFRESHING)
+        if self.missing is None and self.failed not in (None, self.unread):
+            return joined(self.gaps, not_refreshed(self.failed))
+        return self.notice
+
+    @property
+    def notice(self) -> str | None:
+        """Return what a front end says once a refresh ended well, or None.
+
+        The text of ``gaps`` comes first, then why the refresh left the index
+        as it is.
+        """
+        return joined(self.gaps, self.left)
+
+    @property
+    def gaps(self) -> str | None:
+        """Return what an answer leaves out, or None for a full one.
+
+        The text of a tree with no index comes first, then the indexes that
+        no read opens.
+        """
+        return joined(self.missing, self.unread)
 
     @property
     def partial(self) -> bool:

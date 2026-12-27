@@ -5,13 +5,21 @@ catalog: a listing reads every index file, so a search lists it once.
 """
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from ish.application import refresh
 from ish.application.files import Files
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
-from ish.application.ports.vector_store import StoreBusy, Stores
+from ish.application.ports.vector_store import (
+    StoreBusy,
+    StoreDamaged,
+    Stores,
+    StoreTooNew,
+    StoreUnreadable,
+)
 from ish.application.select_stores import nests, select_stores
 from tests.unit.application.fake_source import FakeSource
 from tests.unit.application.test_stored import FakeCatalog
@@ -49,15 +57,30 @@ class Federated:
 
 
 class FakeStores:
-    """Open fake stores, and hold the trees of *busy* as another process would."""
+    """Open fake stores, and hold the trees of *busy* as another process would.
 
-    def __init__(self, *busy: Path) -> None:
+    A newer ish wrote the index of each tree of *newer*, and that of each tree
+    of *damaged* is damaged.
+    """
+
+    def __init__(
+        self,
+        *busy: Path,
+        newer: Sequence[Path] = (),
+        damaged: Sequence[Path] = (),
+    ) -> None:
         self.busy = set(busy)
+        self.newer = newer
+        self.damaged = damaged
         self.opened: list[FakeStore] = []
 
     def open(self, path, tree, scope, shared, siblings):
         if tree in self.busy:
             raise StoreBusy(f"Another process holds the index of {tree}.")
+        if tree in self.newer:
+            raise StoreTooNew(tree)
+        if tree in self.damaged:
+            raise StoreDamaged(f"{tree} is damaged.", tree)
         store = FakeStore(path, tree, scope, shared, siblings)
         self.opened.append(store)
         return store
@@ -338,3 +361,73 @@ def test_nests() -> None:
     assert nests([REPO, REPO / "a"]) is True
     assert nests([REPO / "a", REPO / "b"]) is False
     assert nests([REPO / "ab", REPO / "a"]) is False
+
+
+class TestAnIndexThatThisIshCannotRead:
+    """This ish opens no such index, and reads the others."""
+
+    @pytest.fixture(autouse=True)
+    def first(self, monkeypatch) -> None:
+        """Each reason shows once in a process, also over two tests."""
+        monkeypatch.setattr(refresh, "_LEFT_OUT", {})
+
+    @pytest.mark.parametrize("why", ["newer", "damaged"])
+    def test_it_is_left_out_and_named(self, caplog, why: str) -> None:
+        catalog = FakeCatalog(at(REPO / "a"), at(REPO / "b"))
+        stores = FakeStores(**{why: [REPO / "a"]})
+        # A server opens the indexes again for each new one, and warns once.
+        for _open in range(2):
+            unread: list[StoreUnreadable] = []
+            primary, reader = select(catalog, REPO, stores, on_unread=unread.append)
+            assert primary is None
+            assert isinstance(reader, Federated) and reader.trees == [REPO / "b"]
+            (error,) = unread
+            assert list(error.reasons) == [REPO / "a"]
+            assert caplog.messages.count(str(error)) == 1
+
+    def test_with_no_other_index_one_error_names_each(self, caplog) -> None:
+        trees = [REPO / "a", REPO / "b"]
+        catalog = FakeCatalog(*(at(tree) for tree in trees))
+        with pytest.raises(StoreTooNew, match=f"{trees[0]}, {trees[1]}"):
+            select(catalog, REPO, FakeStores(newer=trees))
+        assert caplog.text == ""
+
+    def test_one_error_names_the_newer_and_the_damaged_ones(self, caplog) -> None:
+        trees = [REPO / "a", REPO / "b", REPO / "c"]
+        catalog = FakeCatalog(*(at(tree) for tree in trees))
+        stores = FakeStores(newer=trees[:2], damaged=trees[2:])
+        with pytest.raises(StoreUnreadable) as raised:
+            select(catalog, REPO, stores)
+        newer = StoreTooNew(f"{trees[0]}, {trees[1]}")
+        assert str(raised.value) == f"{newer} {trees[2]} is damaged."
+        assert raised.value.reasons == {
+            trees[0]: str(StoreTooNew(trees[0])),
+            trees[1]: str(StoreTooNew(trees[1])),
+            trees[2]: f"{trees[2]} is damaged.",
+        }
+        assert caplog.text == ""
+
+    @pytest.mark.parametrize("why", ["newer", "damaged"])
+    def test_the_index_of_the_tree_leaves_those_below_it(
+        self, tmp_path, why: str
+    ) -> None:
+        catalog = FakeCatalog(at(REPO), at(REPO / "a"), directory=tmp_path)
+        catalog.path_for(REPO).touch()
+        stores = FakeStores(**{why: [REPO]})
+        primary, reader = select(catalog, REPO, stores)
+        assert primary is None
+        assert isinstance(reader, Federated) and reader.trees == [REPO / "a"]
+        with pytest.raises(StoreUnreadable):
+            select(catalog, REPO, stores, create=True)
+
+    def test_the_index_above_leaves_the_sources_beside(self) -> None:
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        stores = FakeStores(newer=[REPO])
+        catalog = FakeCatalog(at(REPO), at(SPECS))
+        primary, reader = select(catalog, REPO / "a", stores, files)
+        assert primary is None
+        assert isinstance(reader, FakeStore) and reader.tree == SPECS
+        with pytest.raises(StoreTooNew):
+            select(FakeCatalog(at(REPO)), REPO / "a", stores, files)
+        with pytest.raises(StoreTooNew):
+            select(catalog, REPO / "a", stores, files, create=True)

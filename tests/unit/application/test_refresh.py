@@ -6,11 +6,18 @@ from pathlib import Path
 import pytest
 
 from ish.application import refresh
+from ish.application.division import IndexLeft
 from ish.application.files import Files
 from ish.application.ports.embedder import ModelUnavailable
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
-from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreReplaced
-from ish.application.progress import FAILED, HELD, REFRESH, Progress
+from ish.application.ports.vector_store import (
+    LockFailed,
+    StoreBusy,
+    StoreDamaged,
+    StoreReplaced,
+    StoreTooNew,
+)
+from ish.application.progress import FAILED, HELD, LEFT, REFRESH, Progress
 from ish.application.refresh import (
     LONGEST_LOOK_SECONDS,
     Misconfigured,
@@ -325,7 +332,8 @@ class Opener:
     def __call__(self, tree: Path, identity):
         self.asked.append((tree, identity))
         failure = self.failing.get(tree.name)
-        if isinstance(failure, (StoreBusy, Misconfigured)):
+        at_open = (StoreBusy, Misconfigured, StoreDamaged, StoreTooNew)
+        if isinstance(failure, at_open):
             raise failure
         search = FakeSearch(failure)
         self.searches[tree] = search
@@ -370,6 +378,50 @@ class TestRefreshTrees:
         assert done == [tmp_path]
         assert _left_out(steps) == [(gone, FAILED)]
         assert f"Cannot refresh {gone}: it is not a directory." in caplog.text
+
+    @pytest.mark.parametrize(
+        "error", [IndexLeft("leave it", REPO), StoreTooNew(REPO)], ids=["left", "new"]
+    )
+    @pytest.mark.parametrize("wait", [False, True])
+    def test_an_index_that_ish_must_leave_stops_its_tree_alone(
+        self, caplog, error: Exception, wait: bool
+    ) -> None:
+        """A server warns once, however many rounds it runs."""
+        opener = Opener(a=error)
+        trees = [REPO / "a", REPO / "b"]
+        steps: list[Progress] = []
+        for _round in range(3):
+            done = refresh_trees(trees, {}, Files(), opener, steps.append, wait=wait)
+            assert done == [REPO / "b"]
+        assert _left_out(steps) == [(REPO / "a", LEFT)] * 3
+        # The index can be that of a tree above the folder.
+        assert [s.left for s in steps if s.left_out] == [{REPO: str(error)}] * 3
+        assert caplog.text.count(str(error)) == 1
+
+    def test_a_damaged_index_stops_its_tree_alone(self, caplog) -> None:
+        """No ish can refresh it, so a server does not leave it to its clients."""
+        opener = Opener(a=StoreDamaged("The index a is damaged.", REPO / "a"))
+        steps: list[Progress] = []
+        for _round in range(2):
+            trees = [REPO / "a", REPO / "b"]
+            done = refresh_trees(trees, {}, Files(), opener, steps.append)
+            assert done == [REPO / "b"]
+        assert _left_out(steps) == [(REPO / "a", FAILED)] * 2
+        assert not any(step.left for step in steps)
+        assert caplog.text.count("The index a is damaged.") == 1
+
+    def test_the_folders_of_one_index_warn_once(self, caplog) -> None:
+        """A refresh of each folder gave the same warning about one index."""
+        error = StoreTooNew(REPO)
+        opener = Opener(a=error, b=error)
+        assert refresh_trees([REPO / "a", REPO / "b"], {}, Files(), opener) == []
+        assert [r.message for r in caplog.records] == [str(error)]
+
+    def test_a_newer_ish_can_write_the_tables_after_the_open(self) -> None:
+        late = FakeSearch(StoreTooNew(REPO / "a"))
+        done = refresh_trees([REPO / "a"], {}, Files(), lambda _t, _i: late)
+        assert done == []
+        assert late.closed
 
     def test_each_step_names_its_tree_and_count(self) -> None:
         steps: list[Progress] = []

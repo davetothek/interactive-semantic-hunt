@@ -20,6 +20,7 @@ from typing import Any
 
 from ish import bootstrap, programs
 from ish.application import named_servers
+from ish.application.ports.vector_store import StoreTooNew, StoreUnreadable
 from ish.domain.address import shown_url
 from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
@@ -73,6 +74,15 @@ class Check:
 
 # The repair of a newer ish.
 UPDATE = ("update",)
+
+
+def _way_out(exc: StoreUnreadable) -> str:
+    """Return the fix of an index that this ish cannot read. No refresh is one.
+
+    The text of a damaged index names its own command.
+    """
+    return "Run: ish update" if isinstance(exc, StoreTooNew) else ""
+
 
 # Run the command line of ish with the interpreter of this process, so
 # a repair reaches the install that runs it.
@@ -259,10 +269,14 @@ def check_index(path: Path, session: Any) -> list[Check]:
 
     Report the tree itself, as the session does. An indexed source
     beside it is not its index, and the text of a tree with none comes
-    from the session.
+    from the session. Name each index that a search leaves out, because this
+    ish cannot read it, also beside others that answer.
     """
     try:
         status = session.status()
+        unread = session.unread()
+    except StoreUnreadable as exc:
+        return [Check("Index", FAIL, str(exc), _way_out(exc))]
     except Exception as exc:
         return [
             Check(
@@ -273,18 +287,20 @@ def check_index(path: Path, session: Any) -> list[Check]:
                 ("index", str(path)),
             )
         ]
+    left_out = [Check("Index", FAIL, unread)] if unread else []
     if not status["chunks"]:
         return [
+            *left_out,
             Check(
                 "Index",
                 WARN,
                 status["missing"] or f"{path}: the index holds no chunk.",
                 "Or press Refresh in the Trees view of the GUI.",
                 ("index", str(path)),
-            )
+            ),
         ]
     detail = f"{path}: {status['chunks']} chunks in {status['files']} files."
-    return [Check("Index", OK, detail)]
+    return [*left_out, Check("Index", OK, detail)]
 
 
 def check_servers(
@@ -296,8 +312,9 @@ def check_servers(
 
     Warn for a tree whose last refresh finished with no chunk stored. A
     server that finds nothing to index still reads as alive, so only the
-    count shows that a search of the tree finds nothing. Say when the last
-    round of a server did not refresh each index, because no client sees that.
+    count shows that a search of the tree finds nothing. Warn for a server
+    that leaves an index as it is, with its reason. Say when the last round of
+    a server did not refresh each index, because no client sees that.
     """
     now = clock()
     live = [s for s in found() if s.fresh(now)]
@@ -320,7 +337,16 @@ def check_servers(
             else ""
         )
         named = f"ish-serve {status.pid}: {status.tree}"
-        if status.last_finished and not status.refreshing and not count(status.tree):
+        try:
+            empty = (
+                status.last_finished
+                and not status.refreshing
+                and not count(status.tree)
+            )
+        except StoreUnreadable as exc:
+            checks.append(Check("Servers", FAIL, f"{named}. {exc}", _way_out(exc)))
+            continue
+        if empty:
             checks.append(
                 Check(
                     "Servers",
@@ -328,6 +354,19 @@ def check_servers(
                     f"{named} holds no chunk after its last refresh.",
                     f"Run: ish list chunks {status.tree}, to see what a scan "
                     "finds, and read the log of the service.",
+                )
+            )
+            continue
+        if status.left:
+            checks.append(
+                Check(
+                    "Servers",
+                    WARN,
+                    f"{named}, {doing}. It leaves an index as it is, and each "
+                    f"client refreshes that index itself. The server says: "
+                    f"{' '.join(status.left.values())}",
+                    "Stop the server, and start it again from an ish that is not "
+                    "older and has each package of extensions.",
                 )
             )
             continue

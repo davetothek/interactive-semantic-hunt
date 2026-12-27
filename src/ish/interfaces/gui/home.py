@@ -201,6 +201,10 @@ class Home(Protocol):
         """Read the index of the open tree again, and show it."""
         ...
 
+    async def show_index_again(self) -> None:
+        """Read the index of the open tree again, and keep the chat and the query."""
+        ...
+
     def show_option(self, name: str, value: Any) -> None:
         """Show *value* of option *name* in Settings, as the config file holds it."""
         ...

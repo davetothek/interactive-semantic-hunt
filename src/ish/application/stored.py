@@ -17,6 +17,7 @@ from ish.application.ports.index_catalog import (
     IndexEntry,
     RepositoryCheckout,
 )
+from ish.application.ports.vector_store import StoreTooNew, StoreUnreadable
 from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
@@ -31,6 +32,26 @@ def named_trees(trees: Sequence[Path]) -> str:
     shown = ", ".join(str(tree) for tree in trees[:NAMED_TREES])
     rest = len(trees) - NAMED_TREES
     return f"{shown}, and {rest} more" if rest > 0 else shown
+
+
+def together(each: Sequence[StoreUnreadable]) -> StoreUnreadable:
+    """Return one error for *each* index that a search cannot read.
+
+    Name the indexes of a newer ish in one sentence. There can be many, and the
+    way out is the same.
+    """
+    if len(each) == 1:
+        return each[0]
+    newer = [exc for exc in each if isinstance(exc, StoreTooNew)]
+    said = [exc for exc in each if exc not in newer]
+    if newer:
+        one = StoreTooNew(named_trees([t for exc in newer for t in exc.reasons]))
+        said.insert(0, one)
+    found = said[0]
+    if len(said) > 1:
+        found = StoreUnreadable(" ".join(str(exc) for exc in said), {})
+    found.reasons = {t: why for exc in each for t, why in exc.reasons.items()}
+    return found
 
 
 def below(entries: Sequence[IndexEntry], path: Path) -> list[IndexEntry]:
@@ -194,6 +215,23 @@ def text_trees(
     above = covered_by(entries, resolved, identity, files, federate=federate)
     beside = sources_beside(entries, resolved, files, federate=federate)
     return [*(e.tree for e in own), *([above.tree] if above else []), *beside]
+
+
+def newer_trees(
+    entries: Sequence[IndexEntry],
+    resolved: Path,
+    identity: RepositoryCheckout,
+    files: Files,
+    *,
+    federate: bool,
+) -> list[Path]:
+    """Return the trees whose index a search of *resolved* must leave out.
+
+    A newer ish wrote each of these indexes, so no store of this ish opens
+    one. The search still reads the others.
+    """
+    read = text_trees(entries, resolved, identity, files, federate=federate)
+    return [e.tree for e in entries if e.newer and e.tree in (resolved, *read)]
 
 
 def text_tree(trees: Sequence[Path], path: Path, root: Path) -> Path:

@@ -124,7 +124,18 @@ paths:
   `bootstrap.chunking_stamp()` composes it from `CHUNKING_VERSION` and the
   caps. A refresh that finds another stamp reads every file again and
   keeps the vectors. Raise `CHUNKING_VERSION` when a parser changes where
-  a file divides.
+  a file divides. Never lower it.
+- `reason_to_leave()` of `application/division.py` alone decides whether a
+  run may divide the files of an index again. A stored chunking version
+  above ours, or a package of `extensions` that the stored stamp names and
+  ours does not, leaves the index. Nothing else in a stamp has an order.
+  `Index.refresh()` asks under the lock, before its first write, and
+  `Search.build_index()` raises `IndexLeft`. Only `--reindex` takes the
+  index of a newer ish, and nothing takes one that needs a package.
+- An index that a refresh or a search leaves warns once in a process, through
+  `note_not_ours()` of `application/refresh.py`. The key is the tree of the
+  index, which `IndexLeft` and `StoreUnreadable` carry, and never the folder that
+  was refreshed. A search still reads an index that `IndexLeft` names.
 - A pass that reads every file again, for a new stamp or `--reindex`,
   never clears the store. Each file keeps its rows until `set_file`
   replaces them. Record the new stamp when the pass reaches its end,
@@ -184,12 +195,13 @@ paths:
   `Refresher` asks again until it is False. `ish-serve` and the watch of
   `ish-mcp` look again after `next_look()`. No question waits for that.
 - `refresh_trees()` reports one step with `left_out` for each tree that it
-  did not refresh: `HELD` for an index that another program writes, and
+  did not refresh: `HELD` for an index that another program writes, `LEFT`
+  for one that this ish must not write, with its tree and the reason, and
   `FAILED` for every other reason. `ish-serve` sets `last_finished` only
   after a round with no such step, and `last_round` after each round. A
   client that keeps what it read of an index compares
   `Status.last_change`, because a round that left one index out changed the
-  others. A round with `FAILED` alone runs again on the interval.
+  others. A round with no `HELD` runs again on the interval.
 - A writer looks under the lock whether its open file still has its name, and
   raises `StoreReplaced` when a forget came first. Open the index through
   `again_when_replaced()`, which decides again what to open. Where two looks
@@ -218,6 +230,39 @@ paths:
 - A change to the tables bumps `SCHEMA_VERSION`. The rebuild keeps the
   vectors while `VECTORS_VERSION` stays, and vacuums. Dropping a table
   without a vacuum leaves its pages readable on disk.
+- A store raises `StoreTooNew` for a higher `SCHEMA_VERSION` or
+  `VECTORS_VERSION`, before its first statement that writes, and again
+  under the lock of `writing()`. A newer ish can make its tables in a file
+  that an older one holds open. So each public read of the store carries
+  `@_readable`, which looks at the version when `PRAGMA data_version` moved,
+  and again after an error. `Ish` then opens the indexes again. Each version
+  is a whole number, and only goes up. `--reindex` does not take such an
+  index. `renew_words()` leaves the words of a higher `WORDS_VERSION`.
+- Make, change, and drop a table inside `_alone()`. It locks the index, reads
+  the version again, and commits once. Vacuum after it. It locks no shared
+  store, because a sibling can write there for long.
+- SQLite commits two files of one transaction one after the other. So never
+  delete from one file what the same transaction writes to the other. Vectors
+  that move to the shared store go through `_share_vectors()`, which commits
+  the copy on a connection of its own before the index drops its table. It then
+  reads each vector of the index back, because the copy passes over a key that
+  the store has. A copy or a read that fails stops the move. Only a table that nobody can read loses its
+  vectors. `_unreadable_vectors()` asks that before the copy, on a connection
+  of its own, because SQLite writes nothing in a transaction that met damage.
+- Damage that stops the change of the tables raises `StoreDamaged`, with the
+  file and what a person can do. Never delete a damaged file on your own.
+- `StoreUnreadable` is the base of `StoreTooNew` and `StoreDamaged`: an index
+  that this ish cannot read. Catch the base. Only two places name a subclass. A
+  refresh leaves a damaged tree out as `FAILED`, because no client can refresh
+  it either. `ish doctor` names `ish update` for `StoreTooNew` alone.
+- `select_stores()` leaves such an index out of a search, and raises when no
+  other index answers. `Ish.reach()` names it in `unread`. Only an open finds a
+  damaged one, so read first, or call `Ish.unread()`.
+- A session does not hold open an index that it leaves out, so a new file can get
+  the inode of the old one. `IndexCatalog.stamp()` then stays. So `Ish` compares
+  `IndexEntry.mark` of each such index too, in `_outdated()` and in
+  `index_stamp()`. The mark stays while a newer ish writes to its index. An open
+  for each such write would keep one more search open each time.
 - A change to what a vector means bumps `VECTORS_VERSION`. An index then
   drops its vectors, and the shared store takes a new name through
   `shared_name()`. Never mix vectors of two versions.

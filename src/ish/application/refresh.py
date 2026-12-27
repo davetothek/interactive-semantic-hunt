@@ -10,11 +10,24 @@ from collections.abc import Callable, Collection, Mapping
 from functools import partial
 from pathlib import Path
 
+from ish.application.division import IndexLeft
 from ish.application.files import Files
 from ish.application.ports.embedder import ModelUnavailable
 from ish.application.ports.index_catalog import IndexCatalog, RepositoryCheckout
-from ish.application.ports.vector_store import LockFailed, StoreBusy
-from ish.application.progress import FAILED, HELD, REFRESH, Progress, ProgressCallback
+from ish.application.ports.vector_store import (
+    LockFailed,
+    StoreBusy,
+    StoreDamaged,
+    StoreUnreadable,
+)
+from ish.application.progress import (
+    FAILED,
+    HELD,
+    LEFT,
+    REFRESH,
+    Progress,
+    ProgressCallback,
+)
 from ish.application.search import Search, again_when_replaced
 from ish.application.stored import covered_by, covering, indexes_for, named_trees
 
@@ -31,8 +44,9 @@ LONGEST_LOOK_SECONDS = 30.0
 """How long it waits at most between two looks, with no interval of its own."""
 
 # Why the last refresh left each of these trees out: an index that did not
-# lock, a config that ish cannot use, or a model that is not there. A server
-# that refreshes every half minute warns once, until the tree refreshes again.
+# lock, that this ish must not divide or cannot read, a config that ish cannot
+# use, or a model that is not there. A server that refreshes every half minute
+# warns once, until the tree refreshes again.
 _LEFT_OUT: dict[Path, str] = {}
 
 
@@ -55,6 +69,21 @@ def note_left_out(tree: Path, why: str | None) -> None:
     known = _LEFT_OUT.get(tree) == why
     _LEFT_OUT[tree] = why
     log.log(logging.INFO if known else logging.WARNING, "%s", why)
+
+
+def note_not_ours(exc: IndexLeft | StoreUnreadable) -> None:
+    """Keep why this ish must not write an index, under the tree of that index.
+
+    A refresh of each folder of a tree, and a search of a tree above it, meet
+    one index. One warning names it.
+    """
+    for tree, why in exc.reasons.items():
+        note_left_out(tree, why)
+
+
+def told(exc: StoreUnreadable) -> bool:
+    """Return True when a warning named each index of *exc* before."""
+    return all(_LEFT_OUT.get(tree) == why for tree, why in exc.reasons.items())
 
 
 def plan(
@@ -159,19 +188,19 @@ def refresh_trees(
     that is down, one that sends more than the memory holds, or an index
     another process fills, stops the tree of that server alone, and the
     other trees still come up to date. A place that is not there, an index
-    that does not lock, and a tree with a config that ish cannot use stop no
-    other tree either. The same holds for a tree whose model the backend does
-    not have, because its config file can name one. For one tree alone, raise
-    that error. Pass by a tree whose index another program refreshes now. With
-    *wait*, wait for that program and then refresh the tree, and raise the
-    error of a lock that fails.
+    that does not lock, that this ish must not divide, or that it cannot read,
+    and a tree with a config that ish cannot use stop no other tree either. The
+    same holds for a tree whose model the backend does not have, because its
+    config file can name one. For one tree alone, raise that error. Pass by a
+    tree whose index another program refreshes now. With *wait*, wait for that
+    program and then refresh the tree, and raise the error of a lock that fails.
 
     Leave each tree that was not refreshed out of the result, and report
     one step for it, whose ``left_out`` is True: ``HELD`` for an index that
-    another program refreshes, and ``FAILED`` for every other reason. The
-    log says why. Warn once of an index that does not lock, of a config that
-    ish cannot use, and of a model that is not there. Warn again only after a
-    refresh of that tree.
+    another program refreshes, ``LEFT`` for one that this ish must not write,
+    and ``FAILED`` for every other reason. The log says why. Warn once of
+    each reason that does not go by itself, and again only after a refresh of
+    that tree.
     """
     left = [tree for tree in trees if tree in kept]
     if left:
@@ -199,7 +228,7 @@ def refresh_trees(
         if left_out is None:
             refreshed.append(tree)
         else:
-            report(Progress(left_out))
+            report(left_out)
     return refreshed
 
 
@@ -214,10 +243,10 @@ def _visited(
     on_progress: ProgressCallback,
     wait: bool,
     alone: bool,
-) -> str | None:
+) -> Progress | None:
     """Refresh the index of *tree*, and leave it out when its model is not there.
 
-    Return None, or the stage that says why the index stays as it is. Raise
+    Return None, or the step that says why the index stays as it is. Raise
     the error of its model for a tree *alone*, because no other tree waits.
     """
     try:
@@ -226,7 +255,7 @@ def _visited(
         if alone:
             raise
         note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
-        return FAILED
+        return Progress(FAILED)
 
 
 def _name_of(tree: Path, files: Files) -> str:
@@ -240,44 +269,59 @@ def _refreshed(
     open_search: Callable[[], Search],
     on_progress: ProgressCallback,
     wait: bool,
-) -> str | None:
+) -> Progress | None:
     """Open the index of *tree* and refresh it. Return what ``_visited()`` does."""
     on_a_server = files.mount_of(tree) is not None
     try:
         search = open_search()
     except Misconfigured as exc:
         note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
-        return FAILED
+        return Progress(FAILED)
+    except StoreUnreadable as exc:
+        return _not_ours(exc)
     except StoreBusy as exc:
         if not on_a_server:
             raise
         log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-        return FAILED
+        return Progress(FAILED)
     try:
         search.build_index(tree, on_progress, wait=wait)
     except StoreBusy as exc:
         log.info("%s", exc)
-        return HELD
+        return Progress(HELD)
     except LockFailed as exc:
         if wait:
             raise
         note_left_out(tree, str(exc))
-        return FAILED
+        return Progress(FAILED)
+    except (IndexLeft, StoreUnreadable) as exc:
+        return _not_ours(exc)
     except OSError as exc:
         if not on_a_server:
             raise
         log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-        return FAILED
+        return Progress(FAILED)
     except MemoryError:
         # The error often has no text of its own.
         if not on_a_server:
             raise
         log.warning("Cannot refresh %s: out of memory", files.url_of(tree))
-        return FAILED
+        return Progress(FAILED)
     finally:
         search.close()
     note_left_out(tree, None)
     return None
+
+
+def _not_ours(exc: IndexLeft | StoreUnreadable) -> Progress:
+    """Note an index that this ish must not write, and return the step for it.
+
+    A damaged index is one that no other ish can refresh either.
+    """
+    note_not_ours(exc)
+    if isinstance(exc, StoreDamaged):
+        return Progress(FAILED)
+    return Progress(LEFT, left=exc.reasons)
 
 
 def next_look(last: float | None, interval: float) -> float:

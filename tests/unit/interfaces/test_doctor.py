@@ -48,6 +48,9 @@ class Session:
             raise RuntimeError(self.fail)
         return {"chunks": self.chunks, "files": 1, "missing": self.missing or None}
 
+    def unread(self) -> str | None:
+        return None
+
 
 class Remote:
     host = "docs.example.invalid"

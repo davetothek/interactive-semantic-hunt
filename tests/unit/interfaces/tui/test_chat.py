@@ -3148,6 +3148,10 @@ class TestTheChatStartsBeforeTheRefresh:
                 await refresh.call("on_ready", Reach())
                 await pilot.pause()
                 seen.append(status_of(app))
+                await refresh.call("on_ready", Reach(left="A newer ish."))
+                await pilot.pause()
+                assert "left as it is" in status_of(app)
+                assert [n.message for n in app._notifications][-1:] == ["A newer ish."]
                 await refresh.call("on_ready", Reach(missing="Run ish index."))
                 await pilot.pause()
                 seen.append(status_of(app))

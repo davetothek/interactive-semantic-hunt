@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
-from ish.application.ports.vector_store import LockFailed
+from ish.application.ports.vector_store import LockFailed, StoreUnreadable
+from ish.application.refresh import told
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli import actions
@@ -710,6 +711,15 @@ def _run_index(args: CliArgs) -> int:
             ),
             file=sys.stderr,
         )
+        for tree in kept.left:
+            if args.path.resolve() in tree.parents:
+                log.warning(
+                    "ish-serve %d leaves the index of %s as it is. "
+                    "Run: ish --refresh %s",
+                    kept.pid,
+                    tree,
+                    tree,
+                )
         return 0
     said = f"The index of {owner} holds {chunks}."
     if below:
@@ -834,7 +844,7 @@ def _run_sweep(args: CliArgs) -> int:
     cap_blas_threads()
     try:
         swept = Ish(args.path, settings=args.settings).sweep()
-    except (LookupError, LockFailed) as exc:
+    except (LookupError, LockFailed, StoreUnreadable) as exc:
         log.error("%s", exc)
         return 1
     print(f"Swept {swept} vector(s) no index references.", file=sys.stderr)
@@ -934,6 +944,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.interactive:
             return _run_tui(args)
         return _run_scan(args)
+    except StoreUnreadable as exc:
+        # The refresh of this line can have said it.
+        log.log(logging.INFO if told(exc) else logging.ERROR, "%s", exc)
     except Exception as exc:
         log.error("%s", exc)
         log.debug("Traceback:", exc_info=True)

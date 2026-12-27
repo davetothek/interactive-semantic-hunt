@@ -898,8 +898,10 @@ class ChatApp(Framed[Switch | None]):
     def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
         self._from_thread(self.refreshed, state_of(reach))
-        if self.arrived and reach.missing is not None:
-            self._from_thread(self.show_missing, reach.missing)
+        said = reach.missing if self.arrived else None
+        for text in (said, reach.left):
+            if text is not None:
+                self._from_thread(self.show_notice, text)
 
     def _refresh_failed(self, error: Exception) -> None:
         """Say that the refresh failed, from its thread."""
@@ -913,8 +915,8 @@ class ChatApp(Framed[Switch | None]):
         """Say *text*, why the embedding model did not load, in a notice."""
         self.notify(text, severity="warning", markup=False)
 
-    def show_missing(self, text: str) -> None:
-        """Say *text*, that the tree that opened has no index, in a notice."""
+    def show_notice(self, text: str) -> None:
+        """Say *text*, what the index that opened lacks, in a notice."""
         self.notify(plain(text), severity="warning", markup=False)
 
     def show_refresh(self, step: str) -> None:

@@ -109,6 +109,37 @@ class StoreReplaced(Exception):
     """
 
 
+class StoreUnreadable(Exception):
+    """Raise for an index that this ish cannot read, and that stays as it is.
+
+    The text says why, and what a person can do. *reasons* maps the tree of
+    each such index to its text. A search of several indexes leaves it out.
+    """
+
+    def __init__(self, why: str, reasons: Mapping[Path, str]) -> None:
+        super().__init__(why)
+        self.reasons = reasons
+
+
+class StoreTooNew(StoreUnreadable):
+    """Raise when a newer ish wrote the tables or the vectors of an index.
+
+    To make them again would drop what the index holds. *tree* is the tree of
+    the index, or the names of several for the text alone.
+    """
+
+    def __init__(self, tree: Path | str) -> None:
+        why = f"A newer ish wrote the index of {tree}. Update ish to read it."
+        super().__init__(why, {Path(tree): why})
+
+
+class StoreDamaged(StoreUnreadable):
+    """Raise when a damaged file keeps a store from the tables of this ish."""
+
+    def __init__(self, why: str, tree: Path) -> None:
+        super().__init__(why, {tree: why})
+
+
 STALE = FileStamp(mtime_ns=-1, size=-1)
 """A stamp no file has. A file stored under it is read on the next refresh."""
 
@@ -200,7 +231,8 @@ class VectorStore(VectorReader, Protocol):
 
         Raise ``LockFailed`` when nobody can tell who holds the index, and
         ``StoreReplaced`` when the index went or was built again since
-        this store opened.
+        this store opened. Raise ``StoreTooNew`` when a newer ish wrote its
+        tables since then.
         """
         ...
 
@@ -278,7 +310,7 @@ class VectorStore(VectorReader, Protocol):
         """Make the words of each name those that this release makes.
 
         A search matches a query against them. Embed nothing, and write
-        nothing when they are current.
+        nothing when they are current, or when a newer release made them.
         """
         ...
 
@@ -325,7 +357,8 @@ class Stores(Protocol):
         *scope* is the repository and the checkout of *tree*. *shared*
         is the store of the vectors of that repository, and *siblings*
         are the other indexes a sweep of it asks first. Raise
-        ``StoreBusy`` when another process holds the index.
+        ``StoreBusy`` when another process holds the index, and
+        ``StoreTooNew`` when a newer ish wrote it.
         """
         ...
 

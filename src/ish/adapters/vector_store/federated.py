@@ -113,11 +113,15 @@ class FederatedReader:
         return [Match(chunk, score) for chunk, score in ranked[:limit]]
 
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
-        """Return the vector of each of *hashes* that any index holds."""
+        """Return the vector of each of *hashes* that any index holds.
+
+        Ask each index also for no hash, because each store then says whether
+        this ish can still read it.
+        """
         found: dict[str, Sequence[float]] = {}
         for reader in self._readers:
             wanted = [d for d in hashes if d not in found]
-            if not wanted:
+            if hashes and not wanted:
                 break
             found.update(reader.vectors(wanted))
         return found

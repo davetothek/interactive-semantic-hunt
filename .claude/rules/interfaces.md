@@ -123,6 +123,18 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `note` in its `_meta`, and `ask`, `chat`, `sources`, and `list` as
   `note`. An editor client reads the `note` of `_meta` and the text of
   a failed call, and never a line of the text.
+- `left` of a `Reach` says why a refresh left the index as it is, which is no
+  failure: the index answers. `state_of()` gives `Index.LEFT`, and `notice`
+  holds the text that a front end shows after the refresh. The window shows
+  "Cannot read" for an index that raises `StoreUnreadable`, and never a count.
+  It shows the same when `own_unread` of the `Reach` holds, because the count is
+  then that of a source. A tick reads the tree again once `Ish.index_stamp()`
+  moves. Where another index answered, `show_index_again()` keeps the chat.
+- `gaps` of a `Reach` is what an answer leaves out: the text of a tree with
+  no index, then `unread`, the indexes that this ish cannot read. The picker,
+  the window, and each MCP reply show `gaps`. The CLI shows the warning of
+  `select_stores()` for `unread`, and exits 0. A server over HTTP names no
+  tree and no file there, and sends `UNREAD_INDEX`.
 - `search_code` writes its reply in one place, `found_reply()`. The
   text keeps its shape for an agent: the results, or "No results for
   ...", then the note. `_meta` holds `results`, the list of entries,
@@ -448,7 +460,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   reaches a path from the same repository, wherever the checkout is, or
   from a tree above it. For an index, the repository is the one that the
   index records. A status nobody has written for `STALE_SECONDS`
-  is a dead server, and the client refreshes itself again.
+  is a dead server, and the client refreshes itself again. A server keeps
+  no index that `Status.left` names: one that it must not write. The client
+  refreshes that index itself, or says why it cannot. `ish-serve` looks at
+  the stamp of each index that its status covers, and of the index above its
+  tree, through `bootstrap.indexes_to_leave()`: as it starts, and before and
+  after each round. A client then does not wait for the round to reach the
+  index.
 - The warning of a search of several indexes names only the trees that
   no server keeps, and stays quiet when every tree is kept.
 - A refresh nudges the server of each kept tree through

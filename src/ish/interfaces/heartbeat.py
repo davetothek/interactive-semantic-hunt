@@ -18,8 +18,8 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ish.runtime import runtime_dir
@@ -53,7 +53,9 @@ class Status:
     *checkout* are what git says of the tree, so a client can tell
     whether the refresh of the server reaches its own path. *index* is
     the directory of the indexes the server writes, or None for a server
-    that does not say, which writes the default one.
+    that does not say, which writes the default one. *left* maps the tree of
+    each index that the server must not write to the reason, such as the
+    index of a newer ish. The server keeps such an index of no client.
     """
 
     tree: Path
@@ -70,6 +72,7 @@ class Status:
     total: int = 0
     step_tree: Path | None = None
     last_round: float | None = None
+    left: Mapping[Path, str] = field(default_factory=dict)
 
     @property
     def last_change(self) -> float | None:
@@ -135,6 +138,7 @@ def write(path: Path, status: Status) -> None:
         key: str(value) if isinstance(value, Path) else value
         for key, value in asdict(status).items()
     }
+    plain["left"] = {str(tree): why for tree, why in status.left.items()}
     partial = path.with_name(f"{path.name}.{status.pid}.tmp")
     partial.write_text(json.dumps(plain), encoding="utf-8")
     os.replace(partial, path)
@@ -168,6 +172,7 @@ def read(path: Path) -> Status | None:
             total=int(raw.get("total") or 0),
             step_tree=_path_or_none(raw.get("step_tree")),
             last_round=None if ended is None else float(ended),
+            left={Path(t): str(why) for t, why in raw.get("left", {}).items()},
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -270,6 +275,8 @@ def keepers(
     *,
     index: Path | None = None,
     default_index: Path | None = None,
+    index_of: Callable[[Path], Path] = lambda tree: tree,
+    leaving: bool = False,
 ) -> Keepers:
     """Return the live server that keeps each of *trees* current.
 
@@ -277,6 +284,11 @@ def keepers(
     the status files once for all of them. A tree is kept on the terms
     of ``find()``: a server of its repository, or of a tree at or above
     it, that writes the index directory *index*.
+
+    A server that leaves the index of a tree does not keep that tree, so
+    each client refreshes it itself, or says why it cannot. *index_of* gives
+    the tree whose index holds a path, and this asks it only for such a
+    server. With *leaving*, count that server too.
     """
     live = [s for s in statuses(environ) if s.fresh(now)]
     wanted = index.resolve() if index is not None else None
@@ -289,6 +301,8 @@ def keepers(
                 continue
             served = status.index or default_index
             if wanted is not None and (served is None or served.resolve() != wanted):
+                continue
+            if status.left and not leaving and index_of(resolved) in status.left:
                 continue
             if best is None or len(status.tree.parts) > len(best.tree.parts):
                 best = status

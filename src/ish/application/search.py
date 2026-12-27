@@ -11,6 +11,7 @@ from ish.application.ports.vector_store import (
     FileFilter,
     ResultFilter,
     StoreReplaced,
+    StoreTooNew,
     VectorReader,
     file_test,
 )
@@ -93,7 +94,9 @@ class Search:
         """Bring the index in step with *root*. Return how many chunks it holds.
 
         Raise ``StoreBusy`` when another program refreshes the index, or
-        wait for it with *wait*, as ``Index.refresh()`` does.
+        wait for it with *wait*, as ``Index.refresh()`` does. Raise
+        ``IndexLeft`` when this ish must not divide the files of the index
+        again. The index is then as it was, and a search still reads it.
 
         Count rather than list, so a query does not read every stored
         chunk on its way to the few it will return.
@@ -102,6 +105,8 @@ class Search:
             log.info("Searching stored indexes without refreshing")
         else:
             stats = self._index.refresh(root, on_progress, wait=wait)
+            if stats.left is not None:
+                raise stats.left
             log.info(
                 "Index ready: %d files, %d chunks written, %d vectors embedded",
                 stats.files_seen,
@@ -112,6 +117,18 @@ class Search:
         if not held:
             log.warning("No chunks found to index.")
         return held
+
+    def outgrown(self) -> bool:
+        """Return True when a newer ish made its tables in an index that is open.
+
+        A store looks at the version of its index before each read, so ask for
+        a read that costs nothing.
+        """
+        try:
+            self._reader.vectors(())
+        except StoreTooNew:
+            return True
+        return False
 
     def held(self) -> int:
         """Return how many chunks the reader holds now, without refreshing.

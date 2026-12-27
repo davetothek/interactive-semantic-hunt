@@ -2151,6 +2151,54 @@ class TestATreeBesideAnIndexedPlace:
         run(body())
 
 
+class TestTheIndexOfANewerIsh:
+    """The picker lists the other indexes, and names the one that it leaves out."""
+
+    def test_the_listing_shows_with_one_notice(self) -> None:
+        text = "A newer ish wrote the index of /tree/[a]. Update ish to read it."
+
+        class Older(FakeSession):
+            def reach(self) -> Reach:
+                return Reach(unread=text)
+
+        app = IshApp(Older(), Path("."))
+        said: list[tuple[str, dict]] = []
+        app.notify = lambda message, **kw: said.append((message, kw))  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await _until(lambda: bool(said))
+                assert app._index_ready is True
+
+        run(body())
+        # The path holds brackets, which are no markup of a style.
+        assert said == [(text, {"severity": "warning", "markup": False})]
+
+    def test_an_index_that_ish_must_not_write_still_lists(self) -> None:
+        """The preview said "Error building index", and no result showed."""
+        text = "A newer ish divided the files of /tree/[a]."
+
+        class Left(FakeSession):
+            def reach(self) -> Reach:
+                return Reach(left=text)
+
+        app = IshApp(Left(), Path("."))
+        said: list[tuple[str, dict]] = []
+        app.notify = lambda message, **kw: said.append((message, kw))  # type: ignore[method-assign]
+
+        async def body():
+            async with app.run_test() as pilot:
+                await _ready(app, pilot)
+                await _until(lambda: bool(said))
+                assert app._index_ready is True
+                assert app._current_results
+                assert "left as it is" in str(app._state)
+
+        run(body())
+        assert said == [(text, {"severity": "warning", "markup": False})]
+
+
 def screen_line(widget, y: int) -> str:
     """Read line *y* of *widget* as the terminal shows it."""
     return "".join(segment.text for segment in widget.render_line(y))

@@ -35,6 +35,7 @@ from ish.application.chat import NothingToRead
 from ish.application.files import Files
 from ish.application.grepable import listing, parse_grepable
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
+from ish.application.ports.vector_store import StoreUnreadable
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.application.progress import HELD, Progress
 from ish.application.refresh import next_look
@@ -63,6 +64,7 @@ from ish.interfaces.mcp.chats import ACTIONS, MAX_CHATS, Chats, Outcome
 from ish.interfaces.mcp.protocol import Reply, Server, Tool
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
+from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.results import query_words
 from ish.interfaces.signals import parent_watched, terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
@@ -741,6 +743,9 @@ class IshTools:
             session = self._by_root.get(root)
             if session is not None and root in self._watched:
                 session.warm()
+        except StoreUnreadable as exc:
+            # The refresh warned of each such index, once in this process.
+            log.info("Cannot warm the backend: %s", exc)
         except Exception as exc:  # noqa: BLE001 - a watch must not die
             log.warning("Cannot refresh %s: %s", root, exc)
         finally:
@@ -813,7 +818,18 @@ class IshTools:
         reach = session.reach()
         if reach.empty:
             raise ValueError(reach.missing)
-        return session, reach.missing
+        # Only an open finds a damaged index, so ask before the answer.
+        return session, self._gaps(replace(reach, unread=session.unread()))
+
+    def _gaps(self, reach: Reach) -> str | None:
+        """Return what an answer of *reach* leaves out, or None for a full one.
+
+        Over HTTP, name no index that this ish cannot read, because its tree
+        can lie outside what the server serves.
+        """
+        if self._over_http and reach.unread is not None:
+            reach = replace(reach, unread=UNREAD_INDEX)
+        return reach.gaps
 
     def _session_for(self, root: Path) -> Ish:
         """Return the session for *root*, opening it on first use.
@@ -849,7 +865,7 @@ class IshTools:
         results = session.search(query, limit, **narrowing_of(arguments))
         # A source beside the tree can give each result.
         found = [chunk for chunk, _ in results]
-        note = note or session.left_out(found)
+        note = joined(note, session.left_out(found))
         if not results:
             return found_reply(
                 [],
@@ -925,7 +941,7 @@ class IshTools:
             files=session.files,
             credit_of=session.credit_of,
         )
-        return json.dumps(noted(reply, note or answer.note), ensure_ascii=False)
+        return json.dumps(noted(reply, joined(note, answer.note)), ensure_ascii=False)
 
     def _with_source(self, tool: Tool) -> Tool:
         """Return *tool* with a ``source`` argument, when it reads either place."""
@@ -976,8 +992,13 @@ class IshTools:
         reply: dict[str, Any] = {
             "default": self._settings.mcp_source,
             "answers": answers_here(self._settings),
-            "here": {"path": str(root), **self._held_by(root)},
         }
+        try:
+            reply["here"] = {"path": str(root), **self._held_by(root)}
+        except StoreUnreadable as exc:
+            # The servers still say what they hold.
+            why = UNREAD_INDEX if self._over_http else str(exc)
+            reply["here"] = {"path": str(root), "error": why}
         told: dict[str, Any] = {}
         for server in self._servers:
             try:
@@ -1002,7 +1023,7 @@ class IshTools:
         Read what is stored, and start no index and no refresh. Over
         HTTP, count only the chunks that the gate passes. ``held()``
         counts what the store holds, and the store of a tree above this
-        one holds more.
+        one holds more. Name the indexes that the counts leave out.
         """
         session = self._session_for(root)
         chunks = session.held()
@@ -1018,7 +1039,7 @@ class IshTools:
             sources = self._for_client(session.listing("sources", stored=True))
             if sources:
                 held["sources"] = sources
-        return held
+        return noted(held, self._gaps(replace(session.reach(), missing=None)))
 
     def _for_client(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Return the *entries* of a listing as a client may read them.
@@ -1217,11 +1238,16 @@ class IshTools:
         Count what is stored, and start no index, no refresh, and no
         watch. A tree with no index gets no file. An editor asks before it
         chooses between this tree and a server, and an index that the
-        question started would cost the hours the choice was to save.
+        question started would cost the hours the choice was to save. The
+        index that this ish cannot read exists, and a search of it says why.
+        An editor then offers to build no index.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
-        chunks = session.held()
+        try:
+            chunks = session.held()
+        except StoreUnreadable:
+            return json.dumps({"exists": True, "chunks": 0})
         return json.dumps({"exists": chunks > 0, "chunks": chunks})
 
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
@@ -1281,10 +1307,12 @@ class IshTools:
             if kept is None
             else f"  kept by  : ish-serve {kept.pid} for {self._shown(kept.tree)}\n"
         )
+        gaps = self._gaps(replace(session.reach(), missing=None))
+        left_out = f"  left out : {gaps}\n" if gaps else ""
         return (
             f"Index for {root}\n"
             f"  refreshing: {doing or 'no'}\n"
-            f"{keeper}"
+            f"{keeper}{left_out}"
             f"  chunks   : {status['chunks']}\n"
             f"  files    : {status['files']} with chunks, "
             f"{status['empty_files']} with none\n"
@@ -2293,6 +2321,10 @@ NO_PATH = (
     "Use under to narrow a search."
 )
 
+
+# What a client over HTTP reads when an answer leaves an index out. The tree of
+# that index can lie outside what the server serves.
+UNREAD_INDEX = "This server cannot read one of its indexes. The answer leaves it out."
 
 # What a client over HTTP reads when a tool failed for a cause other
 # than the call. The log of the server holds the error.

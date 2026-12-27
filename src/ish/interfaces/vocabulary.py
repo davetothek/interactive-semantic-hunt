@@ -22,7 +22,8 @@ class Index(StrEnum):
 
     ``UP_TO_DATE`` is an index that a refresh just finished or that a live
     server keeps. ``INDEXED`` is an index that exists, and that nothing
-    keeps current.
+    keeps current. ``LEFT`` is an index that this ish must not write, and that
+    a search still reads.
     """
 
     OPENING = "opening the index"
@@ -30,6 +31,7 @@ class Index(StrEnum):
     UP_TO_DATE = "up to date"
     INDEXED = "indexed"
     PARTIAL = "partial"
+    LEFT = "left as it is"
     NO_INDEX = "no index"
     FAILED = "index failed"
 
@@ -45,6 +47,11 @@ class Reached(Protocol):
     @property
     def empty(self) -> bool:
         """Return True when a read of the tree reaches no index."""
+        ...
+
+    @property
+    def left(self) -> str | None:
+        """Return why the refresh left the index as it is, or None."""
         ...
 
 
@@ -64,7 +71,9 @@ def state_of(reach: Reached) -> Index:
     """Return the state of the index that a read reaches, once it is current."""
     if reach.empty:
         return Index.NO_INDEX
-    return Index.PARTIAL if reach.partial else Index.UP_TO_DATE
+    if reach.partial:
+        return Index.PARTIAL
+    return Index.UP_TO_DATE if reach.left is None else Index.LEFT
 
 
 # The user part of an address, with its password: ``user:secret@``.

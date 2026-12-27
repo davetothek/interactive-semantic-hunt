@@ -2430,6 +2430,23 @@ class TestTheSessionMarksTheRefresh:
     def test_a_tree_with_no_index_names_that_first(self) -> None:
         assert api.Reach("no index", stale=True, failed="x").note == "no index"
 
+    def test_an_index_that_no_read_opens_comes_before_the_refresh(self) -> None:
+        from ish.application.index import REFRESHING, not_refreshed
+
+        assert api.Reach(unread="left").note == "left"
+        assert api.Reach(unread="left", stale=True).note == f"left {REFRESHING}"
+        failed = api.Reach(unread="left", failed="disk full.")
+        assert failed.note == f"left {not_refreshed('disk full')}"
+        # The refresh failed for that very index, so one text says it.
+        assert api.Reach(unread="left", failed="left").note == "left"
+        assert api.Reach("no index", True, unread="left").gaps == "no index left"
+        assert api.Reach(stale=True, failed="x").gaps is None
+        # An index that this ish must not write is no failed refresh.
+        kept = api.Reach(unread="newer", left="leave it")
+        assert kept.note == kept.notice == "newer leave it"
+        assert kept.gaps == "newer"
+        assert api.Reach(left="leave it", stale=True).note == REFRESHING
+
 
 class TestAQuestionAfterAFailedRefresh:
     """A question after a failed refresh does not refresh in line.

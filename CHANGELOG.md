@@ -55,6 +55,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - An address of the Ollama daemon that holds a user or a query gives an error,
   and ish sends no request. Before, a proxy got the user and the password in
   clear text.
+- An older ish leaves an index whose files a newer ish divided. It warns once,
+  and a search still answers from the index. Before, an old `ish mcp` or
+  `ish serve` and a new one read every file of the index again in turn. Update
+  the older one, or take the index with `ish index --reindex PATH`. This release is
+  the first with the rule, so start each `ish serve` and `ish mcp` again after
+  the update.
 
 ### Fixed
 
@@ -72,6 +78,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A search finds each chunk after another checkout of the repository embeds its
   text. Before, a search during that work saved a matrix file without the
   chunk, and later searches by meaning missed it.
+- An `ish serve` that leaves an index names it in its status, and each client
+  then refreshes that index itself. `ish doctor` gives the reason.
+- ish keeps the files of a package of `extensions` in an index when the package
+  is not installed. Before, two installs, one without the package, removed and
+  added its files in turn. ish now leaves such an index and names the package.
+- An ish that opens the index of a newer one with other tables changes nothing
+  and says to update. Before, it deleted every table and built the index again.
+  The other indexes of a search still answer.
+- When a damaged index stops the change to the tables of a new release, ish names
+  the file and the command that deletes it. A search leaves the index out with a
+  warning, and `ish serve` goes on with its other trees. An open picker, window,
+  or `ish mcp` reads the index again after the repair.
 - `ish index` and a plain search in the directory of a source that the user
   config file does not name no longer empty its index. `ish index` says why it
   changes nothing.
