@@ -472,7 +472,7 @@ class TestMcpServers:
             doctor.INFO,
             f"3 ish-mcp read {tmp_path}, and no ish-daemon keeps it, so each of "
             "them refreshes it.",
-            f"Run: ish service add {tmp_path}, then ish install service",
+            f"Run: ish watch {tmp_path}, then ish install service",
         )
 
     def test_servers_of_a_kept_tree_suggest_nothing(self, tmp_path: Path) -> None:
@@ -507,7 +507,7 @@ class TestMcpServers:
         for check in checks:
             (check.detail + check.fix).encode("utf-8")
         assert checks[0].detail.endswith("tr\ufffdee")
-        assert "ish service add" in checks[-1].fix
+        assert "ish watch" in checks[-1].fix
         assert str(tmp_path) not in checks[-1].fix
 
     def test_a_tree_with_a_space_is_quoted(self, tmp_path: Path) -> None:
@@ -516,7 +516,7 @@ class TestMcpServers:
         listed = [self.server(tree=spaced), self.server(pid=201, tree=spaced)]
         checks = doctor.check_mcp(lambda: listed, lambda _tree: False)
         assert checks[-1].fix == (
-            f"Run: ish service add '{spaced}', then ish install service"
+            f"Run: ish watch '{spaced}', then ish install service"
         )
 
     def test_a_deleted_tree_gets_no_hint(self, tmp_path: Path) -> None:
@@ -599,19 +599,19 @@ class TestService:
     def test_the_service_and_its_trees(self, home: Path, state, level) -> None:
         (check,) = doctor.check_service(self.Manager(ServiceState(*state)))
         assert check.level == level
-        assert "serve_trees" in check.detail or check.level == doctor.INFO
+        assert "watch_trees" in check.detail or check.level == doctor.INFO
 
     def test_a_disabled_service_says_how_to_enable_it(self, home: Path) -> None:
         (check,) = doctor.check_service(self.Manager(ServiceState(True, False, True)))
         assert check.level == doctor.WARN
         assert check.fix == "Run: ish install service"
 
-    def test_trees_in_serve_trees_are_counted(self, home: Path, monkeypatch) -> None:
+    def test_trees_in_watch_trees_are_counted(self, home: Path, monkeypatch) -> None:
         from ish.interfaces import service as services
 
-        monkeypatch.setattr(services, "served", lambda: [Path("/a"), Path("/b")])
+        monkeypatch.setattr(services, "watched", lambda: [Path("/a"), Path("/b")])
         (check,) = doctor.check_service(self.Manager(ServiceState(True, True, True)))
-        assert "2 trees in serve_trees" in check.detail
+        assert "2 paths in watch_trees" in check.detail
 
     def test_a_service_that_cannot_be_read_warns(self, home: Path) -> None:
         (check,) = doctor.check_service(self.Manager(fail="no systemctl"))
@@ -814,7 +814,9 @@ class TestVersion:
 class TestRepair:
     """The Health view could say what was wrong, and could not fix it."""
 
-    def test_each_fix_of_one_command_names_its_repair(self, home: Path) -> None:
+    def test_each_fix_of_one_command_names_its_repair(
+        self, home: Path, monkeypatch
+    ) -> None:
         (embedder,) = doctor.check_embedder(Settings(), lambda _s: Embedder("no"))
         (empty,) = doctor.check_index(Path("/fw"), Session(0))
         (broken,) = doctor.check_index(Path("/fw"), Session(fail="locked"))
@@ -830,6 +832,12 @@ class TestRepair:
         assert embedder.repair == ("setup", "embedding")
         assert empty.repair == broken.repair == ("index", "/fw")
         assert disabled.repair == ("install", "service")
+        assert stopped.repair == ()
+        assert stopped.fix == "Run: ish watch PATH, then ish service start"
+        monkeypatch.setenv("ISH_WATCH_TREES", str(home))
+        (stopped,) = doctor.check_service(
+            TestService.Manager(ServiceState(True, True, False))
+        )
         assert stopped.repair == ("service", "start")
         assert old.repair == ("install", "nvim")
 

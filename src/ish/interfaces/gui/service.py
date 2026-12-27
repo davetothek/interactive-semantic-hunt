@@ -2,8 +2,8 @@
 
 The card shows whether the service runs and offers the next step. Its
 dialog installs, starts, and stops the service through the
-``ServiceManager`` of ``bootstrap``. It changes the trees of
-``serve_trees`` through ``interfaces/service.py``.
+``ServiceManager`` of ``bootstrap``. It changes the paths of
+``watch_trees`` through the ``WatchList`` of ``bootstrap``.
 """
 
 import asyncio
@@ -15,6 +15,7 @@ from typing import Any
 
 from nicegui import ui
 
+from ish import bootstrap
 from ish.application.ports.service_manager import ServiceError
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces import service as services
@@ -43,10 +44,12 @@ class ServiceCard:
         self.home = home
         self._services = service_manager
         self._choose_folder = choose_folder
-        # The trees of serve_trees, and each tree with the live server
+        # The paths of watch_trees, and each tree with the live server
         # that keeps it, as the last read found them.
         self.served: list[Path] = []
         self.kept: list[services.Kept] = []
+        # Whether the service is installed and does not run.
+        self.stopped = False
 
     def build(self) -> None:
         """Add the card to the page, and the dialog it opens."""
@@ -129,7 +132,7 @@ class ServiceCard:
 
     def _read_service(self) -> tuple[Any, list[Path], list[Any]]:
         """Return the state of the service, its trees, and what keeps each."""
-        trees = services.served()
+        trees = services.watched()
         return self._services.state(), trees, services.kept(trees)
 
     async def show_service(self) -> None:
@@ -145,6 +148,7 @@ class ServiceCard:
             self._show_level(doctor.FAIL)
             return
         self.served, self.kept = trees, kept
+        self.stopped = state.installed and not state.running
         self._show_card(state, trees)
         if state.running:
             said, level = "Installed, running", doctor.OK
@@ -161,7 +165,7 @@ class ServiceCard:
             # enables a service that someone disabled, too.
             "install": not state.enabled and bool(trees),
             "uninstall": state.installed,
-            "start": state.installed and not state.running,
+            "start": self.stopped,
             "stop": state.running,
             "restart": state.running,
         }
@@ -212,7 +216,7 @@ class ServiceCard:
                         ui.label(cut_left(short_path(item.tree), PATH_CELLS)).classes(
                             "font-mono ish-line"
                         ).tooltip(str(item.tree))
-                        doing = services.describe(item, now).split("  ", 1)[1]
+                        doing = services.describe(item, now)
                         if not named:
                             doing += ", started outside the service"
                         ui.label(doing).classes("ish-muted text-sm").mark(
@@ -248,32 +252,42 @@ class ServiceCard:
     async def change_served(
         self, add: Sequence[str] = (), remove: Sequence[str] = ()
     ) -> bool:
-        """Add or remove trees of serve_trees, and start an installed service again.
+        """Add or remove paths of watch_trees, and say when the daemon takes them.
 
+        Start a stopped service for a new path, when no other daemon runs.
         Return False when the change failed, after a notice that says why.
-
-        The service reads serve_trees once, as it starts, so a new list
-        takes a restart. Settings then shows the list the file holds, so
-        a later edit there writes no list from before.
+        Settings then shows the list the file holds, so a later edit there
+        writes no list from before.
         """
         loop = asyncio.get_running_loop()
 
-        def change() -> list[Path]:
-            trees = services.change_trees(add, remove)
-            if self._services.state().installed:
-                self._services.restart()
-            return trees
+        def change() -> tuple[list[Path], bool]:
+            watch_list = bootstrap.build_watch_list()
+            for tree in add:
+                watch_list.add(Path(tree))
+            for tree in remove:
+                watch_list.remove(Path(tree))
+            return watch_list.trees(), services.daemon_runs()
 
-        try:
-            trees = await self.home.lister.submit(loop, change)
-        except (ConfigError, ServiceError) as exc:
-            ui.notify(str(exc), type="negative", multi_line=True)
-            changed = False
-        else:
-            self.home.show_option("serve_trees", tuple(str(t) for t in trees))
-            changed = True
-        self.serve_path.set_value("")
-        await self.show_service()
+        # A tick can delete the row of the click meanwhile, and a notice needs an
+        # element that stays.
+        with self.home.anchor:
+            try:
+                trees, runs = await self.home.lister.submit(loop, change)
+            except (ConfigError, OSError, RuntimeError) as exc:
+                # A "~" of a user that this machine does not know is a RuntimeError.
+                ui.notify(str(exc), type="negative", multi_line=True)
+                changed = runs = False
+            else:
+                self.home.show_option("watch_trees", tuple(str(t) for t in trees))
+                if runs:
+                    ui.notify(services.TAKES_IT)
+                changed = True
+            self.serve_path.set_value("")
+            await self.show_service()
+            if changed and add and not runs and self.stopped:
+                # A daemon that started with an empty list ended at once.
+                await self.service_action("start")
         return changed
 
     async def _serve_typed(self) -> None:

@@ -30,6 +30,7 @@ from nicegui import background_tasks, ui
 from ish.application import named_servers
 from ish.application.division import IndexLeft
 from ish.application.freshness import ago
+from ish.application.keeping import LIST_SECONDS
 from ish.application.ports.vector_store import StoreUnreadable
 from ish.application.progress import (
     DISCOVER,
@@ -211,7 +212,7 @@ def freshness(
     Only the server that keeps *tree* itself tells that it refreshes. A
     tree with no chunk has no index yet. A tree that servers keep is up
     to date. The window brings any other tree up to date when it opens
-    it, and a tree that ``serve_trees`` names says that no server runs
+    it, and a tree that ``watch_trees`` names says that no server runs
     for it.
     """
     for status in servers_of(tree, keepers):
@@ -868,14 +869,15 @@ class TreesView:
 
         The tree that is open stays in the rows, marked open, until the
         person opens another tree: the window never switches trees
-        unasked. A tree that ``serve_trees`` names would come back at
+        unasked. A tree that ``watch_trees`` names would come back at
         the next read, so it stops being kept current first. When that
         fails, say so and leave the row. A server that a shell started
         keeps the row in the list for as long as it runs. End a Refresh of
         the tree that waits for another program.
         """
         name = tree.name or str(tree)
-        if tree in set(self.service.served):
+        watched = tree in set(self.service.served)
+        if watched:
             if not await self.service.change_served(remove=[str(tree)]):
                 self._say(
                     f"{name} stays in the list: ish could not stop keeping it current.",
@@ -895,7 +897,10 @@ class TreesView:
         self.render_rows()
         if shown:
             self._say(
-                f"{name} stays in the list while ish daemon keeps it. "
+                f"ish daemon keeps {name} until it reads its list again. Open Trees "
+                "again after that, and the row is gone."
+                if watched
+                else f"{name} stays in the list while ish daemon keeps it. "
                 "Stop the daemon to remove the row."
             )
         elif tree == self.home.session.path:
@@ -974,7 +979,8 @@ class TreesView:
         if server.tree == tree:
             return (
                 f"ish daemon keeps {name} current and would build its index again. "
-                "Stop the daemon first."
+                "Stop the daemon first. When you turned off Keep current just now, "
+                f"try again in {LIST_SECONDS:.0f} s."
             )
         return (
             f"ish daemon keeps {server.tree} current, which holds {name}. "

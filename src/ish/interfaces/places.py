@@ -404,7 +404,7 @@ def _write(file: Path, trees: Sequence[str]) -> list[str]:
 class Known(NamedTuple):
     """The trees that the service names, and why some of them are missing.
 
-    *served* are the trees of ``serve_trees``, and *live* those that a
+    *served* are the trees of ``watch_trees``, and *live* those that a
     live server keeps. *unread* is one sentence, or empty.
     """
 
@@ -414,7 +414,7 @@ class Known(NamedTuple):
 
 
 def _known_trees() -> Known:
-    """Return the trees of ``serve_trees``, and those that a live server keeps.
+    """Return the trees of ``watch_trees``, and those that a live server keeps.
 
     A config file with a mistake must not end a chat that works. So a
     part that does not read is left out, and the result says why.
@@ -424,10 +424,10 @@ def _known_trees() -> Known:
     served: list[Path] = []
     unread = []
     try:
-        served = service.served()
+        served = service.watched()
     except (ConfigError, OSError, RuntimeError, ValueError) as exc:
         # A "~" of a user that this machine does not know is a RuntimeError.
-        unread.append(plain_line(f"The list has no tree of serve_trees: {exc}"))
+        unread.append(plain_line(f"The list has no tree of watch_trees: {exc}"))
     live: list[Path] = []
     try:
         live = [kept.tree for kept in service.kept(served) if kept.status]

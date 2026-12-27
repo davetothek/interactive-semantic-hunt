@@ -2646,7 +2646,7 @@ class TestTheThemeIsKeptAtTheEnd:
 
     @staticmethod
     def _writes(monkeypatch) -> list[tuple[str, object]]:
-        from ish.interfaces import config_file
+        from ish import config_file
 
         written: list[tuple[str, object]] = []
         write = config_file.write
@@ -2802,7 +2802,7 @@ class TestTheStartPathLoadsNoWriter:
                 "import sys\n"
                 "import ish.interfaces.tui.app, ish.interfaces.tui.chat\n"
                 "print(*sorted(m for m in sys.modules if m.startswith("
-                "('tomlkit', 'ish.interfaces.config_file'))))",
+                "('tomlkit', 'ish.config_file'))))",
             ],
             capture_output=True,
             text=True,

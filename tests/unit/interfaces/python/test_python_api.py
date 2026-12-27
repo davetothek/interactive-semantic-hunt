@@ -3,6 +3,7 @@
 import time
 from collections.abc import Iterator
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -2039,6 +2040,34 @@ class TestAReadBuildsNoIndex:
         monkeypatch.setattr(Ish, "kept_by", lambda self: status)
         assert ish.no_index() == no_index(ish.path, building=True)
         assert "ish-daemon is building it" in (ish.no_index() or "")
+        # The index of a path of the list holds each folder in it.
+        above = replace(status, tree=ish.path.parent)
+        monkeypatch.setattr(Ish, "kept_by", lambda self: above)
+        assert ish.no_index() == no_index(ish.path, building=True)
+
+    def test_a_new_folder_in_a_path_that_the_daemon_keeps_is_not_being_built(
+        self, ish: Ish, project: Path, monkeypatch
+    ) -> None:
+        """The text said that ish-daemon builds it, and no program did."""
+        from ish.application.freshness import no_index
+
+        beside = project.parent / "beside"
+        beside.mkdir()
+        (beside / "b.py").write_text("def b():\n    pass\n")
+        settings = Settings(git=False, cache_dir=str(ish.cache))  # type: ignore[attr-defined]
+        with Ish(beside, settings=settings) as other:
+            other.index()
+        for keeper in (project.parent, beside):
+            status = heartbeat.Status(tree=keeper, pid=7, updated=time.time())
+            monkeypatch.setattr(Ish, "kept_by", lambda self, found=status: found)
+            said = ish.no_index() or ""
+            assert f"ish-daemon keeps {keeper} and builds no index" in said
+            assert f"run ish index {ish.path}, and start" in said
+        # The daemon builds the first index of another checkout now.
+        checkout = project.parent.parent / "checkout"
+        status = heartbeat.Status(tree=checkout, pid=7, updated=time.time())
+        monkeypatch.setattr(Ish, "kept_by", lambda self: status)
+        assert ish.no_index() == no_index(ish.path, keeper=checkout)
 
 
 class TestATreeBesideAnIndexedPlace:

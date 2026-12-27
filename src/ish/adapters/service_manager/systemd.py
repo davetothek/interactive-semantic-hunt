@@ -24,7 +24,7 @@ class Systemd(Manager):
         words = " ".join(f'"{word}"' for word in self._command)
         return (
             "[Unit]\n"
-            "Description=ish daemon: keep the indexes of serve_trees current\n"
+            "Description=ish daemon: keep the indexes of watch_trees current\n"
             "\n"
             "[Service]\n"
             f"ExecStart={words}\n"

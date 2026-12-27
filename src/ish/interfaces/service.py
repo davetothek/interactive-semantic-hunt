@@ -1,12 +1,11 @@
-"""The trees of ``serve_trees``, which the service of the user keeps current.
+"""The paths of ``watch_trees``, and the daemon that keeps each one current.
 
-The service is ``ish-daemon``. It runs ``ish daemon``, which keeps the trees
-that ``serve_trees`` names. ``bootstrap.build_service_manager()``
-gives the manager of the service.
+``bootstrap.build_watch_list()`` changes the paths, and
+``bootstrap.build_service_manager()`` runs the daemon as a service of the user.
 
-Whether the service is installed comes from the system. Whether a server
-runs comes from the status files every client reads, so a server that a
-shell started shows too.
+Whether the service is installed comes from the system. What the daemon does
+comes from the status files that every client reads, so a daemon that a shell
+started shows too.
 """
 
 import time
@@ -14,17 +13,31 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish import bootstrap
 from ish.application.freshness import ago
+from ish.application.keeping import LIST_SECONDS
+from ish.application.ports.channel import Unreachable
 from ish.interfaces import heartbeat
-from ish.settings import ConfigError, load_settings, user_config_path
+
+TAKES_IT = (
+    f"The ish daemon reads the list again within {LIST_SECONDS:.0f} s, or after the "
+    "refresh that runs now."
+)
+"""What a person hears after a change of the list, while a daemon runs."""
 
 
 @dataclass(frozen=True, slots=True)
 class Kept:
-    """A tree, and the live server that keeps it current, if one does."""
+    """A path, and the live daemon that keeps it current, if one does.
+
+    *outer* is a path around this one that the daemon keeps. Its index can
+    leave this folder out. *gone* says that no folder is at the path.
+    """
 
     tree: Path
     status: heartbeat.Status | None
+    outer: Path | None = None
+    gone: bool = False
 
 
 def kept(trees: Sequence[Path], now: float | None = None) -> list[Kept]:
@@ -38,49 +51,39 @@ def kept(trees: Sequence[Path], now: float | None = None) -> list[Kept]:
     found = []
     for tree in trees:
         status = next((s for s in live if s.tree == tree), None)
-        found.append(Kept(tree, status))
+        outer = next((s.tree for s in live if s.tree in tree.parents), None)
+        found.append(Kept(tree, status, outer, gone=not tree.is_dir()))
     found += [Kept(s.tree, s) for s in live if s.tree not in trees]
     return found
 
 
-def served() -> list[Path]:
-    """Return the trees ``serve_trees`` names, as absolute paths."""
-    return [Path(t).expanduser().resolve() for t in load_settings().serve_trees]
+def watched() -> list[Path]:
+    """Return the paths of ``watch_trees`` as they resolve now, each one once."""
+    trees = bootstrap.build_watch_list().trees()
+    return list(dict.fromkeys(tree.resolve() for tree in trees))
+
+
+def daemon_runs() -> bool:
+    """Return whether an ish daemon runs for this user, also one with no path."""
+    try:
+        return bootstrap.build_daemon_lock().taken()
+    except Unreachable:
+        # The disk has no file locks, so ask the status files.
+        return any(item.status for item in kept([]))
 
 
 def describe(item: Kept, now: float) -> str:
-    """Return one line about a tree: its path, and what its server does."""
+    """Return what the daemon does with a path, as part of a line."""
+    if item.gone:
+        return "no folder is at this path now"
     if item.status is None:
-        return f"{item.tree}  not kept current"
+        if item.outer is None:
+            return "not kept current"
+        return f"inside {item.outer}, which ish-daemon keeps"
     doing = item.status.refreshing or "waiting"
     last = ""
     if item.status.last_finished:
         last = f", last refresh {ago(now - item.status.last_finished)} ago"
     if item.status.left:
         last += ", leaves an index as it is"
-    return f"{item.tree}  ish-daemon {item.status.pid}, {doing}{last}"
-
-
-def change_trees(add: Sequence[str] = (), remove: Sequence[str] = ()) -> list[Path]:
-    """Add and remove trees of ``serve_trees``, and return the trees it names now.
-
-    Write the paths as the person gave them, resolved, so the file reads
-    the same on the next run. Keep each tree once.
-    """
-    from ish.interfaces import config_file
-
-    trees = served()
-    for name in add:
-        tree = Path(name).expanduser().resolve()
-        if not tree.is_dir():
-            raise ConfigError(f"{tree} is no folder.")
-        if tree not in trees:
-            trees.append(tree)
-    gone = {Path(name).expanduser().resolve() for name in remove}
-    trees = [tree for tree in trees if tree not in gone]
-    path = user_config_path()
-    if trees:
-        config_file.write(path, "serve_trees", [str(tree) for tree in trees])
-    else:
-        config_file.remove(path, "serve_trees")
-    return trees
+    return f"ish-daemon {item.status.pid}, {doing}{last}"

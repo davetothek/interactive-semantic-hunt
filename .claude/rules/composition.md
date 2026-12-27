@@ -40,6 +40,9 @@ paths:
   `build_service_manager()` gives it to the manager. So no adapter names an
   interface. It imports the registry inside the function, so a search loads
   no service manager.
+- `build_watch_list()` gives the adapter the functions that read and write
+  `watch_trees`, and the check that a write has an effect. `src/ish/config_file.py` alone writes a config file, and
+  only a change imports it, so a search and the daemon load no tomlkit.
 - `build_language_model()` builds a backend only when
   `allowed_language_models` names it, and no file in a tree sets that
   option. No default, no fallback. A search

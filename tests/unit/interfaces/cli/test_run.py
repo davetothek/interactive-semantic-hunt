@@ -37,7 +37,7 @@ class TestComplete:
 class TestDaemon:
     def test_it_starts_the_program_of_ish_daemon(self, project: Path, capsys) -> None:
         assert run(["daemon"]) == 0
-        assert "serve_trees names no tree" in capsys.readouterr().err
+        assert "watch_trees names no path" in capsys.readouterr().err
 
     def test_the_usage_names_the_command_given(self, capsys) -> None:
         with pytest.raises(SystemExit):

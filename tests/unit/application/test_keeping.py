@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from ish.application.board import Board
-from ish.application.keeping import POST_SECONDS, Keeping
+from ish.application.keeping import LIST_SECONDS, POST_SECONDS, Keeping
 from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
 from ish.application.ports.indexer import (
     Indexer,
@@ -59,6 +59,25 @@ class FakeIndexer:
         return [job.owner.tree for job in self.jobs]
 
 
+class FakeWatchList:
+    """Give the paths that the test sets, or raise."""
+
+    def __init__(self) -> None:
+        self.paths: list[Path] = []
+        self.error: Exception | None = None
+
+    def trees(self) -> list[Path]:
+        if self.error is not None:
+            raise self.error
+        return self.paths
+
+    def add(self, tree: Path) -> bool:
+        raise NotImplementedError
+
+    def remove(self, tree: Path) -> bool:
+        raise NotImplementedError
+
+
 def plan(path: Path, *trees: Path, interval: float = 30.0, **more) -> Plan:
     """Return a plan of *path* that means *trees*, or itself alone."""
     owners = tuple(Owner(tree, None, interval) for tree in trees or (path,))
@@ -77,14 +96,41 @@ class Kept:
         self.wall = WALL
         self.indexer = FakeIndexer()
         self.board = Board()
+        self.watch_list = FakeWatchList()
         self.keeping = Keeping(
-            self.indexer, self.board, clock=lambda: self.now, wall=lambda: self.wall
+            self.indexer,
+            self.board,
+            self.watch_list,
+            clock=lambda: self.now,
+            wall=lambda: self.wall,
         )
 
     def keep(self, *plans: Plan) -> None:
         for made in plans:
             self.indexer.plans[made.tree] = made
-        self.keeping.keep([made.tree for made in plans])
+        self.watch_list.paths = [made.tree for made in plans]
+        self.keeping.keep(self.watch_list.paths)
+
+    def lists(self, *plans: Plan) -> None:
+        """Change the watch list alone, as ``ish watch`` does."""
+        for made in plans:
+            self.indexer.plans[made.tree] = made
+        self.watch_list.paths = [made.tree for made in plans]
+
+    def loop(self, seconds: float) -> list[Path]:
+        """Move the clocks, and run the loop until it waits."""
+        self.now += seconds
+        self.wall += seconds
+        before = len(self.indexer.jobs)
+        with pytest.MonkeyPatch.context() as patch:
+
+            def wait(_seconds: float) -> None:
+                raise KeyboardInterrupt
+
+            patch.setattr(self.keeping._wake, "wait", wait)
+            with pytest.raises(KeyboardInterrupt):
+                self.keeping.run()
+        return self.indexer.visited[before:]
 
     def work(self) -> list[Path]:
         """Do all that is due now. Return each index that got a round."""
@@ -165,7 +211,7 @@ class TestWhatRuns:
             assert ONE in kept.work()
         assert set(kept.keeping.plans()) == {ONE}
         assert not [job for job in kept.indexer.jobs if job.create and _is_sub(job)]
-        assert caplog.text.count(f"{SUB} is kept with the path above it") == 1
+        assert caplog.text.count(f"{SUB} is inside another path") == 1
         kept.indexer.asked.clear()
         kept.after(30)
         assert kept.indexer.asked == [(ONE, True, True)]
@@ -391,6 +437,105 @@ class TestAPathThatIsGone:
         assert kept.work() == []
         kept.indexer.plans[ONE] = back
         assert kept.after(30) == [ONE]
+
+
+class TestTheWatchList:
+    """A change took a restart of the daemon, which stopped the round that ran."""
+
+    def test_a_new_path_is_taken_with_no_restart(self, kept: Kept) -> None:
+        kept.keep(plan(ONE, interval=1000.0))
+        assert kept.loop(0) == [ONE]
+        kept.lists(plan(ONE, interval=1000.0), plan(TWO))
+        assert kept.loop(LIST_SECONDS - 1) == []
+        # The path that stays gets no round of its own for the change.
+        assert kept.loop(1) == [TWO]
+        assert set(kept.keeping.plans()) == {ONE, TWO}
+
+    def test_a_path_that_left_gets_no_plan_and_no_round(self, kept: Kept) -> None:
+        kept.keep(plan(ONE), plan(TWO))
+        kept.loop(0)
+        kept.lists(plan(TWO))
+        assert kept.loop(LIST_SECONDS) == [TWO]
+        asked = len(kept.indexer.asked)
+        assert kept.loop(LIST_SECONDS) == [TWO]
+        assert set(kept.keeping.plans()) == {TWO}
+        assert [path for path, *_ in kept.indexer.asked[asked:]] == [TWO]
+
+    def test_a_request_for_a_path_that_left_does_nothing(self, kept: Kept) -> None:
+        """The thread of the status files can ask between the plan and the list."""
+        kept.keep(plan(ONE), plan(TWO))
+        kept.loop(0)
+        kept.keeping.ask(ONE)
+        kept.lists(plan(TWO))
+        assert kept.loop(LIST_SECONDS) == [TWO]
+        assert set(kept.keeping.plans()) == {TWO}
+        # A path that comes back is new again, and one that is gone waits.
+        kept.lists(plan(ONE), plan(TWO))
+        kept.indexer.plans[ONE] = None
+        assert kept.loop(LIST_SECONDS) == [TWO]
+        kept.indexer.plans[ONE] = plan(ONE)
+        assert ONE in kept.loop(30)
+
+    def test_a_path_inside_another_one_is_kept_when_the_outer_one_leaves(
+        self, kept: Kept
+    ) -> None:
+        kept.keep(plan(ONE), plan(SUB))
+        assert kept.loop(0) == [ONE]
+        kept.lists(plan(SUB))
+        assert kept.loop(LIST_SECONDS) == [SUB]
+        assert set(kept.keeping.plans()) == {SUB}
+
+    def test_a_list_that_stays_the_same_plans_no_path_inside_another_one(
+        self, kept: Kept
+    ) -> None:
+        kept.keep(plan(ONE, interval=1000.0), plan(SUB))
+        kept.loop(0)
+        asked = len(kept.indexer.asked)
+        for _ in range(3):
+            kept.loop(LIST_SECONDS)
+        assert kept.indexer.asked[asked:] == []
+
+    def test_an_empty_list_ends_nothing_and_the_next_path_is_taken(
+        self, kept: Kept
+    ) -> None:
+        kept.keep(plan(ONE))
+        kept.loop(0)
+        kept.lists()
+        assert kept.loop(LIST_SECONDS) == []
+        assert kept.keeping.plans() == {}
+        kept.lists(plan(TWO))
+        assert kept.loop(LIST_SECONDS) == [TWO]
+
+    def test_a_list_that_does_not_read_changes_nothing_and_says_so_once(
+        self, kept: Kept, caplog
+    ) -> None:
+        kept.keep(plan(ONE))
+        kept.loop(0)
+        kept.watch_list.error = ValueError("Cannot parse /c.toml: line 1")
+        for _ in range(3):
+            assert kept.loop(LIST_SECONDS) == [ONE]
+        (said,) = [record.getMessage() for record in caplog.records]
+        assert said == (
+            "Cannot read the watch list, so the paths stay as they were: "
+            "Cannot parse /c.toml: line 1"
+        )
+        kept.watch_list.error = None
+        kept.loop(LIST_SECONDS)
+        # An error can quote an option, and an option can hold a URL.
+        kept.watch_list.error = ValueError("not a URL: https://sam:pw@example.com")
+        kept.loop(LIST_SECONDS)
+        assert len(caplog.records) == 2
+        assert caplog.messages[1].endswith("not a URL: https://example.com")
+
+    def test_a_path_that_is_gone_stops_no_other_one(self, kept: Kept, caplog) -> None:
+        kept.keep(plan(ONE))
+        kept.loop(0)
+        kept.lists(plan(ONE), plan(TWO))
+        kept.indexer.plans[TWO] = None
+        assert kept.loop(LIST_SECONDS) == [ONE]
+        assert f"Cannot refresh {TWO}: it is not a directory." in caplog.messages
+        kept.indexer.plans[TWO] = plan(TWO)
+        assert set(kept.loop(LIST_SECONDS)) == {ONE, TWO}
 
 
 class TestAnIndexThatAnotherProgramHolds:

@@ -764,7 +764,7 @@ class TestTheEmptyQuery:
             tmp_path / STATE,
             gui_state.State(queries=["lang:python bet", "alpha"], trees=[str(kept)]),
         )
-        settings = Settings(serve_trees=(str(kept), "/tree"))
+        settings = Settings(watch_trees=(str(kept), "/tree"))
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)

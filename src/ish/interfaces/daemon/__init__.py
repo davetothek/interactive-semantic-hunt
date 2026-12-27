@@ -1,4 +1,4 @@
-"""Keep the indexes of the trees of ``serve_trees`` current, for every client.
+"""Keep the indexes of the paths of ``watch_trees`` current, for every client.
 
 ``ish`` brings the index up to date in front of every answer, and the MCP server
 does so on a thread of its own. One tree with an editor, an agent, and a shell
@@ -6,7 +6,8 @@ gets three processes walking the same files and embedding the same text, and
 nothing runs at all until one of them asks. ``ish daemon`` is the one process
 that fills the index, and it answers no query.
 
-``Keeping`` decides what runs now, one index at a time, because the embedding
+``Keeping`` reads the list again while it runs, so ``ish watch`` needs no new
+start. It decides what runs now, one index at a time, because the embedding
 backend serves one request at a time. The work runs in a child process, through
 the ``Indexer`` of ``bootstrap.build_indexer()``. So this process stays small,
 answers a signal while a refresh runs, and touches no path of a tree itself.
@@ -18,9 +19,8 @@ daemon, each client refreshes what it reads.
 
 import argparse
 import logging
-import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 
 from ish import bootstrap
@@ -37,15 +37,6 @@ log = logging.getLogger("ish.daemon")
 
 LOCK_SECONDS = 1.0
 """How long to wait for the lock of a daemon that ends now, such as at a restart."""
-
-
-def absolute(trees: Sequence[str]) -> list[Path]:
-    """Return *trees* as absolute paths, each one once.
-
-    Ask the disk nothing, so a link stays a link here.
-    """
-    paths = [Path(os.path.abspath(Path(tree).expanduser())) for tree in trees]
-    return list(dict.fromkeys(paths))
 
 
 def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
@@ -80,9 +71,9 @@ def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
     """
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Keep the indexes of the trees of serve_trees current, for "
+        description="Keep the indexes of the paths of watch_trees current, for "
         "every client that reads them. Run until ctrl+c or SIGTERM.",
-        epilog="To add a tree, run: ish service add PATH. To refresh one tree "
+        epilog="To add a path, run: ish watch PATH. To refresh one tree "
         "once, run: ish index PATH",
     )
     parser.add_argument(
@@ -94,18 +85,19 @@ def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
     )
     args = parser.parse_args(argv)
     setup_logging(color=False)
+    watch_list = bootstrap.build_watch_list()
     try:
         # A file of the directory it starts in decides nothing here.
         settings = load_settings(projects=False)
+        paths = watch_list.trees()
     except ConfigError as exc:
         print(plain_line(f"{prog}: {exc}"), file=sys.stderr)
         return 1
     verbosity = max(settings.verbosity, args.verbose)
     setup_logging(verbosity=verbosity, color=False)
-    paths = absolute(settings.serve_trees)
     if not paths:
-        # A service that ends with 0 stays stopped until somebody adds a tree.
-        said = "serve_trees names no tree. Add one: ish service add PATH"
+        # A service that ends with 0 stays stopped until somebody starts it.
+        said = "watch_trees names no path. Add one: ish watch PATH"
         print(f"{prog}: {said}", file=sys.stderr)
         return 0
     index = bootstrap.index_dir(settings).resolve()
@@ -116,7 +108,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-daemon") -> int:
         return 0
     board = Board()
     indexer = bootstrap.build_indexer(verbosity)
-    keeping = Keeping(indexer, board)
+    keeping = Keeping(indexer, board, watch_list)
     files = StatusFiles(keeping, board, index)
     # SIGTERM leaves as an interrupt does, so the status files go too.
     with terminated_as_interrupt():

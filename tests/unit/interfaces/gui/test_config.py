@@ -1,5 +1,7 @@
 """Test how the GUI writes one option to the config file of the user."""
 
+import os
+import tomllib
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,35 @@ embedder = "ollama"  # the daemon
 # Results.
 tui_limit = 20
 """
+
+
+class TestAList:
+    def test_the_comments_beside_the_items_that_stay_stay(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.toml"
+        path.write_text('exclude = [\n  "gen",  # made\n  "old",  # dead\n]\n')
+        config.write(path, "exclude", ("gen", "new"))
+        assert path.read_text() == 'exclude = [\n  "gen",  # made\n  "new",\n]\n'
+
+    def test_another_order_is_written_too(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.toml"
+        path.write_text('exclude = ["a", "b"]\n')
+        config.write(path, "exclude", ("b", "a"))
+        assert path.read_text() == 'exclude = ["b", "a"]\n'
+
+    @pytest.mark.parametrize("comment", ["# end", '# "old",'])
+    def test_a_comment_after_a_last_item_with_no_comma(
+        self, tmp_path: Path, comment: str
+    ) -> None:
+        """The file left behind had no comma there, and no command read it."""
+        path = tmp_path / "config.toml"
+        path.write_text(f'# Mine.\nexclude = [\n  "a"\n  {comment}\n]\nlimit = 9\n')
+        config.write(path, "exclude", ("a", "b"))
+        assert path.read_text() == '# Mine.\nexclude = ["a", "b"]\nlimit = 9\n'
+        # A remove needs no comma, so the comment stays.
+        path.write_text(f'exclude = [\n  "a",\n  "b"\n  {comment}\n]\n')
+        config.write(path, "exclude", ("a",))
+        assert tomllib.loads(path.read_text()) == {"exclude": ["a"]}
+        assert comment in path.read_text()
 
 
 class TestWrite:
@@ -46,6 +77,24 @@ class TestWrite:
         with pytest.raises(ConfigError, match="tui_limit"):
             config.write(path, "tui_limit", "many")
         assert path.read_text(encoding="utf-8") == KEPT
+
+    def test_two_programs_that_write_at_one_time_leave_a_whole_file(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Both wrote one partial file, and the slower one failed."""
+        path, replace = tmp_path / "config.toml", os.replace
+        pids = iter([1, 2])
+
+        def after_the_other(partial: Path, target: Path) -> None:
+            monkeypatch.setattr(os, "replace", replace)
+            config.write(path, "tui_limit", 2)
+            replace(partial, target)
+
+        monkeypatch.setattr(os, "getpid", lambda: next(pids))
+        monkeypatch.setattr(os, "replace", after_the_other)
+        config.write(path, "tui_limit", 1)
+        assert path.read_text(encoding="utf-8") == "tui_limit = 1\n"
+        assert list(tmp_path.iterdir()) == [path]
 
     def test_a_file_that_is_not_toml_is_not_written(self, tmp_path: Path) -> None:
         path = tmp_path / "config.toml"

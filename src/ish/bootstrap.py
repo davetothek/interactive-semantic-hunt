@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     from ish.application.ports.indexer import Indexer
     from ish.application.ports.login import Login
     from ish.application.ports.service_manager import ServiceManager
+    from ish.application.ports.watch_list import WatchList
 
 log = logging.getLogger(__name__)
 
@@ -965,6 +966,39 @@ def build_service_manager(platform: str = sys.platform) -> "ServiceManager":
 
     chosen = SERVICE_MANAGERS.get(platform, SERVICE_MANAGERS["linux"])
     return chosen(daemon_command(platform))
+
+
+def build_watch_list() -> "WatchList":
+    """Construct the list of the paths that the daemon keeps: ``watch_trees``.
+
+    A change goes to the config file of the user. A variable or a named config
+    file wins over that file, so each change then raises ``ConfigError``.
+    """
+    from ish.adapters.watch_list.config_file import ConfigFileList
+    from ish.settings import ConfigError, load_settings
+
+    option, file = "watch_trees", user_config_path()
+
+    def check() -> None:
+        # Only a change loads the library that keeps the comments. Load it before
+        # the read, so another program has little time to write in between.
+        from ish import config_file
+
+        above = config_file.overridden_by(Path.cwd(), option)
+        if above is not None:
+            raise ConfigError(
+                f"{above} sets {option}, which wins over {file}. "
+                "Change the paths there."
+            )
+
+    def write(trees: list[str]) -> None:
+        from ish import config_file
+
+        config_file.write(file, option, trees)
+
+    return ConfigFileList(
+        lambda: load_settings(projects=False).watch_trees, write, check
+    )
 
 
 def build_documents(settings: Settings) -> frozenset[str]:

@@ -670,7 +670,7 @@ class TestService:
     def test_install_refuses_with_no_tree_to_keep(self) -> None:
         """A service with no tree kept the home directory."""
         manager = Manager()
-        with pytest.raises(InstallError, match="ish service add PATH"):
+        with pytest.raises(InstallError, match="ish watch PATH"):
             Service(manager, lambda: [], {}).install()
         assert manager.calls == []
 

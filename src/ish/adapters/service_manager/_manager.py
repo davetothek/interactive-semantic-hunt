@@ -72,7 +72,7 @@ class Manager:
         raise NotImplementedError
 
     def restart(self) -> None:
-        """Start the service again, so it reads serve_trees again."""
+        """Start the service again, so it reads its settings again."""
         self.stop()
         self.start()
 

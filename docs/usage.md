@@ -653,7 +653,7 @@ ish.example.com   Team server · signed in as sam until 2026-05-01 09:00
 ```
 
 The list holds the open tree, the 8 trees you opened last with this
-list, with `/tree`, or in `ish gui`, the trees of `serve_trees`, and the
+list, with `/tree`, or in `ish gui`, the trees of `watch_trees`, and the
 trees that `ish daemon` keeps now. The server comes last, when `remote` in your
 user config file or `ISH_REMOTE` names one. With [several
 servers](#give-each-server-a-name), each one has a row with its name.
@@ -1508,7 +1508,7 @@ The rail on the left holds three places:
     offers the fix of the worst finding. All checks lists every check.
 
   Below the cards, each tree of this machine has a row: the trees opened
-  last, the trees that `serve_trees` names, and the trees a running
+  last, the trees that `watch_trees` names, and the trees a running
   `ish daemon` keeps. A pill says how fresh the index is: up to date, a
   refresh with its bar, no index with Build the index, left as it is, cannot
   read, or a folder that is gone. ish leaves an index as it is when [a
@@ -1518,9 +1518,10 @@ The rail on the left holds three places:
   so also when a search still answers from a source. The window looks
   again when that file changes. The pill follows a refresh of a server
   while any view shows. The switch Keep current adds the tree to
-  `serve_trees`, or removes it, and starts an installed service again,
-  which reads `serve_trees` as it starts. A row of a tree that is not
-  open shows an Open button. The menu of a row opens the tree, refreshes
+  `watch_trees`, or removes it. A daemon that runs reads the list again within
+  30 seconds, or after the refresh that runs then. When no daemon runs, a tree
+  that you add starts an installed service that is stopped. A row of a tree
+  that is not open shows an Open button. The menu of a row opens the tree, refreshes
   its index, or removes the tree from the list. The tree that is open
   stays in the
   list, marked open, until another tree opens. A tree with an index of
@@ -1744,7 +1745,7 @@ of its type on the page alone. A second click on the facet, or Search
 all, adds its type as a chip and searches the whole tree again.
 
 An empty query shows the queries searched last and the trees of this
-machine: the trees opened last, and the trees that `serve_trees` names.
+machine: the trees opened last, and the trees that `watch_trees` names.
 The server side shows its own queries, and no tree. A click on a query
 searches it again, with its chips. The window keeps a query when you
 open, copy, or mark one of its results.
@@ -1895,7 +1896,7 @@ chat of the terminal does the same.
 window. The palette lists three groups:
 
 - **Open a tree**: the trees opened last, the open tree first, then the
-  trees that `serve_trees` names, as Trees lists them, then the server
+  trees that `watch_trees` names, as Trees lists them, then the server
   that `remote` names. A tree of this machine opens as a click in Trees
   opens it. The open tree reads this machine again when the window
   reads the server. The server reads the server, as the switch does.
@@ -2018,12 +2019,12 @@ ish doctor ~/src/firmware
   ok  Language model: claude-cli: sonnet
   ok  Index: ~/src/firmware: 7508 chunks in 335 files.
   --  Servers: No ish-daemon runs. A client refreshes the index itself.
-      Run: ish service add PATH, then ish install service
+      Run: ish watch PATH, then ish install service
   ok  ish-mcp: ish-mcp 41213 of claude, 3 d old, 88 MB, 5.0 s of CPU, in ~/src/firmware
 warn  ish-mcp: ish-mcp 39870 of systemd, 16 d old, 240 MB, 19.0 s of CPU, in ~/src/firmware. Its host is gone.
       Run: kill 39870
   --  Service: ish daemon does not run as a service.
-      Run: ish service add PATH, then ish install service
+      Run: ish watch PATH, then ish install service
   ok  Remote: docs.example.com answers, ish 0.17.0.
 ```
 

@@ -536,17 +536,17 @@ class TestWhereThePersonCanGo:
             raise failure
 
         alive = SimpleNamespace(tree=Path("/live"), status=object())
-        monkeypatch.setattr(service, "served", broken)
+        monkeypatch.setattr(service, "watched", broken)
         monkeypatch.setattr(service, "kept", lambda _trees: [alive])
         here = held(Tree(), known=places._known_trees)
         assert [row.place.name for row in here.rows()] == ["app", "live"]
-        assert here.unread == f"The list has no tree of serve_trees: {failure}"
+        assert here.unread == f"The list has no tree of watch_trees: {failure}"
 
     def test_a_status_that_does_not_read_leaves_the_rest(self, monkeypatch) -> None:
         def broken(_trees: object) -> Any:
             raise PermissionError("Permission denied")
 
-        monkeypatch.setattr(service, "served", lambda: [Path("/kept")])
+        monkeypatch.setattr(service, "watched", lambda: [Path("/kept")])
         monkeypatch.setattr(service, "kept", broken)
         here = held(Tree(), known=places._known_trees)
         assert [row.place.name for row in here.rows()] == ["app", "kept"]
@@ -555,7 +555,7 @@ class TestWhereThePersonCanGo:
     def test_the_trees_of_the_service_are_read_from_it(self, monkeypatch) -> None:
         alive = SimpleNamespace(tree=Path("/live"), status=object())
         quiet = SimpleNamespace(tree=Path("/quiet"), status=None)
-        monkeypatch.setattr(service, "served", lambda: [Path("/kept")])
+        monkeypatch.setattr(service, "watched", lambda: [Path("/kept")])
         monkeypatch.setattr(service, "kept", lambda _trees: [alive, quiet])
         assert places._known_trees() == Known([Path("/kept")], [Path("/live")])
 

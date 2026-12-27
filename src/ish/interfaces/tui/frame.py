@@ -1092,7 +1092,7 @@ class Framed[R](App[R]):
         here. It loads tomlkit, which a window must not pay for at the
         start.
         """
-        from ish.interfaces import config_file
+        from ish import config_file
         from ish.settings import ConfigError, user_config_path
 
         try:

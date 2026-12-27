@@ -173,7 +173,7 @@ class Serving:
     """A real ``ish-daemon`` of one tree, as the service starts it."""
 
     def __init__(self, tree: Path, monkeypatch) -> None:
-        monkeypatch.setenv("ISH_SERVE_TREES", str(tree))
+        monkeypatch.setenv("ISH_WATCH_TREES", str(tree))
         self.process = subprocess.Popen(
             bootstrap.daemon_command(), stderr=subprocess.PIPE, text=True
         )

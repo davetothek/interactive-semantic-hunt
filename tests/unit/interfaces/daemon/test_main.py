@@ -17,7 +17,7 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters.channel import _daemon_lock
-from ish.application.keeping import Keeping
+from ish.application.keeping import LIST_SECONDS, Keeping
 from ish.application.ports.indexer import Owner, Plan, StepCallback
 from ish.interfaces import daemon, heartbeat, signals
 from ish.settings import user_config_path
@@ -68,7 +68,7 @@ def serve(monkeypatch) -> Callable[..., Indexer]:
 
     def keep(*paths: Path) -> Indexer:
         made = Indexer(*paths)
-        monkeypatch.setenv("ISH_SERVE_TREES", ",".join(map(str, paths)))
+        monkeypatch.setenv("ISH_WATCH_TREES", ",".join(map(str, paths)))
         monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: made)
         return made
 
@@ -105,7 +105,7 @@ class TestTheRun:
         with pytest.raises(SystemExit) as left:
             runpy.run_module("ish.interfaces.daemon", run_name="__main__")
         assert left.value.code == 0
-        assert "serve_trees names no tree" in capsys.readouterr().err
+        assert "watch_trees names no path" in capsys.readouterr().err
 
 
 class TestTheEndBySignal:
@@ -135,17 +135,6 @@ class TestTheEndBySignal:
 
 
 class TestWhatItKeeps:
-    def test_a_link_and_a_home_stay_as_they_are_written(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path))
-        monkeypatch.chdir(tmp_path)
-        assert daemon.absolute(["~/one", "two/../three", "~/one"]) == [
-            tmp_path / "one",
-            tmp_path / "three",
-        ]
-
     def test_a_file_of_the_directory_it_starts_in_names_nothing(
         self, tmp_path: Path, monkeypatch, capsys
     ) -> None:
@@ -155,7 +144,7 @@ class TestWhatItKeeps:
         monkeypatch.setattr(Keeping, "run", interrupted)
         assert daemon.main([]) == 0
         said = capsys.readouterr().err
-        assert "serve_trees names no tree. Add one: ish service add PATH" in said
+        assert "watch_trees names no path. Add one: ish watch PATH" in said
 
     def test_a_config_nobody_can_read_is_one_line(self, capsys) -> None:
         user_config_path().parent.mkdir(parents=True, exist_ok=True)
@@ -163,6 +152,65 @@ class TestWhatItKeeps:
         assert daemon.main([]) == 1
         said = capsys.readouterr().err
         assert said.startswith("ish-daemon: ") and said.count("\n") == 1
+
+    def test_a_file_with_the_old_option_says_what_to_write(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """The trees of such a file get no refresh, so a person must hear of it."""
+        user_config_path().parent.mkdir(parents=True, exist_ok=True)
+        user_config_path().write_text(f"serve_trees = ['{tmp_path}']\n")
+        assert daemon.main([]) == 0
+        said = capsys.readouterr().err
+        assert "Ignore unknown option 'serve_trees' in" in said
+        assert "Add one: ish watch PATH" in said
+
+    def test_it_takes_a_change_of_the_file_with_no_restart(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        """A file with a mistake, and a list that is empty, end nothing."""
+        one, two = tmp_path / "one", tmp_path / "two"
+        one.mkdir()
+        two.mkdir()
+        indexer = FakeIndexer()
+        indexer.plans = {
+            path: Plan(path, (Owner(path, None, 1000.0),), interval=1000.0)
+            for path in (one, two)
+        }
+        watch_list = bootstrap.build_watch_list()
+        watch_list.add(one)
+        good = user_config_path().read_text()
+        now = [0.0]
+        seen: list[set[Path]] = []
+
+        def change() -> None:
+            seen.append(set(made[0].plans()))
+            now[0] += LIST_SECONDS
+            step = len(seen)
+            if step == 1:
+                watch_list.add(two)
+            elif step == 2:
+                user_config_path().write_text("watch_trees = [")
+            elif step == 3:
+                user_config_path().write_text(good)
+            elif step == 4:
+                watch_list.remove(one)
+            elif step == 5:
+                watch_list.add(two)
+            else:
+                raise KeyboardInterrupt
+
+        made: list[Keeping] = []
+
+        def keeping(*given) -> Keeping:
+            made.append(Keeping(*given, clock=lambda: now[0]))
+            # The loop waits only when nothing is due.
+            monkeypatch.setattr(made[0]._wake, "wait", lambda _seconds: change())
+            return made[0]
+
+        monkeypatch.setattr(daemon, "Keeping", keeping)
+        monkeypatch.setattr(bootstrap, "build_indexer", lambda verbosity=0: indexer)
+        assert daemon.main([]) == 0
+        assert seen == [{one}, {one, two}, {one, two}, {one}, set(), {two}]
 
     @pytest.mark.parametrize("line", [["--once"], ["--service"], ["/p/tree"]])
     def test_an_argument_of_ish_serve_is_an_error(self, line, capsys) -> None:

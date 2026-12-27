@@ -18,6 +18,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   model. It wins over the variable `OLLAMA_HOST`. A config file in a tree
   cannot set it, because the daemon gets the text of the tree and each query.
 - `ish doctor` shows the address of the Ollama daemon.
+- `ish watch PATH` adds folders to the list of `ish daemon`, `ish unwatch PATH`
+  removes them, and `ish watch` shows each one with what the daemon does with it.
+  A daemon that runs takes a change within 30 seconds, or after the refresh that
+  runs then. The switch Keep current of the window does the same. Before, a change
+  started the service again, which ended a refresh.
 - ish records when the last complete check of an index ended, in a `.checked`
   file beside the index. `index_status` of `ish-mcp` gives the age in the line
   `checked`, and the warning of a search over several indexes gives the age of
@@ -26,11 +31,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `watch_trees` replaces `serve_trees`, and `ISH_WATCH_TREES` replaces
+  `ISH_SERVE_TREES`. Write the new name in your config file, or run
+  `ish watch PATH` for each folder. ish warns of the old name as an unknown
+  option and reads no path from it. `ish daemon` then keeps no tree for you, and
+  each client refreshes the index itself.
+- `ish watch PATH` and `ish unwatch PATH` replace `ish service add` and
+  `ish service remove`. To search for one of these two words, use
+  `ish search watch` or `ish -- watch`.
 - `ish daemon` replaces `ish serve`, and `ish-daemon` replaces `ish-serve`. It
-  keeps the trees that `serve_trees` names, and takes no tree on its line. What
+  keeps the trees that `watch_trees` names, and takes no tree on its line. What
   to run in place of each old command:
-  - `ish serve PATH`: `ish service add PATH` once, then `ish daemon`. A container
-    can run `ISH_SERVE_TREES=PATH ish daemon`.
+  - `ish serve PATH`: `ish watch PATH` once, then `ish daemon`. A container can
+    run `ISH_WATCH_TREES=PATH ish daemon`.
   - `ish serve --once PATH`: `ish index PATH`, or `ish --refresh PATH` for each
     index below it and its trees on a server.
   - the service: `ish install service`, once after the update. The service of

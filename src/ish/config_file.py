@@ -1,18 +1,22 @@
 """Write one option to a config file, and keep the rest of it as it was.
 
 The file belongs to the person, so a write changes the one key it names
-and keeps every comment, blank line, and other key in its place. A value
-is checked as the loader reads it before it is written, so the file left
-behind loads. The GUI, ``ish service``, and the TUI write through it.
+and keeps every other key in its place, with the comments and the blank
+lines around it. ``_set()`` says when the comments inside a list stay. A
+value is checked as the loader reads it before it is written, so the file
+left behind loads. The GUI, the TUI, ``ish setup``, and the watch list of
+``bootstrap`` write through it.
 """
 
 import os
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import tomlkit
 from tomlkit.exceptions import ParseError
+from tomlkit.items import Array
 
 from ish.settings import ConfigError, option_value, set_above_the_user
 
@@ -30,7 +34,8 @@ def _document(path: Path) -> tomlkit.TOMLDocument:
 def _save(path: Path, document: tomlkit.TOMLDocument) -> None:
     """Write *document* to *path* whole, or leave the file as it was."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f".{path.name}.tmp")
+    # Two programs can write at one time, and each needs a file of its own.
+    partial = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     partial.write_text(tomlkit.dumps(document), encoding="utf-8")
     os.replace(partial, path)
 
@@ -43,9 +48,37 @@ def write(path: Path, name: str, value: Any) -> Any:
     """
     held = option_value(name, value)
     document = _document(path)
-    document[name] = list(held) if isinstance(held, tuple) else held
+    _set(document, name, list(held) if isinstance(held, tuple) else held)
     _save(path, document)
     return held
+
+
+def _set(document: tomlkit.TOMLDocument, name: str, value: Any) -> None:
+    """Set *name* to *value*. Keep the comments beside each item that a list keeps.
+
+    tomlkit writes no comma after a last item that has none, when a comment line
+    follows it. So write the list new, with no comment inside it, when the
+    changed one does not read back.
+    """
+    array = document.get(name)
+    if isinstance(array, Array) and isinstance(value, list):
+        for index in reversed(range(len(array))):
+            if array[index] not in value:
+                del array[index]
+        for item in value:
+            if item not in array:
+                array.append(item)
+        if _read_back(document, name) == value:
+            return
+    document[name] = value
+
+
+def _read_back(document: tomlkit.TOMLDocument, name: str) -> Any:
+    """Return *name* as the loader reads *document*, or None when it cannot."""
+    try:
+        return tomllib.loads(tomlkit.dumps(document)).get(name)
+    except tomllib.TOMLDecodeError:
+        return None
 
 
 def remove(path: Path, name: str) -> None:

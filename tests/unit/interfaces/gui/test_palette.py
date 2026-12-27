@@ -505,7 +505,7 @@ class TestActions:
     ) -> None:
         with_trees(tmp_path, "specs")
         kept = tmp_path / "kept"
-        settings = Settings(serve_trees=(str(kept), str(tmp_path / "specs"), "/tree"))
+        settings = Settings(watch_trees=(str(kept), str(tmp_path / "specs"), "/tree"))
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)

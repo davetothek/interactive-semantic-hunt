@@ -2008,7 +2008,7 @@ class TestTheLineChatGoesToAnotherPlace:
         self, tmp_path, capsys
     ) -> None:
         walk = Walk(tmp_path)
-        walk.known = Known(unread="The list has no tree of serve_trees: no TOML.")
+        walk.known = Known(unread="The list has no tree of watch_trees: no TOML.")
         walk.run("/tree")
         shown = capsys.readouterr()
         assert shown.out.startswith("app  This machine · ")
