@@ -17,7 +17,7 @@ from typing import get_args
 
 from ish.adapters.channel._errors import unreachable
 from ish.adapters.channel._parts import part_of
-from ish.application.ports.channel import DaemonRecord, StartedBy
+from ish.application.ports.channel import DaemonRecord, Obstacle, StartedBy
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +76,10 @@ def _warn_of(path: Path) -> None:
 def _record(raw: dict[str, object]) -> DaemonRecord:
     """Return *raw* as a record. Raise an error for a field that is not right."""
     started_by = {name: name for name in get_args(StartedBy)}[raw["started_by"]]
+    obstacle = raw.get("obstacle")
+    if obstacle is not None:
+        # A newer daemon can give a kind that this ish does not know.
+        obstacle = {name: name for name in get_args(Obstacle)}.get(obstacle, "failed")
     return DaemonRecord(
         address=_text(raw["address"]),
         pid=_pid(raw["pid"]),
@@ -84,6 +88,8 @@ def _record(raw: dict[str, object]) -> DaemonRecord:
         index=Path(_text(raw["index"])),
         started=_number(raw["started"]),
         started_by=started_by,
+        obstacle=obstacle,
+        obstacle_path=_text(raw.get("obstacle_path", "")),
     )
 
 

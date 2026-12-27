@@ -85,6 +85,24 @@ def test_a_field_of_a_newer_daemon_is_passed_over(path) -> None:
     assert read_record(path) == RECORD
 
 
+def test_the_reason_of_a_closed_doorway_comes_back(path) -> None:
+    closed = replace(RECORD, obstacle="shared", obstacle_path="/run/ish")
+    write_record(path, closed)
+    assert read_record(path) == closed
+    # A newer daemon can give a kind that this ish does not know.
+    raw = json.loads(path.read_text())
+    path.write_text(json.dumps(raw | {"obstacle": "full moon"}))
+    assert read_record(path) == replace(closed, obstacle="failed")
+
+
+def test_a_record_with_no_word_of_the_doorway_is_whole(path) -> None:
+    write_record(path, RECORD)
+    raw = json.loads(path.read_text())
+    del raw["obstacle"], raw["obstacle_path"]
+    path.write_text(json.dumps(raw))
+    assert read_record(path) == RECORD
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -137,6 +155,8 @@ def test_many_looks_at_a_damaged_record_give_one_warning(path, caplog) -> None:
             marks=pytest.mark.skipif(os.name == "nt", reason="Windows has such names"),
         ),
         ("index", "/tmp/a\0b"),
+        ("obstacle", ["shared"]),
+        ("obstacle_path", None),
     ],
 )
 def test_a_field_of_another_shape_is_no_record(path, caplog, field, value) -> None:

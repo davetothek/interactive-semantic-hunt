@@ -26,6 +26,7 @@ from ish.application.ports.service_manager import ServiceError
 from ish.interfaces import processes
 from ish.interfaces.cli import daemon as program
 from ish.interfaces.cli import run
+from ish.settings import Settings, user_config_path
 from tests.local_daemon import LocalDaemon
 
 posix = pytest.mark.skipif(os.name != "posix", reason="Windows has no SIGKILL")
@@ -284,15 +285,16 @@ class TestStop:
         self, local, signals, monkeypatch, absent, first: float
     ) -> None:
         """A daemon that gave no answer gets no time to end by itself."""
-        waits: list[float | str] = []
+        # The time before each signal, and after the last one.
+        waits = [0.0] * 3
 
         class Lock:
             def take(self, seconds: float) -> bool:
-                waits.append(seconds)
-                return len(signals) == 2
+                waits[len(signals)] += seconds
+                return waits == limits
 
             def free(self) -> None:
-                waits.append("free")
+                """Do nothing."""
 
         index = Path("/data/ish")
         record = DaemonRecord("a", 42, "1.2.3", "/venv", index, 5.5, "person")
@@ -301,10 +303,9 @@ class TestStop:
         local.runs()
         local.absent = absent
         monkeypatch.setattr(bootstrap, "build_daemon_lock", Lock)
-        assert run(["daemon", "stop"]) == 0
         limits = [first, program.TERM_SECONDS, program.KILL_SECONDS]
-        assert waits[::2] == limits
-        assert waits[1::2] == ["free"] * 3
+        assert run(["daemon", "stop"]) == 0
+        assert waits == limits
 
     @posix
     def test_a_service_that_was_killed_can_start_at_once(
@@ -324,6 +325,35 @@ class TestStop:
         said = capsys.readouterr().out
         assert "The service can start a new one now" in said
         assert "no switch" not in said
+
+    @pytest.fixture()
+    def waiting(self, local, held) -> None:
+        """Let a second daemon take the lock when the first one ends."""
+        held()
+        last = local.ends
+
+        def next_one() -> None:
+            index = Path("/data/ish")
+            record = DaemonRecord("a", 43, "1.2.3", "/venv", index, 6.5, "host")
+            bootstrap.write_daemon(record)
+            local.runs(replace(STATE, pid=43))
+            local.ends = last
+
+        local.ends = next_one
+
+    @pytest.mark.parametrize("action", ["stop", "restart"])
+    def test_a_daemon_that_waited_for_the_lock_ends_too(
+        self, local, waiting, signals, capsys, action: str
+    ) -> None:
+        """Two programs started a daemon at the same time, and one of them waited."""
+        assert run(["daemon", action]) == 0
+        assert (local.stopped, signals) == ([StopReason.ASKED] * 2, [])
+        said = capsys.readouterr().out
+        assert said.startswith("Stopped the ish daemon (process 42)")
+
+    def test_each_of_them_hears_the_reason(self, local, waiting) -> None:
+        assert program.end_daemon(StopReason.UPDATE) is not None
+        assert local.stopped == [StopReason.UPDATE] * 2
 
     def test_a_process_that_is_no_daemon_gets_no_signal(self, local, held, capsys):
         """The system gave the pid of a dead daemon to another program."""
@@ -396,20 +426,65 @@ class TestRestart:
         assert run(["daemon", "restart"]) == 1
         assert capsys.readouterr().err == "ish daemon: systemctl failed: no bus\n"
 
-    def test_a_daemon_of_a_terminal_ends_and_the_command_shows(
-        self, held, service, capsys
+    @pytest.fixture()
+    def asked(self, local, monkeypatch) -> list[Settings]:
+        """The settings of each call that may start a daemon. One comes at once."""
+        seen: list[Settings] = []
+
+        def build(settings=None, *, starter=None) -> LocalDaemon:
+            if starter is not None:
+                seen.append(starter.settings)
+                local.runs(replace(STATE, pid=43))
+            return local
+
+        monkeypatch.setattr(bootstrap, "build_daemon", build)
+        return seen
+
+    def test_a_daemon_with_no_service_gives_way_to_another_one(
+        self, held, service, asked, capsys
     ) -> None:
         held()
-        assert run(["daemon", "restart"]) == 1
-        assert service.started == 0
-        said = capsys.readouterr().out
-        assert "Stopped the ish daemon (process 42)" in said
-        assert said.endswith("To start one in this terminal, run: ish daemon\n")
+        assert run(["daemon", "restart"]) == 0
+        assert (service.started, len(asked)) == (0, 1)
+        stopped, runs = capsys.readouterr().out.splitlines()
+        assert stopped.startswith("Stopped the ish daemon (process 42)")
+        assert runs == "An ish daemon runs now (process 43). See: ish daemon status"
 
-    def test_with_no_daemon_it_says_how_to_start_one(self, service, capsys) -> None:
+    def test_with_no_daemon_it_starts_one(self, service, asked, capsys) -> None:
+        assert run(["daemon", "restart"]) == 0
+        assert (service.started, len(asked)) == (0, 1)
+        assert capsys.readouterr().out.startswith("An ish daemon runs now (process 43)")
+
+    def test_a_daemon_that_does_not_start_is_an_error(self, local, capsys) -> None:
+        local.absent = NoDaemon(Absence.NEVER)
+        lock = bootstrap.build_daemon_lock()
         assert run(["daemon", "restart"]) == 1
-        assert service.started == 0
-        assert "ish install service" in capsys.readouterr().out
+        assert 'the option daemon is "never"' in capsys.readouterr().err
+        assert lock.take()
+        lock.free()
+
+    @pytest.mark.parametrize("text", ["daemon = [", "daemon = false"])
+    def test_a_config_with_a_mistake_ends_no_daemon(
+        self, held, local, build_starter, monkeypatch, capsys, text: str
+    ) -> None:
+        monkeypatch.setattr(bootstrap, "build_starter", build_starter)
+        held()
+        user_config_path().parent.mkdir(parents=True, exist_ok=True)
+        user_config_path().write_text(text)
+        assert run(["daemon", "restart"]) == 1
+        assert local.stopped == []
+        assert capsys.readouterr().err.startswith("ish daemon: ")
+
+    def test_a_config_of_the_tree_does_not_count(
+        self, asked, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The daemon belongs to the user, and not to the folder of the shell."""
+        config = tmp_path / ".ish" / "config.toml"
+        config.parent.mkdir()
+        config.write_text("daemon = [")
+        monkeypatch.chdir(tmp_path)
+        assert run(["daemon", "restart"]) == 0
+        assert len(asked) == 1
 
 
 class TestTheLine:

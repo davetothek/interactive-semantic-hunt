@@ -725,7 +725,7 @@ class TestAFileInATreeSetsNothingOfTheMachine:
     """
 
     SET = (
-        'watch_trees = ["/elsewhere"]\nollama_pull = false\n'
+        'watch_trees = ["/elsewhere"]\ndaemon = "never"\nollama_pull = false\n'
         'check_updates = false\nplugins = false\nextensions = ["ish-wiki"]\n'
     )
 
@@ -733,6 +733,7 @@ class TestAFileInATreeSetsNothingOfTheMachine:
     def _of_the_machine(settings: Settings) -> tuple:
         return (
             settings.watch_trees,
+            settings.daemon,
             settings.ollama_pull,
             settings.check_updates,
             settings.plugins,
@@ -742,19 +743,20 @@ class TestAFileInATreeSetsNothingOfTheMachine:
     def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
         _write(tmp_path / CONFIG_FILENAME, self.SET + "limit = 9\n")
         settings = load_settings(start=tmp_path, environ={})
-        assert self._of_the_machine(settings) == ((), True, True, True, ())
+        assert self._of_the_machine(settings) == ((), "auto", True, True, True, ())
         assert settings.limit == 9
 
     def test_a_tree_does_not_undo_a_choice_of_the_user(self, tmp_path) -> None:
         _write(user_config_path(), self.SET)
         _write(
             tmp_path / CONFIG_FILENAME,
-            "watch_trees = []\nollama_pull = true\n"
+            'watch_trees = []\ndaemon = "auto"\nollama_pull = true\n'
             "check_updates = true\nplugins = true\nextensions = []\n",
         )
         settings = load_settings(start=tmp_path, environ={})
         assert self._of_the_machine(settings) == (
             ("/elsewhere",),
+            "never",
             False,
             False,
             False,

@@ -510,7 +510,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `Server` gets `told()`.
 - `interfaces/protocol.py` alone turns a message into its reply, for `ish-mcp`
   and `ish-daemon`. It imports no transport and no front end.
-- A daemon whose doorway does not open keeps its trees, and says so once.
+- A daemon whose doorway does not open keeps its trees, and says so once. It
+  still writes `daemon.json` with the reason, so a program learns why, and `stop`
+  finds it. The connect of the program does not show each reason.
 - `Slots` of `application/slots.py` alone decides which work runs in the two
   children, and which must stop. A plan comes first, then the first round of
   the long queue when no other round is long, then the other rounds. The
@@ -548,18 +550,23 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the list. `last_finished` is the check of the index that waits longest, and
   `last_round` is the newest end of a round.
 - `ish daemon status`, `stop`, and `restart` alone call the daemon, through
-  `bootstrap.build_daemon()`. No search and no other front end calls it yet, and
-  nothing starts one by itself.
+  `bootstrap.build_daemon()`. No search and no other front end calls it yet. Only
+  `restart` starts one.
+- A daemon that a program starts gets the variables of `passed_on()` alone, in
+  `adapters/starter/_environment.py`. Add a name there only when its value holds
+  no secret. No `ISH_*` variable passes, so such a daemon reads its options from
+  the config file of the user.
 - `Absence` of `application/ports/daemon.py` alone names the reasons for no
   answer, and `no_daemon()` of `application/freshness.py` alone writes their
   texts. `state_in_daemon()` of `interfaces/vocabulary.py` alone chooses the word
   for an index of the daemon.
 - `end_daemon()` of `interfaces/cli/daemon.py` alone sends a signal to a daemon. It
   asks the daemon first, and asks `processes.daemon_has()` before each signal,
-  because another program can have the pid by then. A free lock is the proof that
+  because another program can have the pid by then. It also ends a daemon that
+  waited for the lock and took it. A free lock is the proof that
   the daemon writes no more. Its process can live a moment longer, so `ish daemon
-  restart` calls `restart()` of the `ServiceManager`: a `start()` of a service
-  that still runs does nothing.
+  restart` calls `restart()` of the `ServiceManager` for a daemon of the service. A
+  `start()` of a service that still runs does nothing.
 - One daemon runs for each data directory. It holds the lock of
   `bootstrap.build_daemon_lock()` for its life. The status files alone cannot
   decide it, because a daemon has none before its first plan.

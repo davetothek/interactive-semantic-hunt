@@ -121,13 +121,31 @@ def build_daemon(monkeypatch):
     """Let no test talk to a daemon that runs. Give each one a ``LocalDaemon``.
 
     A test calls ``bootstrap.build_daemon()`` for the one that its program gets.
-    A test of the real one takes that function, which this fixture returns.
+    A test of the real one takes that function, which this fixture returns. It
+    starts no daemon either, unless the test also takes ``build_starter``.
     """
     from ish import bootstrap
     from tests.local_daemon import LocalDaemon
 
     real, local = bootstrap.build_daemon, LocalDaemon()
-    monkeypatch.setattr(bootstrap, "build_daemon", lambda settings=None: local)
+    monkeypatch.setattr(
+        bootstrap, "build_daemon", lambda settings=None, *, starter=None: local
+    )
+    return real
+
+
+@pytest.fixture(autouse=True)
+def build_starter(monkeypatch):
+    """Let no test start a daemon, and call no service manager of the system.
+
+    A test of an adapter that starts one takes the real function, which this
+    fixture returns.
+    """
+    from ish import bootstrap
+    from tests.local_daemon import NoStarter
+
+    real = bootstrap.build_starter
+    monkeypatch.setattr(bootstrap, "build_starter", NoStarter)
     return real
 
 

@@ -41,10 +41,18 @@ paths:
   its directory private, and gives the lock of its one writer.
 - `build_daemon()` is the one way for a program to call the daemon. Give it the
   settings of the program, so it refuses a daemon of another index directory.
-  Give it none only to act on the daemon itself. An autouse fixture gives each
-  test the `LocalDaemon` of `tests/`, so no test reaches a daemon that runs.
-- `daemon_command()` alone makes the command line of the service, and
-  `build_service_manager()` gives it to the manager. So no adapter names an
+  Give it none only to act on the daemon itself. Give it the `starter` of
+  `build_starter()` when a call may start a daemon, and none when the program
+  only looks. `DaemonStarter` of `application/starting.py` alone decides how a
+  daemon starts, and raises the reason when none can. `build_starter()` raises
+  `ConfigError` for an unknown word in the option `daemon`, so call it before you
+  end a daemon.
+- Two autouse fixtures keep the tests off the machine. Each test gets the
+  `LocalDaemon` of `tests/` and a starter that fails the test. Only the tests of
+  `adapters/starter/` take the real starter and let it start a daemon.
+- `daemon_command()` alone makes the command line of the daemon.
+  `build_service_manager()` gives it to the manager, and `build_starter()` to
+  the detached start. So no adapter names an
   interface. It imports the registry inside the function, so a search loads
   no service manager.
 - `build_watch_list()` gives the adapter the functions that read and write

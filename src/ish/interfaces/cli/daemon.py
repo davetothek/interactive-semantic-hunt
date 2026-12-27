@@ -3,7 +3,7 @@
     ish daemon                  run the daemon in this terminal
     ish daemon status           which daemon runs, and how each index is
     ish daemon stop             end it, also when it does not answer
-    ish daemon restart          end it, and start the service again
+    ish daemon restart          end it, and start another one in the background
 
 The last three find the daemon of the user, whoever started it, and whatever
 directory it writes. ``interfaces/daemon/`` is the daemon itself.
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ish import bootstrap
 from ish.application.freshness import END_BY_HAND, ago, last_check, no_daemon
-from ish.application.ports.channel import Unreachable
+from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.daemon import (
     Absence,
     DaemonState,
@@ -38,6 +38,7 @@ from ish.interfaces.cli.watch import HOW_TO_START
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.vocabulary import index_words, state_in_daemon
+from ish.settings import ConfigError, load_settings
 
 ACTIONS = ("status", "stop", "restart")
 
@@ -49,6 +50,9 @@ TERM_SECONDS = 7.0
 
 KILL_SECONDS = 5.0
 """How long the system has to end a process after SIGKILL."""
+
+LOOK_SECONDS = 0.5
+"""How long to wait for the lock before a look at who holds it."""
 
 SERVICE = "service"
 
@@ -63,9 +67,9 @@ status   show which daemon runs, and how each index is. The exit code is 1
          when no daemon answers.
 stop     end the daemon. When it does not answer, end its process. The
          service starts a new one at the next login.
-restart  end the daemon, and start the service again. A daemon of a terminal
-         only ends, because ish cannot start one there. The exit code is
-         then 1, and ish prints the command to run.
+restart  end the daemon when one runs, and start one in the background, through
+         the service when it is installed. With daemon = "never", start none but
+         a daemon of the service. The exit code is 1 when no daemon starts.
 
 To add a path, run: ish watch PATH. To refresh one tree once, run:
 ish index PATH
@@ -133,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     except Unreachable as exc:
         fields = {"obstacle": exc.kind, "path": str(exc.path)}
         said = no_daemon(NoDaemon(Absence.BLOCKED, fields))
-    except (CannotStop, ServiceError) as exc:
+    except (CannotStop, ConfigError, ServiceError) as exc:
         said = str(exc)
     print(plain_line(f"ish daemon: {said}"), file=sys.stderr)
     return 1
@@ -212,22 +216,24 @@ def _stop() -> int:
 
 
 def _restart() -> int:
+    # The next daemon reads this file too. A mistake in it must not end the one
+    # that runs.
+    starter = bootstrap.build_starter(load_settings(projects=False))
     ended = end_daemon()
-    if ended is None:
-        print(HOW_TO_START)
-        return 1
-    print(_ended_line(ended))
-    if ended.started_by == SERVICE:
+    if ended is not None:
+        print(_ended_line(ended))
+    if ended is not None and ended.started_by == SERVICE:
         # The process can still run for a moment after its lock is free, and a start
         # of a service that runs does nothing.
         bootstrap.build_service_manager().restart()
-        # The new daemon ends at once when watch_trees names no path.
+        # The manager took the request. It does not say whether a daemon runs.
         print(
             "Asked the service to start again. In a few seconds, run: ish daemon status"
         )
         return 0
-    print("No ish daemon runs now. To start one in this terminal, run: ish daemon")
-    return 1
+    state = bootstrap.build_daemon(starter=starter).status()
+    print(f"An ish daemon runs now (process {state.pid}). See: ish daemon status")
+    return 0
 
 
 def _ended_line(ended: Ended) -> str:
@@ -245,21 +251,36 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
     """End the daemon that runs, and wait until its lock is free.
 
     Return None when no daemon runs. Ask first. A daemon that does not answer or
-    does not end gets SIGTERM, and then SIGKILL. Raise ``CannotStop`` when it
+    does not end gets SIGTERM, and then SIGKILL. Another daemon can wait for the
+    lock and take it, as after two programs start one at the same time. End that
+    one too when it holds the lock at a look. It can also take the lock just after
+    this function found it free, and then it goes on. Raise ``CannotStop`` when one
     still runs, and ``NoDaemon`` when nobody can tell whether one runs.
     """
     lock = bootstrap.build_daemon_lock()
 
-    def ends(seconds: float) -> bool:
-        ended = lock.take(seconds)
-        lock.free()
-        return ended
+    def named() -> DaemonRecord | None:
+        with contextlib.suppress(Unreachable):
+            return bootstrap.read_daemon()
+        return None
 
-    try:
-        # The daemon deletes its record as it ends.
-        record = bootstrap.read_daemon()
-    except Unreachable:
-        record = None
+    def ends(seconds: float) -> bool:
+        while True:
+            ended = lock.take(min(seconds, LOOK_SECONDS))
+            lock.free()
+            if ended:
+                return True
+            holder = named()
+            if holder is not None and holder.pid != pid:
+                end_daemon(reason)
+                return True
+            seconds -= LOOK_SECONDS
+            if seconds <= 0:
+                return False
+
+    # The daemon deletes its record as it ends.
+    record = named()
+    pid = None if record is None else record.pid
     seconds = STOP_SECONDS
     try:
         bootstrap.build_daemon().stop(reason)
@@ -270,7 +291,6 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
             raise
         seconds = 0.0
     started_by = "" if record is None else record.started_by
-    pid = None if record is None else record.pid
     index = None if record is None else record.index
     if ends(seconds):
         return Ended(pid, index, started_by, "")
@@ -282,8 +302,8 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
             os.kill(pid, getattr(signal, by))
         if ends(seconds):
             return Ended(pid, index, started_by, by)
-    named = "names no process" if pid is None else f"names the process {pid}"
+    process = "names no process" if pid is None else f"names the process {pid}"
     raise CannotStop(
-        f"An ish daemon still runs, and ish cannot end it. Its daemon.json {named}. "
+        f"An ish daemon still runs, and ish cannot end it. Its daemon.json {process}. "
         f"ish signals only a process that is an ish daemon of yours. {END_BY_HAND}"
     )

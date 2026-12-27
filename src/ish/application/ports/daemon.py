@@ -134,12 +134,26 @@ class DaemonState:
 class Absence(StrEnum):
     """Why a call got no answer of the daemon, with the fields of each kind.
 
-    Only ``NONE`` says that no daemon runs, so only there can a program start one.
     A *pid* is missing where nobody knows it.
     """
 
     NONE = "none"
-    """No daemon holds the lock."""
+    """No daemon holds the lock, and this program starts none."""
+
+    NEVER = "never"
+    """No daemon holds the lock, and the option ``daemon`` lets no program start one."""
+
+    UNSTARTED = "unstarted"
+    """*obstacle*, *path*, or *said*: no daemon can start.
+
+    The first two are those of ``Unreachable``, for the lock that a daemon needs.
+    The last one is the text of a ``CannotStart``.
+    """
+
+    UNANSWERED = "unanswered"
+    """*seconds*: this program asked for a start, and no daemon runs after this time.
+
+    The start itself can still wait, such as for a slow service manager."""
 
     LOST = "lost"
     """*pid*: the connection ended with no word, as when the daemon dies."""

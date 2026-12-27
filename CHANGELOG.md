@@ -24,8 +24,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   started the service again, which ended a refresh.
 - `ish daemon status` shows the daemon that runs and the state of each index,
   `ish daemon stop` ends it, also when it does not answer, and
-  `ish daemon restart` ends it and starts the service again. They work on Linux
-  and macOS, whoever started the daemon.
+  `ish daemon restart` ends it and starts another one in the background, through
+  the service when it is installed. They work on Linux and macOS, whoever started
+  the daemon.
+- `daemon = "never"` lets ish start no daemon in the background. ish still uses
+  one that runs. A config file in a tree cannot set it. ish starts none either
+  for a value that it does not know, such as `false`, and says so.
 - A program of yours can call `ish daemon` over a private socket on Linux and
   macOS, for a refresh with its progress, for the state of an index, or for the
   end of the daemon. A search of `ish` does not use the socket. When the socket
