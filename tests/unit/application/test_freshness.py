@@ -1,6 +1,7 @@
 """Verify each text about the age and the state of an index."""
 
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
@@ -10,10 +11,13 @@ from ish.application.freshness import (
     last_check,
     missing_packages,
     newer_division,
+    no_daemon,
     no_index,
     not_kept,
     not_refreshed,
 )
+from ish.application.ports.channel import Obstacle
+from ish.application.ports.daemon import Absence, NoDaemon
 
 TREE = Path("/tmp/tree/repo")
 NOW = 1_800_000_000.0
@@ -98,3 +102,62 @@ class TestIndexesThatNobodyKeeps:
         said = not_kept(TREE, checks, NOW)
         assert said.startswith(f"Reading 2 stored indexes under {TREE} that no")
         assert "Last complete check of the oldest: 3 h ago." in said
+
+
+class TestNoDaemonThatAnswers:
+    @pytest.mark.parametrize(
+        ("kind", "fields", "said"),
+        [
+            (Absence.NONE, {}, "No ish daemon runs."),
+            (
+                Absence.UNREACHABLE,
+                {"pid": "7", "obstacle": "shared", "path": "/run"},
+                "An ish daemon runs (process 7), and this program cannot reach it, "
+                "because other users can enter /run. To start it again, run: ish "
+                "daemon restart",
+            ),
+            (
+                Absence.UNREACHABLE,
+                {},
+                "An ish daemon runs, and this program cannot reach it. End it where "
+                "you started it, or run: ish service stop",
+            ),
+            (
+                Absence.SILENT,
+                {"pid": "7", "seconds": "5"},
+                "An ish daemon runs (process 7), and it gave no answer in 5 s. To "
+                "start it again, run: ish daemon restart",
+            ),
+            (
+                Absence.SILENT,
+                {"pid": "7"},
+                "An ish daemon runs (process 7), and this program cannot read its "
+                "answer. To start it again, run: ish daemon restart",
+            ),
+            (
+                Absence.ELSEWHERE,
+                {"index": "/a", "own": "/b"},
+                "The ish daemon writes the indexes in /a, and this program reads /b. "
+                "Set cache_dir to one directory for both.",
+            ),
+            (
+                Absence.REFUSED,
+                {"said": "No {such} tree."},
+                "The ish daemon refused the call: No {such} tree.",
+            ),
+        ],
+    )
+    def test_its_text(self, kind: Absence, fields: dict[str, str], said: str) -> None:
+        assert no_daemon(NoDaemon(kind, fields)) == said
+
+    def test_each_kind_has_a_text(self) -> None:
+        fields = dict.fromkeys(("index", "own", "said"), "x")
+        texts = {no_daemon(NoDaemon(kind, fields)) for kind in Absence}
+        assert len(texts) == len(Absence)
+
+    def test_each_obstacle_has_a_text(self) -> None:
+        texts = {
+            no_daemon(NoDaemon(Absence.BLOCKED, {"obstacle": kind, "path": "/x"}))
+            for kind in get_args(Obstacle)
+        }
+        assert len(texts) == len(get_args(Obstacle))

@@ -310,6 +310,7 @@ class TestWords:
             ("list s", ["sources"]),
             ("setup ", ["embedding", "answers", "server"]),
             ("service st", ["status", "start", "stop"]),
+            ("daemon ", ["status", "stop", "restart"]),
             ("ty", ["type:"]),
             ("search ", list(KEYS)),
             ("remote search watchdog ", list(KEYS)),

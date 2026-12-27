@@ -1,0 +1,289 @@
+"""``ish daemon``: keep the indexes current, or act on the daemon that does.
+
+    ish daemon                  run the daemon in this terminal
+    ish daemon status           which daemon runs, and how each index is
+    ish daemon stop             end it, also when it does not answer
+    ish daemon restart          end it, and start the service again
+
+The last three find the daemon of the user, whoever started it, and whatever
+directory it writes. ``interfaces/daemon/`` is the daemon itself.
+"""
+
+import argparse
+import contextlib
+import os
+import signal
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from ish import bootstrap
+from ish.application.freshness import END_BY_HAND, ago, last_check, no_daemon
+from ish.application.ports.channel import Unreachable
+from ish.application.ports.daemon import (
+    Absence,
+    DaemonState,
+    NoDaemon,
+    Phase,
+    StopReason,
+    TreeState,
+)
+from ish.application.ports.service_manager import ServiceError
+from ish.application.problems import text_of
+from ish.application.progress import Progress
+from ish.application.stored import named_trees
+from ish.interfaces import processes
+from ish.interfaces.cli.watch import HOW_TO_START
+from ish.interfaces.log import resolve_color, setup_logging
+from ish.interfaces.plain import plain_line
+from ish.interfaces.vocabulary import index_words, state_in_daemon
+
+ACTIONS = ("status", "stop", "restart")
+
+STOP_SECONDS = 10.0
+"""How long a daemon that took the call has to end. It ends itself within 7 s."""
+
+TERM_SECONDS = 7.0
+"""How long a daemon has to end after SIGTERM."""
+
+KILL_SECONDS = 5.0
+"""How long the system has to end a process after SIGKILL."""
+
+SERVICE = "service"
+
+STARTERS = {
+    SERVICE: "the service of the user",
+    "person": "a person",
+    "host": "another program",
+}
+
+HELP = """\
+status   show which daemon runs, and how each index is. The exit code is 1
+         when no daemon answers.
+stop     end the daemon. When it does not answer, end its process. The
+         service starts a new one at the next login.
+restart  end the daemon, and start the service again. A daemon of a terminal
+         only ends, because ish cannot start one there. The exit code is
+         then 1, and ish prints the command to run.
+
+To add a path, run: ish watch PATH. To refresh one tree once, run:
+ish index PATH
+"""
+
+
+class CannotStop(Exception):
+    """Report a daemon that still runs. The text says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class Ended:
+    """A daemon that ended. *by* is the signal that ended it, or empty for the call."""
+
+    pid: int | None
+    index: Path | None
+    started_by: str
+    by: str
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run ``ish daemon`` with *argv*. Return an exit code."""
+    parser = argparse.ArgumentParser(
+        prog="ish daemon",
+        description="Keep the indexes of the paths of watch_trees current, for "
+        "every client that reads them. With no ACTION, run in this terminal "
+        "until ctrl+c or SIGTERM.",
+        epilog=HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "action",
+        nargs="?",
+        choices=ACTIONS,
+        metavar="ACTION",
+        help="status, stop, or restart, for the daemon that runs.",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="Log more. Twice for debug output.",
+    )
+    parser.add_argument(
+        "--detached",
+        action="store_true",
+        help="Write the log to a file. A program that starts the daemon and leaves "
+        "gives this, with no ACTION.",
+    )
+    args = parser.parse_args(argv)
+    if args.action is None:
+        from ish.interfaces import daemon
+
+        line = ["-v"] * args.verbose + ["--detached"] * args.detached
+        return daemon.main(line, prog="ish daemon")
+    if args.detached:
+        parser.error("--detached starts a daemon, so it takes no ACTION")
+    setup_logging(verbosity=args.verbose, color=resolve_color("auto"))
+    act = {"status": _status, "stop": _stop, "restart": _restart}[args.action]
+    try:
+        return act()
+    except NoDaemon as exc:
+        said = no_daemon(exc)
+    except Unreachable as exc:
+        fields = {"obstacle": exc.kind, "path": str(exc.path)}
+        said = no_daemon(NoDaemon(Absence.BLOCKED, fields))
+    except (CannotStop, ServiceError) as exc:
+        said = str(exc)
+    print(plain_line(f"ish daemon: {said}"), file=sys.stderr)
+    return 1
+
+
+def _status() -> int:
+    """Show the daemon. Return 1 when none answers, so a script can ask with it.
+
+    Exit 3 has another meaning in ish: an answer that is partial.
+    """
+    try:
+        state = bootstrap.build_daemon().status()
+    except NoDaemon as exc:
+        if exc.kind is not Absence.NONE:
+            raise
+        print(HOW_TO_START)
+        return 1
+    print("\n".join(status_lines(state, time.time())))
+    return 0
+
+
+def status_lines(state: DaemonState, now: float) -> list[str]:
+    """Return the report of ``ish daemon status``: the daemon, then each index."""
+    age = ago(max(0.0, now - state.started))
+    lines = [
+        f"ish daemon {state.version}, process {state.pid}, started {age} ago",
+        f"  started by: {STARTERS.get(state.started_by, state.started_by)}",
+        f"  install   : {processes.shown(state.prefix)}",
+        f"  indexes in: {processes.shown(state.index)}",
+    ]
+    if state.log is not None:
+        lines.append(f"  log       : {processes.shown(state.log)}")
+    lines += [f"  {_tree_line(tree, now)}" for tree in state.trees]
+    if not state.trees:
+        lines.append("  It has no index to show yet.")
+    lines.append(
+        "  A path of watch_trees can be missing here. To see each one, run: ish watch"
+    )
+    return [plain_line(line) for line in lines]
+
+
+def _tree_line(state: TreeState, now: float) -> str:
+    """Return the state of one index, the age of its last check, and its problem."""
+    said = index_words(state_in_daemon(state))
+    if state.phase is Phase.REFRESHING and state.stage is not None:
+        step = str(Progress(state.stage, state.done, state.total, state.reused))
+        said += f" ({step})" if step else ""
+    if state.behind:
+        ahead = [Path(processes.shown(tree)) for tree in state.behind]
+        said += f" for {named_trees(ahead)}"
+    line = f"{processes.shown(state.tree)}  {said}, "
+    line += f"last check {last_check([state.checked], now)}"
+    if state.problem is not None:
+        line += f". The last refresh failed: {text_of(state.problem)}"
+    return line
+
+
+def _stop() -> int:
+    ended = end_daemon()
+    if ended is None:
+        print("No ish daemon runs.")
+        return 0
+    print(_ended_line(ended))
+    if ended.started_by == SERVICE and ended.by == "SIGKILL":
+        print(
+            "The service can start a new one now, because this one did not end by "
+            "itself. To see it, run: ish daemon status"
+        )
+    elif ended.started_by == SERVICE:
+        print(
+            "This is no switch: the service starts a new one at the next login. To "
+            "start it now, run: ish service start. To remove the service, run: ish "
+            "uninstall service"
+        )
+    return 0
+
+
+def _restart() -> int:
+    ended = end_daemon()
+    if ended is None:
+        print(HOW_TO_START)
+        return 1
+    print(_ended_line(ended))
+    if ended.started_by == SERVICE:
+        # The process can still run for a moment after its lock is free, and a start
+        # of a service that runs does nothing.
+        bootstrap.build_service_manager().restart()
+        # The new daemon ends at once when watch_trees names no path.
+        print(
+            "Asked the service to start again. In a few seconds, run: ish daemon status"
+        )
+        return 0
+    print("No ish daemon runs now. To start one in this terminal, run: ish daemon")
+    return 1
+
+
+def _ended_line(ended: Ended) -> str:
+    line = "Stopped the ish daemon"
+    if ended.pid is not None:
+        line += f" (process {ended.pid})"
+    if ended.index is not None:
+        line += f", which wrote the indexes in {processes.shown(ended.index)}"
+    if ended.by:
+        line += f". No call ended it, so ish sent {ended.by}"
+    return plain_line(f"{line}.")
+
+
+def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
+    """End the daemon that runs, and wait until its lock is free.
+
+    Return None when no daemon runs. Ask first. A daemon that does not answer or
+    does not end gets SIGTERM, and then SIGKILL. Raise ``CannotStop`` when it
+    still runs, and ``NoDaemon`` when nobody can tell whether one runs.
+    """
+    lock = bootstrap.build_daemon_lock()
+
+    def ends(seconds: float) -> bool:
+        ended = lock.take(seconds)
+        lock.free()
+        return ended
+
+    try:
+        # The daemon deletes its record as it ends.
+        record = bootstrap.read_daemon()
+    except Unreachable:
+        record = None
+    seconds = STOP_SECONDS
+    try:
+        bootstrap.build_daemon().stop(reason)
+    except NoDaemon as exc:
+        if exc.kind is Absence.NONE:
+            return None
+        if exc.kind is Absence.BLOCKED:
+            raise
+        seconds = 0.0
+    started_by = "" if record is None else record.started_by
+    pid = None if record is None else record.pid
+    index = None if record is None else record.index
+    if ends(seconds):
+        return Ended(pid, index, started_by, "")
+    for by, seconds in (("SIGTERM", TERM_SECONDS), ("SIGKILL", KILL_SECONDS)):
+        # Ask again before each signal: another program can have the pid by now.
+        if pid is None or not processes.daemon_has(pid):
+            break
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, getattr(signal, by))
+        if ends(seconds):
+            return Ended(pid, index, started_by, by)
+    named = "names no process" if pid is None else f"names the process {pid}"
+    raise CannotStop(
+        f"An ish daemon still runs, and ish cannot end it. Its daemon.json {named}. "
+        f"ish signals only a process that is an ish daemon of yours. {END_BY_HAND}"
+    )

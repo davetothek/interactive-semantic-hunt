@@ -1,0 +1,699 @@
+"""Test the client of the daemon: each reply that does not come, and the states."""
+
+import itertools
+import json
+import os
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ish import bootstrap
+from ish.adapters.daemon import mcp
+from ish.adapters.daemon.mcp import McpDaemon
+from ish.application.ports import daemon as messages
+from ish.application.ports.channel import (
+    ChannelClosed,
+    DaemonRecord,
+    LineTooLong,
+    Unreachable,
+)
+from ish.application.ports.daemon import (
+    Absence,
+    Daemon,
+    DaemonState,
+    NoDaemon,
+    Phase,
+    StopReason,
+    TreeState,
+    daemon_line,
+    state_line,
+)
+from ish.application.problems import text_of
+from tests.unit.interfaces.daemon.talking import RECORD, SOON, Held, Talking
+
+ONE, TWO = Path("/p/one"), Path("/p/two")
+SOCKET = Path("/run/ish.sock")
+NEXT = replace(RECORD, pid=43)
+ABSENT = Unreachable("absent", SOCKET)
+
+type Said = dict[str, Any] | str | Exception | None
+
+
+def reply(number: int, result: dict[str, Any]) -> Said:
+    return {"jsonrpc": "2.0", "id": number, "result": result}
+
+
+def told(method: str, **params: Any) -> Said:
+    return {"jsonrpc": "2.0", "method": method, "params": params}
+
+
+def error(code: int, text: str) -> Said:
+    return {"id": None, "error": {"code": code, "message": text}}
+
+
+def state(tree: Path = ONE, **fields: Any) -> dict[str, Any]:
+    return dict(state_line(TreeState(tree, **fields), text_of))
+
+
+HELLO = reply(1, {"_meta": {"index": "/data/ish", "pid": 42}})
+DONE = reply(2, {"isError": False, "_meta": {"trees": [state()]}})
+STEP = told(messages.PROGRESS, _meta={"state": state(done=1)})
+STOPPING = told(messages.STOPPING, reason="asked")
+END = ChannelClosed()
+LONG = LineTooLong(5)
+
+
+class FakeChannel:
+    """Say each of *lines*. A None lets the whole wait pass with no line."""
+
+    def __init__(self, world: "World", lines: Sequence[Said]) -> None:
+        self.world = world
+        self.lines = list(lines)
+        self.sent: list[dict[str, Any]] = []
+        self.closed = False
+
+    def send(self, line: str) -> None:
+        self.sent.append(json.loads(line))
+        if self.world.closes:
+            raise ChannelClosed
+
+    def receive(self, seconds: float | None) -> str | None:
+        line = self.lines.pop(0)
+        if isinstance(line, Exception):
+            raise line
+        if line is None:
+            assert seconds is not None
+            self.world.now += seconds
+            return None
+        return line if isinstance(line, str) else json.dumps(line)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class World:
+    """What a program finds: a record, a lock, and a channel for each connection."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        # Whether the daemon closes each connection before it reads.
+        self.closes = False
+        self.records: list[DaemonRecord | None] = [RECORD]
+        self.held: bool | Unreachable = True
+        self.answers: list[Sequence[Said] | Unreachable] = []
+        self.channels: list[FakeChannel] = []
+        self.looks = 0
+        # What happens at each look for a daemon that holds the lock.
+        self.at_look: Callable[[], object] = lambda: None
+
+    def find(self) -> DaemonRecord | None:
+        self.looks += 1
+        return self.records.pop(0) if len(self.records) > 1 else self.records[0]
+
+    def connect(self, address: str) -> FakeChannel:
+        assert address == RECORD.address
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Unreachable):
+            raise answer
+        self.channels.append(FakeChannel(self, answer))
+        return self.channels[-1]
+
+    def runs(self) -> bool:
+        if isinstance(self.held, Unreachable):
+            raise self.held
+        return self.held
+
+    def pause(self, seconds: float) -> None:
+        self.now += seconds
+        self.at_look()
+
+    def daemon(self, index: Path | None = None) -> McpDaemon:
+        return McpDaemon(
+            self.find,
+            self.connect,
+            self.runs,
+            index,
+            clock=lambda: self.now,
+            pause=self.pause,
+        )
+
+    def calls(self) -> list[str]:
+        """Return the name of each call that a daemon got."""
+        sent = [message for channel in self.channels for message in channel.sent]
+        return [m["params"]["name"] for m in sent if m.get("method") == "tools/call"]
+
+    def absence(self, call: Callable[[Daemon], object] | None = None) -> NoDaemon:
+        """Return the error of *call*, ``watch`` at first. Each channel is closed."""
+        with pytest.raises(NoDaemon) as absent:
+            (call or (lambda daemon: daemon.watch([ONE])))(self.daemon())
+        assert all(channel.closed for channel in self.channels)
+        return absent.value
+
+
+@pytest.fixture()
+def world() -> World:
+    return World()
+
+
+class TestAReplyThatDoesNotCome:
+    """Verify one outcome for each case of a daemon that gives no answer."""
+
+    @pytest.mark.parametrize("record", [None, RECORD])
+    def test_a_free_lock_means_that_no_daemon_runs(self, world, record) -> None:
+        world.records, world.held, world.answers = [record], False, [ABSENT]
+        absent = world.absence()
+        assert (absent.kind, absent.fields) == (Absence.NONE, {})
+        assert world.looks == 1
+
+    def test_a_held_lock_with_no_socket_is_looked_at_for_a_time(self, world) -> None:
+        world.answers = [ABSENT]
+        absent = world.absence()
+        assert absent.kind is Absence.UNREACHABLE
+        named = {"pid": "42", "obstacle": "absent", "path": str(SOCKET)}
+        assert absent.fields == named
+        assert mcp.FIND_SECONDS <= world.now < mcp.FIND_SECONDS + 1
+
+    def test_a_held_lock_with_no_record_names_no_process(self, world) -> None:
+        world.records = [None]
+        absent = world.absence()
+        assert (absent.kind, absent.fields) == (Absence.UNREACHABLE, {})
+
+    def test_a_daemon_that_starts_meanwhile_answers(self, world) -> None:
+        world.records = [None, RECORD]
+        world.answers = [ABSENT, [HELLO, DONE]]
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert world.looks == 3
+
+    def test_a_connect_that_is_not_permitted_ends_the_look(self, world) -> None:
+        world.answers = [Unreachable("denied", SOCKET)]
+        assert world.absence().kind is Absence.UNREACHABLE
+        world.held = False
+        absent = world.absence()
+        assert absent.kind is Absence.BLOCKED
+        assert absent.fields == {"obstacle": "denied", "path": str(SOCKET)}
+        assert world.now == 0
+
+    def test_a_free_lock_counts_more_than_a_directory_of_an_old_socket(
+        self, world
+    ) -> None:
+        world.held, world.answers = False, [Unreachable("shared", SOCKET)]
+        assert world.absence().kind is Absence.NONE
+
+    def test_a_disk_with_no_locks_says_so(self, world) -> None:
+        world.answers, world.held = [ABSENT], Unreachable("locks", Path("/data"))
+        absent = world.absence()
+        assert absent.kind is Absence.BLOCKED
+        assert absent.fields == {"obstacle": "locks", "path": str(Path("/data"))}
+
+    @pytest.mark.parametrize("first", [[], [HELLO]])
+    def test_a_full_daemon(self, world, first) -> None:
+        world.answers = [[*first, error(messages.FULL, "full")]]
+        assert world.absence().kind is Absence.FULL
+
+    def test_a_daemon_that_is_full_says_so_before_it_reads(self, world) -> None:
+        """The program cannot send then, and the reason still waits for it."""
+        world.closes, world.answers = True, [[error(messages.FULL, "full"), END]]
+        assert world.absence().kind is Absence.FULL
+
+    @pytest.mark.parametrize(
+        ("lines", "seconds"),
+        [([None], mcp.HANDSHAKE_SECONDS), ([HELLO, None], mcp.CALL_SECONDS)],
+    )
+    def test_a_silent_daemon(self, world, lines, seconds: float) -> None:
+        world.answers = [lines]
+        absent = world.absence()
+        assert absent.kind is Absence.SILENT
+        assert absent.fields == {"pid": "42", "seconds": f"{seconds:g}"}
+        assert world.now == seconds
+
+    def test_an_index_call_ends_after_a_silence(self, world) -> None:
+        """Each sign of the daemon starts the wait again."""
+        world.answers = [[HELLO, STEP, STEP, None]]
+        steps: list[TreeState] = []
+
+        def slow(step: TreeState) -> None:
+            steps.append(step)
+            world.now += 100
+
+        absent = world.absence(lambda daemon: daemon.index([ONE], on_state=slow))
+        assert absent.kind is Absence.SILENT
+        assert absent.fields["seconds"] == f"{mcp.INDEX_SECONDS:g}"
+        assert steps == [TreeState(ONE, done=1)] * 2
+        assert world.now == 200 + mcp.INDEX_SECONDS
+
+    def test_the_end_of_an_index_call_comes_with_the_reply(self, world) -> None:
+        """The daemon can end the round with no step for it."""
+        ended = reply(2, {"isError": False, "_meta": {"trees": [state(done=2)]}})
+        world.answers = [[HELLO, STEP, ended]]
+        steps: list[TreeState] = []
+        world.daemon().index([ONE], on_state=steps.append)
+        assert steps == [TreeState(ONE, done=1), TreeState(ONE, done=2)]
+
+    def test_other_messages_do_not_make_a_wait_longer(self, world) -> None:
+        """A state of a watched tree is no step of this call."""
+
+        class Chatty(FakeChannel):
+            def receive(self, seconds: float | None) -> str | None:
+                world.now += 1
+                return super().receive(seconds)
+
+        noise = told(messages.STATE, state=state())
+        channel = Chatty(world, [HELLO, *[noise] * 50])
+        daemon = McpDaemon(
+            world.find, lambda _at: channel, world.runs, clock=lambda: world.now
+        )
+        with pytest.raises(NoDaemon) as absent:
+            daemon.index([ONE])
+        assert absent.value.kind is Absence.SILENT
+        assert world.now < mcp.INDEX_SECONDS + 5
+
+    def test_an_end_after_stopping_is_wanted(self, world) -> None:
+        world.answers = [[HELLO, STOPPING, END]]
+        absent = world.absence()
+        assert (absent.kind, absent.fields) == (Absence.STOPPING, {"reason": "asked"})
+        assert (len(world.channels), world.looks) == (1, 1)
+
+    def test_a_dead_daemon_gets_the_call_no_more(self, world) -> None:
+        world.answers = [[HELLO, END], ABSENT]
+        world.held = False
+        absent = world.absence()
+        assert (absent.kind, absent.fields) == (Absence.LOST, {"pid": "42"})
+        assert world.calls() == ["watch"]
+
+    def test_the_same_daemon_gets_the_call_no_more(self, world) -> None:
+        world.answers = [[HELLO, END], [HELLO, DONE]]
+        assert world.absence().kind is Absence.LOST
+        assert world.calls() == ["watch"]
+
+    def test_another_daemon_gets_the_call_once_more(self, world) -> None:
+        world.records = [RECORD, NEXT]
+        world.answers = [[HELLO, END], [HELLO, DONE]]
+        assert world.daemon().watch([ONE]) == [TreeState(ONE)]
+        assert world.calls() == ["watch", "watch"]
+
+    def test_the_call_is_sent_twice_at_most(self, world) -> None:
+        world.records = [RECORD, NEXT]
+        world.answers = [[HELLO, END]]
+        assert world.absence().fields == {"pid": "43"}
+        assert world.calls() == ["watch", "watch"]
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            LONG,
+            "no JSON",
+            "[" * 100_000,
+            "5",
+            told(messages.STOPPING),
+            reply(2, {}),
+            reply(2, {"isError": True, "content": []}),
+            reply(2, {"isError": False}),
+            reply(2, {"isError": False, "_meta": {"trees": [{}]}}),
+        ],
+    )
+    def test_a_line_that_ish_cannot_read_is_no_reply(self, world, line) -> None:
+        world.answers = [[HELLO, line]]
+        absent = world.absence()
+        assert (absent.kind, absent.fields) == (Absence.SILENT, {"pid": "42"})
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            error(-32600, "No."),
+            reply(2, {"isError": True, "content": [{"type": "text", "text": "No."}]}),
+        ],
+    )
+    def test_a_refusal_keeps_the_text_of_the_daemon(self, world, line) -> None:
+        world.answers = [[HELLO, line]]
+        absent = world.absence()
+        assert (absent.kind, absent.fields) == (Absence.REFUSED, {"said": "No."})
+
+    def test_a_daemon_of_another_index_directory_gets_no_call(self, world) -> None:
+        world.answers = [[HELLO, DONE]]
+        with pytest.raises(NoDaemon) as absent:
+            world.daemon(Path("/other")).watch([ONE])
+        assert absent.value.kind is Absence.ELSEWHERE
+        paths = {"index": str(Path("/data/ish")), "own": str(Path("/other"))}
+        assert absent.value.fields == paths
+        assert world.calls() == []
+
+
+class TestTheStop:
+    def test_a_daemon_that_ends_already_needs_no_stop(self, world) -> None:
+        world.answers = [[STOPPING, END]]
+        world.daemon().stop(StopReason.ASKED)
+
+    def test_the_next_daemon_is_not_stopped(self, world) -> None:
+        world.records = [RECORD, NEXT]
+        world.answers = [[HELLO, END], [HELLO, DONE]]
+        absent = world.absence(lambda daemon: daemon.stop(StopReason.ASKED))
+        assert absent.kind is Absence.LOST
+        assert world.calls() == ["stop"]
+
+
+class TestTheClose:
+    def test_each_later_call_says_so(self, world) -> None:
+        """The daemon answers, so only the client refuses the call."""
+        home = Path("/venv")
+        found = DaemonState("1.2.3", 42, home, 5.0, "person", home, None)
+        told_all = {"trees": [], "daemon": daemon_line(found)}
+        world.answers = [[HELLO, reply(2, {"isError": False, "_meta": told_all})]]
+        assert world.daemon().status() == found
+        daemon = world.daemon()
+        daemon.close()
+        with pytest.raises(NoDaemon) as absent:
+            daemon.status()
+        assert absent.value.kind is Absence.CLOSED
+        assert all(channel.closed for channel in world.channels)
+
+    def test_it_ends_a_look_for_a_daemon(self, world) -> None:
+        world.answers = [ABSENT]
+        daemon = world.daemon()
+        world.at_look = daemon.close
+        with pytest.raises(NoDaemon) as absent:
+            daemon.status()
+        assert absent.value.kind is Absence.CLOSED
+        assert world.looks == 1
+
+    def test_it_wakes_a_program_that_waits_for_the_next_look(
+        self, world, monkeypatch
+    ) -> None:
+        # ``time.sleep()`` raises for so long a time. A wait that is over returns.
+        monkeypatch.setattr(mcp, "LOOK_SECONDS", 2 * threading.TIMEOUT_MAX)
+        world.answers = [ABSENT]
+
+        def runs() -> bool:
+            daemon.close()
+            return True
+
+        # The clock moves, so a look that ignores ``close()`` ends too.
+        clock = itertools.count().__next__
+        daemon = McpDaemon(world.find, world.connect, runs, clock=clock)
+        with pytest.raises(NoDaemon) as absent:
+            daemon.status()
+        assert absent.value.kind is Absence.CLOSED
+
+    def test_no_state_comes_after_it(self, world) -> None:
+        steps = [told(messages.STATE, state=state(done=number)) for number in (1, 2)]
+        world.answers = [[HELLO, DONE, *steps, END]]
+        daemon = world.daemon()
+        heard = Heard()
+
+        def closes(step: TreeState) -> None:
+            heard(step)
+            daemon.close()
+
+        daemon.watch([ONE], closes)
+        for thread in _followers():
+            thread.join(SOON)
+        assert heard.states == [TreeState(ONE, done=1)]
+
+
+@pytest.fixture()
+def talking(short_runtime_dir) -> Iterator[Talking]:
+    """The daemon on a real socket."""
+    if os.name != "posix":
+        pytest.skip("Windows has no channel to the daemon")
+    made = Talking()
+    made.start()
+    yield made
+    made.close()
+
+
+def _followers() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "ish-daemon-states"]
+
+
+@pytest.fixture()
+def client(talking: Talking) -> Iterator[McpDaemon]:
+    record = replace(RECORD, address=str(bootstrap.daemon_socket()))
+    made = McpDaemon(lambda: record, bootstrap.build_channel, talking.lock.taken)
+    yield made
+    made.close()
+    for thread in _followers():
+        thread.join(SOON)
+    assert _followers() == []
+
+
+class Heard:
+    """Keep each state, and wait for the one that a test needs."""
+
+    def __init__(self) -> None:
+        self.states: list[TreeState] = []
+        self._came = threading.Condition()
+
+    def __call__(self, state: TreeState) -> None:
+        with self._came:
+            self.states.append(state)
+            self._came.notify_all()
+
+    def until(self, wanted: Callable[[TreeState], bool]) -> TreeState:
+        with self._came:
+            assert self._came.wait_for(lambda: any(map(wanted, self.states)), SOON)
+            return next(state for state in self.states if wanted(state))
+
+
+def done(number: int) -> Callable[[TreeState], bool]:
+    return lambda state: state.done == number
+
+
+class TestWithADaemon:
+    """Verify the calls against the daemon itself, on a real socket."""
+
+    def test_it_is_a_daemon_of_the_port(self, client: McpDaemon) -> None:
+        assert isinstance(client, Daemon)
+        assert isinstance(bootstrap.build_daemon(), Daemon)
+
+    def test_the_status(self, talking: Talking, client: McpDaemon) -> None:
+        talking.board.post(TreeState(ONE, checked=5.0))
+        found = client.status([ONE])
+        assert (found.pid, found.version) == (42, "1.2.3")
+        assert found.trees == (TreeState(ONE, checked=5.0),)
+        assert client.status().trees == ()
+
+    def test_an_index_call_gives_each_step_and_the_end(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        talking.knows(ONE)
+        heard = Heard()
+        (ended,) = client.index([ONE], on_state=heard)
+        assert ended.checked is not None
+        assert heard.states[-1] == ended
+        assert client.index([ONE], reindex=True)[0].tree == ONE
+        assert talking.indexer.jobs[-1].reindex
+
+    def test_an_index_call_that_waits_for_nothing(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        held = Held()
+        talking.knows(ONE)
+        talking.indexer.refreshes[ONE] = held
+        assert client.index([ONE], wait=False)[0].checked is None
+        assert held.began.wait(SOON)
+        held.goes_on.set()
+
+    def test_a_long_index_call_holds_no_other_call(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        """A close from another thread ends it, and the daemon goes on."""
+        held = Held()
+        talking.knows(ONE)
+        talking.indexer.refreshes[ONE] = held
+        ends: list[Absence] = []
+
+        def index() -> None:
+            with pytest.raises(NoDaemon) as absent:
+                client.index([ONE])
+            ends.append(absent.value.kind)
+
+        thread = threading.Thread(target=index)
+        thread.start()
+        assert held.began.wait(SOON)
+        assert client.status([ONE]).trees[0].phase is Phase.REFRESHING
+        client.close()
+        thread.join(SOON)
+        held.goes_on.set()
+        assert ends == [Absence.CLOSED]
+
+    def test_an_error_of_the_callback_leaves_the_index_call(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        talking.knows(ONE)
+
+        def fails(_state: TreeState) -> None:
+            raise KeyError
+
+        with pytest.raises(KeyError):
+            client.index([ONE], on_state=fails)
+        assert client.index([ONE])[0].checked is not None
+
+    def test_a_stop(self, talking: Talking, client: McpDaemon) -> None:
+        client.stop(StopReason.UPDATE)
+        talking.loop.join(SOON)
+        assert talking.serving._reason is StopReason.UPDATE
+
+
+class TestTheStatesOfAWatch:
+    def test_each_later_state_arrives_until_the_end_of_the_use(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        heard = Heard()
+        assert client.watch([ONE], heard) == [TreeState(ONE)]
+        talking.board.post(TreeState(ONE, done=1))
+        heard.until(done(1))
+        client.unwatch([ONE])
+        for thread in _followers():
+            thread.join(SOON)
+        assert _followers() == []
+
+    def test_a_second_watch_adds_a_tree_on_the_same_thread(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        one, two = Heard(), Heard()
+        client.watch([ONE], one)
+        thread = _followers()
+        talking.board.post(TreeState(ONE, done=1))
+        assert client.watch([TWO], two) == [TreeState(TWO)]
+        talking.board.post(TreeState(TWO, done=2))
+        two.until(done(2))
+        # The state that came between the two connections is not lost.
+        one.until(done(1))
+        assert _followers() == thread
+        client.unwatch([ONE])
+        talking.board.post(TreeState(TWO, done=3))
+        two.until(done(3))
+
+    def test_a_callback_that_waits_holds_no_call_and_no_close(
+        self, talking: Talking, client: McpDaemon
+    ) -> None:
+        waits, goes_on = threading.Event(), threading.Event()
+
+        def slow(_state: TreeState) -> None:
+            waits.set()
+            assert goes_on.wait(SOON)
+
+        client.watch([ONE], slow)
+        talking.board.post(TreeState(ONE, done=1))
+        assert waits.wait(SOON)
+        other = Heard()
+        client.watch([TWO], other)
+        assert client.status([ONE]).trees[0].done == 1
+        assert len(_followers()) == 1
+        client.close()
+        goes_on.set()
+
+    def test_a_callback_that_fails_gets_the_next_state(
+        self, talking: Talking, client: McpDaemon, caplog
+    ) -> None:
+        heard = Heard()
+
+        def fails(state: TreeState) -> None:
+            heard(state)
+            raise ValueError("hunter2")
+
+        client.watch([ONE], fails)
+        for number in (1, 2):
+            talking.board.post(TreeState(ONE, done=number))
+            heard.until(done(number))
+        assert "ValueError" in caplog.text
+        assert "hunter2" not in caplog.text
+
+    def test_a_state_of_a_tree_that_nobody_follows_goes_nowhere(self, world) -> None:
+        """The daemon can send one more after the end of the use."""
+        gone = told(messages.STATE, state=state(TWO))
+        last = told(messages.STATE, state=state(done=1))
+        other = told(messages.REFRESHED, tree=str(ONE))
+        world.answers = [[HELLO, DONE, gone, other, last, STOPPING]]
+        heard = Heard()
+        world.daemon().watch([ONE], heard)
+        heard.until(done(1))
+        for thread in _followers():
+            thread.join(SOON)
+        assert heard.states == [TreeState(ONE, done=1)]
+
+    def test_the_end_of_the_daemon_ends_the_states_and_the_next_watch_goes_on(
+        self, world
+    ) -> None:
+        both = reply(
+            2,
+            {
+                "isError": False,
+                "_meta": {"trees": [state(done=1), state(TWO)]},
+            },
+        )
+        world.answers = [[HELLO, DONE, STOPPING], [HELLO, both, END]]
+        daemon = world.daemon()
+        one = Heard()
+        daemon.watch([ONE], one)
+        for thread in _followers():
+            thread.join(SOON)
+        assert _followers() == []
+        assert world.channels[0].closed
+        assert daemon.watch([TWO], Heard()) == [TreeState(TWO)]
+        # The state that came while no daemon ran arrives too.
+        one.until(done(1))
+        for thread in _followers():
+            thread.join(SOON)
+
+
+class TestTheDaemonOfTheUser:
+    """Verify what ``bootstrap.build_daemon()`` finds, with a real lock."""
+
+    def test_it_finds_a_daemon_by_its_record(
+        self, talking: Talking, build_daemon, monkeypatch
+    ) -> None:
+        address = str(bootstrap.daemon_socket())
+        bootstrap.write_daemon(replace(RECORD, address=address))
+        # A cron job has no runtime directory.
+        monkeypatch.delenv("XDG_RUNTIME_DIR")
+        assert build_daemon().status().pid == 42
+
+    def test_settings_of_another_directory_get_no_daemon(
+        self, talking: Talking, build_daemon, tmp_path: Path
+    ) -> None:
+        from ish.settings import Settings
+
+        address = str(bootstrap.daemon_socket())
+        bootstrap.write_daemon(replace(RECORD, address=address))
+        with pytest.raises(NoDaemon) as absent:
+            build_daemon(Settings(cache_dir=str(tmp_path))).status()
+        assert absent.value.kind is Absence.ELSEWHERE
+        assert absent.value.fields["own"] == str(tmp_path.resolve())
+
+    def test_a_link_to_the_directory_of_the_daemon_is_that_directory(
+        self, talking: Talking, build_daemon, tmp_path: Path
+    ) -> None:
+        """The daemon gives its directory with each link followed."""
+        from ish.settings import Settings
+
+        link = tmp_path / "link"
+        link.symlink_to(RECORD.index)
+        address = str(bootstrap.daemon_socket())
+        bootstrap.write_daemon(replace(RECORD, address=address))
+        assert build_daemon(Settings(cache_dir=str(link))).status().pid == 42
+
+    def test_a_held_lock_and_a_free_one(self, build_daemon, monkeypatch) -> None:
+        monkeypatch.setattr(mcp, "FIND_SECONDS", 0.0)
+        kinds = []
+        lock = bootstrap.build_daemon_lock()
+        for held in (False, True):
+            if held:
+                assert lock.take()
+            with pytest.raises(NoDaemon) as absent:
+                build_daemon().status()
+            kinds.append(absent.value.kind)
+        lock.free()
+        first = Absence.NONE if os.name == "posix" else Absence.BLOCKED
+        second = Absence.UNREACHABLE if os.name == "posix" else Absence.BLOCKED
+        assert kinds == [first, second]
+
+    def test_on_windows_ish_has_no_channel(self, build_daemon, monkeypatch) -> None:
+        monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
+        with pytest.raises(NoDaemon) as absent:
+            build_daemon().status()
+        assert absent.value.kind is Absence.BLOCKED
+        assert absent.value.fields["obstacle"] == "platform"

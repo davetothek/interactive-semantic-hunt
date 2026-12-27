@@ -194,6 +194,19 @@ place of that, [run it as a service](#run-it-as-a-service).
 | `ish watch PATH...` | adds folders to the list. It refuses a path that is no folder |
 | `ish unwatch PATH...` | removes paths from the list, also when the folder is gone. Each index stays |
 | `ish watch` | shows each path of the list, and what the daemon does with it |
+| `ish daemon status` | shows the version, the process, the age, and the index directory of the daemon that runs, and the state of each index that it knows. The exit code is 1 when no daemon answers |
+| `ish daemon stop` | ends the daemon that runs, whoever started it |
+| `ish daemon restart` | ends the daemon, and starts the service again. A daemon of a terminal only ends. The command then shows how to start one, with exit code 1 |
+
+The last three work on Linux and macOS. On Windows each one says that ish has no
+channel to a daemon yet.
+
+`ish daemon stop` asks the daemon first, and waits until it is gone. When the
+daemon does not answer, or stays, ish sends `SIGTERM` to its process, and
+`SIGKILL` 7 seconds later. ish signals a process only when it is an `ish daemon`
+of yours. Otherwise the command says so, with exit code 1. A stop is no switch for
+a service: the service starts a new daemon at the next login, and soon after a
+`SIGKILL`. To remove the service, run `ish uninstall service`.
 
 A daemon that runs reads the list again every 30 seconds, so a change needs no
 restart. The daemon refreshes a new path as soon as a child is free, and keeps the
@@ -428,7 +441,7 @@ changes no vector.
 On Linux and macOS, the daemon also opens a socket in the
 [directory for run-time files](configuration.md#where-ish-keeps-its-files),
 which only you can use. While it runs, `daemon.json` in the data directory of
-ish names the socket. No command of ish uses it yet. When the socket does not open,
+ish names the socket. `ish daemon status`, `stop`, and `restart` use it. When the socket does not open,
 such as in a directory that others can enter, the log says so once. The daemon
 keeps your trees all the same, and tries again every 30 seconds. On Windows it
 opens no socket, and its log says so.

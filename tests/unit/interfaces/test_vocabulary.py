@@ -1,5 +1,10 @@
 """Test the words that the picker, the chat, and the window share."""
 
+from pathlib import Path
+
+import pytest
+
+from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
 from ish.interfaces.python.session import Reach
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
@@ -13,8 +18,12 @@ from ish.interfaces.vocabulary import (
     server_name,
     shared_bar,
     side_words,
+    state_in_daemon,
     state_of,
 )
+
+TREE = Path("/fw")
+FAILED = Problem(ProblemKind.OTHER, {"said": "No."})
 
 
 class TestTheStateOfAnIndex:
@@ -22,6 +31,7 @@ class TestTheStateOfAnIndex:
         assert [index_words(state) for state in Index] == [
             "opening the index",
             "refreshing",
+            "waiting",
             "up to date",
             "indexed",
             "partial",
@@ -29,6 +39,19 @@ class TestTheStateOfAnIndex:
             "no index",
             "index failed",
         ]
+
+    @pytest.mark.parametrize(
+        ("state", "shown"),
+        [
+            (TreeState(TREE, Phase.REFRESHING, problem=FAILED), Index.REFRESHING),
+            (TreeState(TREE, Phase.WAITING, checked=5.0), Index.WAITING),
+            (TreeState(TREE, checked=5.0, problem=FAILED), Index.FAILED),
+            (TreeState(TREE, checked=5.0), Index.UP_TO_DATE),
+            (TreeState(TREE), Index.WAITING),
+        ],
+    )
+    def test_an_index_of_the_daemon(self, state: TreeState, shown: Index) -> None:
+        assert state_in_daemon(state) is shown
 
     def test_a_current_index_is_up_to_date(self) -> None:
         assert state_of(Reach()) is Index.UP_TO_DATE

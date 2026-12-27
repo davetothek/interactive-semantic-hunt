@@ -22,9 +22,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   removes them, and `ish watch` shows each one with what the daemon does with it.
   A daemon that runs takes a change within 30 seconds. The switch Keep current of the window does the same. Before, a change
   started the service again, which ended a refresh.
+- `ish daemon status` shows the daemon that runs and the state of each index,
+  `ish daemon stop` ends it, also when it does not answer, and
+  `ish daemon restart` ends it and starts the service again. They work on Linux
+  and macOS, whoever started the daemon.
 - A program of yours can call `ish daemon` over a private socket on Linux and
   macOS, for a refresh with its progress, for the state of an index, or for the
-  end of the daemon. `ish` itself does not use the socket yet. When the socket
+  end of the daemon. A search of `ish` does not use the socket. When the socket
   does not open, the log of the daemon says so once, and the daemon goes on.
 - `ish daemon` ends by itself after an update of ish, and when the config names
   another `cache_dir`. The exit code is 75, so systemd and launchd start it again.

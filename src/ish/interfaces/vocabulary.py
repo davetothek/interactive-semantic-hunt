@@ -14,12 +14,14 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from ish.application import named_servers
+from ish.application.ports.daemon import Phase, TreeState
 from ish.settings import Settings
 
 
 class Index(StrEnum):
     """The state of the index of a tree, with the one text that names it.
 
+    ``WAITING`` is an index whose refresh by the daemon comes later.
     ``UP_TO_DATE`` is an index that a refresh just finished or that a live
     server keeps. ``INDEXED`` is an index that exists, and that nothing
     keeps current. ``LEFT`` is an index that this ish must not write, and that
@@ -28,6 +30,7 @@ class Index(StrEnum):
 
     OPENING = "opening the index"
     REFRESHING = "refreshing"
+    WAITING = "waiting"
     UP_TO_DATE = "up to date"
     INDEXED = "indexed"
     PARTIAL = "partial"
@@ -74,6 +77,21 @@ def state_of(reach: Reached) -> Index:
     if reach.partial:
         return Index.PARTIAL
     return Index.UP_TO_DATE if reach.left is None else Index.LEFT
+
+
+def state_in_daemon(state: TreeState) -> Index:
+    """Return the state of an index that the daemon keeps, as *state* gives it.
+
+    The daemon has not finished a round of an index with no check, so that index
+    waits too.
+    """
+    if state.phase is Phase.REFRESHING:
+        return Index.REFRESHING
+    if state.phase is Phase.WAITING:
+        return Index.WAITING
+    if state.problem is not None:
+        return Index.FAILED
+    return Index.WAITING if state.checked is None else Index.UP_TO_DATE
 
 
 # The user part of an address, with its password: ``user:secret@``.

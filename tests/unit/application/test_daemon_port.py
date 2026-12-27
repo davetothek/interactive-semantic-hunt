@@ -8,6 +8,7 @@ import pytest
 
 from ish.application.ports.daemon import (
     BEHIND_MOST,
+    Absence,
     DaemonState,
     Line,
     NoDaemon,
@@ -62,13 +63,13 @@ class TestNoDaemon:
     """Verify that the error carries facts, and shows none in its text."""
 
     def test_its_text_is_the_kind_alone(self) -> None:
-        error = NoDaemon("no_answer", {"log": "/state/daemon.log"})
-        assert str(error) == "no_answer"
-        assert error.kind == "no_answer"
-        assert error.fields == {"log": "/state/daemon.log"}
+        error = NoDaemon(Absence.SILENT, {"pid": "42"})
+        assert str(error) == "silent"
+        assert error.kind is Absence.SILENT
+        assert error.fields == {"pid": "42"}
 
     def test_it_has_no_fields_by_default(self) -> None:
-        assert NoDaemon("full").fields == {}
+        assert NoDaemon(Absence.FULL).fields == {}
 
 
 class TestTheMessages:
@@ -87,6 +88,16 @@ class TestTheMessages:
         line = sent(state_line(FULL, said))
         line["problem"]["kind"] = "quota"
         assert state_of(line).problem == Problem(ProblemKind.OTHER, {"said": "Held."})
+
+    @pytest.mark.parametrize(
+        ("stage", "phase"), [("read", Phase.REFRESHING), (None, Phase.IDLE)]
+    )
+    def test_a_phase_of_a_newer_daemon_works_when_it_has_a_stage(
+        self, stage: str | None, phase: Phase
+    ) -> None:
+        line = sent(state_line(replace(FULL, stage=stage), said))
+        line["phase"] = "resting"
+        assert state_of(line) == replace(FULL, stage=stage, phase=phase)
 
     def test_a_long_line_of_waiting_trees_is_cut(self) -> None:
         many = tuple(TREE / str(number) for number in range(BEHIND_MOST + 5))

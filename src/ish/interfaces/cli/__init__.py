@@ -80,9 +80,9 @@ def _program(words: list[str]) -> int:
 
         return complete.main(words[1:])
     if command == "daemon":
-        from ish.interfaces import daemon
+        from ish.interfaces.cli import daemon
 
-        return daemon.main(words[1:], prog="ish daemon")
+        return daemon.main(words[1:])
     if command == "mcp":
         from ish.interfaces.mcp import server
 

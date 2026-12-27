@@ -106,6 +106,7 @@ if TYPE_CHECKING:
     from ish.adapters.channel._daemon_lock import DaemonLock
     from ish.application.access import Access
     from ish.application.ports.channel import Channel, DaemonRecord, Doorway
+    from ish.application.ports.daemon import Daemon
     from ish.application.ports.indexer import Indexer
     from ish.application.ports.login import Login
     from ish.application.ports.service_manager import ServiceManager
@@ -972,6 +973,26 @@ def forget_daemon(lock: "DaemonLock") -> None:
 
     if lock.held():
         delete_record(data_dir() / DAEMON_FILE)
+
+
+def build_daemon(settings: Settings | None = None) -> "Daemon":
+    """Construct what a program asks of the daemon of the user. Call nothing.
+
+    With *settings*, each call raises ``NoDaemon`` when the daemon writes the
+    indexes in another directory than *settings* name. With None, take the
+    daemon that runs, whatever directory it writes. On Windows, each call says
+    that ish has no channel.
+    """
+    from ish.adapters.daemon.mcp import McpDaemon
+
+    lock = build_daemon_lock()
+
+    def runs() -> bool:
+        _refuse_windows(lock.path)
+        return lock.taken()
+
+    index = None if settings is None else index_dir(settings).resolve()
+    return McpDaemon(read_daemon, build_channel, runs, index)
 
 
 # The program that the service of the user runs.

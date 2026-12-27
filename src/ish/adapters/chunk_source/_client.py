@@ -11,7 +11,6 @@ import http.client
 import json
 import urllib.error
 import urllib.request
-from importlib.metadata import version
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,10 +23,9 @@ from ish.adapters._http import (
     open_without_redirects,
     read_within,
 )
+from ish.adapters._mcp import INITIALIZED, opening, request_of
 from ish.application.ports.chunk_source import NOT_UNDERSTOOD, ChunkSourceError
 from ish.domain.address import shown_url, words_of
-
-PROTOCOL_VERSION = "2025-06-18"
 
 # A search answers in well under a second. A server that opens a large
 # index for its first call takes longer, so give it a minute.
@@ -159,29 +157,17 @@ class RemoteClient:
     def _start(self) -> None:
         """Open the session with ``initialize``, once."""
         if not self._open:
-            opened = self._request(
-                "initialize",
-                {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {
-                        "name": "ish",
-                        "version": version("interactive-semantic-hunt"),
-                    },
-                },
-            )
+            opened = self._request("initialize", opening())
             info = opened.get("serverInfo")
             if isinstance(info, dict):
                 self.server_version = str(info.get("version") or "")
-            self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            self._post(INITIALIZED)
             self._open = True
 
     def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Send one request and return its result."""
         self._last_id += 1
-        reply = self._post(
-            {"jsonrpc": "2.0", "id": self._last_id, "method": method, "params": params}
-        )
+        reply = self._post(request_of(self._last_id, method, params))
         if reply is None:
             raise ChunkSourceError(f"{self._shown} sent no reply to {method}.")
         reply = self._object(reply)

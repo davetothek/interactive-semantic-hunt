@@ -295,7 +295,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   changes nothing: no index run, no model pull, no question to a model.
 - `src/ish/interfaces/processes.py` alone lists the `ish-mcp` processes
   of the user. A listing never fails. A platform it cannot read gives
-  None, and the report says so.
+  None, and the report says so. `daemon_has()` of the same module alone says
+  whether a pid is an ish daemon of the user. When it cannot tell, it says no.
 
 ## Service
 
@@ -545,8 +546,20 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   files, one for each path with a plan, and takes the nudges. It reads the
   states of the `Board`. A path that is gone loses its status and stays in
   the list. `last_finished` is the check of the index that waits longest, and
-  `last_round` is the newest end of a round. No client of ish calls the
-  daemon yet.
+  `last_round` is the newest end of a round.
+- `ish daemon status`, `stop`, and `restart` alone call the daemon, through
+  `bootstrap.build_daemon()`. No search and no other front end calls it yet, and
+  nothing starts one by itself.
+- `Absence` of `application/ports/daemon.py` alone names the reasons for no
+  answer, and `no_daemon()` of `application/freshness.py` alone writes their
+  texts. `state_in_daemon()` of `interfaces/vocabulary.py` alone chooses the word
+  for an index of the daemon.
+- `end_daemon()` of `interfaces/cli/daemon.py` alone sends a signal to a daemon. It
+  asks the daemon first, and asks `processes.daemon_has()` before each signal,
+  because another program can have the pid by then. A free lock is the proof that
+  the daemon writes no more. Its process can live a moment longer, so `ish daemon
+  restart` calls `restart()` of the `ServiceManager`: a `start()` of a service
+  that still runs does nothing.
 - One daemon runs for each data directory. It holds the lock of
   `bootstrap.build_daemon_lock()` for its life. The status files alone cannot
   decide it, because a daemon has none before its first plan.

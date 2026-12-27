@@ -131,22 +131,66 @@ class DaemonState:
     trees: tuple[TreeState, ...] = ()
 
 
+class Absence(StrEnum):
+    """Why a call got no answer of the daemon, with the fields of each kind.
+
+    Only ``NONE`` says that no daemon runs, so only there can a program start one.
+    A *pid* is missing where nobody knows it.
+    """
+
+    NONE = "none"
+    """No daemon holds the lock."""
+
+    LOST = "lost"
+    """*pid*: the connection ended with no word, as when the daemon dies."""
+
+    UNREACHABLE = "unreachable"
+    """*pid*, *obstacle*, *path*: one holds the lock, and no connection opens.
+
+    The last two are those of ``Unreachable``.
+    """
+
+    BLOCKED = "blocked"
+    """*obstacle*, *path*: this program may not connect, or cannot read the lock."""
+
+    SILENT = "silent"
+    """*pid*, *seconds*: no reply came in this time, or none that ish can read."""
+
+    FULL = "full"
+    """The daemon serves the most programs that it takes."""
+
+    ELSEWHERE = "elsewhere"
+    """*index*, *own*: the daemon writes other indexes than this program reads."""
+
+    STOPPING = "stopping"
+    """*reason*: the daemon said that it ends."""
+
+    REFUSED = "refused"
+    """*said*: the daemon answered with an error. It cleaned that text."""
+
+    CLOSED = "closed"
+    """This program called ``close()``."""
+
+
 class NoDaemon(Exception):
     """Report that no daemon answers this program.
 
-    *kind* names the reason, and *fields* holds the facts that a text about
-    it names. The text of the exception is the kind alone, so a log line
+    *kind* names the reason, and *fields* holds the facts that ``Absence``
+    gives for it. The text of the exception is the kind alone, so a log line
     with it holds no field.
     """
 
-    def __init__(self, kind: str, fields: Mapping[str, str] | None = None) -> None:
-        super().__init__(kind)
+    def __init__(self, kind: Absence, fields: Mapping[str, str] | None = None) -> None:
+        super().__init__(kind.value)
         self.kind = kind
         self.fields = dict(fields or {})
 
 
 StateCallback = Callable[[TreeState], None]
-"""Receive a state of one index. A thread of the daemon client can call it."""
+"""Receive a state of one index. A thread of the daemon client can call it.
+
+Return soon. A callback that waits delays each later state of the same client.
+"""
 
 
 @runtime_checkable
@@ -163,7 +207,9 @@ class Daemon(Protocol):
 
         The daemon keeps them current for a time after this use. It builds
         no index for it. With *on_state*, stay connected and give it each
-        later state, until ``unwatch()`` or ``close()``.
+        later state on one thread, until ``unwatch()`` or ``close()``. An error
+        of *on_state* goes to the log. The states also end with the daemon,
+        and the next such call follows each tree again.
         """
         ...
 
@@ -184,9 +230,9 @@ class Daemon(Protocol):
 
         With *create*, build an index that is not there. With *reindex*, read
         every file again. With *wait*, return after a round of each that began
-        after this call, and give *on_state* each state until then. A round
-        that failed counts too, and its state holds the problem. Without
-        *wait*, return at once.
+        after this call, and give *on_state* each state until then, the last
+        one too. A round that failed counts too, and its state holds the
+        problem. Without *wait*, return at once.
         """
         ...
 
@@ -202,7 +248,10 @@ class Daemon(Protocol):
         ...
 
     def close(self) -> None:
-        """Close the connection. A round that runs goes on."""
+        """End each call and each connection. A round that runs goes on.
+
+        Any thread can call this. Each later call raises ``NoDaemon``.
+        """
         ...
 
 
@@ -266,17 +315,22 @@ def state_line(state: TreeState, text_of: Callable[[Problem], str]) -> Line:
 def state_of(line: Line) -> TreeState:
     """Return the state that ``state_line()`` wrote. Pass over an unknown field.
 
-    The problem has the text as its one field, ``said``. A kind that this ish does
-    not know is ``OTHER``, because a newer daemon can name one.
+    The problem has the text as its one field, ``said``. A newer daemon can name a
+    kind or a phase that this ish does not know. Such a kind is ``OTHER``. Such a
+    phase is ``REFRESHING`` with a stage, because only a round has one, or else
+    ``IDLE``.
     """
     problem = line["problem"]
     if problem is not None:
         known = problem["kind"] in ProblemKind
         kind = ProblemKind(problem["kind"]) if known else ProblemKind.OTHER
         problem = Problem(kind, {"said": problem["text"]})
+    phase = line["phase"]
+    if phase not in Phase:
+        phase = Phase.IDLE if line["stage"] is None else Phase.REFRESHING
     return TreeState(
         tree=Path(line["tree"]),
-        phase=Phase(line["phase"]),
+        phase=Phase(phase),
         stage=line["stage"],
         done=line["done"],
         total=line["total"],
