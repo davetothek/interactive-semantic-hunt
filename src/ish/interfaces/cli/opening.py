@@ -16,7 +16,7 @@ from typing import Any
 
 from ish.interfaces.places import Opened, Places, Refresh, servers_of
 from ish.interfaces.threads import cap_blas_threads
-from ish.settings import Settings, index_settings, load_settings
+from ish.settings import Settings, load_settings
 
 
 def for_chat(settings: Settings) -> Settings:
@@ -49,17 +49,13 @@ def for_chat_of_a_tree(settings: Settings) -> tuple[Settings, dict[str, object]]
     return replace(for_chat(settings), type=(), label=(), under=""), narrowing
 
 
-def after_a_refresh(settings: Settings, tree: Path) -> Settings:
-    """Return the settings to open *tree* with, after a line with ``--refresh``.
+def after_a_refresh(settings: Settings) -> Settings:
+    """Return the settings to open a tree with, after a line with ``--refresh``.
 
     The refresh of the line visited the trees of the line once, before the
     window showed. A window that opens later has to refresh its tree itself.
-    Take what decides the index from the config files, as the refresh of the
-    line did, so no flag divides the index in another way.
     """
-    if not settings.refresh:
-        return settings
-    return replace(index_settings(settings, tree), refresh=False)
+    return replace(settings, refresh=False)
 
 
 def open_tree(overrides: Mapping[str, Any], chat: bool, path: Path) -> Opened:
@@ -72,11 +68,11 @@ def open_tree(overrides: Mapping[str, Any], chat: bool, path: Path) -> Opened:
 
     # A program that started on the server has loaded no numpy yet.
     cap_blas_threads()
-    settings = after_a_refresh(load_settings(overrides, start=path), path)
+    settings = after_a_refresh(load_settings(overrides, start=path))
     narrowing: dict[str, object] = {}
     if chat:
         settings, narrowing = for_chat_of_a_tree(settings)
-    session = Ish(path, settings=settings)
+    session = Ish(path, settings=settings, flags=overrides)
     return Opened(session, narrowing, Refresh(session))
 
 

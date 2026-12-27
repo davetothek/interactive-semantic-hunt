@@ -22,6 +22,8 @@ from ish.interfaces.mcp.transport import (
     HttpTransport,
     Transport,
 )
+from ish.settings import Settings
+from tests.config_files import of_the_user
 
 TOKEN = "test-token-EXAMPLE"
 
@@ -252,7 +254,7 @@ class TestEntryPoint:
     ) -> None:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv(TOKEN_VARIABLE, "0" * 32)
-        monkeypatch.setenv("ISH_SOURCES", entry)
+        of_the_user(Settings(sources=(entry,)))
         assert server_module.main(["--http", "127.0.0.1:0"]) == 1
         shown = capsys.readouterr()
         assert shown.out == ""

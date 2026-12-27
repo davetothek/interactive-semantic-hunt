@@ -8,12 +8,12 @@ missing module into a line that names the extra to install.
 import contextlib
 import logging
 import os
-import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
-from ish.adapters.embedder._hub import not_on_this_machine, quiet_hub
+from ish.adapters.embedder._hub import in_a_file, not_on_this_machine, quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
+from ish.application.ports.embedder import ModelUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -51,12 +51,18 @@ def _name_to_load(model: str, *, of_a_tree: bool) -> str:
     return name
 
 
-def _folder_of_a_tree(path: str) -> RuntimeError:
-    """Return the error for the folder *path* that a person did not name."""
-    return RuntimeError(
+def _folder_of_a_tree(path: str) -> ModelUnavailable:
+    """Return the error for the folder *path* that a person did not name.
+
+    The model of the tree wins over the one of the user. So both files must
+    write the folder in the same way before the name counts as one of the
+    user.
+    """
+    return ModelUnavailable(
         f"The st backend does not load the folder {path!r}, because only a "
         "config file in the tree names it or the backend. If you trust the "
-        f"folder, run ish with {f'--embedder st --model {shlex.quote(path)}'!r}."
+        f"folder, put {in_a_file('st', path)} in your own config file, and "
+        "write the same model in the config file of the tree."
     )
 
 

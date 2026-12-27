@@ -249,6 +249,49 @@ def count_chunks(index_path: Path) -> int:
         db.close()
 
 
+def holds_chunk(
+    index_path: Path, path: Path, part: Sequence[int | str | None] = ()
+) -> bool:
+    """Return True when the index at *index_path* holds a chunk of the file *path*.
+
+    *part* is the start of a ``Chunk.identity``, and the chunk has each value
+    of it. Open the file read-only, and return False for an index that cannot
+    be read.
+    """
+    asked = "SELECT 1 FROM chunks WHERE path = ?"
+    for column in ("start_line", "end_line", "kind", "symbol")[: len(part)]:
+        asked += f" AND {column} IS ?"
+    try:
+        with contextlib.closing(read_only(index_path)) as db:
+            row = db.execute(f"{asked} LIMIT 1", (str(path), *part)).fetchone()
+    except sqlite3.Error:
+        return False
+    return row is not None
+
+
+def holds_below(
+    index_path: Path, folder: Path, passes: Callable[[Path], bool] | None = None
+) -> bool:
+    """Return True when the index at *index_path* read *folder* or a file below it.
+
+    With *passes*, count only a file that it passes. Open the file read-only.
+    The paths are a sorted key, so stop at the first file and read no name
+    outside *folder*. Return True for an index that cannot be read, because
+    nobody can then say that it holds nothing.
+    """
+    start = os.path.join(folder, "")
+    end = start[:-1] + chr(ord(start[-1]) + 1)
+    try:
+        with contextlib.closing(read_only(index_path)) as db:
+            rows = db.execute(
+                "SELECT path FROM files WHERE path = ? OR (path >= ? AND path < ?)",
+                (str(folder), start, end),
+            )
+            return any(passes is None or passes(Path(str(name))) for (name,) in rows)
+    except sqlite3.Error:
+        return True
+
+
 def _window_hashes(db: sqlite3.Connection) -> list[tuple[str]]:
     """Return the hashes of every window of an index, and none for an older index."""
     made = db.execute(

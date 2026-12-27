@@ -1227,6 +1227,20 @@ class TestSetAboveTheUser:
         assert set_above_the_user("tui_theme", start=tmp_path, environ=environ) is None
         assert load_settings(start=tmp_path, environ=environ).tui_theme == ""
 
+    def test_no_variable_and_no_named_file_for_an_option_of_an_index(
+        self, tmp_path
+    ) -> None:
+        """The config files alone decide such an option."""
+        named = tmp_path / "named.toml"
+        _write(named, "max_chunks = 5\n")
+        environ = {"ISH_MAX_CHUNKS": "6", "ISH_CONFIG": str(named)}
+        tree = tmp_path / ".ish" / "config.toml"
+        found = set_above_the_user("max_chunks", start=tmp_path, environ=environ)
+        assert found is None
+        _write(tree, "max_chunks = 7\n")
+        found = set_above_the_user("max_chunks", start=tmp_path, environ=environ)
+        assert found == str(tree)
+
     def test_a_named_file_given_by_the_caller(self, tmp_path) -> None:
         named = tmp_path / "named.toml"
         _write(named, "tui_theme = 'ish-ink'\n")

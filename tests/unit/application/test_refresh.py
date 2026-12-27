@@ -7,6 +7,7 @@ import pytest
 
 from ish.application import refresh
 from ish.application.files import Files
+from ish.application.ports.embedder import ModelUnavailable
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreReplaced
 from ish.application.progress import FAILED, HELD, REFRESH, Progress
@@ -154,17 +155,80 @@ class TestPlan:
         )
         assert trees == [REPO / "a"]
 
-    def test_a_covered_path_refreshes_through_its_own_search(self) -> None:
-        trees, _ = plan(
-            FakeCatalog(at(REPO)),
+    @pytest.mark.parametrize("create", [False, True])
+    @pytest.mark.parametrize("own_config", [False, True])
+    def test_a_folder_of_an_indexed_tree_refreshes_that_tree(
+        self, create: bool, own_config: bool
+    ) -> None:
+        """A folder with a config file got a second index of the same files."""
+        trees, identities = plan(
+            FakeCatalog(at(REPO, repository=REPO / ".git")),
             REPO / "src",
             Files(),
+            Asked(),
+            lambda tree: own_config,
+            checkouts=False,
+            create=create,
+        )
+        assert trees == [REPO]
+        assert identities[REPO] == (REPO / ".git", None)
+
+    @pytest.mark.parametrize("create", [False, True])
+    def test_an_index_of_another_checkout_is_none_below_the_folder(
+        self, create: bool
+    ) -> None:
+        """A server of the folder left the index above it as it was."""
+        other = at(BASE / "wt", repository=REPO / "src" / ".git")
+        trees, _ = plan(
+            FakeCatalog(at(REPO), other),
+            REPO / "src",
+            Files(),
+            lambda tree: (REPO / "src" / ".git", REPO / "src"),
+            no_config,
+            checkouts=True,
+            create=create,
+        )
+        assert trees == sorted([REPO, other.tree])
+
+    def test_a_source_on_a_server_is_no_index_below_the_folder(self) -> None:
+        """The directory of the sources can lie in a folder of an indexed tree."""
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        trees, _ = plan(
+            FakeCatalog(at(BASE.parent.parent), at(SPECS)),
+            BASE.parent,
+            files,
             Asked(),
             no_config,
             checkouts=False,
             create=False,
         )
+        assert trees == [BASE.parent.parent, SPECS]
+
+    def test_a_folder_that_has_an_index_keeps_it(self) -> None:
+        trees, _ = plan(
+            FakeCatalog(at(REPO), at(REPO / "src")),
+            REPO / "src",
+            Files(),
+            Asked(),
+            lambda tree: True,
+            checkouts=False,
+            create=True,
+        )
         assert trees == [REPO / "src"]
+
+    def test_a_place_inside_an_indexed_tree_is_visited_with_that_tree(self) -> None:
+        """Another checkout is no part of the tree, so its place stays apart."""
+        inside, apart = REPO / "docs", REPO / "copy" / "docs"
+        trees, _ = plan(
+            FakeCatalog(at(REPO, checkout=REPO)),
+            REPO,
+            Files(places={inside: "docs", apart: "copy"}),
+            lambda tree: (None, REPO / "copy" if tree == apart else REPO),
+            no_config,
+            checkouts=False,
+            create=True,
+        )
+        assert trees == [REPO, apart]
 
     @pytest.mark.parametrize("asked", [BASE.parent, BASE, SPECS, SPECS / "docs"])
     def test_a_source_that_nobody_names_is_not_stored(self, asked: Path) -> None:
@@ -387,6 +451,24 @@ class TestRefreshTrees:
             f"Cannot refresh {REPO / 'a'}: line 1",
             f"Cannot refresh {files.url_of(SPECS)}: line 2",
         ]
+
+    def test_a_model_that_the_backend_does_not_have_stops_no_other(
+        self, caplog
+    ) -> None:
+        """The backend can say so at the first text, long after the index opened."""
+        opener = Opener(a=ModelUnavailable("no such model"))
+        trees = [REPO / "a", REPO / "b"]
+        steps: list[Progress] = []
+        assert refresh_trees(trees, {}, Files(), opener, steps.append) == trees[1:]
+        assert _left_out(steps) == [(REPO / "a", FAILED)]
+        assert caplog.messages == [f"Cannot refresh {REPO / 'a'}: no such model"]
+        assert opener.searches[REPO / "a"].closed
+
+    def test_a_model_of_the_only_tree_is_an_error(self) -> None:
+        opener = Opener(a=ModelUnavailable("no such model"))
+        with pytest.raises(ModelUnavailable, match="no such model"):
+            refresh_trees([REPO / "a"], {}, Files(), opener)
+        assert opener.searches[REPO / "a"].closed
 
     def test_an_index_that_does_not_lock_warns_once_until_it_locks(
         self, caplog

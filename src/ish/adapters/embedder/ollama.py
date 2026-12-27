@@ -15,6 +15,7 @@ from ish.adapters import _http
 from ish.adapters._ollama import error_text, is_loopback, resolve_host
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 from ish.adapters.embedder._turn import Turn
+from ish.application.ports.embedder import ModelUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -212,7 +213,7 @@ class OllamaEmbedder(PrefixingEmbedder):
                 f"{self.host}/api/pull", payload, timeout=PULL_TIMEOUT_SECONDS
             )
         except _http.Refused as exc:
-            raise RuntimeError(
+            raise ModelUnavailable(
                 f"Ollama could not pull {self.model_name!r} ({exc.code}): "
                 f"{error_text(exc.detail)}."
             ) from exc
@@ -252,7 +253,8 @@ class OllamaEmbedder(PrefixingEmbedder):
                     f"Confirm that {self.model_name!r} is an embedding model, "
                     f"not a generation model."
                 )
-            raise RuntimeError(
+            refused = ModelUnavailable if exc.code == 404 else RuntimeError
+            raise refused(
                 f"Ollama refused the request ({exc.code}): "
                 f"{error_text(exc.detail)}. {hint}"
             ) from exc

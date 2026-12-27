@@ -100,7 +100,8 @@ class TestLlamaCppEmbedder:
             "The llama.cpp backend cannot load 'org/repo/a b.gguf' from the "
             "files on this machine. ish does not download a model when only a "
             "config file in the tree names it or its backend. To download it, "
-            "run ish once with \"--embedder llama.cpp --model 'org/repo/a b.gguf'\"."
+            'put embedder = "llama.cpp" and model = "org/repo/a b.gguf" in your '
+            "own config file and run ish once. You can then remove them again."
         )
 
     @pytest.mark.parametrize("name", ["x.gguf", "a/b/c/x.gguf"])
@@ -113,7 +114,7 @@ class TestLlamaCppEmbedder:
         with pytest.raises(RuntimeError) as failure:
             LlamaCppEmbedder.from_option(name, local_only=True)
         assert f"backend cannot load '{name}' from" in str(failure.value)
-        assert f"--model {name}'" in str(failure.value)
+        assert f'model = "{name}"' in str(failure.value)
 
     def test_a_failure_of_a_model_of_the_user_stays(
         self, mock_llama_cpp: tuple[MagicMock, MagicMock]

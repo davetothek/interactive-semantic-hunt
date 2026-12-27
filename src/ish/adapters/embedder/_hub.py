@@ -5,9 +5,11 @@ and login warnings as it goes. None of that is an answer to a search,
 and in a picker it lands on top of the results.
 """
 
+import json
 import logging
 import os
-import shlex
+
+from ish.application.ports.embedder import ModelUnavailable
 
 
 def quiet_hub() -> None:
@@ -17,16 +19,27 @@ def quiet_hub() -> None:
     logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
 
 
-def not_on_this_machine(backend: str, model: str) -> RuntimeError:
+def in_a_file(backend: str, model: str) -> str:
+    """Return the two lines of a config file that select *model* of *backend*.
+
+    Name the backend too, because the tree can have chosen either one. Quote
+    the name of the model, because it can come from the tree and a person
+    pastes the lines into a file. JSON writes a text as TOML does.
+    """
+    name = json.dumps(model, ensure_ascii=False)
+    return f'embedder = "{backend}" and model = {name}'
+
+
+def not_on_this_machine(backend: str, model: str) -> ModelUnavailable:
     """Return the error for a *model* of a tree that *backend* cannot load.
 
-    The command names the backend too, because the tree can have chosen
-    either one. Quote the name of the model, because a person pastes the
-    command into a shell, and the name can come from the tree.
+    Only the config file of the user lets ish download it. A flag and a
+    variable change no stored index.
     """
-    return RuntimeError(
+    return ModelUnavailable(
         f"The {backend} backend cannot load {model!r} from the files on this "
         "machine. ish does not download a model when only a config file in "
-        "the tree names it or its backend. To download it, run ish once with "
-        f"{f'--embedder {backend} --model {shlex.quote(model)}'!r}."
+        "the tree names it or its backend. To download it, put "
+        f"{in_a_file(backend, model)} in your own config file and run ish "
+        "once. You can then remove them again."
     )

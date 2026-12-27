@@ -181,13 +181,15 @@ def test_a_warm_session_lists_the_catalog_no_more_than_this(
             lambda: ish.search("tree"),
             lambda: ish.search("tree", stored=True),
             ish.status,
+            # The command line asks beside its search, which lists for itself.
+            ish.kept_by,
         ):
             listings.clear()
             call()
             counts.append(len(listings))
     # The first search builds the search of the session. A later search,
     # and a search of what is stored, the path of a keystroke, reuse it.
-    assert counts == [1, 0, 0, 1]
+    assert counts == [1, 0, 0, 1, 0]
 
 
 class TestAnIndexBuiltAgainIsRead:

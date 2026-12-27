@@ -24,6 +24,7 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.unit.application.fake_source import FakeSource
 from tests.unit.limited import limited
 
@@ -283,7 +284,8 @@ class TestAChangeOfTheSourcesReadsTheIncludesAgain:
         return tree
 
     def _refresh(self, tree: Path, *sources: str) -> None:
-        with Ish(tree, settings=Settings(git=False, sources=sources)) as ish:
+        settings = of_the_user(Settings(git=False, sources=sources))
+        with Ish(tree, settings=settings) as ish:
             ish.index()
 
     def test_a_new_place_reads_the_including_file_alone(

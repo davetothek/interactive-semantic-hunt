@@ -11,13 +11,15 @@ checkout the tree belongs to, when git could name them.
 import hashlib
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
     MATRIX_SUFFIXES,
     SqliteVectorStore,
+    holds_below,
+    holds_chunk,
     shared_name,
     sweeping,
     writing,
@@ -64,6 +66,33 @@ def _index_files(directory: Path) -> list[os.DirEntry[str]]:
             (entry for entry in found if entry.name.endswith(".db")),
             key=lambda entry: entry.name,
         )
+
+
+def _entry(db_path: Path) -> IndexEntry | None:
+    """Return what the index file at *db_path* records, or None for no tree.
+
+    Say once that a tree is gone.
+    """
+    identity = SqliteVectorStore.read_identity(db_path)
+    tree = identity.get("root")
+    if tree is None:
+        return None
+    present = not _gone(tree)
+    if not present and tree not in _REPORTED_GONE:
+        _REPORTED_GONE.add(tree)
+        log.info(
+            "The tree %s is gone. Its index is left out of every search. "
+            "Remove it with: ish --forget %s",
+            tree,
+            tree,
+        )
+    return IndexEntry(
+        tree=tree,
+        path=db_path,
+        repository=identity.get("repository"),
+        checkout=identity.get("checkout"),
+        present=present,
+    )
 
 
 class IndexCatalog:
@@ -119,31 +148,24 @@ class IndexCatalog:
         """
         if not self.directory.is_dir():
             return []
-        found: list[IndexEntry] = []
-        for db_path in (Path(e.path) for e in _index_files(self.directory)):
-            identity = SqliteVectorStore.read_identity(db_path)
-            tree = identity.get("root")
-            if tree is None:
-                continue
-            present = not _gone(tree)
-            if not present and tree not in _REPORTED_GONE:
-                _REPORTED_GONE.add(tree)
-                log.info(
-                    "The tree %s is gone. Its index is left out of every search. "
-                    "Remove it with: ish --forget %s",
-                    tree,
-                    tree,
-                )
-            found.append(
-                IndexEntry(
-                    tree=tree,
-                    path=db_path,
-                    repository=identity.get("repository"),
-                    checkout=identity.get("checkout"),
-                    present=present,
-                )
-            )
-        return found
+        read = (_entry(Path(e.path)) for e in _index_files(self.directory))
+        return [entry for entry in read if entry is not None]
+
+    def entry(self, tree: Path) -> IndexEntry | None:
+        """Return the index of *tree*, or None. Read that one file alone."""
+        return _entry(self.path_for(tree))
+
+    def holds(
+        self, tree: Path, path: Path, part: Sequence[int | str | None] = ()
+    ) -> bool:
+        """Return True when the index of *tree* holds a chunk of the file *path*."""
+        return holds_chunk(self.path_for(tree), path, part)
+
+    def holds_below(
+        self, tree: Path, folder: Path, passes: Callable[[Path], bool] | None = None
+    ) -> bool:
+        """Return True when the index of *tree* read *folder* or a file below it."""
+        return holds_below(self.path_for(tree), folder, passes)
 
     def writing(
         self,

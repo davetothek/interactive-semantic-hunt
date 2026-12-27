@@ -12,6 +12,7 @@ from ish import bootstrap
 from ish.application.progress import Progress
 from ish.interfaces.cli.main import main
 from ish.settings import Settings
+from tests.config_files import of_the_user
 
 
 @pytest.fixture()
@@ -165,7 +166,8 @@ class TestCLIEdgeCases:
         monkeypatch.setitem(bootstrap.EMBEDDERS, "st", Boom)
         (tmp_path / "app.py").write_text("pass\n")
 
-        exit_code = main(["index", str(tmp_path), "--embedder", "st"])
+        of_the_user(Settings(embedder="st"))
+        exit_code = main(["index", str(tmp_path)])
         assert exit_code == 1
         err = capsys.readouterr().err
         assert "not installed" in err

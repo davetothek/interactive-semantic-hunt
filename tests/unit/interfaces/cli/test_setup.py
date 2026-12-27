@@ -69,7 +69,7 @@ class Recorded:
 @pytest.fixture
 def recorded(monkeypatch) -> Recorded:
     found = Recorded()
-    monkeypatch.setattr(program, "load_settings", found.load)
+    monkeypatch.setattr(program, "settings_here", found.load)
     return found
 
 
@@ -167,7 +167,7 @@ class TestStatus:
         def broken() -> Settings:
             raise ConfigError("bad toml")
 
-        monkeypatch.setattr(program, "load_settings", broken)
+        monkeypatch.setattr(program, "settings_here", broken)
         assert program.main(["--status"], steps=[]) == 1
         assert "bad toml" in capsys.readouterr().err
 
@@ -287,7 +287,7 @@ def test_no_text_of_a_config_file_steers_the_terminal(monkeypatch, capsys) -> No
     monkeypatch.setattr(program.setup, "status", lambda steps, settings: status)
     assert program.main(["--status"], steps=[]) == 0
     assert capsys.readouterr().out == "ok  Server: s[2J\n"
-    monkeypatch.setattr(program, "load_settings", broken)
+    monkeypatch.setattr(program, "settings_here", broken)
     assert program.main(["--status"], steps=[]) == 1
     assert capsys.readouterr().err == "ish setup: bad[2J toml\n"
 
@@ -305,7 +305,7 @@ def test_no_text_of_a_choice_steers_the_terminal(
         lambda s: [odd],
         lambda s, choice, typed: ["wrote /odd\x1b[2J"],
     )
-    monkeypatch.setattr(program, "load_settings", Settings)
+    monkeypatch.setattr(program, "settings_here", Settings)
     assert program.main(flags, steps=[step], ask=lambda prompt: "") == 0
     out = capsys.readouterr().out
     assert "model[2J" in out and "wrote /odd[2J" in out

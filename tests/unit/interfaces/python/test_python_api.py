@@ -1105,7 +1105,7 @@ class TestWarmReader:
         monkeypatch.setattr(
             bootstrap,
             "build_reader",
-            lambda settings, files=None, within=None: Reader(),
+            lambda *_given: Reader(),
         )
         plan = [Chunk(tmp_path / "a.md", "", "section", "markdown", "a", 1, 1)]
         asked = Chunk(tmp_path / "b.md", "", "section", "markdown", "b", 1, 1)
@@ -1429,9 +1429,7 @@ class TestTextOf:
             asked.append(chunk)
             return "slide one"
 
-        monkeypatch.setattr(
-            bootstrap, "build_reader", lambda settings, files=None, within=None: reader
-        )
+        monkeypatch.setattr(bootstrap, "build_reader", lambda *_given: reader)
         slide = Chunk(tmp_path / "deck.pptx", "", "slide", "pptx", "s", 1, 1)
         with Ish(tmp_path, settings=Settings(no_cache=True, git=False)) as session:
             assert session.text_of(slide) == "slide one"
@@ -1443,9 +1441,11 @@ class TestFiles:
     """Verify the session reads its files through one object, with each tree in it."""
 
     def test_the_files_are_built_once_from_the_trees_option(self, tmp_path) -> None:
-        settings = Settings(
-            sources=("specs=svn://svn.example.invalid/hw",),
-            cache_dir=str(tmp_path / "ix"),
+        settings = of_the_user(
+            Settings(
+                sources=("specs=svn://svn.example.invalid/hw",),
+                cache_dir=str(tmp_path / "ix"),
+            )
         )
         ish = Ish(tmp_path, settings=settings)
         files = ish.files
@@ -1540,7 +1540,7 @@ class TestLabels:
             for entry in world.settings.sources
         )
         inner = f"inner:nested={world.place / 'src'}"
-        world.settings = Settings(git=False, sources=(*entries, inner))
+        world.settings = of_the_user(Settings(git=False, sources=(*entries, inner)))
         return world
 
     @staticmethod
@@ -1780,6 +1780,7 @@ class TestPlaces:
                 "swe/new=svn+https://svn.example.invalid/hwe/fw=7",
             ),
         )
+        of_the_user(settings)
         with (
             caplog.at_level("WARNING"),
             Ish(world.base / "swe", settings=settings) as ish,
@@ -2056,7 +2057,9 @@ class TestATreeBesideAnIndexedPlace:
         tree.mkdir()
         (tree / "w.py").write_text("def walrus():\n    return 1\n")
         cache = tmp_path / "idx"
-        settings = Settings(git=False, cache_dir=str(cache), sources=(f"pl={place}",))
+        settings = of_the_user(
+            Settings(git=False, cache_dir=str(cache), sources=(f"pl={place}",))
+        )
         with Ish(place, settings=settings) as indexed:
             assert indexed.index() == 1
         session = Ish(tree, settings=settings)

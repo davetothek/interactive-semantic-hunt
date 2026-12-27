@@ -68,8 +68,10 @@ paths:
   of a source is an empty directory, and a refresh of it as a tree of the disk
   drops every chunk. `plan()` takes such a tree as not stored, so it does not
   decide whether `create` builds an index.
-  A `ConfigError` of one tree stops that tree alone, with one warning through
-  `note_left_out()`. Take the sources from the user file alone, so the file of
+  A `ConfigError`, a value that the search of a tree cannot use, and
+  a `ModelUnavailable` stop that tree alone, with one warning through
+  `note_left_out()`. A `ModelUnavailable` of the only tree of a refresh is an
+  error. Take the sources from the user file alone, so the file of
   the root stops no source.
   It builds no index and visits no tree without one unless the caller
   passes `create=True`. Only `ish-serve`, `--refresh`,
@@ -118,13 +120,51 @@ paths:
   scope with what the scan, the stamp, and the embedder read.
 - `index_settings()` alone gives the settings that decide the index of a tree:
   the user file, then the files at and above the tree. No variable, no flag,
-  and no named config file changes an option of index scope there. Two
+  no keyword of `Ish`, and no named config file changes an option of index
+  scope there. Two
   programs would otherwise divide one index in turn.
-- `refresh_indexes()` and `ish-serve` use it. `Ish.index()` and the reads
-  take the settings of the session. So a run of the CLI with `--refresh` calls
-  `Ish.take_as_current()`, and its session reads what the refresh stored.
-  A window that opens later on such a line refreshes its tree itself. Give its
-  session the settings of `opening.after_a_refresh()`.
+- The owner of an index is the tree that the index describes. `stored.owner()`
+  alone gives the owner of a path: the path itself when it has an index, else
+  the nearest indexed tree above it, else the path. A path with an index below
+  it, and none of its own, owns itself while `federate` is on, because a search
+  of it reads the indexes below. `plan()` refreshes owners, so a folder with a
+  config file gets no second index of its files.
+- The repository of the owner, `stored.recorded_scope()`, decides what git hides
+  and where a pattern starts. The repository of the path chooses only which
+  stored indexes a search reads.
+- Each read and each refresh takes `index_settings()` of the owner. `Ish`
+  decides both in `_decision()`, and again when the stamp of the catalog moves.
+  `Ish.settings` holds the options of index scope from the owner, and every
+  other option from the caller. Read them there, never from `load_settings()`.
+- A search of several indexes reads each text with the settings of the index
+  that holds it, through `Ish.encodings_of()` and the reader of the session. A
+  chunk does not name its index. For an index inside another,
+  `stored.rules_trees()` asks the catalog which one holds the chunk, because
+  each can leave out what the other holds. It compares `Chunk.identity`, and not
+  the lines alone, because two parsers can give two chunks the same lines. The
+  outer tree decides a chunk that both hold, because the search refreshes its
+  index. The settings of the other trees and
+  of the session follow, for an index that is older than its config.
+  `stored.text_tree()` keeps the includes in the outer tree. A config that no
+  parser takes gives the settings of the session, with one warning. A session
+  reads the config of each other tree again when its `config_stamp()` moved
+  before a search. It keeps the config of its owner until the stamp of the
+  catalog moves. A search embeds the query once, with the model of the owner of
+  its path.
+- `stored.refreshed_with()` alone gives the repository that decides which server
+  keeps an index: the one that the index records. A server refreshes no index
+  that records another, such as the index of a plain folder above a repository.
+  `Ish.kept_by()` reads the one index of the owner through `IndexCatalog.entry()`,
+  because a command calls it outside the listing of its search.
+- `Ish.left_out()` alone says that the index above holds nothing of a folder.
+  Give it the results of each search or listing of the folder, because a source
+  beside the tree can give all of them. It asks `IndexCatalog.holds_below()`,
+  which reads no name outside the folder. It names `unignore` only where git
+  can hide the folder.
+- A run of the CLI with `--refresh` calls `Ish.take_as_current()`, because a
+  second walk of the tree finds nothing. A window that opens later on such a
+  line refreshes its tree itself. Give its session the settings of
+  `opening.after_a_refresh()`.
 - `warn_of_unheeded()` alone says that such an option does not count, once in
   a process for each option. It names the source and the file to use, and never
   the value.

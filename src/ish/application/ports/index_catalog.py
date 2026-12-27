@@ -2,11 +2,11 @@
 
 Satisfied by adapters that know which stored index describes which
 tree. The application decides which indexes a search reads, a refresh
-visits, or a forget removes. The catalog only lists them and removes
-one when it is told to.
+visits, or a forget removes. The catalog only lists them, says whether one
+holds a file, and removes one when it is told to.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +39,37 @@ class IndexCatalog(Protocol):
 
     def entries(self) -> list[IndexEntry]:
         """Return every stored index, those whose tree is gone included."""
+        ...
+
+    def entry(self, tree: Path) -> IndexEntry | None:
+        """Return the stored index of *tree*, or None when it has none.
+
+        Read no other index, so the cost does not grow with their number.
+        """
+        ...
+
+    def holds(
+        self, tree: Path, path: Path, part: Sequence[int | str | None] = ()
+    ) -> bool:
+        """Return True when the index of *tree* holds a chunk of the file *path*.
+
+        *part* is the start of a ``Chunk.identity``: the lines, or all of it.
+        The chunk then has these values. A chunk does not name its index, so a
+        caller asks here which one gave it.
+        Open no store, and return False for an index that cannot be read.
+        """
+        ...
+
+    def holds_below(
+        self, tree: Path, folder: Path, passes: Callable[[Path], bool] | None = None
+    ) -> bool:
+        """Return True when the index of *tree* read *folder* or a file below it.
+
+        A file that yielded no chunk counts. With *passes*, count only a file
+        that it passes. Open no store, and read no name outside *folder*.
+        Return True for an index that cannot be read, because nobody can then
+        say that it holds nothing.
+        """
         ...
 
     def writing(

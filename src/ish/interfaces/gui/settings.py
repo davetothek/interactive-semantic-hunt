@@ -144,7 +144,10 @@ class SettingsView:
             with ui.column().classes("grow gap-0 min-w-0"):
                 ui.label(f.name).classes("font-mono")
                 ui.label(f.metadata["help"]).classes("ish-muted text-sm")
-                over = config.overridden_by(session.path, f.name)
+                # The files of the owner decide what an index holds.
+                decides = f.metadata["scope"] == "index"
+                start = session.owner if decides else session.path
+                over = config.overridden_by(start, f.name)
                 if over is not None:
                     ui.label(f"{over} sets this, over your config file.").classes(
                         "ish-hit text-sm"

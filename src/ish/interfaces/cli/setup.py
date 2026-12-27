@@ -17,7 +17,7 @@ from pathlib import Path
 from ish.interfaces import setup
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain
-from ish.settings import ConfigError, Settings, load_settings, user_config_path
+from ish.settings import ConfigError, Settings, user_config_path
 
 Ask = Callable[[str], str]
 
@@ -95,6 +95,13 @@ def take_default(
     return True
 
 
+def settings_here() -> Settings:
+    """Return the settings that a search of the working directory takes."""
+    from ish.interfaces.python.api import Ish
+
+    return Ish().settings
+
+
 def walk(
     steps: Sequence[setup.Step],
     load: Callable[[], Settings],
@@ -149,7 +156,7 @@ def offer(
     interactive: Callable[[], bool] = _on_a_terminal,
     ask: Ask = input,
     steps: Sequence[setup.Step] | None = None,
-    load: Callable[[], Settings] = load_settings,
+    load: Callable[[], Settings] = settings_here,
 ) -> bool:
     """Offer the step called *name* after a command found its setting missing.
 
@@ -210,7 +217,7 @@ def main(
     path = user_config_path()
     chosen = steps or setup.steps(path=path)
     try:
-        settings = load_settings()
+        settings = settings_here()
     except ConfigError as exc:
         sys.stderr.write(f"ish setup: {plain(str(exc))}\n")
         return 1
@@ -228,7 +235,7 @@ def main(
     print(f"ish writes each choice to {_tilde(path)}")
     return walk(
         chosen,
-        load_settings,
+        settings_here,
         ask=ask,
         defaults=not args.ask,
         url=args.url.strip(),

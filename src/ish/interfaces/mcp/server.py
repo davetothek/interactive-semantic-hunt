@@ -847,16 +847,21 @@ class IshTools:
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
+        # A source beside the tree can give each result.
+        found = [chunk for chunk, _ in results]
+        note = note or session.left_out(found)
         if not results:
             return found_reply(
-                [], note, nothing=f"{NO_RESULTS} {query!r} under {root}.", entries=[]
+                [],
+                note,
+                nothing=f"{NO_RESULTS} {query!r} under {root}.",
+                entries=[],
             )
 
         # Write each path from the directory asked about. A caller in
         # another directory resolves it against that one, and the
         # working directory of a shared server means nothing to it.
         shape = str(arguments.get("format") or self._settings.format)
-        found = [chunk for chunk, _ in results]
         excerpts = (
             session.excerpts(found, query)
             if shape == "text"
@@ -920,7 +925,7 @@ class IshTools:
             files=session.files,
             credit_of=session.credit_of,
         )
-        return json.dumps(noted(reply, note), ensure_ascii=False)
+        return json.dumps(noted(reply, note or answer.note), ensure_ascii=False)
 
     def _with_source(self, tool: Tool) -> Tool:
         """Return *tool* with a ``source`` argument, when it reads either place."""
@@ -1226,10 +1231,9 @@ class IshTools:
         chunks = session.scan(**narrowing_of(arguments))
         if not chunks:
             return f"No source files found under {root}."
+        files = session.scan_files
         shape = str(arguments.get("format") or self._settings.format)
-        lines = [
-            render(chunk, shape, base=root, files=session.files) for chunk in chunks
-        ]
+        lines = [render(chunk, shape, base=root, files=files) for chunk in chunks]
         if shape == "text":
             lines += credit_lines((c.path for c in chunks), session.credit_of)
         return "\n".join(lines)
@@ -1286,7 +1290,7 @@ class IshTools:
             f"{status['empty_files']} with none\n"
             f"  languages: {breakdown or 'none'}\n"
             f"{grepable}"
-            f"  embedder : {self._settings.embedder}\n"
+            f"  embedder : {session.settings.embedder}\n"
             f"{self._where(root, status)}"
         )
 
@@ -2259,9 +2263,7 @@ def result_entries(
     lines alone imports no package to learn the credit of its source.
     """
     chunks = [chunk for chunk, _ in results]
-    summaries = result_summaries(
-        chunks, session.files, session.settings.encodings, texts
-    )
+    summaries = result_summaries(chunks, session.files, session.encodings_of, texts)
     entries = []
     for (chunk, score), summary in zip(results, summaries, strict=True):
         entry = described(chunk, session.link, session.kind_of, base, session.files)
@@ -2649,6 +2651,8 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
             transport = HttpTransport(*address, access.admit, access, trusted=trusted)
         # Over HTTP, the tools read the sources option as they start.
         tools = IshTools(settings, root, over_http=bool(args.http))
+        # The instructions name the files that the index leaves out.
+        decided = Ish(root, settings=settings).settings
     except ValueError as exc:
         log.error("%s", exc)
         log.debug("Traceback:", exc_info=True)
@@ -2661,7 +2665,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
         SERVER_NAME,
         installed_version(),
         tools.tools(),
-        agent_instructions(settings, over_http=bool(args.http)),
+        agent_instructions(decided, over_http=bool(args.http)),
         # A client over HTTP is on another machine, with a config of its own.
         None if args.http else client_meta(settings),
     )

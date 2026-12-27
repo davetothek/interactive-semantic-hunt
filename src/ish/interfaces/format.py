@@ -289,7 +289,7 @@ def summary_of(chunk: Chunk, text: str | None) -> str:
 def result_summaries(
     chunks: Sequence[Chunk],
     files: Files | None = None,
-    encodings: Sequence[str] = (),
+    encodings_of: Callable[[Path], Sequence[str]] = lambda _path: (),
     texts: Sequence[str | None] | None = None,
 ) -> list[str]:
     """Return the summary line of each of *chunks*, for a list of results.
@@ -316,7 +316,7 @@ def result_summaries(
         spans.setdefault(chunk.path, {}).setdefault(head, []).append(index)
     summaries = [""] * len(chunks)
     for path, by_head in spans.items():
-        texts_read = read_heads(path, list(by_head), encodings, files)
+        texts_read = read_heads(path, list(by_head), encodings_of(path), files)
         for indexes, text in zip(by_head.values(), texts_read, strict=True):
             # One summary for each head: the chunks of a file share a language.
             summary = summary_of(chunks[indexes[0]], text)

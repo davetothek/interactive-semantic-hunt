@@ -23,8 +23,10 @@ with task prefixes. The `add-embedder` skill walks through it.
 ## Rules
 
 - Import the backend's library inside `__init__`, never at module scope. An
-  extra may be absent, and the CLI turns the `ModuleNotFoundError` into a
-  line that names the extra.
+  extra may be absent, and `bootstrap.build_embedder()` turns the
+  `ModuleNotFoundError` into a `ModelUnavailable` that names the module.
+- Raise `ModelUnavailable` of the port for a model that this machine cannot
+  get. A refresh then leaves out the one tree that names it.
 - Do not add a client package for Ollama. Reach it with `urllib` through
   `adapters/_http.py`. Importing the `ollama` package cost 71 % of a warm
   query.

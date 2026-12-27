@@ -20,12 +20,16 @@ from ish.application.stored import (
     forget_index,
     forget_own_index,
     indexes_for,
+    owner,
+    recorded_scope,
+    rules_trees,
     sources_beside,
     stored_trees,
     sweep_vectors,
     text_tree,
     text_trees,
 )
+from ish.domain.chunk import Chunk
 from tests.unit.application.fake_source import FakeSource
 
 REPO = Path("/tmp/tree/repo")
@@ -51,6 +55,8 @@ class FakeCatalog:
         self.held: list[Path] = []
         self.locks: list[tuple[Path, bool]] = []
         self.during_wait: Callable[[], None] = lambda: None
+        # The tree of an index, and a chunk in it.
+        self.chunks: list[tuple[Path, Chunk]] = []
         # What another program does before the sweep locks the shared store.
         self.before_sweep: Callable[[], None] = lambda: None
 
@@ -86,6 +92,22 @@ class FakeCatalog:
         assert self.held == [entry.path], "the index goes with no lock"
         self.forgotten.append(entry)
         return [entry.path]
+
+    def holds(
+        self, tree: Path, path: Path, part: Sequence[int | str | None] = ()
+    ) -> bool:
+        return any(
+            (tree, path, *part) == (at, chunk.path, *chunk.identity[: len(part)])
+            for at, chunk in self.chunks
+        )
+
+    def entry(self, tree: Path) -> IndexEntry | None:
+        raise AssertionError("no rule of a tree asks this")
+
+    def holds_below(
+        self, tree: Path, folder: Path, passes: Callable[[Path], bool] | None = None
+    ) -> bool:
+        raise AssertionError("no rule of a tree asks this")
 
     def path_for(self, root: Path) -> Path:
         return self.directory / f"{root.name}.db"
@@ -373,7 +395,7 @@ class TestCoveredBy:
     nowhere: RepositoryCheckout = (None, None)
 
     def _tree(self, entries, path, *, federate=True) -> Path | None:
-        found = covered_by(entries, path, self.nowhere, federate=federate)
+        found = covered_by(entries, path, self.nowhere, Files(), federate=federate)
         return found and found.tree
 
     def test_a_path_with_no_index_is_covered(self) -> None:
@@ -383,9 +405,35 @@ class TestCoveredBy:
         assert self._tree([at(REPO), at(REPO / "src")], REPO / "src") is None
         assert self._tree([at(REPO), at(REPO / "src" / "a")], REPO / "src") is None
 
-    def test_federation_off_looks_above_alone(self) -> None:
-        entries = [at(REPO), at(REPO / "src")]
+    def test_federation_off_looks_at_no_index_below(self) -> None:
+        entries = [at(REPO), at(REPO / "src" / "a")]
         assert self._tree(entries, REPO / "src", federate=False) == REPO
+
+    def test_an_index_of_its_own_wins_with_federation_off(self) -> None:
+        """A refresh of the folder wrote the index above it with its own rules."""
+        entries = [at(REPO), at(REPO / "src")]
+        assert self._tree(entries, REPO / "src", federate=False) is None
+
+    def test_an_index_above_the_directory_of_the_sources_covers_none(self) -> None:
+        """The root of a source lies in the home of a user, which can be a tree."""
+        specs = REPO / "ish" / "trees" / "specs"
+        files = Files({specs: FakeSource()}, base=REPO / "ish" / "trees")
+        for entries, tree in (([at(REPO)], None), ([at(REPO), at(specs)], specs)):
+            found = covered_by(
+                entries, specs / "docs", self.nowhere, files, federate=False
+            )
+            assert (found and found.tree) == tree
+
+    def test_the_owner_is_the_tree_of_the_index_or_the_path(self) -> None:
+        def of(*entries: IndexEntry, federate: bool = True) -> Path:
+            path = REPO / "src"
+            return owner(entries, path, self.nowhere, Files(), federate=federate)
+
+        assert of() == REPO / "src"
+        assert of(at(REPO)) == REPO
+        assert of(at(REPO), at(REPO / "src")) == REPO / "src"
+        assert of(at(REPO), at(REPO / "src" / "a")) == REPO / "src"
+        assert of(at(REPO), at(REPO / "src" / "a"), federate=False) == REPO
 
 
 class TestTheTreeOfAText:
@@ -422,6 +470,55 @@ class TestTheTreeOfAText:
         assert text_tree([REPO / "docs"], REPO / "x.adoc", REPO) == REPO
         assert text_tree([], REPO / "x.adoc", REPO) == REPO
 
+    def test_the_rules_come_from_the_index_that_holds_the_chunk(self) -> None:
+        outer, inner = REPO / "src", REPO / "src" / "a"
+
+        def chunk(symbol: str = "X", end: int = 3, kind: str = "section") -> Chunk:
+            return Chunk(inner / "x.md", "", kind, "markdown", symbol, 1, end)
+
+        same = chunk()
+
+        def order(*held: tuple[Path, Chunk], asked: Chunk | None = same) -> list[Path]:
+            catalog = FakeCatalog()
+            catalog.chunks = list(held)
+            trees = [inner, REPO / "docs", outer]
+            return rules_trees(catalog, trees, inner / "x.md", asked)
+
+        # With no chunk, or the same one in both, the outer index decides.
+        assert order() == [outer, inner]
+        assert order((inner, chunk()), (outer, chunk())) == [outer, inner]
+        assert order((inner, chunk()), (outer, chunk()), asked=None) == [outer, inner]
+        # One index alone holds the chunk, at lines that the other one has too.
+        for other in (chunk("Y"), chunk(kind="page"), chunk(end=9)):
+            assert order((outer, other), (inner, chunk())) == [inner, outer]
+            assert order((outer, chunk()), (inner, other)) == [outer, inner]
+        # A source of a kept chat names no kind, so its lines decide.
+        kept = chunk(kind="")
+        assert order((outer, chunk(end=9)), (inner, chunk()), asked=kept) == [
+            inner,
+            outer,
+        ]
+        # Another chunk of the file still says which index read the file.
+        assert order((inner, chunk(end=9))) == [inner, outer]
+        assert order((inner, chunk()), asked=None) == [inner, outer]
+        assert rules_trees(FakeCatalog(), [outer], REPO / "x.md") == []
+
+
+class TestTheRepositoryOfAnIndex:
+    def test_what_the_index_records_wins(self) -> None:
+        entry = at(REPO, repository=GIT, checkout=REPO)
+        assert recorded_scope(entry, lambda tree: (None, None)) == (GIT, REPO)
+
+    def test_an_index_that_records_none_asks_about_its_tree(self) -> None:
+        asked: list[Path] = []
+
+        def identity_of(tree: Path) -> RepositoryCheckout:
+            asked.append(tree)
+            return GIT, REPO
+
+        assert recorded_scope(at(REPO), identity_of) == (GIT, REPO)
+        assert asked == [REPO]
+
 
 class TestIndexesFor:
     """A search reads the indexes of its own checkout only."""
@@ -452,17 +549,30 @@ class TestIndexesFor:
 class TestStoredTrees:
     def test_with_federation_off_the_tree_alone(self) -> None:
         entries = [at(REPO / "a", repository=GIT)]
-        found = stored_trees(entries, REPO, (GIT, REPO), federate=False)
+        found = stored_trees(entries, REPO, (GIT, REPO), Files(), federate=False)
         assert found == {REPO: GIT}
 
     def test_each_stored_tree_below_with_its_repository(self) -> None:
         entries = [at(REPO / "a", repository=GIT), at(REPO / "b")]
-        found = stored_trees(entries, REPO, (None, None), federate=True)
+        found = stored_trees(entries, REPO, (None, None), Files(), federate=True)
         assert found == {REPO / "a": GIT, REPO / "b": None}
 
     def test_nothing_stored_is_the_tree_itself(self) -> None:
-        found = stored_trees([], REPO, (GIT, None), federate=True)
+        found = stored_trees([], REPO, (GIT, None), Files(), federate=True)
         assert found == {REPO: GIT}
+
+    def test_a_folder_of_an_indexed_tree_is_that_tree(self) -> None:
+        above = at(REPO, repository=GIT)
+        found = stored_trees([above], REPO / "src", (GIT, None), Files(), federate=True)
+        assert found == {REPO: GIT}
+
+    def test_the_index_and_not_the_folder_names_the_repository(self) -> None:
+        """A server of the repository never refreshes the plain folder above it."""
+        for federate in (True, False):
+            found = stored_trees(
+                [at(REPO)], REPO / "src", (GIT, None), Files(), federate=federate
+            )
+            assert found == {REPO: None}
 
 
 class TestSourcesBeside:

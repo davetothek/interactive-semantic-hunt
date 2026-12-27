@@ -71,8 +71,9 @@ class TestSentenceTransformerEmbedder:
         assert str(failure.value) == (
             "The st backend cannot load 'org/name' from the files on this "
             "machine. ish does not download a model when only a config file in "
-            "the tree names it or its backend. To download it, run ish once with "
-            "'--embedder st --model org/name'."
+            "the tree names it or its backend. To download it, put "
+            'embedder = "st" and model = "org/name" in your own config file and '
+            "run ish once. You can then remove them again."
         )
 
     def test_a_failure_of_a_model_of_the_user_stays(self, mock_st: MagicMock) -> None:
@@ -192,7 +193,7 @@ class TestAFolderOfTheWorkingDirectory:
             ("./model", "./model"),
             ("../tree/model", "../tree/model"),
             ("/srv/model", "/srv/model"),
-            ("~/model", "'~/model'"),
+            ("~/model", "~/model"),
         ],
     )
     def test_a_model_of_a_tree_is_no_folder(
@@ -204,7 +205,7 @@ class TestAFolderOfTheWorkingDirectory:
             SentenceTransformerEmbedder.from_option(name, local_only=True)
         assert "does not load the folder" in str(failure.value)
         assert "names it or the backend" in str(failure.value)
-        assert f"--embedder st --model {written}" in str(failure.value)
+        assert f'embedder = "st" and model = "{written}"' in str(failure.value)
         mock_st.assert_not_called()
 
 

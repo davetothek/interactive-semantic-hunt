@@ -19,6 +19,12 @@ chunks it holds:
 ish index project/docs
 ```
 
+In a folder of a tree that has an index, `ish index` brings the index of that
+tree up to date. The folder gets no index of its own. When that index holds
+nothing of the folder, `ish index` says so. In a folder with no index and with
+indexes below it, `ish index` refreshes nothing and names `ish --refresh`, which
+refreshes the indexes below.
+
 Each index records the tree it was built from, so searching a directory also
 searches every index below it. Index the parts of a large project separately and
 search the whole from its root:

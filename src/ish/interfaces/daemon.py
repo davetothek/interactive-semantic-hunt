@@ -36,9 +36,10 @@ from ish.interfaces import heartbeat
 from ish.interfaces.busy import Pacer
 from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
+from ish.interfaces.python.api import Ish
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
-from ish.settings import ConfigError, Settings, index_settings, load_settings
+from ish.settings import ConfigError, Settings, load_settings
 
 log = logging.getLogger("ish.serve")
 
@@ -87,6 +88,8 @@ class Keeper:
         self._stopping = threading.Event()
         self._beat: threading.Thread | None = None
         self._embedder: Embedder | None = None
+        # The settings that built it.
+        self._warmed: Settings | None = None
         # When the next refresh is due: at once when the server starts.
         self._next = -math.inf
         # How long to wait before the next look at an index that another
@@ -247,15 +250,16 @@ class Keeper:
     def _warm(self) -> None:
         """Keep the model loaded, so the next query of a client pays no load.
 
-        Take the model of the index, as the refresh before this does.
-        Report a failure at INFO and leave it. The next query meets the
-        same failure and names it to the person waiting.
+        Take the settings of the session of the tree, as a client does. An
+        index above the tree that appears can bring another model. Report a
+        failure at INFO and leave it. The next query meets the same failure
+        and names it to the person waiting.
         """
         try:
-            if self._embedder is None:
-                self._embedder = bootstrap.build_embedder(
-                    index_settings(self._settings, self._root)
-                )
+            decided = Ish(self._root, settings=self._settings).settings
+            if self._embedder is None or decided != self._warmed:
+                self._embedder = bootstrap.build_embedder(decided)
+                self._warmed = decided
             self._embedder.embed_query(WARM_QUERY)
         except Exception as exc:  # noqa: BLE001 - a query reports it
             log.info("Cannot warm the backend: %s", exc)

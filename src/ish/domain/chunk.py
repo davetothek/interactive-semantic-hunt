@@ -40,6 +40,15 @@ class Chunk:
     place: Location | None = None
 
     @property
+    def identity(self) -> tuple[int, int, str, str | None]:
+        """Return what tells the chunk from the others of its file.
+
+        The lines alone do not. Two parsers can number the text of a PDF in
+        their own way, and each then gives another chunk at the same lines.
+        """
+        return self.start_line, self.end_line, self.kind, self.symbol
+
+    @property
     def location(self) -> Location:
         """Return where the chunk sits in its file.
 

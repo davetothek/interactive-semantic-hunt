@@ -17,6 +17,7 @@ from ish.application.ports.index_catalog import (
     IndexEntry,
     RepositoryCheckout,
 )
+from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ def covered_by(
     entries: Sequence[IndexEntry],
     path: Path,
     identity: RepositoryCheckout,
+    files: Files,
     *,
     federate: bool,
 ) -> IndexEntry | None:
@@ -82,12 +84,69 @@ def covered_by(
 
     Return None when *path* has an index of its own, or one below it,
     because a search then reads those. With *federate* off, a search
-    looks for neither. *identity* is the repository and the checkout of
-    *path*.
+    looks for none below it. *identity* is the repository and the checkout
+    of *path*.
+
+    The root of a tree on a server sits in the directory of the indexes,
+    which can be inside an indexed tree such as a home directory. *files*
+    tells such a path, and only an index of its own source covers it.
     """
-    if federate and indexes_for(entries, path, identity):
+    wanted = path.resolve()
+    if any(e.present and e.tree == wanted for e in entries):
         return None
-    return covering(entries, path, identity[1])
+    if federate and indexes_for(entries, wanted, identity):
+        return None
+    mount = files.mount_of(wanted)
+    if mount is not None:
+        entries = [e for e in entries if e.tree.is_relative_to(mount)]
+    return covering(entries, wanted, identity[1])
+
+
+def owner(
+    entries: Sequence[IndexEntry],
+    path: Path,
+    identity: RepositoryCheckout,
+    files: Files,
+    *,
+    federate: bool,
+) -> Path:
+    """Return the tree whose index holds the text of *path*, or *path* for none.
+
+    It is *path* itself when *path* has an index, and else the nearest
+    indexed tree above it. The config files of the owner decide what that
+    index holds, so each read and each refresh of *path* takes them.
+
+    With *federate*, it is *path* itself too when an index lies below
+    *path*. A search then reads the indexes below and not the one above, so
+    the files of that one do not count.
+    """
+    above = covered_by(entries, path, identity, files, federate=federate)
+    return path.resolve() if above is None else above.tree
+
+
+def recorded_scope(
+    entry: IndexEntry, identity_of: Callable[[Path], RepositoryCheckout]
+) -> RepositoryCheckout:
+    """Return the repository and the checkout that the index of *entry* belongs to.
+
+    An index records both. Ask *identity_of* for a tree that records none,
+    because it can be in a repository since then.
+    """
+    if entry.repository is not None:
+        return entry.repository, entry.checkout
+    return identity_of(entry.tree)
+
+
+def refreshed_with(
+    entry: IndexEntry | None, identity: RepositoryCheckout
+) -> Path | None:
+    """Return the repository whose server also refreshes the index of *entry*.
+
+    A server refreshes each index that records its repository. The owner of a
+    path can be a plain folder above a repository, and its index records none.
+    With no index, take the repository of *identity*, which a build records.
+    """
+    return identity[0] if entry is None else entry.repository
 
 
 def indexes_for(
@@ -132,7 +191,7 @@ def text_trees(
     file belongs to.
     """
     own = indexes_for(entries, resolved, identity) if federate else []
-    above = covered_by(entries, resolved, identity, federate=federate)
+    above = covered_by(entries, resolved, identity, files, federate=federate)
     beside = sources_beside(entries, resolved, files, federate=federate)
     return [*(e.tree for e in own), *([above.tree] if above else []), *beside]
 
@@ -146,26 +205,62 @@ def text_tree(trees: Sequence[Path], path: Path, root: Path) -> Path:
     outermost tree gives the same text on each read. That text can hold
     an include that the chunk of the inner index leaves as written.
     """
-    holding = [tree for tree in trees if path == tree or tree in path.parents]
-    return min(holding, key=lambda tree: len(tree.parts), default=root)
+    return min(holding(trees, path), key=lambda tree: len(tree.parts), default=root)
+
+
+def rules_trees(
+    catalog: IndexCatalog,
+    trees: Sequence[Path],
+    path: Path,
+    chunk: Chunk | None = None,
+) -> list[Path]:
+    """Return each of *trees* that holds *path*, in the order to read its text by.
+
+    The config files of a tree decide how its index divided a file. A file can
+    lie in a tree and in a tree inside it, and each index can leave out what
+    the other one holds. So ask *catalog*. First comes the tree whose index
+    holds *chunk*, or else a chunk at its lines, because a source of a kept chat
+    names no kind. With neither, or with no *chunk*, take the one that holds
+    another chunk of the file. So a source of a kept chat, and a line of a list
+    of results, read as the outermost tree does when both hold such a chunk.
+
+    When several do, take the outermost, as ``text_tree()`` does. A search of
+    that tree refreshes its index, and the index inside can be older than its
+    config. The others follow, the outermost first.
+    """
+    found = sorted(holding(trees, path), key=lambda tree: len(tree.parts))
+    whole = () if chunk is None else chunk.identity
+    for part in dict.fromkeys((whole, whole[:2], ())):
+        for tree in found:
+            if catalog.holds(tree, path, part):
+                return [tree, *(other for other in found if other != tree)]
+    return found
+
+
+def holding(trees: Sequence[Path], path: Path) -> list[Path]:
+    """Return each of *trees* that is *path* or holds it."""
+    return [tree for tree in trees if path == tree or tree in path.parents]
 
 
 def stored_trees(
     entries: Sequence[IndexEntry],
     root: Path,
     identity: RepositoryCheckout,
+    files: Files,
     *,
     federate: bool,
 ) -> dict[Path, Path | None]:
     """Return each stored tree a search of *root* reads, with its repository.
 
-    Take the stored indexes a search of *root* reads. With none, take
-    *root* itself, whose index a search reads or a build writes. A
+    Take the stored indexes a search of *root* reads. With none, take the
+    ``owner()`` of *root*, whose index a search reads or a build writes. A
     caller asks which of them a server keeps current. With *federate*
-    off, a search reads *root* alone.
+    off, a search reads the owner alone.
     """
     resolved = root.resolve()
-    own = {resolved: identity[0]}
+    top = owner(entries, resolved, identity, files, federate=federate)
+    entry = next((e for e in entries if e.tree == top), None)
+    own = {top: refreshed_with(entry, identity)}
     if not federate:
         return own
     found = {e.tree: e.repository for e in indexes_for(entries, resolved, identity)}

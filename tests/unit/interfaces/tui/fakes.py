@@ -91,9 +91,14 @@ class FakeSession:
         self.files = Files()
         self.missing: str | None = None
         self.beside = False
+        # What the session says of a folder that the index above leaves out.
+        self.outside: str | None = None
         self.no_model = False
         self.broken: Exception | None = None
         self.prepared = 0
+
+    def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
+        return self.settings.encodings
 
     def prepare(self, brief: bool = False) -> None:
         self.prepared += 1
@@ -114,6 +119,9 @@ class FakeSession:
 
     def reach(self) -> Reach:
         return Reach(self.missing, self.missing is not None and self.beside)
+
+    def left_out(self, found: Sequence[Chunk] = ()) -> str | None:
+        return self.outside
 
     def filters_of(self, query: str = "") -> Filters:
         _text, typed = parse_query(query)
@@ -272,6 +280,9 @@ class Session:
         self.rereads: dict[Path, Reread] = {}
         # The whole text of each file that a server gives, as read_file does.
         self.wholes: dict[Path, str] = {}
+
+    def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
+        return self.settings.encodings
 
     def prepare(self, brief: bool = False) -> None:
         if self.no_model:

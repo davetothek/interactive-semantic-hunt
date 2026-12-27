@@ -197,6 +197,14 @@ class Session(Protocol):
         """
         ...
 
+    def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
+        """Return the encodings to read *path* in, after UTF-8.
+
+        Give the *chunk* whose text you show, because two indexes can hold the
+        file and read it in two ways.
+        """
+        ...
+
     def kind_of(self, chunk: Chunk) -> str:
         """Return what *chunk* holds: code, doc, test, or config."""
         ...

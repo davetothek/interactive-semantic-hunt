@@ -11,6 +11,14 @@ from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 
+class ModelUnavailable(RuntimeError):
+    """Raise when the backend runs and does not have the model that it is given.
+
+    The name can come from the config file of one tree. So a refresh of
+    several trees leaves out that tree alone.
+    """
+
+
 @runtime_checkable
 class Embedder(Protocol):
     """Contract for generating text embeddings."""

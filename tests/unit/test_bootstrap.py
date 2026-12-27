@@ -363,7 +363,7 @@ class TestARefreshThatBuildsNothing:
         found = bootstrap.refresh_indexes(
             settings, tree / "inner", overrides=overrides, create=False
         )
-        assert found == [tree / "inner"]
+        assert found == [tree]
         assert listing(cache) == before
 
 
@@ -784,7 +784,7 @@ class TestAModelThatATreeNames:
         settings = load_settings(start=tmp_path, environ={"ISH_MODEL": "user/name"})
         with pytest.raises(RuntimeError) as failure:
             bootstrap.build_embedder(settings)
-        assert "'--embedder st --model user/name'" in str(failure.value)
+        assert 'embedder = "st" and model = "user/name"' in str(failure.value)
         library.SentenceTransformer.assert_called_once_with(
             "user/name", local_files_only=True
         )
@@ -2106,6 +2106,7 @@ class TestStoredTrees:
             bootstrap.catalog(settings).entries(),
             nested,
             (Path("/tmp/repo"), None),
+            Files(),
             federate=settings.federate,
         )
         assert found == {nested.resolve(): Path("/tmp/repo")}
@@ -2126,6 +2127,7 @@ class TestStoredTrees:
             bootstrap.catalog(settings).entries(),
             nested,
             bootstrap.repository_identity(nested),
+            Files(),
             federate=settings.federate,
         )
         assert list(found) == [(nested / "child").resolve()]

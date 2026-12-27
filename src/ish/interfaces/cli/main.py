@@ -57,7 +57,7 @@ def _session(args: CliArgs, settings: Settings | None = None) -> Ish:
     With ``--refresh``, ``main()`` refreshed the stored indexes before
     this, so the session reads what that refresh stored.
     """
-    session = Ish(args.path, settings=settings or args.settings)
+    session = Ish(args.path, settings=settings or args.settings, flags=args.overrides)
     if args.settings.refresh:
         session.take_as_current()
     return session
@@ -103,17 +103,24 @@ def _run_query(args: CliArgs) -> int:
             )
             sys.stdout.write(f"{line}\n")
         if shape == "text":
-            _write_credits(ish, found)
+            _write_credits(ish.credit_of, found)
+        _say_left_out(ish.left_out(found))
     return state
 
 
-def _write_credits(session: Session, chunks: Sequence[Chunk]) -> None:
+def _say_left_out(text: str | None) -> None:
+    """Warn with *text*, which says that the index above leaves the folder out."""
+    if text is not None:
+        log.warning("%s", text)
+
+
+def _write_credits(credit_of: CreditOf, chunks: Sequence[Chunk]) -> None:
     """Print each credit that the texts of *chunks* ask for, once, on stdout.
 
     Only the text shape shows a text. A line of the other two shapes is a
     result, and a program reads it.
     """
-    for line in credit_lines((c.path for c in chunks), session.credit_of):
+    for line in credit_lines((c.path for c in chunks), credit_of):
         sys.stdout.write(f"{line}\n")
 
 
@@ -222,6 +229,9 @@ def _run_ask(args: CliArgs) -> int:
             footer=footer,
             sources=sources,
         )
+        if state == 0:
+            # A tree with no index has said so before the search.
+            _say_left_out(answer.note)
         then = after_answer(
             args.settings,
             ish,
@@ -612,7 +622,7 @@ def _run_tui(args: CliArgs) -> int:
             root = _root_of(now, first, args)
             # A file can change while the picker is open, so the chat
             # refreshes the tree again.
-            settings = opening.after_a_refresh(now.session.settings, root)
+            settings = opening.after_a_refresh(now.session.settings)
             args = replace(args, path=root, settings=settings)
         if here and args.settings.no_cache:
             # The index lives in this session alone, so the chat reads it
@@ -674,15 +684,22 @@ def _run_index(args: CliArgs) -> int:
     """Build or refresh the index of the path, and say how many chunks it holds.
 
     Name ``ish-serve`` when it keeps the tree. It does the work then, and
-    the count is what it has stored so far.
+    the count is what it has stored so far. For a folder inside an indexed
+    tree, say which tree holds its files, or that the index leaves them out.
+    A folder with indexes below it alone gets none of its own, so say that
+    this run refreshed nothing.
     """
     cap_blas_threads()
     line = ProgressLine()
-    with Ish(args.path, settings=args.settings) as ish:
-        ish.index(on_progress=line.show)
+    with Ish(args.path, settings=args.settings, flags=args.overrides) as ish:
+        held = ish.index(on_progress=line.show)
         line.clear()
-        held = ish.held()
         kept = ish.kept_by()
+        owner, below, left_out = ish.owner, ish.read_below(), ish.left_out()
+    _say_left_out(left_out)
+    if owner != ish.path and left_out is None:
+        shown = plain_line(f"The index of {owner} holds {ish.path}.")
+        print(shown, file=sys.stderr)
     chunks = f"{held} chunk" if held == 1 else f"{held} chunks"
     if kept is not None:
         doing = f", {kept.refreshing}" if kept.refreshing else ""
@@ -694,8 +711,15 @@ def _run_index(args: CliArgs) -> int:
             file=sys.stderr,
         )
         return 0
-    held_line = plain_line(f"The index of {args.path} holds {chunks}.")
-    print(held_line, file=sys.stderr)
+    said = f"The index of {owner} holds {chunks}."
+    if below:
+        indexes = "1 index" if len(below) == 1 else f"{len(below)} indexes"
+        said = (
+            f"{owner} has no index of its own, so ish index refreshed nothing. "
+            f"A search of it reads the {indexes} below it, with {chunks}. "
+            f"To refresh what it reads, run: ish --refresh {owner}"
+        )
+    print(plain_line(said), file=sys.stderr)
     return 0
 
 
@@ -756,17 +780,18 @@ def _run_scan(args: CliArgs) -> int:
     ish = Ish(args.path, settings=args.settings)
     shape = args.settings.format
     chunks = ish.scan()
+    files = ish.scan_files
     for chunk in chunks:
         shown = render(
             chunk,
             shape,
-            files=ish.files,
+            files=files,
             openable=False,
             terminal=on_terminal(shape),
         )
         sys.stdout.write(f"{shown}\n")
     if shape == "text":
-        _write_credits(ish, chunks)
+        _write_credits(files.credit_of, chunks)
     return 0
 
 
@@ -893,8 +918,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.settings.refresh:
             cap_blas_threads()
             line = ProgressLine()
-            with Ish(args.path, settings=args.settings) as ish:
-                ish.refresh_all(line.show, args.overrides)
+            with Ish(args.path, settings=args.settings, flags=args.overrides) as ish:
+                ish.refresh_all(line.show)
             line.clear()
         if args.command == INDEX:
             return _run_index(args)
@@ -909,13 +934,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.interactive:
             return _run_tui(args)
         return _run_scan(args)
-    except ModuleNotFoundError as exc:
-        log.error(
-            "Embedder backend %r is not installed: %s. "
-            "Install the matching optional dependency.",
-            args.settings.embedder,
-            exc,
-        )
     except Exception as exc:
         log.error("%s", exc)
         log.debug("Traceback:", exc_info=True)
