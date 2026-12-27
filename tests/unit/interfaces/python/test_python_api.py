@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -673,9 +674,11 @@ class TestAnIndexInMemoryBesideAServer:
         (below / "part.py").write_text("def part():\n    pass\n")
         with Ish(below, settings=Settings(git=False)) as stored:
             # The server of the parent reaches this tree, so build it directly.
-            bootstrap.build_search(stored.settings, below, create=True).build_index(
-                below
-            )
+            # An open index keeps its log files, which the listing below compares.
+            with closing(
+                bootstrap.build_search(stored.settings, below, create=True)
+            ) as search:
+                search.build_index(below)
         files = sorted(data.rglob("*"))
         with _ish(kept) as ish:
             held = ish.index()
