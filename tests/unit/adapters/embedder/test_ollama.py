@@ -351,7 +351,59 @@ class TestFailures:
         message = str(exc_info.value)
         assert "ollama serve" not in message
         assert "OLLAMA_HOST" in message
+        assert "ollama_host" in message
         assert "gpu-box" in message
+
+    @pytest.mark.parametrize(
+        ("replies", "message"),
+        [
+            ([urllib.error.URLError("refused")], "Cannot reach Ollama at"),
+            ([TimeoutError("slow")], "did not answer within"),
+            ([b"<html>"], "reply that is not JSON"),
+            ([404, urllib.error.URLError("refused")], "did not complete the pull"),
+        ],
+    )
+    def test_each_message_shows_the_address_through_shown_url(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        replies: list[Exception | bytes | int],
+        message: str,
+    ) -> None:
+        """This path can work, and ``shown_url()`` reads it as a password."""
+        left = list(replies)
+
+        def reply(request, timeout=None):  # noqa: ARG001
+            now = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(now, bytes):
+                return _response_raw(now)
+            if isinstance(now, int):
+                raise urllib.error.HTTPError("u", now, "no", {}, io.BytesIO(b""))
+            raise now
+
+        monkeypatch.setattr(_http, "open_request", reply)
+        embedder = OllamaEmbedder(host="gpu.example:1/hunter2@api", pull=True)
+        with pytest.raises(RuntimeError, match=message) as caught:
+            embedder.embed_documents(["a"])
+        said = caplog.text + str(caught.value)
+        assert "http://...@api" in str(caught.value)
+        assert ("Pulling it" in said) is (replies[0] == 404)
+        assert "hunter2" not in said
+
+    def test_an_address_that_is_not_valid_ends_at_once(
+        self,
+        recorder: Recorder,
+        no_sleep: list[float],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """No second attempt and no start of the daemon can correct it."""
+        with pytest.raises(RuntimeError) as caught:
+            OllamaEmbedder(host="bob:hunter2@127.0.0.1:1").embed_documents(["a"])
+        assert str(caught.value) == (
+            "Cannot reach Ollama at http://127.0.0.1:1: the address is not valid. "
+            "Give a host and a port, with no user and no query."
+        )
+        assert (recorder.requests, no_sleep, caplog.text) == ([], [], "")
 
     def test_model_missing_says_to_pull_it(
         self, monkeypatch: pytest.MonkeyPatch

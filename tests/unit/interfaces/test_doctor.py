@@ -114,6 +114,20 @@ class TestEmbedder:
         assert check.detail == "nomic-embed-text answers a query in 250 ms."
         assert seen[0].ollama_pull is False
 
+    def test_the_address_of_a_daemon_shows_no_secret(self) -> None:
+        backend = Embedder()
+        backend.host = "http://bob:hunter2@gpu.example:1/ollama?key=hunter2"
+        (check,) = doctor.check_embedder(Settings(), lambda _s: backend, lambda: 1.0)
+        assert check.detail == (
+            "nomic-embed-text at http://gpu.example:1/ollama answers a query in 0 ms."
+        )
+        (check,) = doctor.check_language_model(
+            Settings(language_model="ollama"), lambda _s: backend
+        )
+        assert check.detail == (
+            "ollama: nomic-embed-text at http://gpu.example:1/ollama"
+        )
+
     def test_an_embedder_that_cannot_answer_fails(self) -> None:
         (check,) = doctor.check_embedder(
             Settings(), lambda _s: Embedder("connection refused")

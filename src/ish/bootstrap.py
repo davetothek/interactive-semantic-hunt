@@ -555,6 +555,7 @@ def build_embedder(settings: Settings) -> Embedder:
             pull=settings.ollama_pull,
             runtime=runtime_dir(),
             **({"local_only": True} if of_a_tree else {}),
+            **({"host": settings.ollama_host} if settings.ollama_host else {}),
         )
     except ModuleNotFoundError as exc:
         raise ModelUnavailable(
@@ -640,6 +641,7 @@ def call_options(settings: Settings) -> CallOptions:
         check_effort=settings.check_effort,
         fallback_model=settings.claude_fallback_model,
         claude=settings.claude_command,
+        ollama_host=settings.ollama_host,
         timeout=settings.answer_timeout,
         budget_chars=settings.ask_chars,
         resume=settings.resume_turns,
@@ -1670,8 +1672,14 @@ def refresh_indexes(
                 refresh.note_left_out(tree, None)
 
     def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
-        # Each tree writes to its own index, so federation must be off.
-        per_tree = replace(settings_of(tree), federate=False, refresh=False)
+        # Each tree writes to its own index, so federation must be off. The
+        # text of the tree goes to the daemon that the queries of *settings* use.
+        per_tree = replace(
+            settings_of(tree),
+            federate=False,
+            refresh=False,
+            ollama_host=settings.ollama_host,
+        )
         try:
             if files.mount_of(tree) is None:
                 return build_search(per_tree, tree, identity=identity, create=create)

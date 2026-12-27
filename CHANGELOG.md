@@ -14,6 +14,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   window answers, and so does `ish gui` where no desktop window can open.
   `--port N` chooses the port of such a tab, so an SSH tunnel can stay the
   same.
+- `ollama_host` names the Ollama daemon for the embedder and the language
+  model. It wins over the variable `OLLAMA_HOST`. A config file in a tree
+  cannot set it, because the daemon gets the text of the tree and each query.
+- `ish doctor` shows the address of the Ollama daemon.
 
 ### Changed
 
@@ -48,11 +52,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   nothing itself. A chat that you open from the picker still refreshes the tree.
 - ish names an unknown option of a config file once in a process. Before,
   `ish serve` named it in each refresh.
+- An address of the Ollama daemon that holds a user or a query gives an error,
+  and ish sends no request. Before, a proxy got the user and the password in
+  clear text.
 
 ### Fixed
 
 - Ctrl-C ends `ish-gui` with one line and exit 130, as it ends `ish gui`.
   It printed a traceback.
+- An error about the Ollama daemon shows no user, no password, and no query of
+  its address.
 - A refresh after a change of `model` or `embedder` embeds each stored chunk
   with the new model. Before, a search by meaning missed each unchanged file
   until `ish index --reindex`.

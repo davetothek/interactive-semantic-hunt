@@ -48,6 +48,8 @@ class CallOptions:
         fallback_model: The model claude-cli asks when the model of the
             call is overloaded, or empty for none.
         claude: The command that runs Claude Code.
+        ollama_host: The address of the Ollama daemon, or empty for the
+            one that ``OLLAMA_HOST`` or the default names.
         timeout: Seconds a call may take, or 0 for the default of the
             backend.
         budget_chars: Characters of chunk text one answer may send. A
@@ -67,6 +69,7 @@ class CallOptions:
     check_effort: str = ""
     fallback_model: str = ""
     claude: str = DEFAULT_CLAUDE
+    ollama_host: str = ""
     timeout: float = 0.0
     budget_chars: int = DEFAULT_BUDGET_CHARS
     resume: bool = False

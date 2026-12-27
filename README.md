@@ -47,7 +47,8 @@ ollama serve
 The default model is `nomic-embed-text`. When the daemon does not have it,
 the first search or index run pulls it, about 270 MB. Set
 `ollama_pull = false` to pull it yourself with `ollama pull nomic-embed-text`.
-Set `OLLAMA_HOST` to reach a daemon elsewhere.
+Set `ollama_host` in your config file, or the variable `OLLAMA_HOST`, to
+[reach a daemon elsewhere](https://davetothek.github.io/interactive-semantic-hunt/configuration/#name-the-ollama-daemon).
 
 Two other backends need no daemon:
 

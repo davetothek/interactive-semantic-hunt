@@ -280,6 +280,17 @@ class Settings:
             action="boolean_optional",
         ),
     )
+    ollama_host: str = field(
+        default="",
+        metadata=_opt(
+            EMBEDDING,
+            "Address of the Ollama daemon, as host:port or a URL, for the "
+            "embedder and the language model. Empty takes OLLAMA_HOST, then "
+            "this machine.",
+            tree=False,
+            metavar="HOST",
+        ),
+    )
     limit: int = field(
         default=5,
         metadata=_opt(
@@ -2060,11 +2071,13 @@ def refused_from_a_tree(options: Iterable[Field[Any]]) -> tuple[str, ...]:
 # the credentials of the user go. A tree that sets an action, such as
 # forget, deletes an index or embeds one again on a plain query. A tree
 # that names a language model, allows one, or lets it read files chooses
-# who gets the text of the tree. A tree that sets the directory of the
-# indexes chooses the stored text that a search and an answer read. A
-# tree that names the trees of `ish serve` makes it read a folder outside
-# the tree. The pull of a model, the question to PyPI, and the parsers of
-# the user are choices for the machine, and hold for every tree.
+# who gets the text of the tree. A tree that names the Ollama daemon
+# chooses where that text and each query go. A tree that sets the
+# directory of the indexes chooses the stored text that a search and an
+# answer read. A tree that names the trees of `ish serve` makes it read a
+# folder outside the tree. The pull of a model, the question to PyPI, and
+# the parsers of the user are choices for the machine, and hold for every
+# tree.
 NOT_FROM_A_TREE = refused_from_a_tree(fields(Settings))
 
 # The start of a `link_base` that a file in a tree may set. A person opens

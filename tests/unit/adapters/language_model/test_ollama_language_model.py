@@ -105,6 +105,13 @@ class TestConfiguration:
         with pytest.raises(LanguageModelError, match="gpu.example.com"):
             OllamaLanguageModel("qwen3:8b")
 
+    def test_a_refused_host_shows_no_secret(self) -> None:
+        """The model is built with no request, so `ish doctor` sees it too."""
+        said = "http://gpu.example: the address is not valid"
+        with pytest.raises(LanguageModelError, match=said) as caught:
+            _model(host="bob:hunter2@gpu.example?key=hunter2")
+        assert "hunter2" not in str(caught.value)
+
     def test_the_default_host_is_local(self, recorder) -> None:
         assert OllamaLanguageModel("qwen3:8b").host == "http://localhost:11434"
 
@@ -174,6 +181,31 @@ class TestFailures:
 
     def test_an_unreachable_daemon(self, recorder) -> None:
         self._fails(recorder, urllib.error.URLError("refused"), "refused")
+
+    @pytest.mark.parametrize(
+        ("error", "message"),
+        [
+            (TimeoutError(), "did not answer within"),
+            (urllib.error.URLError("refused"), "Cannot reach Ollama at"),
+            (None, "reply that is not JSON"),
+        ],
+    )
+    def test_each_message_shows_the_address_through_shown_url(
+        self, recorder, error, message
+    ) -> None:
+        """This path can work, and ``shown_url()`` reads it as a password."""
+        recorder.error = error
+        recorder.reply = b"<html>"
+        with pytest.raises(LanguageModelError, match=message) as caught:
+            _model(host="127.0.0.1:1/hunter2@api").answer("q?", SOURCES)
+        assert "http://...@api" in str(caught.value)
+        assert "hunter2" not in str(caught.value)
+
+    def test_an_address_that_is_not_valid_gets_no_request(self, recorder) -> None:
+        with pytest.raises(LanguageModelError, match="address is not valid") as caught:
+            _model(host="127.0.0.1:1?key=hunter2").answer("q?", SOURCES)
+        assert "hunter2" not in str(caught.value)
+        assert recorder.requests == []
 
     def test_a_reply_that_is_not_json(self, recorder) -> None:
         recorder.reply = b"<html>"

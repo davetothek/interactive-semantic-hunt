@@ -28,6 +28,8 @@ _START = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]*")
 # can hold a token.
 _QUERY = re.compile(r"[?#][^ ]*")
 _WORD = re.compile(r"[^ ]*")
+# The end of a user part. A library decodes the second form.
+_AT = re.compile(r"@|%40")
 # The user part at the start of a URL after its scheme. A colon with no port
 # after it starts a password, which can hold any character but a space. So it
 # ends at the last "@" of the word. A user with no password ends before the
@@ -77,7 +79,8 @@ def _open_part(rest: str) -> str:
     That "@" can also be a part of the path, of the query, or of the words
     after the URL.
     """
-    user, _at, place = rest.rpartition("@")
+    place = _AT.split(rest)[-1]
+    user = rest.removesuffix(place)
     if _QUERY.search(user):
         # The "@" can be in a query, and then a token goes on after it.
         return "..." + _WORD.sub("", place, count=1)

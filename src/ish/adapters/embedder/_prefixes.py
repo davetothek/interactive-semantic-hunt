@@ -64,6 +64,7 @@ class PrefixingEmbedder:
         pull: bool = False,
         runtime: Path | None = None,
         local_only: bool = False,
+        host: str | None = None,
     ) -> "PrefixingEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 
@@ -76,6 +77,8 @@ class PrefixingEmbedder:
         With *local_only*, a backend that gets its model by itself
         downloads nothing, and raises ``RuntimeError`` for a model that is
         not on this machine. A backend with a daemon ignores it.
+        *host* is the address of the daemon, or None for the default of the
+        backend. A backend that embeds in its own process ignores it.
         Each backend reads the options its own way, so each defines this.
         """
         raise NotImplementedError

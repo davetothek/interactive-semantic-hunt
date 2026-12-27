@@ -1659,9 +1659,9 @@ class TestTheOptionsOfAnIndex:
     """The scope of an option agrees with the code that makes an index."""
 
     # What these functions read that changes no stored chunk and no vector:
-    # where the index is, whether there is one, and whether ish may get a
-    # model that is not on the machine.
-    OTHERS = frozenset({"cache_dir", "no_cache", "ollama_pull"})
+    # where the index is, whether there is one, whether ish may get a
+    # model that is not on the machine, and which daemon runs it.
+    OTHERS = frozenset({"cache_dir", "no_cache", "ollama_pull", "ollama_host"})
 
     def test_an_index_reads_the_options_of_index_scope_alone(
         self, tmp_path: Path, monkeypatch

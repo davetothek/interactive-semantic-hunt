@@ -66,6 +66,7 @@ that concerns your machine, and not the one tree, is yours too:
 | `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
 | `language_model`, `allowed_language_models`, `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model` | the model that gets the text of the tree |
 | `answer_tools` | to let the model read the files of the tree |
+| `ollama_host` | the server that gets the text of the tree and each query |
 | `cache_dir` | the stored index that a search and an answer read |
 | `ask_trace` | the file that gets the text of each prompt |
 | `auth`, `login_days`, `trusted_proxy`, each `ldap_*` option | how a server signs its users in |
@@ -895,6 +896,33 @@ the folder.
 A change of `pdf_parser` reads every file again, as a new chunk division
 does, and embeds only the text it has never seen.
 
+## Name the Ollama daemon
+
+ish sends its requests to the Ollama daemon of this machine, on port 11434.
+To use another daemon, name it in `~/.config/ish/config.toml`:
+
+```toml
+ollama_host = "gpu.example:11434"
+```
+
+Give a host and a port, or a URL that starts with `http://` or `https://`.
+An address that holds a user, a password, a query, or a fragment gives an
+error, and ish sends no request.
+
+The daemon gets the text of each chunk and each query. So a config file in
+a tree [cannot set this option](#what-a-file-in-a-tree-cannot-set). As with
+each such option, `--ollama-host` and `ISH_OLLAMA_HOST` set it too.
+
+The option wins over `OLLAMA_HOST`, the variable of Ollama. With neither,
+ish uses this machine. The `ollama` command reads the variable alone. To
+pull a model by hand into another daemon, set `OLLAMA_HOST` for that
+command.
+
+The embedder and the `ollama` language model use the same address. The
+language model refuses a daemon that is not on this machine. `ish doctor`
+shows the address with no user and no query. A program that runs, such as
+`ish serve` or `ish mcp`, keeps its address until it starts again.
+
 ## Pull a missing embedding model
 
 The Ollama daemon serves only the models that it has pulled. When it does
@@ -924,8 +952,8 @@ in the tree chooses the backend, with `embedder`, ish also treats a model
 that you name as one of the tree. Then set `embedder` in the same way as
 `model`. When you name no model, the backend takes its default model.
 
-ish pulls on the daemon that `OLLAMA_HOST` names, which can be another
-machine. The `llama.cpp` and `st` backends download their models
+ish pulls on [the daemon that it uses](#name-the-ollama-daemon), which can
+be another machine. The `llama.cpp` and `st` backends download their models
 themselves, so the option does not apply to them. They too download no
 model that only a config file in a tree names. They load it when it is on
 this machine already. If it is not, the error gives the command that

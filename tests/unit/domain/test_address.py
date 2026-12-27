@@ -87,6 +87,7 @@ class TestShownUrl:
             ("https://a.invalid/x.git", "https://a.invalid/x.git"),
             ("https://user:pw@a.invalid/x", "https://a.invalid/x"),
             ("https://user:p@w@a.invalid/x", "https://a.invalid/x"),
+            ("https://user:pw%40a.invalid/x", "https://a.invalid/x"),
             ("https://user:p/w@a.invalid/x", "https://...@a.invalid/x"),
             ("https://user:p w@a.invalid/x", "https://a.invalid/x"),
             ("https://user:p?w@a.invalid/x", "https://..."),
