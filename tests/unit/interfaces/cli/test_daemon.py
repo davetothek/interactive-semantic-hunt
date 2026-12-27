@@ -203,15 +203,19 @@ class TestStatus:
         )
 
     @pytest.mark.parametrize("action", program.ACTIONS)
-    def test_windows_has_no_channel_yet(self, local, capsys, action: str) -> None:
-        fields = {"obstacle": "platform", "path": "daemon.lock"}
+    def test_a_disk_with_no_locks_is_no_free_lock(
+        self, local, capsys, action: str
+    ) -> None:
+        """Nobody can tell whether a daemon runs, so a restart starts no second one."""
+        fields = {"obstacle": "locks", "path": "/data/daemon.lock"}
         local.absent = NoDaemon(Absence.BLOCKED, fields)
         assert run(["daemon", action]) == 1
-        assert capsys.readouterr() == (
-            "",
-            "ish daemon: This program cannot reach an ish daemon, because ish has no "
-            "channel to a daemon on Windows yet.\n",
+        said = capsys.readouterr()
+        assert said.out == ""
+        assert said.err.startswith(
+            "ish daemon: This program cannot reach an ish daemon"
         )
+        assert "/data/daemon.lock" in said.err
 
 
 class TestStop:
@@ -371,6 +375,26 @@ class TestStop:
         said = capsys.readouterr().err
         assert f"Its daemon.json names the process {other.pid}." in said
         assert "ish service stop" in said
+
+    @pytest.mark.parametrize("windows", [False, True])
+    def test_it_says_how_a_person_ends_what_ish_cannot(
+        self, local, held, signals, monkeypatch, capsys, windows: bool
+    ) -> None:
+        """A signal of Windows ends any process at once, so ish sends none there."""
+        monkeypatch.setattr(program, "on_windows", lambda: windows)
+        # What ``daemon_has()`` gives for each process of Windows.
+        monkeypatch.setattr(processes, "daemon_has", lambda _pid: False)
+        held()
+        local.absent = NoDaemon(Absence.SILENT)
+        assert run(["daemon", "stop"]) == 1
+        assert signals == []
+        end = "End it where you started it, or run: ish service stop"
+        if windows:
+            end += (
+                ". Or end the process in the Task Manager, when the column Command "
+                "line shows ish.interfaces.daemon or ish daemon"
+            )
+        assert capsys.readouterr().err.endswith(f"daemon of yours. {end}\n")
 
     def test_a_daemon_that_nothing_names_stays(self, local, held, capsys) -> None:
         held()

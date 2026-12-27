@@ -52,6 +52,8 @@ class Manager:
                 errors="replace",
                 check=False,
                 timeout=self._seconds,
+                # A program with no console, such as the window, opens none.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ServiceError(f"Cannot run {' '.join(words)}: {exc}") from exc

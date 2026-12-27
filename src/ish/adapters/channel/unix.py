@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ish.adapters.channel._daemon_lock import DIRECTORY_MODE, DaemonLock
+from ish.adapters.channel._daemon_lock import DIRECTORY_MODE, TAKE_SECONDS, DaemonLock
 from ish.adapters.channel._errors import unreachable
 from ish.adapters.channel._parts import part_of
 from ish.application.ports.channel import (
@@ -45,11 +45,6 @@ from ish.application.ports.channel import (
 
 # Who may connect to the socket: the user alone.
 SOCKET_MODE = 0o600
-
-# How long a daemon that starts looks for the lock, and opens its doorway
-# again when it loses the lock. A program that only asks whether a daemon
-# runs holds the lock for an instant.
-TAKE_SECONDS = 1.0
 
 # How many programs can wait for the daemon to accept them.
 BACKLOG = 64
@@ -180,6 +175,9 @@ class UnixDoorway:
     ) -> None:
         """Own the socket *listening*, whose *file* goes to *path* under *lock*."""
         listening.setblocking(False)
+        self.address = str(path)
+        # The directory says who may connect.
+        self.key = ""
         self._socket = listening
         self._path = path
         self._file = file

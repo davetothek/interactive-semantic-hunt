@@ -225,11 +225,12 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/chunk_source/mcp.py` | Chunks from the index of an ish server, over MCP |
 | Adapter | `src/ish/adapters/chunk_source/_client.py` | One tool call to an MCP server over HTTP, and the ways it fails |
 | Adapter | `src/ish/adapters/_mcp.py` | What each client of an MCP server sends: the opening, and the form of a request |
-| Adapter | `src/ish/adapters/starter/detached.py`, `_environment.py` | `DetachedStarter`: start the daemon in a session of its own, with no stream of the program. `passed_on()`, the variables that the daemon gets |
+| Adapter | `src/ish/adapters/starter/detached.py`, `_environment.py` | `DetachedStarter`: start the daemon in a session of its own, with no stream of the program, and on Windows through a first process that ends, `_first.py`. `passed_on()`, the variables that the daemon gets |
 | Adapter | `src/ish/adapters/daemon/mcp.py` | `McpDaemon`: find the daemon that runs, call it over a channel, and say why no answer comes. It starts one when the program gives it a start, one for all its threads. One thread gives the states of the trees that a program follows |
 | Adapter | `src/ish/adapters/channel/unix.py` | A channel and a doorway over a Unix socket: who may connect, the limits of a line, and a peer that does not read |
+| Adapter | `src/ish/adapters/channel/pipe.py` | A channel and a doorway over a named pipe of Windows, through `multiprocessing.connection` with no pickle: the key that each side proves, and a peer that does not read or says nothing. Tests on Linux run it over a Unix socket |
 | Adapter | `src/ish/adapters/channel/_daemon_lock.py` | `DaemonLock`, which lets one daemon run for each data directory, and raises where the disk has no locks |
-| Adapter | `src/ish/adapters/channel/_daemon_file.py` | Write, read, and delete the record of the daemon that runs, a JSON file in the data directory |
+| Adapter | `src/ish/adapters/channel/_daemon_file.py` | Write, read, and delete the record of the daemon that runs, a JSON file in the data directory. On Windows it holds the key of the pipe |
 | Adapter | `src/ish/adapters/channel/_parts.py` | `part_of()`: the name of a file of the daemon before its rename, and the delete of the parts that a kill left |
 | Adapter | `src/ish/adapters/channel/_errors.py` | An error of the system as an error of the channel port |
 | Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): the writer in `store.py`, the reader in `reader.py`, the queries of both in `_queries.py`, how a file opens to read in `_open.py`, the tables in `_schema.py`, its matrix file in `_matrix.py`, the lock of its writer in `_lock.py`, the time of its last complete check in `_checked.py` |

@@ -1,4 +1,4 @@
-"""Test each call and each notification of the daemon, over a real socket."""
+"""Test each call and each notification of the daemon, over a real channel."""
 
 import json
 import threading
@@ -20,7 +20,8 @@ from ish.application.progress import EMBED, Progress
 from ish.interfaces.daemon import tools
 from tests.unit.interfaces.daemon.talking import RECORD, SOON, Held, Talking
 
-ONE, TWO = Path("/p/one"), Path("/p/two")
+# A path of Windows is absolute only with a drive.
+ONE, TWO = Path("/p/one").absolute(), Path("/p/two").absolute()
 SECRET = "hunter2"
 
 
@@ -29,7 +30,7 @@ def test_the_handshake_says_which_daemon_answers(talking: Talking) -> None:
     assert hello["serverInfo"] == {"name": "ish-daemon", "version": "1.2.3"}
     assert hello["_meta"] == {
         "control": messages.CONTROL,
-        "index": "/data/ish",
+        "index": str(RECORD.index),
         "pid": 42,
         "prefix": "/venv",
         "started_by": "person",

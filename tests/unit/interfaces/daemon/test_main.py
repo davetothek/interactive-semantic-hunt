@@ -26,6 +26,7 @@ from ish.application.ports.channel import DaemonRecord, Doorway, StartedBy, Unre
 from ish.application.ports.daemon import Absence, NoDaemon, StopReason
 from ish.application.ports.indexer import Owner, Plan, StepCallback
 from ish.interfaces import daemon, heartbeat, log_file, signals
+from ish.interfaces.daemon._files import running_beside
 from ish.paths import state_dir
 from ish.settings import user_config_path
 from tests.kept_paths import at_once
@@ -265,6 +266,77 @@ class TestAnotherDaemon:
         assert (f"The process {pid} keeps {other} current" in said) is not dead
         assert indexer.stopped == ([True, True] if dead else [])
 
+    @pytest.mark.parametrize(
+        ("windows", "held", "others", "starts"),
+        [
+            pytest.param(True, False, 0, True, id="ended"),
+            pytest.param(True, True, 0, False, id="runs"),
+            pytest.param(True, False, 1, False, id="another-program"),
+            # A person can delete the lock file of a daemon that runs there.
+            pytest.param(False, False, 0, False, id="posix"),
+        ],
+    )
+    def test_a_daemon_that_somebody_ended_on_windows_holds_up_no_start(
+        self,
+        serve,
+        tmp_path: Path,
+        monkeypatch,
+        capsys,
+        windows: bool,
+        held: bool,
+        others: int,
+        starts: bool,
+    ) -> None:
+        """Its status stays, and nobody can ask there whether a process runs."""
+        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
+        monkeypatch.setattr(daemon, "on_windows", lambda: windows)
+        monkeypatch.setattr(daemon, "LOCK_SECONDS", 0.0)
+        indexer = serve(tmp_path)
+        pid = os.getpid() + 1
+        first = bootstrap.build_daemon_lock()
+        assert first.take()
+        bootstrap.write_daemon(replace(RECORD, pid=pid))
+        for number in range(1 + others):
+            tree = tmp_path / str(number)
+            status = heartbeat.Status(tree=tree, pid=pid + number, updated=time.time())
+            heartbeat.write(heartbeat.status_for(tree), status)
+        if not held:
+            first.free()
+        assert daemon.main([]) == 0
+        assert indexer.visited == [tmp_path] * starts
+        said = f"The process {pid + others} keeps"
+        assert (said in capsys.readouterr().err) is not starts
+        assert first.taken() is held
+        # The record names the new daemon now, so only this keeps the next start free.
+        gone = heartbeat.status_for(tmp_path / "0")
+        assert gone.exists() is not (windows and not held)
+        first.free()
+
+    def test_a_status_that_another_program_reads_stops_no_start(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """Windows deletes no file that is open."""
+
+        def refuses(path: Path) -> None:
+            raise PermissionError(path)
+
+        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
+        monkeypatch.setattr(heartbeat, "remove", refuses)
+        pid = os.getpid() + 1
+        status = heartbeat.Status(tree=tmp_path, pid=pid, updated=time.time())
+        heartbeat.write(heartbeat.status_for(tmp_path), status)
+        assert running_beside(tmp_path, lambda _pid: True) is None
+
+    def test_a_record_that_nobody_can_read_ends_no_daemon(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        def fails() -> None:
+            raise Unreachable("denied", tmp_path)
+
+        monkeypatch.setattr(daemon, "on_windows", lambda: True)
+        monkeypatch.setattr(bootstrap, "read_daemon", fails)
+        assert daemon._ended(lambda seconds: True, 1) is False
+
     def test_the_second_of_two_that_start_at_once_ends(
         self, serve, tmp_path: Path, monkeypatch, capsys
     ) -> None:
@@ -306,7 +378,6 @@ class TestAnotherDaemon:
         assert "Start no second ish daemon." in capsys.readouterr().err
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
 class TestThePrograms:
     """A program finds the daemon in ``daemon.json``, and calls it."""
 
@@ -693,7 +764,13 @@ class TestTheLogOfADaemonOfAHost:
         assert not (tmp_path / "other").exists()
 
 
+posix = pytest.mark.skipif(
+    os.name != "posix", reason="Windows has a pipe, with no file and no long path"
+)
+
+
 class TestNoDoorway:
+    @posix
     def test_it_keeps_its_trees_and_says_so_once(
         self, serve, tmp_path: Path, monkeypatch, capsys
     ) -> None:
@@ -704,7 +781,7 @@ class TestNoDoorway:
         assert capsys.readouterr().err.count("No program can call this") == 1
         assert bootstrap.read_daemon() is None
 
-    @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
+    @posix
     def test_a_program_finds_the_daemon_and_learns_why(
         self, serve, tmp_path: Path, monkeypatch, build_daemon
     ) -> None:
@@ -728,7 +805,6 @@ class TestNoDoorway:
         assert absent.fields["pid"] == str(os.getpid())
         assert absent.fields["obstacle"] == "long"
 
-    @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
     def test_the_record_holds_the_reason_that_a_program_does_not_meet(
         self, serve, short_runtime_dir: Path, monkeypatch
     ) -> None:
@@ -769,7 +845,7 @@ class TestNoDoorway:
         said = replace(RECORD, obstacle="shared", obstacle_path=str(tmp_path))
         assert found == bootstrap.read_daemon() == said
 
-    @pytest.mark.skipif(os.name != "posix", reason="Windows has no channel")
+    @posix
     def test_a_record_that_nobody_can_write_closes_the_doorway(
         self, serve, tmp_path: Path, short_runtime_dir, monkeypatch, capsys
     ) -> None:

@@ -18,6 +18,7 @@ import pytest
 
 from ish import bootstrap, programs
 from ish.adapters import _http
+from ish.adapters.channel import pipe
 from ish.adapters.parser import PARSERS
 from ish.adapters.parser.python import PythonParser
 from ish.adapters.service_manager import SERVICE_MANAGERS
@@ -3933,17 +3934,43 @@ class TestTheChannelToTheDaemon:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "link"))
         assert bootstrap.daemon_socket() == second
 
-    def test_windows_has_no_channel(self, monkeypatch) -> None:
+    def test_windows_opens_a_pipe_whose_key_only_the_record_holds(
+        self, short_runtime_dir, monkeypatch
+    ) -> None:
+        """A program that has the address alone does not reach the daemon."""
         monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
+        if os.name == "posix":
+            # The library takes a Unix socket for such a name.
+            name = str(short_runtime_dir.parent / "0.pipe")
+            monkeypatch.setattr(pipe, "pipe_name", lambda: name)
         lock = bootstrap.build_daemon_lock()
-        for reach in (
-            lambda: bootstrap.build_doorway(lock),
-            lambda: bootstrap.build_channel("a.sock"),
-        ):
+        doorway = bootstrap.build_doorway(lock)
+        record = replace(
+            self._record(bootstrap.daemon_socket()), address=doorway.address
+        )
+
+        def refused() -> str:
             with pytest.raises(Unreachable) as said:
-                reach()
-            assert said.value.kind == "platform"
-        assert not lock.taken()
+                bootstrap.build_channel(doorway.address)
+            return said.value.kind
+
+        assert refused() == "absent"
+        bootstrap.write_daemon(replace(record, key="00"))
+        assert refused() == "absent"
+        with monkeypatch.context() as patch:
+            # Such a record names no pipe of a daemon, so nobody connects to one.
+            patch.setattr(pipe, "connect", lambda *_given: pytest.fail("It connects"))
+            for other in ({"key": ""}, {"address": "x", "key": doorway.key}):
+                bootstrap.write_daemon(replace(record, **other))
+                assert refused() == "absent"
+        bootstrap.write_daemon(replace(record, key=doorway.key))
+        program = bootstrap.build_channel(doorway.address)
+        accepted = doorway.accept()
+        program.send("status")
+        assert accepted.receive(60) == "status"
+        for each in (program, accepted, doorway):
+            each.close()
+        lock.free()
 
 
 class TestTheStartOfTheDaemon:
@@ -3968,12 +3995,11 @@ class TestTheStartOfTheDaemon:
         )
         return did
 
-    @pytest.mark.skipif(os.name != "posix", reason="Windows has no start yet")
     def test_a_free_lock_starts_the_module_of_the_daemon(
         self, build_starter, did
     ) -> None:
         build_starter(Settings()).start()
-        command = [*bootstrap.daemon_command(), "--detached"]
+        command = [*bootstrap.daemon_command(console=True), "--detached"]
         assert did == [self.LIMIT, command]
         # The look leaves the lock to the daemon.
         lock = bootstrap.build_daemon_lock()
@@ -3981,6 +4007,16 @@ class TestTheStartOfTheDaemon:
         build_starter(Settings()).start()
         lock.free()
         assert did == [self.LIMIT, command, self.LIMIT]
+
+    def test_the_daemon_gets_the_python_with_a_console(
+        self, build_starter, did, monkeypatch
+    ) -> None:
+        """With no console, each git that it runs opens a window on Windows."""
+        monkeypatch.setattr(
+            programs, "python", lambda _platform, *, console: f"console={console}"
+        )
+        build_starter(Settings()).start()
+        assert did[1][0] == "console=True"
 
     def test_the_option_turns_the_start_off(self, build_starter, did) -> None:
         with pytest.raises(NoDaemon) as absent:
@@ -3998,14 +4034,6 @@ class TestTheStartOfTheDaemon:
         with pytest.raises(ConfigError, match="It takes auto or never"):
             build_starter(load_settings(projects=False))
         assert did == []
-
-    def test_windows_gets_no_start(self, build_starter, did, monkeypatch) -> None:
-        """No program could call the daemon there."""
-        monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
-        with pytest.raises(NoDaemon) as absent:
-            build_starter(Settings()).start()
-        assert absent.value.fields["obstacle"] == "platform"
-        assert did == [self.LIMIT]
 
     def test_a_search_loads_nothing_that_starts_a_daemon(self) -> None:
         code = (
@@ -4029,7 +4057,9 @@ class TestTheServiceOfTheUser:
 
     def test_each_system_has_its_manager(self, monkeypatch) -> None:
         """Each manager runs the Python of its own system."""
-        monkeypatch.setattr(programs, "python", lambda platform="none": platform)
+        monkeypatch.setattr(
+            programs, "python", lambda platform="none", *, console: platform
+        )
         for platform, manager in SERVICE_MANAGERS.items():
             built = bootstrap.build_service_manager(platform)
             assert isinstance(built, manager)

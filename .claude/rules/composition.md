@@ -32,9 +32,11 @@ paths:
   `build_chunk_source()` are the only readers of the token file of the
   client, `token_file()`.
 - `build_doorway()` and `build_channel()` are the one way to the channel
-  between a program and the daemon. They raise `Unreachable` on Windows.
-  They import their adapter inside the function, so a search loads no
-  channel. `daemon_socket()` alone decides the name of the socket file,
+  between a program and the daemon. They alone choose the socket or, on Windows,
+  the pipe. They import their adapter inside the function, so a search loads no
+  channel. The key of a pipe is a secret. Only `_enter()` of the daemon writes it,
+  into `daemon.json`, and only `build_channel()` reads it. No log, error, status, or
+  command line holds it. `daemon_socket()` alone decides the name of the socket file,
   and a program reads the address through `read_daemon()`. The daemon deletes
   its record with `forget_daemon()`, which takes the lock that it holds.
 - `daemon_log()` alone names the log file of a daemon that a host started, makes
@@ -52,8 +54,8 @@ paths:
   `adapters/starter/` take the real starter and let it start a daemon.
 - `daemon_command()` alone makes the command line of the daemon.
   `build_service_manager()` gives it to the manager, and `build_starter()` to
-  the detached start. So no adapter names an
-  interface. It imports the registry inside the function, so a search loads
+  the detached start. That start takes the Python with a console and hides the
+  console. So no adapter names an interface. It imports the registry inside the function, so a search loads
   no service manager.
 - `build_watch_list()` gives the adapter the functions that read and write
   `watch_trees`, and the check that a write has an effect. `src/ish/config_file.py` alone writes a config file, and

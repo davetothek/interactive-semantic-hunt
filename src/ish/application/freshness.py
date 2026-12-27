@@ -144,7 +144,6 @@ _OBSTACLES = {
     "shorter directory",
     "locks": "{path} is on a disk that has no file locks. Set XDG_DATA_HOME to a "
     "directory on a local disk",
-    "platform": "ish has no channel to a daemon on Windows yet",
     "failed": "the system gives an error for {path}",
 }
 """What each ``Obstacle`` of the channel says after "because"."""

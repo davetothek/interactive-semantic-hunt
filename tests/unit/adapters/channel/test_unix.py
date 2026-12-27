@@ -20,9 +20,6 @@ from ish.adapters.channel import unix
 from ish.adapters.channel._daemon_lock import DaemonLock
 from ish.adapters.channel.unix import UnixChannel, UnixDoorway, connect, open_doorway
 from ish.application.ports.channel import (
-    MAX_LINE_FROM_DAEMON,
-    MAX_LINE_TO_DAEMON,
-    Channel,
     ChannelClosed,
     Doorway,
     DoorwayTaken,
@@ -30,21 +27,12 @@ from ish.application.ports.channel import (
     Unreachable,
 )
 from ish.interfaces.signals import terminated_as_interrupt
-
-# How long a test waits for a thread that must end.
-SOON = 30
+from tests.unit.adapters.channel.conftest import SOON, in_a_thread
 
 
 @pytest.fixture()
 def path(short_dir) -> Path:
     return short_dir / "run" / "daemon-0123456789ab.sock"
-
-
-@pytest.fixture()
-def lock(short_dir) -> Iterator[DaemonLock]:
-    held = DaemonLock(short_dir / "daemon.lock")
-    yield held
-    held.free()
 
 
 @pytest.fixture()
@@ -64,30 +52,6 @@ def pair(path, doorway) -> Iterator[tuple[UnixChannel, UnixChannel]]:
     daemon.close()
 
 
-def _on_a_thread(call: Callable[[], object]) -> Callable[[], object]:
-    """Run *call* on a thread. Return a function that waits for its answer.
-
-    An error of the call is its answer.
-    """
-    answers: list[object] = []
-
-    def run() -> None:
-        try:
-            answers.append(call())
-        except Exception as exc:
-            answers.append(exc)
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-
-    def answer() -> object:
-        thread.join(SOON)
-        assert not thread.is_alive()
-        return answers[0]
-
-    return answer
-
-
 class Waits:
     """Tell when a thread starts to wait in ``poll()``."""
 
@@ -103,20 +67,6 @@ class Waits:
 
 
 class TestALine:
-    def test_it_goes_both_ways(self, pair) -> None:
-        program, daemon = pair
-        assert isinstance(program, Channel)
-        program.send('{"id": 1}')
-        program.send("blåbær 🚀")
-        assert daemon.receive(SOON) == '{"id": 1}'
-        assert daemon.receive(SOON) == "blåbær 🚀"
-        daemon.send("")
-        assert program.receive(None) == ""
-
-    def test_no_line_in_time_is_none(self, pair) -> None:
-        program, _ = pair
-        assert program.receive(0) is None
-
     def test_a_part_of_a_line_waits_for_its_rest(self) -> None:
         raw, end = socket.socketpair()
         with raw:
@@ -188,21 +138,6 @@ class TestTheLimitOfALine:
             channel.close()
             assert raw.recv(100) == b"too long\n"
 
-    def test_each_side_has_its_own(self, pair) -> None:
-        """A line of the daemon can be longer than a line of a program."""
-        program, daemon = pair
-        long = "x" * (MAX_LINE_TO_DAEMON + 1)
-        assert len(long) < MAX_LINE_FROM_DAEMON
-        sent = _on_a_thread(lambda: daemon.send(long))
-        assert program.receive(SOON) == long
-        assert sent() is None
-        sent = _on_a_thread(lambda: program.send(long))
-        with pytest.raises(LineTooLong) as said:
-            daemon.receive(SOON)
-        assert said.value.most == MAX_LINE_TO_DAEMON
-        daemon.close()
-        sent()
-
 
 class TestAPeerThatDoesNotRead:
     LINE = "x" * 8 * 1024 * 1024
@@ -260,7 +195,7 @@ class TestAPeerThatDoesNotRead:
         waits = Waits(monkeypatch)
         with raw:
             channel = UnixChannel(end, 100, send_seconds=SOON)
-            sent = _on_a_thread(lambda: channel.send(self.LINE))
+            sent = in_a_thread(lambda: channel.send(self.LINE))
             assert waits.started.wait(SOON)
             raw.sendall(b"call\n")
             assert channel.receive(SOON) == "call"
@@ -269,32 +204,6 @@ class TestAPeerThatDoesNotRead:
 
 
 class TestTheEndOfAChannel:
-    def test_what_the_peer_sent_before_it_arrives(self, pair) -> None:
-        program, daemon = pair
-        daemon.send("stopping")
-        daemon.close()
-        assert program.receive(SOON) == "stopping"
-        with pytest.raises(ChannelClosed):
-            program.receive(SOON)
-        with pytest.raises(ChannelClosed):
-            program.send("status")
-
-    def test_a_peer_that_goes_with_a_line_unread_is_an_end(self, pair) -> None:
-        """The system can report that as a reset and not as an end."""
-        program, daemon = pair
-        program.send("status")
-        daemon.close()
-        with pytest.raises(ChannelClosed):
-            program.receive(SOON)
-
-    def test_a_close_wakes_the_thread_that_receives(self, pair, monkeypatch) -> None:
-        program, _ = pair
-        waits = Waits(monkeypatch)
-        received = _on_a_thread(lambda: program.receive(None))
-        assert waits.started.wait(SOON)
-        program.close()
-        assert isinstance(received(), ChannelClosed)
-
     @pytest.mark.parametrize("call", ["receive", "send"])
     def test_the_socket_stays_open_while_a_thread_waits_on_it(
         self, monkeypatch, call
@@ -334,7 +243,7 @@ class TestTheEndOfAChannel:
             channel = UnixChannel(Recorded(fileno=end.detach()), 100)
             gate = "_receiving" if call == "receive" else "_sending"
             monkeypatch.setattr(channel, gate, Gate())
-            answer = _on_a_thread(
+            answer = in_a_thread(
                 lambda: channel.receive(None) if call == "receive" else channel.send("")
             )
             assert waiting.wait(SOON)
@@ -342,27 +251,6 @@ class TestTheEndOfAChannel:
             leave.set()
             assert isinstance(answer(), ChannelClosed)
         assert order == ["the thread leaves", "the socket closes"]
-
-    def test_a_line_that_came_before_the_close_is_not_given_after_it(
-        self, pair
-    ) -> None:
-        """A thread of the daemon would take a call from a closed channel."""
-        program, daemon = pair
-        program.send("one")
-        program.send("two")
-        assert daemon.receive(SOON) == "one"
-        daemon.close()
-        with pytest.raises(ChannelClosed):
-            daemon.receive(SOON)
-
-    def test_a_closed_channel_stays_closed(self, pair) -> None:
-        program, _ = pair
-        program.close()
-        program.close()
-        with pytest.raises(ChannelClosed):
-            program.receive(0)
-        with pytest.raises(ChannelClosed):
-            program.send("status")
 
 
 class TestWhoMayConnect:
@@ -470,49 +358,6 @@ class TestOpenADoorway:
         doorway = open_doorway(path, lock)
         connect(path).close()
         doorway.close()
-
-    def test_a_second_daemon_leaves_the_doorway_of_the_first(
-        self, path, doorway, lock, monkeypatch
-    ) -> None:
-        monkeypatch.setattr(unix, "TAKE_SECONDS", 0.0)
-        with pytest.raises(DoorwayTaken) as said:
-            open_doorway(path, DaemonLock(lock.path))
-        assert said.value.path == lock.path
-        assert doorway.intact()
-        connect(path).close()
-
-    def test_a_daemon_that_starts_waits_for_a_program_that_tests_the_lock(
-        self, path, lock
-    ) -> None:
-        now = [0.0]
-        program = DaemonLock(lock.path)
-        assert program.take()
-
-        def pause(_seconds: float) -> None:
-            now[0] += 0.9
-            program.free()
-
-        starting = DaemonLock(lock.path, clock=lambda: now[0], pause=pause)
-        doorway = open_doorway(path, starting)
-        assert now[0] == 0.9
-        connect(path).close()
-        doorway.close()
-        starting.free()
-
-    def test_a_daemon_whose_lock_file_is_gone_leaves_the_doorway_of_the_next(
-        self, path, doorway, lock, monkeypatch
-    ) -> None:
-        """Each of the two would take the doorway back without end."""
-        monkeypatch.setattr(unix, "TAKE_SECONDS", 0.0)
-        lock.path.unlink()
-        second = DaemonLock(lock.path)
-        next_one = open_doorway(path, second)
-        assert not doorway.intact()
-        with pytest.raises(DoorwayTaken):
-            open_doorway(path, lock)
-        assert next_one.intact()
-        next_one.close()
-        second.free()
 
     @pytest.mark.parametrize("length", [108, 300])
     def test_a_path_that_is_too_long_says_so(self, path, lock, length) -> None:
@@ -667,7 +512,7 @@ class TestALockFileThatGoesWhileADoorwayOpens:
 def _reach(path: Path, doorway: UnixDoorway) -> None:
     """Make sure that a program at *path* reaches *doorway*."""
     program = connect(path)
-    accepted = _on_a_thread(doorway.accept)()
+    accepted = in_a_thread(doorway.accept)()
     assert isinstance(accepted, UnixChannel)
     program.send("status")
     assert accepted.receive(SOON) == "status"
@@ -696,8 +541,8 @@ class TestTheEndOnASignal:
                 program.receive(None)
             else:
                 program.send("status")
-        assert _on_a_thread(doorway.close)() is None
-        assert _on_a_thread(program.close)() is None
+        assert in_a_thread(doorway.close)() is None
+        assert in_a_thread(program.close)() is None
 
 
 class TestADoorway:
@@ -747,7 +592,7 @@ class TestADoorway:
         self, path, doorway, monkeypatch
     ) -> None:
         waits = Waits(monkeypatch)
-        accepted = _on_a_thread(doorway.accept)
+        accepted = in_a_thread(doorway.accept)
         assert waits.started.wait(SOON)
         doorway.close()
         doorway.close()
@@ -756,13 +601,6 @@ class TestADoorway:
         assert not path.exists()
         with pytest.raises(ChannelClosed):
             doorway.accept()
-
-    def test_the_close_leaves_each_channel_open(self, pair, doorway) -> None:
-        """The daemon opens another doorway while its programs go on."""
-        program, daemon = pair
-        doorway.close()
-        program.send("status")
-        assert daemon.receive(SOON) == "status"
 
     def test_a_close_during_a_close_does_nothing(
         self, path, doorway, monkeypatch

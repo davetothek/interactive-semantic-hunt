@@ -9,7 +9,7 @@ An error holds a kind and its fields, and no sentence. The caller knows
 what the person asked for, so the caller writes the text.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
@@ -30,7 +30,6 @@ Obstacle = Literal[
     "directory",
     "long",
     "locks",
-    "platform",
     "failed",
 ]
 """Why a program cannot reach or open a doorway.
@@ -42,7 +41,6 @@ Obstacle = Literal[
 - ``directory``: the place of the directory holds a link or a file.
 - ``long``: the system takes no address of that length.
 - ``locks``: the disk has no file locks.
-- ``platform``: ish has no channel for this system.
 - ``failed``: another error of the system, which is the cause of this one.
 """
 
@@ -57,7 +55,12 @@ class DaemonRecord:
 
     *address* is where its doorway is. *prefix* is the install of Python
     that it runs from, and *index* the directory of the indexes that it
-    writes. *started* is wall-clock time. No field holds a secret.
+    writes. *started* is wall-clock time.
+
+    *key* opens the doorway, and it is the one secret here. The daemon makes it at
+    each start, and only the file of the record holds it. No repr shows it. Give it
+    to no log, status, error, or command line. It is empty where the directory of
+    the doorway keeps other users out.
 
     A daemon whose doorway does not open gives the reason in *obstacle* and
     *obstacle_path*, which are the kind and the path of its ``Unreachable``.
@@ -72,6 +75,7 @@ class DaemonRecord:
     started_by: StartedBy
     obstacle: Obstacle | None = None
     obstacle_path: str = ""
+    key: str = field(default="", repr=False)
 
 
 class ChannelClosed(Exception):
@@ -145,7 +149,14 @@ class Channel(Protocol):
 
 @runtime_checkable
 class Doorway(Protocol):
-    """Contract for the place where programs reach the daemon."""
+    """Contract for the place where programs reach the daemon.
+
+    *address* and *key* are what a program needs to connect, as ``DaemonRecord``
+    holds them.
+    """
+
+    address: str
+    key: str
 
     def accept(self) -> Channel:
         """Wait for the next program, and return its channel.

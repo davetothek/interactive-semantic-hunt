@@ -887,6 +887,7 @@ DAEMON_LOG = "daemon.log"
 def daemon_socket() -> Path:
     """Return the socket file of the daemon of this data directory.
 
+    Linux and macOS have one. On Windows the daemon opens a pipe, and no file.
     The name holds a digest of the data directory. Two data directories of
     one user then never share a socket. Only a daemon that starts calls
     this: a program finds the daemon through ``read_daemon()``.
@@ -924,33 +925,35 @@ def build_doorway(lock: "DaemonLock") -> "Doorway":
 
     Take the lock when *lock* does not hold it. Raise ``DoorwayTaken`` when
     another daemon holds it. Raise ``Unreachable`` when the doorway does not
-    open, and on Windows, for which ish has no channel.
+    open. On Windows the doorway is a pipe, whose name and key are new each time.
     """
-    path = daemon_socket()
-    _refuse_windows(path)
-    from ish.adapters.channel.unix import open_doorway
+    if on_windows():
+        from ish.adapters.channel import pipe
 
-    return open_doorway(path, lock)
+        return pipe.open_doorway(lock)
+    from ish.adapters.channel import unix
+
+    return unix.open_doorway(daemon_socket(), lock)
 
 
 def build_channel(address: str) -> "Channel":
     """Connect to the daemon at *address*, as ``read_daemon()`` gives it.
 
-    Raise ``Unreachable`` when nobody listens there, and on Windows.
+    Raise ``Unreachable`` when nobody listens there. On Windows, read the key of
+    the pipe from the record, so no caller holds it. A record of another address
+    says that the daemon at *address* is gone. A record with no key names no pipe.
     """
-    path = Path(address)
-    _refuse_windows(path)
-    from ish.adapters.channel.unix import connect
-
-    return connect(path)
-
-
-def _refuse_windows(path: Path) -> None:
-    """Raise ``Unreachable`` on Windows, for which ish has no channel."""
     if on_windows():
+        from ish.adapters.channel import pipe
         from ish.application.ports.channel import Unreachable
 
-        raise Unreachable("platform", path)
+        record = read_daemon()
+        if record is None or record.address != address or not record.key:
+            raise Unreachable("absent", Path(address))
+        return pipe.connect(address, record.key)
+    from ish.adapters.channel import unix
+
+    return unix.connect(Path(address))
 
 
 def read_daemon() -> "DaemonRecord | None":
@@ -986,17 +989,11 @@ def build_daemon(
     With *settings*, each call raises ``NoDaemon`` when the daemon writes the
     indexes in another directory than *settings* name. With None, take the
     daemon that runs, whatever directory it writes. With *starter*, a call that
-    finds no daemon starts one. A program that only looks gives none. On Windows,
-    each call says that ish has no channel, and starts nothing.
+    finds no daemon starts one. A program that only looks gives none.
     """
     from ish.adapters.daemon.mcp import McpDaemon
 
-    lock = build_daemon_lock()
-
-    def runs() -> bool:
-        _refuse_windows(lock.path)
-        return lock.taken()
-
+    runs = build_daemon_lock().taken
     index = None if settings is None else index_dir(settings).resolve()
     start = None if starter is None else starter.start
     return McpDaemon(read_daemon, build_channel, runs, index, start=start)
@@ -1031,7 +1028,6 @@ def build_starter(settings: Settings) -> "DaemonStarter":
     def free() -> bool:
         """Take the lock as a daemon would, and free it at once."""
         lock = build_daemon_lock()
-        _refuse_windows(lock.path)
         try:
             return lock.take()
         finally:
@@ -1039,7 +1035,7 @@ def build_starter(settings: Settings) -> "DaemonStarter":
 
     return DaemonStarter(
         build_service_manager(seconds=SERVICE_SECONDS),
-        DetachedStarter([*daemon_command(), "--detached"]),
+        DetachedStarter([*daemon_command(console=True), "--detached"]),
         free,
         allowed=settings.daemon != "never",
     )
@@ -1049,12 +1045,13 @@ def build_starter(settings: Settings) -> "DaemonStarter":
 DAEMON = "ish.interfaces.daemon"
 
 
-def daemon_command(platform: str = sys.platform) -> list[str]:
+def daemon_command(platform: str = sys.platform, *, console: bool = False) -> list[str]:
     """Return the command line of the daemon.
 
-    ``-P`` runs no module of the directory that the daemon starts in.
+    ``-P`` runs no module of the directory that the daemon starts in. *console* is
+    the one of ``programs.python()``, for a caller that hides the console.
     """
-    return [programs.python(platform), "-P", "-m", DAEMON]
+    return [programs.python(platform, console=console), "-P", "-m", DAEMON]
 
 
 def build_service_manager(

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.channel import _daemon_file
 from ish.adapters.channel._daemon_file import read_record, write_record
 from ish.application.ports.channel import DaemonRecord, Unreachable
 
@@ -39,6 +40,62 @@ def test_a_program_reads_what_the_daemon_wrote(path) -> None:
     write_record(path, again)
     assert read_record(path) == again
     assert list(path.parent.iterdir()) == [path]
+
+
+def test_the_key_of_the_doorway_comes_back(path) -> None:
+    held = replace(RECORD, key="0123abcd")
+    write_record(path, held)
+    assert read_record(path) == held
+    assert "0123abcd" not in repr(read_record(path))
+    # A record of a socket names no key.
+    raw = json.loads(path.read_text())
+    del raw["key"]
+    path.write_text(json.dumps(raw))
+    assert read_record(path) == RECORD
+
+
+@pytest.fixture()
+def pauses(monkeypatch) -> list[float]:
+    """Each pause of a call that Windows refuses. No test waits for one."""
+    made: list[float] = []
+    monkeypatch.setattr(_daemon_file.time, "sleep", made.append)
+    return made
+
+
+@pytest.mark.parametrize("refusals", [1, _daemon_file.TRIES - 1])
+def test_a_file_that_another_program_has_open_gets_more_tries(
+    path, monkeypatch, pauses, refusals: int
+) -> None:
+    """Windows renames no file over one that a program reads, and reads none then."""
+
+    def refused_first(real):
+        def call(*given):
+            if len(pauses) < limit:
+                raise PermissionError(errno.EACCES, "in use")
+            return real(*given)
+
+        return call
+
+    limit = refusals
+    monkeypatch.setattr(os, "replace", refused_first(os.replace))
+    write_record(path, RECORD)
+    limit += refusals
+    monkeypatch.setattr(Path, "read_bytes", refused_first(Path.read_bytes))
+    assert read_record(path) == RECORD
+    assert pauses == [_daemon_file.PAUSE_SECONDS] * 2 * refusals
+
+
+def test_a_file_that_stays_closed_is_an_error(path, monkeypatch, pauses) -> None:
+    write_record(path, RECORD)
+
+    def refused(*_given: object) -> None:
+        raise PermissionError(errno.EACCES, "in use")
+
+    monkeypatch.setattr(Path, "read_bytes", refused)
+    with pytest.raises(Unreachable) as said:
+        read_record(path)
+    assert said.value.kind == "denied"
+    assert len(pauses) == _daemon_file.TRIES - 1
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows has no mode bits")

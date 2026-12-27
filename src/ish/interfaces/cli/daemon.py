@@ -38,6 +38,7 @@ from ish.interfaces.cli.watch import HOW_TO_START
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.vocabulary import index_words, state_in_daemon
+from ish.paths import on_windows
 from ish.settings import ConfigError, load_settings
 
 ACTIONS = ("status", "stop", "restart")
@@ -54,6 +55,12 @@ KILL_SECONDS = 5.0
 LOOK_SECONDS = 0.5
 """How long to wait for the lock before a look at who holds it."""
 
+TASK_MANAGER = (
+    ". Or end the process in the Task Manager, when the column Command line shows "
+    "ish.interfaces.daemon or ish daemon"
+)
+"""The advice on Windows, where ish cannot tell what a process is, and ends none."""
+
 SERVICE = "service"
 
 STARTERS = {
@@ -65,8 +72,8 @@ STARTERS = {
 HELP = """\
 status   show which daemon runs, and how each index is. The exit code is 1
          when no daemon answers.
-stop     end the daemon. When it does not answer, end its process. The
-         service starts a new one at the next login.
+stop     end the daemon. When it does not answer, end its process on Linux and
+         macOS. The service starts a new one at the next login.
 restart  end the daemon when one runs, and start one in the background, through
          the service when it is installed. With daemon = "never", start none but
          a daemon of the service. The exit code is 1 when no daemon starts.
@@ -251,11 +258,13 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
     """End the daemon that runs, and wait until its lock is free.
 
     Return None when no daemon runs. Ask first. A daemon that does not answer or
-    does not end gets SIGTERM, and then SIGKILL. Another daemon can wait for the
-    lock and take it, as after two programs start one at the same time. End that
-    one too when it holds the lock at a look. It can also take the lock just after
-    this function found it free, and then it goes on. Raise ``CannotStop`` when one
-    still runs, and ``NoDaemon`` when nobody can tell whether one runs.
+    does not end gets SIGTERM, and then SIGKILL. On Windows it gets no signal. A
+    signal ends any process at once there, and nothing shows that the process is a
+    daemon. Another daemon can wait for the lock and take it, as after two programs
+    start one at the same time. End that one too when it holds the lock at a look. It
+    can also take the lock just after this function found it free, and then it goes
+    on. Raise ``CannotStop`` when one still runs, and ``NoDaemon`` when nobody can
+    tell whether one runs.
     """
     lock = bootstrap.build_daemon_lock()
 
@@ -296,6 +305,7 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
         return Ended(pid, index, started_by, "")
     for by, seconds in (("SIGTERM", TERM_SECONDS), ("SIGKILL", KILL_SECONDS)):
         # Ask again before each signal: another program can have the pid by now.
+        # The answer is always no on Windows.
         if pid is None or not processes.daemon_has(pid):
             break
         with contextlib.suppress(ProcessLookupError):
@@ -306,4 +316,5 @@ def end_daemon(reason: StopReason = StopReason.ASKED) -> Ended | None:
     raise CannotStop(
         f"An ish daemon still runs, and ish cannot end it. Its daemon.json {process}. "
         f"ish signals only a process that is an ish daemon of yours. {END_BY_HAND}"
+        f"{TASK_MANAGER if on_windows() else ''}"
     )

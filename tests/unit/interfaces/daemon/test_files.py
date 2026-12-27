@@ -273,7 +273,8 @@ class TestAnotherDaemon:
         self, tmp_path: Path, index: str | None
     ) -> None:
         said = self.running(index=None if index is None else tmp_path)
-        assert _files.running_beside(tmp_path) == said
+        assert _files.running_beside(tmp_path, lambda pid: False) == said
+        assert _files.running_beside(tmp_path, lambda pid: pid == said.pid) is None
 
     @pytest.mark.parametrize(
         "changes",
@@ -288,7 +289,7 @@ class TestAnotherDaemon:
         self, tmp_path: Path, changes: dict
     ) -> None:
         self.running(**changes)
-        assert _files.running_beside(tmp_path) is None
+        assert _files.running_beside(tmp_path, lambda pid: False) is None
 
 
 class TestTheClients:

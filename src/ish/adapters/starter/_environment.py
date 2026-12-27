@@ -76,7 +76,11 @@ ADDRESSES = frozenset(
 
 
 def passed_on(environ: Mapping[str, str]) -> dict[str, str]:
-    """Return the variables of *environ* that the daemon gets."""
+    """Return the variables of *environ* that the daemon gets.
+
+    Windows reads a name in any case, and ``os.environ`` gives each one in capitals
+    there. So each name of Windows stands in capitals above.
+    """
     return {
         name: value
         for name, value in environ.items()

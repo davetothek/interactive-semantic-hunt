@@ -562,7 +562,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   for an index of the daemon.
 - `end_daemon()` of `interfaces/cli/daemon.py` alone sends a signal to a daemon. It
   asks the daemon first, and asks `processes.daemon_has()` before each signal,
-  because another program can have the pid by then. It also ends a daemon that
+  because another program can have the pid by then. It is False for each process of
+  Windows, so ish sends no signal there. It also ends a daemon that
   waited for the lock and took it. A free lock is the proof that
   the daemon writes no more. Its process can live a moment longer, so `ish daemon
   restart` calls `restart()` of the `ServiceManager` for a daemon of the service. A
@@ -570,6 +571,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - One daemon runs for each data directory. It holds the lock of
   `bootstrap.build_daemon_lock()` for its life. The status files alone cannot
   decide it, because a daemon has none before its first plan.
+- On Windows nobody can ask whether the process of a status runs. A daemon that
+  starts there passes over the status of the daemon that `daemon.json` names, once it
+  holds the lock. The status of any other process stops it until the status is stale.
 - `Keeping` builds an index only when the last plan found no check of it on
   record. So an index below a path stays deleted when a person deletes it. A
   path of the list gets its index again when it has a config file of its own,

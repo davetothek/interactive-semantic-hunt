@@ -128,7 +128,16 @@ class TestThePythonThatRunsIsh:
         python = tmp_path / "python.exe"
         assert programs.python("win32", str(python)) == str(python)
         (tmp_path / "pythonw.exe").touch()
-        assert programs.python("win32", str(python)) == str(tmp_path / "pythonw.exe")
+        quiet = str(tmp_path / "pythonw.exe")
+        assert programs.python("win32", str(python)) == quiet
+        # A caller that hides the console needs the one that has it.
+        assert programs.python("win32", quiet, console=True) == quiet
+        python.touch()
+        for runs in (quiet, str(python)):
+            assert programs.python("win32", runs, console=True) == str(python)
+        assert programs.python("linux", "/usr/bin/python3", console=True) == (
+            "/usr/bin/python3"
+        )
 
 
 class TestAProgramOfPath:

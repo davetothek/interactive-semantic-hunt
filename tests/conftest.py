@@ -82,8 +82,15 @@ def isolated_config(tmp_path_factory, monkeypatch):
 
 @pytest.fixture()
 def short_runtime_dir(monkeypatch) -> Iterator[Path]:
-    """Give a runtime directory with a short path, because a socket needs one."""
-    with tempfile.TemporaryDirectory(prefix="ish-", dir="/tmp") as name:
+    """Give a runtime directory with a short path, because a socket needs one.
+
+    Windows deletes no directory that a process uses. A daemon that ended can take a
+    moment longer to leave.
+    """
+    posix = os.name == "posix"
+    with tempfile.TemporaryDirectory(
+        prefix="ish-", dir="/tmp" if posix else None, ignore_cleanup_errors=not posix
+    ) as name:
         monkeypatch.setenv("XDG_RUNTIME_DIR", name)
         yield Path(name) / "ish"
 

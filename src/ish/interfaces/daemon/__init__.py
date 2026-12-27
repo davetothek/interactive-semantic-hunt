@@ -18,9 +18,10 @@ Every client reads the index itself. It finds the status file that
 ``StatusFiles`` keeps written, and leaves the refreshing to the daemon. With no
 daemon, each client refreshes what it reads.
 
-A program can also call the daemon over a private socket, for a refresh or for
-the state of an index. ``Entrance`` keeps the socket open, and ``Serving`` answers
-each program through ``ControlTools``. A daemon with no socket keeps its trees.
+A program can also call the daemon over a private socket, or over a pipe on
+Windows, for a refresh or for the state of an index. ``Entrance`` keeps it open, and
+``Serving`` answers each program through ``ControlTools``. A daemon that no program
+can call keeps its trees.
 
 The daemon ends when a person or a program asks, and by itself. ``Ending`` decides
 the second, and ``ENDS`` holds the exit code of each reason. A daemon that a host
@@ -58,6 +59,7 @@ from ish.interfaces.log import setup_logging
 from ish.interfaces.log_file import LogFile, all_to, said_of
 from ish.interfaces.plain import plain_line
 from ish.interfaces.signals import terminated_as_interrupt
+from ish.paths import on_windows
 from ish.settings import ConfigError, load_settings
 
 log = logging.getLogger("ish.daemon")
@@ -109,16 +111,31 @@ ENDS: Mapping[StopReason, End] = {
 }
 
 
+def _ended(take: Callable[[float], bool], pid: int) -> bool:
+    """Return True when *pid* is a daemon of Windows that left its status behind.
+
+    Nobody can ask there whether a process runs. Only the holder of the lock writes
+    the record, so a daemon that the record names is gone when *take* gets the lock.
+    """
+    if not on_windows():
+        return False
+    with contextlib.suppress(Unreachable):
+        record = bootstrap.read_daemon()
+        return record is not None and record.pid == pid and take(LOCK_SECONDS)
+    return False
+
+
 def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
     """Return why another program keeps the indexes in *index*, or None.
 
-    *take* takes the lock of the daemon within some seconds, or returns False.
+    *take* takes the lock of the daemon within some seconds, or returns False. The
+    caller frees it, also after a refusal.
 
     A status file names a program that takes no lock, such as an ``ish-serve``
     of an earlier release. A daemon that starts now has no status file yet, so
     the lock alone lets one of two start.
     """
-    other = running_beside(index)
+    other = running_beside(index, partial(_ended, take))
     if other is not None:
         return (
             f"The process {other.pid} keeps {other.tree} current, and one program "
@@ -136,8 +153,9 @@ def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
 def _enter(
     open_doorway: Callable[[], Doorway], held: Callable[[], bool], record: DaemonRecord
 ) -> Doorway:
-    """Open the doorway, and write *record*, where each program finds it.
+    """Open the doorway, and write *record* with its address and its key.
 
+    Each program finds them there. Nothing else of the daemon gets the key.
     Write it with the reason when the doorway does not open, while this daemon has
     *held* the lock. A program then learns why, and ``ish daemon stop`` finds the
     process.
@@ -150,7 +168,9 @@ def _enter(
             bootstrap.write_daemon(why)
         raise
     try:
-        bootstrap.write_daemon(record)
+        bootstrap.write_daemon(
+            replace(record, address=doorway.address, key=doorway.key)
+        )
     except Unreachable:
         doorway.close()
         raise
@@ -243,6 +263,7 @@ def main(
     lock = bootstrap.build_daemon_lock()
     refused = _refused(index, lock.take)
     if refused is not None:
+        lock.free()
         print(plain_line(f"{prog}: {refused}"), file=sys.stderr)
         return 0
     record = DaemonRecord(
