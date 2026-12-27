@@ -55,7 +55,7 @@ Two other backends need no daemon:
   query, faster for a first index of a large tree. Needs the `[llama]` extra.
 - `embedder = "st"` uses sentence-transformers. Needs the `[st]` extra.
 
-Set it in [a config file](docs/configuration.md#options-that-decide-what-an-index-holds),
+Set it in [a config file](https://davetothek.github.io/interactive-semantic-hunt/configuration/#options-that-decide-what-an-index-holds),
 such as `~/.config/ish/config.toml`.
 
 ## Set up
