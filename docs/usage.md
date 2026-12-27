@@ -140,7 +140,8 @@ a glob matches.
 A config beside a subtree adds to the one above it, so a tree settles only
 what it names and inherits the rest. Searching inside an already-indexed tree
 reads that tree's index and narrows the answers to the path, rather than
-starting a second index of the same files.
+starting a second index of the same files. The config files of the indexed tree
+then decide [what the index holds](configuration.md#options-that-decide-what-an-index-holds).
 
 ```sh
 nvim $(ish -i src/)
@@ -1057,8 +1058,9 @@ builds a language model and sends no text anywhere.
 
 ## Options
 
-A flag that decides what an index holds, such as `--exclude` or `--model`, does
-not change a stored index that `--refresh` visits. Set the option in
+A flag that decides what an index holds, such as `--exclude` or `--model`,
+changes no stored index. It counts with `--no-cache` and for `ish list`. For a
+stored index, set the option in
 [a config file](configuration.md#options-that-decide-what-an-index-holds).
 
 | Flag | Purpose |

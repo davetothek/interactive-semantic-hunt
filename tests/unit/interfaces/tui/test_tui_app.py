@@ -901,6 +901,9 @@ class TestStaleWorkIsDropped:
 
         passed_by = False
 
+        def encodings_of(self, path: Path, chunk: Chunk | None = None):
+            return self.settings.encodings
+
         def __init__(self, held: bool = False) -> None:
             self.release = threading.Event()
             if not held:
@@ -1037,6 +1040,9 @@ class TestQuittingIsImmediate:
 
         passed_by = False
 
+        def encodings_of(self, path: Path, chunk: Chunk | None = None):
+            return self.settings.encodings
+
         def __init__(self) -> None:
             self.entered = threading.Event()
             self.settings = Settings()
@@ -1169,6 +1175,9 @@ class TestTypingBeforeTheIndexOpens:
         """A use case whose index takes a while to open."""
 
         passed_by = False
+
+        def encodings_of(self, path: Path, chunk: Chunk | None = None):
+            return self.settings.encodings
 
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
@@ -1759,6 +1768,9 @@ class TestPaintBeforeTheScan:
         """A session whose index already holds chunks, and refreshes slowly."""
 
         passed_by = False
+
+        def encodings_of(self, path: Path, chunk: Chunk | None = None):
+            return self.settings.encodings
 
         def __init__(self, delay: float = 1.5) -> None:
             self.delay = delay
@@ -2507,6 +2519,19 @@ class TestTheStatusLine:
                 return status_text(app)
 
         assert "partial · 2 chunks" in run(body())
+
+    def test_a_folder_that_the_index_above_leaves_out(self) -> None:
+        """The list was empty, and nothing said why."""
+        session = FakeSession(chunks=[])
+        session.outside = "The index of [/tree] holds nothing of /tree/gen."
+        app = IshApp(session, Path("."))
+
+        async def body():
+            async with app.run_test(size=(80, 24)):
+                await _until(lambda: app._notifications)
+                return [n.message for n in app._notifications]
+
+        assert run(body()) == [session.outside]
 
     def test_the_home_folder_reads_as_a_tilde(self) -> None:
         assert short_path(Path.home()) == "~"

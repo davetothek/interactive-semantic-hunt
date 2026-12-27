@@ -13,6 +13,7 @@ from ish.adapters import _http
 from ish.adapters.embedder import ollama
 from ish.adapters.embedder._turn import Turn
 from ish.adapters.embedder.ollama import DEFAULT_MODEL, OllamaEmbedder
+from ish.application.ports.embedder import ModelUnavailable
 
 
 @pytest.fixture(autouse=True)
@@ -361,7 +362,8 @@ class TestFailures:
                 "u", 404, "Not Found", {}, io.BytesIO(b'{"error":"model not found"}')
             ),
         )
-        with pytest.raises(RuntimeError, match="ollama pull nomic-embed-text"):
+        # A refresh of several trees then leaves this tree alone out.
+        with pytest.raises(ModelUnavailable, match="ollama pull nomic-embed-text"):
             OllamaEmbedder().embed_documents(["a"])
 
     def test_a_refusal_shows_the_reason_and_not_the_json(

@@ -18,10 +18,13 @@ stands in place of the project files, which the loader then does not
 look for.
 """
 
+import json
 import logging
 import os
+import re
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -2194,6 +2197,20 @@ def user_config_path() -> Path:
     return directory / CONFIG_BASENAME
 
 
+def config_stamp(tree: Path) -> tuple[tuple[Path, int, int, int], ...]:
+    """Return each config file that ``index_settings()`` reads for *tree*, stamped.
+
+    The stamp changes when a person edits, adds, or removes such a file, so a
+    program that lives long reads the files again only then.
+    """
+    found = []
+    for path in (user_config_path(), *project_configs(tree)):
+        with suppress(OSError):
+            stat = path.stat()
+            found.append((path, stat.st_mtime_ns, stat.st_size, stat.st_ino))
+    return tuple(found)
+
+
 def find_project_config(start: Path) -> Path | None:
     """Return the nearest project config file at or above *start*."""
     found = project_configs(start)
@@ -2379,32 +2396,60 @@ def warn_of_unheeded(
     overrides: Mapping[str, Any] | None = None,
     *,
     among: Collection[str] | None = None,
+    keywords: Collection[str] = (),
+    start: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> None:
     """Say which options of *settings* do not change the stored index of *tree*.
 
-    *decided* is what ``index_settings()`` made of *settings*, and
-    *overrides* are the options of the command line. Name the flag, the
-    variable, or the named config file that set the option, and the file
-    to use in its place. Name each option once in a process, and with
-    *among* only those that it holds. Say nothing of an option that has
-    the same value in the files, or that a caller set in Python. Never
-    show a value, because it can hold a password.
+    *decided* is what ``index_settings()`` made of *settings*.
+    *overrides* are the options of the command line, and *keywords* the
+    names that a caller gave to ``Ish``. *start* is the folder that
+    *settings* were loaded for, when it lies inside *tree*. Name the
+    keyword, the flag, the variable, the named config file, or the config
+    file of the folder that set the option, and the file to use in its
+    place. For a folder that sets ``git`` to false, name ``unignore``, which
+    adds that folder alone. Name each option once in a process, and with
+    *among* only those that it holds. Say nothing of an option that has the
+    same value in the files, or that a caller set in a ``Settings`` object.
+    Never show a value, because it can hold a password.
     """
     environ = environ if environ is not None else os.environ
     for name in _unheeded(settings, decided):
         if name in _UNHEEDED or (among is not None and name not in among):
             continue
-        source = _source_over_the_files(name, overrides or {}, environ)
-        if source is None:
+        folder = start or tree
+        source = f"The keyword {name}" if name in keywords else None
+        source = source or _source_over_the_files(name, overrides or {}, environ)
+        below = None if source else _source_below(name, tree, folder)
+        if source is None and below is None:
             continue
         _UNHEEDED.add(name)
-        log.warning(
-            "%s does not change a stored index. Set %s in %s.",
-            source,
-            name,
-            _file_for(name, tree),
-        )
+        cure = f"Set {name} in {_file_for(name, tree)}"
+        if below is not None and name == "git" and not settings.git:
+            # With git = false in the file of the tree, every file that git
+            # ignores in the tree joins the index.
+            cure = f"If git ignores {folder}, "
+            cure += to_unignore(tree, folder, decided.include)
+        log.warning("%s does not change a stored index. %s.", source or below, cure)
+
+
+def to_unignore(tree: Path, folder: Path, include: Sequence[str]) -> str:
+    """Return the words that ask for *folder* in ``unignore`` of *tree*.
+
+    The scan matches ``unignore`` from the place that it matches *include*
+    from. Write the expression in single quotes, which TOML reads as it is.
+    Such a string can hold no single quote and no control character, so write
+    an expression with one as JSON does. TOML reads that too, but for the
+    delete character, which JSON leaves as it is.
+    """
+    top = include_root(tree, include) or tree
+    inside = re.escape(folder.relative_to(top).as_posix())
+    inside += "/" if folder.is_dir() else ""
+    literal = "'" not in inside and inside.isprintable()
+    escaped = json.dumps(inside, ensure_ascii=False).replace("\x7f", "\\u007f")
+    quoted = f"'{inside}'" if literal else escaped
+    return f"add {quoted} to unignore in {_file_for('unignore', tree)}"
 
 
 def _source_over_the_files(
@@ -2425,6 +2470,21 @@ def _source_over_the_files(
     if named:
         path = Path(named).expanduser()
         if name in _read_toml(path):
+            return f"{name} in {path}"
+    return None
+
+
+def _source_below(name: str, tree: Path, start: Path) -> str | None:
+    """Return the config file between *tree* and *start* that sets *name*, or None.
+
+    An index has one set of rules, so a file of a folder inside *tree*
+    decides nothing of the index of *tree*.
+    """
+    if name in NOT_FROM_A_TREE:
+        return None
+    above = project_configs(tree)
+    for path in reversed(project_configs(start)):
+        if path not in above and name in _file_options(path):
             return f"{name} in {path}"
     return None
 
@@ -2459,9 +2519,14 @@ def set_above_the_user(
     file. A value written to the user file then has no
     effect, so a front end writes nothing and names this source.
 
+    A variable and a named file change no option of scope ``index``, as
+    ``index_settings()`` says. So pass over both for such an option.
+
     Skip a file that cannot be read. ``load_settings`` reports it.
     """
     environ = environ if environ is not None else os.environ
+    if name in index_scope_names():
+        environ, named = {}, None
     variable = ENV_PREFIX + name.upper()
     if variable in environ:
         return variable

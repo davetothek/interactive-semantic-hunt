@@ -22,7 +22,13 @@ from ish.interfaces.cli.args import COMMANDS, LISTED
 from ish.interfaces.completion import KEYS, candidates, complete, values
 from ish.interfaces.log import setup_logging
 from ish.interfaces.plain import plain_line
-from ish.settings import REMOTE_COMMANDS, Settings, load_settings, user_config_path
+from ish.settings import (
+    REMOTE_COMMANDS,
+    Settings,
+    index_settings,
+    load_settings,
+    user_config_path,
+)
 
 # How many choices to name before the line stops being readable.
 MOST_SHOWN = 12
@@ -44,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging(color=False)
     try:
-        settings = load_settings(start=root)
+        settings = _settings(root)
         offered = _offered if listing else complete
         sys.stdout.write(plain_line(offered(text, settings, root)))
     except Exception:
@@ -52,6 +58,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write("" if listing else text)
         return 1
     return 0
+
+
+def _settings(root: Path) -> Settings:
+    """Return the settings of *root*, with the sources of the user file alone.
+
+    A search reads no other source, so a word of another one finds nothing.
+    """
+    return index_settings(load_settings(start=root), root)
 
 
 def _print_values(arguments: list[str]) -> int:
@@ -67,7 +81,7 @@ def _print_values(arguments: list[str]) -> int:
     )
     setup_logging(color=False)
     try:
-        found = values(key, load_settings(start=root), root)
+        found = values(key, _settings(root), root)
     except Exception:
         return 1
     if not found:

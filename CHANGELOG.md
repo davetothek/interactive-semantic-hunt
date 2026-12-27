@@ -17,19 +17,33 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The config files alone decide what a refresh puts in a stored index, through
-  options such as `max_chunks`, `exclude`, `model`, and `sources`. An `ISH_*`
-  variable, a flag, and a file that `--config` or `ISH_CONFIG` names do not
-  change these options there. This holds for `--refresh`, `ish serve`, and the
-  refresh of `ish mcp`. Before, two programs with different variables
+- The config files alone decide what a stored index holds, through options such
+  as `max_chunks`, `exclude`, `model`, and `sources`. An `ISH_*` variable, a
+  flag, a keyword of `Ish`, and a file that `--config` or `ISH_CONFIG` names do
+  not change these options there. This holds for each search, `ish index`,
+  `--refresh`, `ish serve`, and `ish mcp`. Before, two programs with different variables
   read every file of one index again in turn. ish warns once for each such
   option and names the file to set it in. Move the option there before you
   update a server that sets one, such as `ISH_SOURCES` in a container. With
   `ISH_MODEL` or `ISH_EMBEDDER` left in place, the next refresh embeds the whole
-  index again with the model of the files. `ish index` and a search that
-  refreshes its own tree on the way still take the variable and the flag. An
-  index in memory (`--no-cache`) and a listing of the disk still take every
-  option.
+  index again with the model of the files. An index in memory (`--no-cache`)
+  and a listing of the disk still take every option.
+- In a folder of an indexed tree, the config files of that tree decide the
+  options of the index: its model, its parsers, and its encodings. `ish index`
+  there refreshes the whole index of the tree, and names it. A folder with a
+  config file of its own gets no second index of the same files. Before, the
+  two divided the files in turn, and each refresh read every file of the folder
+  again. To index a folder that git ignores, name it in `unignore` of the tree.
+  When the index holds nothing of a folder, a search of it, `ish ask`, the
+  picker, the window, and `ish index` say so. They give the line to write when
+  git can be the cause.
+  A folder that has an index of its own already keeps it, and ish deletes
+  nothing. `ish --forget FOLDER` removes it, and a search of the folder then
+  reads the index of the tree above.
+- A model that this machine cannot get stops the refresh of its own tree alone,
+  in a refresh of several trees.
+- `ish index` in a folder with no index, and with indexes below it, says that it
+  refreshed nothing. Before, it gave the count of the indexes below alone.
 - A search with `--refresh` reads what that refresh stored, and refreshes
   nothing itself. A chat that you open from the picker still refreshes the tree.
 - ish names an unknown option of a config file once in a process. Before,
@@ -49,9 +63,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A search finds each chunk after another checkout of the repository embeds its
   text. Before, a search during that work saved a matrix file without the
   chunk, and later searches by meaning missed it.
-- A config file that ish cannot read stops the refresh of its own tree alone.
-  Before, `--refresh`, `ish serve`, and `ish mcp` refreshed no tree after it,
-  and `ish serve` did not start.
+- `ish index` and a plain search in the directory of a source that the user
+  config file does not name no longer empty its index. `ish index` says why it
+  changes nothing.
+- A search of a repository inside an indexed plain folder no longer drops the
+  files that git ignores there from the index of the folder. The next refresh of
+  the folder added them again.
+- A new file of a repository inside an indexed plain folder joins the results
+  while `ish serve` runs on another worktree of that repository. Before, that
+  server counted as the one that refreshes the folder, and it never did. A
+  server that runs on the repository itself now refreshes the folder too.
+- The errors of the `llama.cpp` and `st` backends name the config file to set
+  `embedder` and `model` in. They named flags. The Settings view no longer says
+  that a variable wins for an option that only the config files decide.
+- A config file that ish cannot read, or with a value that it cannot use, such
+  as a wrong regular expression in `exclude`, stops the refresh of its own tree
+  alone. Before, `--refresh`, `ish serve`, and `ish mcp` refreshed no tree after
+  it, and `ish serve` did not start.
 
 ## 0.29.0 - 2026-12-26
 

@@ -7,6 +7,8 @@ from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.adapters.vector_store.sqlite import MATRIX_SUFFIXES, SqliteVectorStore
 from ish.application import stored
 from ish.application.ranking import rank
+from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 from tests.index_files import below_of, covering_of
 
 
@@ -36,6 +38,82 @@ class TestNaming:
         assert (
             IndexCatalog(tmp_path / "idx").path_for(tmp_path).parent == tmp_path / "idx"
         )
+
+
+class TestWhatAnIndexHolds:
+    """A chunk does not name its index, so the catalog says which one holds it."""
+
+    def _held(
+        self, tmp_path: Path, *names: str, symbol: str | None = "X"
+    ) -> tuple[IndexCatalog, Path]:
+        """Return the catalog, and a tree whose index read a file of each name."""
+        catalog, tree = IndexCatalog(tmp_path / "idx"), (tmp_path / "t").resolve()
+        tree.mkdir()
+        with SqliteVectorStore(
+            catalog.path_for(tree), model_id="m", root=tree, ranker=rank
+        ) as store:
+            for name in names:
+                path = tree / name
+                chunk = Chunk(path, "x", "section", "markdown", symbol, 2, 4)
+                held = [] if name.endswith("empty.md") else [(chunk, name)]
+                store.set_file(path, FileStamp(1, 1), held)
+        return catalog, tree
+
+    def test_a_chunk_by_its_file_and_what_it_is(self, tmp_path: Path) -> None:
+        catalog, tree = self._held(tmp_path, "a.md", "empty.md")
+        for part in ((), (2, 4), (2, 4, "section", "X")):
+            assert catalog.holds(tree, tree / "a.md", part), part
+        for part in (
+            (2, 5),
+            (1, 4),
+            (2, 4, "page", "X"),
+            (2, 4, "section", "Y"),
+            (2, 4, "section", None),
+        ):
+            assert not catalog.holds(tree, tree / "a.md", part), part
+        assert not catalog.holds(tree, tree / "empty.md")
+
+    def test_a_chunk_with_no_name(self, tmp_path: Path) -> None:
+        """NULL equals nothing in SQL, so the chunk did not match its own row."""
+        catalog, tree = self._held(tmp_path, "a.md", symbol=None)
+        assert catalog.holds(tree, tree / "a.md", (2, 4, "section", None))
+        assert not catalog.holds(tree, tree / "a.md", (2, 4, "section", "X"))
+
+    def test_a_file_below_a_folder(self, tmp_path: Path) -> None:
+        catalog, tree = self._held(tmp_path, "sub/a.md", "e/empty.md", "sub-b/c.md")
+        for name, held in (
+            ("sub", True),
+            ("sub/a.md", True),
+            ("e", True),
+            ("su", False),
+            ("sub-", False),
+            ("sub/a.m", False),
+            ("z", False),
+        ):
+            assert catalog.holds_below(tree, tree / name) is held, name
+        assert catalog.holds_below(tree, Path(tree.anchor))
+
+    def test_it_reads_the_first_file_of_the_folder_alone(self, tmp_path: Path) -> None:
+        names = ("a/1.md", "b/1.md", "b/2.md", "c/1.md")
+        catalog, tree = self._held(tmp_path, *names)
+        asked: list[Path] = []
+
+        def passes(path: Path) -> bool:
+            asked.append(path)
+            return not refused
+
+        for refused, count in ((False, 1), (True, 2)):
+            asked.clear()
+            assert catalog.holds_below(tree, tree / "b", passes) is not refused
+            assert len(asked) == count
+            assert {path.parent for path in asked} == {tree / "b"}
+
+    def test_an_index_that_cannot_be_read(self, tmp_path: Path) -> None:
+        """Nobody can say that such an index holds nothing of a folder."""
+        catalog = IndexCatalog(tmp_path)
+        assert catalog.entry(tmp_path / "t") is None
+        assert not catalog.holds(tmp_path / "t", tmp_path / "t" / "a.md")
+        assert catalog.holds_below(tmp_path / "t", tmp_path / "t")
 
 
 class TestBelow:
@@ -124,6 +202,14 @@ class TestEntries:
         assert entry.tree == tmp_path / "p"
         assert entry.repository is None
         assert entry.checkout is None
+
+    def test_the_index_of_one_tree(self, tmp_path: Path) -> None:
+        catalog, tree = IndexCatalog(tmp_path), (tmp_path / "p").resolve()
+        _index(tmp_path, catalog.path_for(tree).stem, tree)
+        _index(tmp_path, "other", tmp_path / "q")
+        found = catalog.entry(tree)
+        assert found in catalog.entries()
+        assert found is not None and found.tree == tree
 
     def test_entries_below_a_path(self, tmp_path: Path) -> None:
         _index(tmp_path, "in", tmp_path / "p" / "q")

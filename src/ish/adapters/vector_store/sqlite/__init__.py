@@ -21,6 +21,8 @@ from ish.adapters.vector_store.sqlite._schema import (
 from ish.adapters.vector_store.sqlite.store import (
     SqliteVectorStore,
     count_chunks,
+    holds_below,
+    holds_chunk,
     make_directory,
 )
 
@@ -34,6 +36,8 @@ __all__ = [
     "SHARED_PREFIX",
     "SqliteVectorStore",
     "count_chunks",
+    "holds_below",
+    "holds_chunk",
     "make_directory",
     "shared_name",
     "sweeping",

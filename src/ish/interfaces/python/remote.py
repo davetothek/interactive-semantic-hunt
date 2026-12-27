@@ -602,6 +602,10 @@ class RemoteIsh:
         """
         return self._credits.get(path) or self._source.credit_of(path)
 
+    def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
+        """Return the encodings of this machine. A server sends decoded text."""
+        return self.settings.encodings
+
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*."""
         return self._source.kind_of(chunk)

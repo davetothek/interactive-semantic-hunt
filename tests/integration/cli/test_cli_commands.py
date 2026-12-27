@@ -10,6 +10,7 @@ from ish import bootstrap
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli.main import main
 from ish.settings import REMOTE_ENV_VAR, Settings
+from tests.config_files import of_the_user
 from tests.index_files import listing, new_files
 from tests.integration.cli.test_cli_ask import FLAGS, FakeEmbedder, FakeModel, _model
 
@@ -701,8 +702,8 @@ class TestATreeBesideAnIndexedPlace:
         tree = tmp_path / "tree"
         tree.mkdir()
         (tree / "w.md").write_text("# Walrus\n\nThe walrus swims.\n")
-        flags = ["--cache-dir", str(tmp_path / "idx"), "--no-git"]
-        flags += ["--sources", f"pl={place}"]
+        flags = ["--cache-dir", str(tmp_path / "idx")]
+        of_the_user(Settings(git=False, sources=(f"pl={place}",)))
         assert main(["index", str(place), *flags]) == 0
         return tree, flags
 

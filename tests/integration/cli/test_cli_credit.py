@@ -130,10 +130,11 @@ class TestTheCommandLine:
     ) -> None:
         with Ish(wiki, settings=Settings(git=False)) as ish:
             ish.index()
-        words = ["list", "sources", ".", "--no-git"]
-        assert run([*words, *_named(wiki)]) == 0
+        of_the_user(Settings(git=False, sources=(f"wiki={wiki}",)))
+        words = ["list", "sources", "."]
+        assert run(words) == 0
         plain = capsys.readouterr().out
-        assert run([*words, *_credited(wiki)]) == 0
+        assert run([*words, "--source-credit", f"wiki={CREDIT}"]) == 0
         assert capsys.readouterr().out.split() == [*plain.split(), *LINE.split()]
 
 
@@ -208,8 +209,12 @@ class TestTheTools:
         assert CREDIT not in " ".join(read)
 
     def test_the_listings_of_the_sources_give_it(self, wiki: Path) -> None:
-        settings = Settings(
-            git=False, sources=(f"wiki={wiki}",), source_credit=(f"wiki={CREDIT}",)
+        settings = of_the_user(
+            Settings(
+                git=False,
+                sources=(f"wiki={wiki}",),
+                source_credit=(f"wiki={CREDIT}",),
+            )
         )
         made = IshTools(settings, wiki)
         made._session_for(wiki).index()

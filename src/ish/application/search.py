@@ -74,6 +74,11 @@ class Search:
         self._keep = keep
         self._scope = scope
 
+    @property
+    def writes(self) -> bool:
+        """Return True when this search has an index of its own to refresh."""
+        return self._index is not None
+
     def close(self) -> None:
         """Release the store."""
         self._reader.close()

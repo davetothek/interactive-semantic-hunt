@@ -351,7 +351,9 @@ with Ish("src/") as ish:
 `Ish` holds the index open, so a second query costs a search rather than a
 process start. It offers `search()`, `chunks()`, `index()`, `refresh_all()`,
 and `status()`, and reads `lang:`, `type:`, `label:`, and `under:` out of the query
-exactly as the other interfaces do.
+exactly as the other interfaces do. A keyword, as in `Ish("src/", limit=5)`,
+sets one option. The config files alone set an option that
+[decides what an index holds](configuration.md#options-that-decide-what-an-index-holds).
 
 ## Use from an agent
 

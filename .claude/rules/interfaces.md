@@ -446,7 +446,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the parent. `Ish.kept_by()` gives the server of the path alone, on the
   same terms, for a caller that names what the server does. A server
   reaches a path from the same repository, wherever the checkout is, or
-  from a tree above it. A status nobody has written for `STALE_SECONDS`
+  from a tree above it. For an index, the repository is the one that the
+  index records. A status nobody has written for `STALE_SECONDS`
   is a dead server, and the client refreshes itself again.
 - The warning of a search of several indexes names only the trees that
   no server keeps, and stays quiet when every tree is kept.

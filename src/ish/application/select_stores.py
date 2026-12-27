@@ -26,6 +26,7 @@ from ish.application.stored import (
     covered_by,
     indexes_for,
     named_trees,
+    recorded_scope,
     sources_beside,
 )
 
@@ -89,12 +90,10 @@ def select_stores(
     )
 
     def scope_of(tree: Path) -> RepositoryCheckout:
-        # An index records the repository and the checkout it belongs
-        # to. Ask git only for a tree that has not recorded them.
         entry = recorded.get(tree)
-        if entry is not None and entry.repository is not None:
-            return entry.repository, entry.checkout
-        return identity_of(tree)
+        if entry is None:
+            return identity_of(tree)
+        return recorded_scope(entry, identity_of)
 
     def open_index(path: Path, tree: Path) -> VectorStore:
         # The vectors of a repository live in one shared store, which
@@ -151,7 +150,7 @@ def select_stores(
         log.warning("%s", no_index(resolved, on_a_server=True))
         return None, joined([], federated=True)
     if not folder and (resolved in existing or not existing):
-        cover = covered_by(known, resolved, identity, federate=federate)
+        cover = covered_by(known, resolved, identity, files, federate=federate)
         if cover is not None:
             log.info(
                 "Reading the index for %s, which already covers %s",

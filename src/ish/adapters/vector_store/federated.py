@@ -139,11 +139,4 @@ def _same_chunk(chunk: Chunk, scope: tuple[Path | None, Path | None]) -> tuple:
     path = chunk.path
     if checkout is not None and checkout in path.parents:
         path = path.relative_to(checkout)
-    return (
-        repository,
-        path,
-        chunk.start_line,
-        chunk.end_line,
-        chunk.kind,
-        chunk.symbol,
-    )
+    return (repository, path, *chunk.identity)

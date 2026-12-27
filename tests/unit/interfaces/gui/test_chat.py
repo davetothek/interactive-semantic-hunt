@@ -41,6 +41,7 @@ from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reread
 from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.unit.interfaces import copy_rule
 from tests.unit.interfaces.gui.test_app import (
     FakeRemote,
@@ -2437,7 +2438,8 @@ class TestAnInvalidSourceStopsNoWindow:
         tree = tmp_path / "tree"
         tree.mkdir()
         (tree / "one.py").write_text("def one():\n    pass\n")
-        with Ish(tree, settings=Settings(git=False, sources=("nourl",))) as made:
+        settings = of_the_user(Settings(git=False, sources=("nourl",)))
+        with Ish(tree, settings=settings) as made:
             yield made
 
     def test_a_question_says_why_it_failed(self, session: Any, tmp_path: Path) -> None:

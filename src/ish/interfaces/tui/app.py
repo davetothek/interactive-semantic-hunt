@@ -466,11 +466,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._all_chunks = list(self.session.chunks())
         if self._still_here():
             self.call_from_thread(self._on_index_ready, reach.partial)
-            if reach.partial:
-                # The listing comes from the sources beside the tree.
-                # The preview follows the highlight, so say it apart.
+            # The listing comes from the sources beside the tree, or it is
+            # empty. The preview follows the highlight, so say it apart.
+            said = reach.missing or self.session.left_out(self._all_chunks)
+            if said is not None:
                 self.call_from_thread(
-                    self.notify, str(reach.missing), severity="warning"
+                    self.notify, plain(said), severity="warning", markup=False
                 )
 
     def _model_failed(self, error: Exception) -> None:
@@ -832,7 +833,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         # to show. The session parses the file again for its text.
         parsed = self.session.text_of(chunk) if chunk.place is not None else None
         return shown_around(
-            chunk, parsed, self.session.settings.encodings, self.session.files
+            chunk,
+            parsed,
+            self.session.encodings_of(chunk.path, chunk),
+            self.session.files,
         )
 
     @work(exclusive=True)

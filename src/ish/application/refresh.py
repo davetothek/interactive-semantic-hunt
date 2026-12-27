@@ -11,11 +11,12 @@ from functools import partial
 from pathlib import Path
 
 from ish.application.files import Files
+from ish.application.ports.embedder import ModelUnavailable
 from ish.application.ports.index_catalog import IndexCatalog, RepositoryCheckout
 from ish.application.ports.vector_store import LockFailed, StoreBusy
 from ish.application.progress import FAILED, HELD, REFRESH, Progress, ProgressCallback
 from ish.application.search import Search, again_when_replaced
-from ish.application.stored import covering, indexes_for, named_trees
+from ish.application.stored import covered_by, covering, indexes_for, named_trees
 
 log = logging.getLogger(__name__)
 
@@ -30,15 +31,16 @@ LONGEST_LOOK_SECONDS = 30.0
 """How long it waits at most between two looks, with no interval of its own."""
 
 # Why the last refresh left each of these trees out: an index that did not
-# lock, or a config file that nobody can read. A server that refreshes every
-# half minute warns once, until the tree refreshes again.
+# lock, a config that ish cannot use, or a model that is not there. A server
+# that refreshes every half minute warns once, until the tree refreshes again.
 _LEFT_OUT: dict[Path, str] = {}
 
 
 class Misconfigured(Exception):
-    """Say that nobody can read the config of a tree.
+    """Say that the config of a tree gives nothing to refresh it with.
 
-    What its index holds is then not known, so a refresh leaves it as it is.
+    Nobody can read the file, or an option in it has a value that ish cannot
+    use. A refresh leaves the index of that tree as it is.
     """
 
 
@@ -68,6 +70,12 @@ def plan(
 ) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
     """Return the trees a refresh of *resolved* visits, and what each index records.
 
+    Each tree is the owner of an index, so a visit covers a whole index and
+    takes the settings of the tree it describes. For a folder inside an
+    indexed tree, that is the tree above, also when the folder has a config
+    file of its own. An index that such a folder has already is one more
+    owner. Visit it for itself.
+
     Visit every stored index a search of *resolved* reads. With
     *checkouts*, visit the indexes of every other checkout of the
     repository of *resolved* as well, wherever on disk they are. One
@@ -79,10 +87,11 @@ def plan(
     it alone, and reads no catalog and asks no repository.
 
     Visit only the indexes that are stored, unless *create* asks: a tree
-    with no index is not visited otherwise. With *create*, add
-    *resolved* itself when nothing below it is stored, or when it has a
+    with no index is not visited otherwise. With *create*, add the owner
+    of *resolved* when nothing below it is stored, or when *resolved* has a
     config file of its own: such a tree is a tree, not a folder of
-    indexes, so it keeps an index of its own beside those below it.
+    indexes. With no index above it, it gets an index of its own beside
+    those below it.
 
     *unnamed* tells the tree of a source that the user file does not name.
     Take such a tree as not stored, so it does not count as an index below
@@ -95,6 +104,7 @@ def plan(
     known = [entry for entry in catalog.entries() if not unnamed(entry.tree)]
     identity = identity_of(resolved)
     entries = indexes_for(known, resolved, identity)
+    below = any(files.mount_of(e.tree) is None for e in entries)
     if checkouts and identity[0] is not None:
         visited = {e.tree for e in entries}
         entries += [
@@ -104,20 +114,32 @@ def plan(
         ]
     identities = {e.tree: (e.repository, e.checkout) for e in entries}
     local = sorted(t for t in identities if files.mount_of(t) is None)
+
+    def owner_of(tree: Path, belongs: Callable[[], RepositoryCheckout]) -> Path:
+        # Ask *belongs* only when an index above the tree can hold it,
+        # because the answer costs a process of git.
+        if covering(known, tree) is None:
+            return tree
+        above = covered_by(known, tree, belongs(), files, federate=False)
+        if above is None:
+            return tree
+        identities[above.tree] = (above.repository, above.checkout)
+        return above.tree
+
+    owner = owner_of(resolved, lambda: identity)
     if create and (not local or (resolved not in local and has_own_config(resolved))):
-        local = sorted([resolved, *local])
-    elif not local and covering(known, resolved, identity[1]) is not None:
-        # The search of the tree refreshes the index above it.
-        local = [resolved]
-    trees = [
-        *local,
-        *(t for t in files.places if t not in local),
-        *(t for t in files.roots if t not in local),
-    ]
+        local = sorted({owner, *local})
+    elif not below and owner != resolved:
+        # An index of another checkout is no index of this folder.
+        local = sorted({owner, *local})
+    places, roots = files.places, files.roots
     if not create:
         present = {e.tree for e in known if e.present}
-        trees = [t for t in trees if t in local or t in present]
-    return trees, identities
+        places = tuple(tree for tree in places if tree in present)
+        roots = tuple(tree for tree in roots if tree in present)
+    owners = [owner_of(tree, partial(identity_of, tree)) for tree in places]
+    # Keep the order, and visit each tree once.
+    return list(dict.fromkeys([*local, *owners, *roots])), identities
 
 
 def refresh_trees(
@@ -137,16 +159,19 @@ def refresh_trees(
     that is down, one that sends more than the memory holds, or an index
     another process fills, stops the tree of that server alone, and the
     other trees still come up to date. A place that is not there, an index
-    that does not lock, and a tree whose config nobody can read stop no
-    other tree either. Pass by a tree whose index another program refreshes
-    now. With *wait*, wait for that program and then refresh the tree, and
-    raise the error of a lock that fails.
+    that does not lock, and a tree with a config that ish cannot use stop no
+    other tree either. The same holds for a tree whose model the backend does
+    not have, because its config file can name one. For one tree alone, raise
+    that error. Pass by a tree whose index another program refreshes now. With
+    *wait*, wait for that program and then refresh the tree, and raise the
+    error of a lock that fails.
 
     Leave each tree that was not refreshed out of the result, and report
     one step for it, whose ``left_out`` is True: ``HELD`` for an index that
     another program refreshes, and ``FAILED`` for every other reason. The
-    log says why. Warn once of an index that does not lock and of a config
-    that nobody can read, and again only after a refresh of that tree.
+    log says why. Warn once of an index that does not lock, of a config that
+    ish cannot use, and of a model that is not there. Warn again only after a
+    refresh of that tree.
     """
     left = [tree for tree in trees if tree in kept]
     if left:
@@ -168,6 +193,7 @@ def refresh_trees(
             partial(open_search, tree, identities.get(tree)),
             report,
             wait,
+            len(trees) == 1,
         )
         left_out = again_when_replaced(run)
         if left_out is None:
@@ -187,17 +213,40 @@ def _visited(
     open_search: Callable[[], Search],
     on_progress: ProgressCallback,
     wait: bool,
+    alone: bool,
 ) -> str | None:
-    """Open the index of *tree* and refresh it.
+    """Refresh the index of *tree*, and leave it out when its model is not there.
 
-    Return None, or the stage that says why the index stays as it is.
+    Return None, or the stage that says why the index stays as it is. Raise
+    the error of its model for a tree *alone*, because no other tree waits.
     """
+    try:
+        return _refreshed(tree, files, open_search, on_progress, wait)
+    except ModelUnavailable as exc:
+        if alone:
+            raise
+        note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
+        return FAILED
+
+
+def _name_of(tree: Path, files: Files) -> str:
+    """Return what a warning calls *tree*: its URL on a server, or its path."""
+    return str(tree) if files.mount_of(tree) is None else files.url_of(tree)
+
+
+def _refreshed(
+    tree: Path,
+    files: Files,
+    open_search: Callable[[], Search],
+    on_progress: ProgressCallback,
+    wait: bool,
+) -> str | None:
+    """Open the index of *tree* and refresh it. Return what ``_visited()`` does."""
     on_a_server = files.mount_of(tree) is not None
     try:
         search = open_search()
     except Misconfigured as exc:
-        name = files.url_of(tree) if on_a_server else tree
-        note_left_out(tree, f"Cannot refresh {name}: {exc}")
+        note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
         return FAILED
     except StoreBusy as exc:
         if not on_a_server:

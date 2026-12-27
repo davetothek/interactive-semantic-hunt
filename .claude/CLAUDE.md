@@ -126,7 +126,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
 | Composition | `src/ish/programs.py` | Start another program, never one that the working directory holds, and name the directory outside every tree for a program that reads the one it starts in |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
-| Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol |
+| Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol, and `ModelUnavailable`, the error of a model that this machine does not have |
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, and `Ranker`, the policy a store runs |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply`, and `Title`, the short name a model writes for a chat |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
@@ -136,7 +136,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
-| Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree |
+| Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree, and whether it holds a file |
 | Port | `src/ish/application/ports/channel.py` | `Channel` and `Doorway` Protocols: one line of text between a program and the daemon, its limits, and the errors with a kind and no sentence. `DaemonRecord`, where a program finds the daemon |
 | Port | `src/ish/application/ports/daemon.py` | `Daemon` Protocol, what a front end asks of the one process that writes the indexes, with `TreeState`, `DaemonState`, `Problem`, and `NoDaemon`. No program uses it yet |
 | Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `credit_of()`: whom the text of a path comes from. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds. `Within`, the rule of what a server serves and what an include may read, and `Confined`, the reader that keeps an include to it |
@@ -160,9 +160,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/access.py` | Access use case: admit a request, sign a user in, give a login token |
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
-| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. The tree that the includes of a text stay in. Forget an index, and sweep the vectors no index references |
+| Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. `owner()`: the tree whose index holds a path. The tree that the includes of a text stay in, and the trees whose config reads it, by the index that holds the chunk, the outer one first. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
-| Application | `src/ish/application/refresh.py` | Refresh use case: which stored trees a refresh visits, in what order, and the visit of each |
+| Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each |
 | Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round. No program uses it yet |
 | Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it. No program uses it yet |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
@@ -223,7 +223,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
 | Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, the limits on what a server sends in `_limits.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
-| Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares |
+| Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares, with the settings of the owner of its index |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
 | Interface | `src/ish/interfaces/python/session.py` | `Session`, the contract `Ish` and `RemoteIsh` both keep, `Reach`, and `Reread`, the lines of a source of a kept chat read again |
 | Interface | `src/ish/interfaces/format.py` | Shared output formatting, the sources of an answer as a terminal lists them, `credit_lines()`, the credit of each source once, `citations()`, the one rule of what a citation of an answer is, and `cut_left()`, a path cut from the left for the picker and the window |
@@ -932,6 +932,45 @@ something broke. This is that record, so a rule is never argued from taste.
   Hence `Ish.take_as_current()`. `ish -i --refresh` and then ctrl+l gave a chat
   whose refresh did nothing, so it missed a file that came while the picker was
   open. Hence `after_a_refresh()`.
+- A folder with a config file inside an indexed tree divided the files of the
+  tree by its own rules. The tree was `src` of this repository, 262 files, with
+  `max_chunks = 7` in a folder of 97 files, and a stub embedder. `ish index` of
+  the folder and of the tree in turn, three rounds: each run wrote again all
+  that it read, 168 and 3,980 chunks. With the settings of the tree for both:
+  0 chunks in each of six runs. Hence `stored.owner()`.
+- Two programs with two variables still divided an index through `ish index`
+  and through a search on its way. An index of origin/main, 2,332 chunks of a
+  tree with a config file, 68 of a second tree, and the documents of a source,
+  kept each row, stamp, and generation through 24 runs of the commands, of
+  `ish-serve`, and of the MCP tools, two with such an option set. A cold search
+  through the CLI took 216 ms against 210, median of 9, and 215.0 against 212.5,
+  median of 42, because it reads the config files once more. A warm search
+  took 2.2 ms either way.
+- One tree of rules for each path lost texts in both directions. A folder with
+  an index of its own read the files that its outer index leaves out, and the
+  rules of the outer tree gave no text of them. With the rules of the inner
+  tree for each file below it, a config with `languages = ["python"]` there took
+  the text of a Word file, of a note in cp1252, and of an include from a search
+  of the outer tree. Hence `stored.rules_trees()`, which asks the index. It
+  opens the index file for each text, about 0.2 ms, and only where two trees
+  with different rules hold the path.
+- The lines alone do not say which index holds a chunk. In a PDF that the outer
+  index read with `docling` and the inner one with `text`, both had a chunk at
+  lines 10 to 12. The section `4 Watchdog` of the outer one then showed the end
+  of the section before it. Two encodings that both read one file did the same.
+  Hence `Chunk.identity`, which the federated reader, the catalog, and the
+  reader of the texts compare.
+- `Ish.kept_by()` listed the catalog, and the CLI asks it outside the listing of
+  its search. With 62 indexes, warm, median of 15: 16.4 ms, and 0.3 ms with the
+  index of the owner alone. A cold search beside 41 indexes, median of 17:
+  227.7 ms against 215.8, and in a folder 251.8 against 233.6. Hence
+  `IndexCatalog.entry()`.
+- An empty search of one folder read each name of the index to say that it holds
+  nothing of the folder: 228 ms on 12,001 files, as long as the search. With one
+  range of the sorted paths: 0.5 ms. Hence `holds_below()`.
+- A search or `ish index` in the directory of a source that the user file does
+  not name read an empty directory and dropped each chunk. Hence
+  `of_no_source()`.
 
 ### Trees on a server
 

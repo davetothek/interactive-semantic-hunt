@@ -612,14 +612,16 @@ class Window:
         try:
             reach = await self.indexer.submit(loop, self.session.reach)
             held = await self.indexer.submit(loop, self._held)
+            left_out = await self.indexer.submit(loop, self.session.left_out, held)
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             self.status.set_text(f"Cannot read the index: {exc}")
             return
         self._ready = self.stored = True
-        self.note = reach.missing if reach.partial else None
+        self.note = reach.missing if reach.partial else left_out
         if reach.empty or not held:
-            self.status.set_text(reach.missing or "The index holds no chunk yet.")
+            missing = reach.missing or left_out
+            self.status.set_text(missing or "The index holds no chunk yet.")
             self.listed = True
             await self.trees_view.show_tree_status()
             return
@@ -643,7 +645,7 @@ class Window:
         code = self.source.preview(chunk, self.source_texts.get(chunk))
         sent = self.source_texts.get(chunk)
         shown = is_source(
-            chunk, code, sent, self.session.settings.encodings, self.session.files
+            chunk, code, sent, self.session.encodings_of(chunk.path), self.session.files
         )
         return marked_code(code, chunk.language, chunk.start_line, query, source=shown)
 
@@ -688,7 +690,11 @@ class Window:
             edit=lambda: self.open_in_editor(chunk),
             query=query,
             source=lambda text: is_source(
-                chunk, text, sent, self.session.settings.encodings, self.session.files
+                chunk,
+                text,
+                sent,
+                self.session.encodings_of(chunk.path),
+                self.session.files,
             ),
         )
 
@@ -1719,9 +1725,7 @@ def _not_copied(slot: Any, error: Exception) -> None:
 
 def _load_settings(path: Path) -> Any:
     """Return the settings of the tree at *path*, read again from the files."""
-    from ish.settings import load_settings
-
-    return load_settings(start=path)
+    return _open_session(path).settings
 
 
 def _login_desk(settings: Any) -> Any:

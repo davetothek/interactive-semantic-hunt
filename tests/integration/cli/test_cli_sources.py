@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from ish.interfaces.cli.main import main
+from ish.settings import Settings
+from tests.config_files import of_the_user
 from tests.unit.interfaces.tree_world import World, make_world
 
 
@@ -156,8 +158,9 @@ class TestAPlace:
             entry.replace("=", ":disk=", 1) if entry.startswith("hwe/local=") else entry
             for entry in world.settings.sources
         ]
-        words = ["watchdog", ".", "--no-git", "--limit", "50", "--label", "disk"]
-        assert main([*words, "--sources", *sources]) == 0
+        of_the_user(Settings(git=False, sources=tuple(sources)))
+        words = ["watchdog", ".", "--limit", "50", "--label", "disk"]
+        assert main(words) == 0
         lines = capsys.readouterr().out.splitlines()
         assert len(lines) == 2
         assert any("hwe/local/src/local.py:1-2" in line for line in lines)
@@ -192,15 +195,16 @@ class TestAnInvalidSourceIsOneErrorLine:
     def test_each_command_names_the_option_and_the_entry(
         self, project: Path, capsys, words: list[str]
     ) -> None:
-        assert main([*words, "--sources", "nourl"]) == 1
+        of_the_user(Settings(sources=("nourl",)))
+        assert main(words) == 1
         shown = capsys.readouterr()
         assert shown.out == ""
         assert len(shown.err.splitlines()) == 1
         assert "The 'sources' option entry 'nourl' has no URL" in shown.err
 
     def test_each_error_of_the_option_is_one_line(self, project: Path, capsys) -> None:
-        twice = ["--sources", "a=/one", "a=/two"]
-        assert main(["search", "one", ".", *twice]) == 1
+        of_the_user(Settings(sources=("a=/one", "a=/two")))
+        assert main(["search", "one", "."]) == 1
         shown = capsys.readouterr().err
         assert len(shown.splitlines()) == 1
         assert "The 'sources' option names 'a' twice." in shown
@@ -208,7 +212,8 @@ class TestAnInvalidSourceIsOneErrorLine:
     def test_a_home_of_an_unknown_user_names_the_entry(
         self, project: Path, capsys
     ) -> None:
-        assert main(["search", "one", ".", "--sources", "fw=~nosuchuser/fw"]) == 1
+        of_the_user(Settings(sources=("fw=~nosuchuser/fw",)))
+        assert main(["search", "one", "."]) == 1
         shown = capsys.readouterr().err
         assert len(shown.splitlines()) == 1
         assert "The 'sources' option entry 'fw' starts with '~'" in shown
@@ -218,7 +223,8 @@ class TestAnInvalidSourceIsOneErrorLine:
         self, project: Path, capsys, verbose: list[str]
     ) -> None:
         entry = "fw=svn+https://me:secret@svn.example.invalid/hw"
-        assert main(["search", "one", ".", *verbose, "--sources", entry]) == 1
+        of_the_user(Settings(sources=(entry,)))
+        assert main(["search", "one", ".", *verbose]) == 1
         shown = capsys.readouterr()
         assert "option entry 'fw' has a password in its URL" in shown.err
         assert "secret" not in shown.out + shown.err
@@ -227,5 +233,6 @@ class TestAnInvalidSourceIsOneErrorLine:
     def test_the_traceback_shows_at_debug_verbosity(
         self, project: Path, capsys
     ) -> None:
-        assert main(["search", "one", ".", "-vv", "--sources", "nourl"]) == 1
+        of_the_user(Settings(sources=("nourl",)))
+        assert main(["search", "one", ".", "-vv"]) == 1
         assert "Traceback:" in capsys.readouterr().err

@@ -15,6 +15,7 @@ from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import AGENT_INSTRUCTIONS, IshTools, main
 from ish.interfaces.python import api
 from ish.settings import Settings
+from tests.config_files import of_the_user
 
 
 @pytest.fixture(autouse=True)
@@ -285,6 +286,7 @@ class TestListing:
             sources=(f"app:fw={project}",),
             path_types=("entry=app/app.py",),
         )
+        of_the_user(settings)
         made = IshTools(settings, project)
         made._session_for(project.resolve()).index()
         yield made
@@ -2365,6 +2367,7 @@ class TestAbout:
             source_about=("notes=Minutes of the weekly meeting",),
             cache_dir=str(tmp_path_factory.mktemp("idx")),
         )
+        of_the_user(settings)
         tools = IshTools(settings, project)
         tools._session_for(project).index()
         (source,) = json.loads(tools.about({"path": str(project)}))["here"]["sources"]
@@ -2625,7 +2628,7 @@ class TestTheEntriesOfASearch:
         source = FakeSource({"a.py": b'"""Say what a does."""\n'})
         session = SimpleNamespace(
             files=Files({root: source}),
-            settings=Settings(),
+            encodings_of=lambda path: (),
             link=lambda chunk: "https://example.invalid/a.py",
             kind_of=lambda chunk: "code",
         )
@@ -2652,6 +2655,7 @@ class TestATreeBesideAnIndexedPlace:
         tree.mkdir()
         (tree / "w.py").write_text("def walrus():\n    return 1\n")
         settings = Settings(git=False, refresh_seconds=1, sources=(f"pl={place}",))
+        of_the_user(settings)
         Ish = api.Ish
         with Ish(place, settings=settings) as indexed:
             indexed.index()

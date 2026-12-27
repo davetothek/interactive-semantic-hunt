@@ -8,6 +8,7 @@ from ish.application.filters import parse_under
 from ish.interfaces.cli.complete import main
 from ish.interfaces.completion import KEYS, candidates, complete, values
 from ish.settings import Settings
+from tests.config_files import of_the_user
 
 
 @pytest.fixture()
@@ -101,6 +102,17 @@ class TestLabelValues:
             "regmap",
             "test",
         ]
+
+    def test_a_source_of_a_variable_is_not_offered(
+        self, project: Path, monkeypatch, capsys
+    ) -> None:
+        """A search reads the sources of the user file, so the word finds nothing."""
+        of_the_user(Settings(sources=("specs:hwe=svn://svn.example.invalid/hw",)))
+        monkeypatch.setenv("ISH_SOURCES", "other:sys=svn://svn.example.invalid/sys")
+        assert main(["--values", "label:", str(project)]) == 0
+        assert capsys.readouterr().out.split() == ["hwe"]
+        assert main(["label:", str(project)]) == 0
+        assert capsys.readouterr().out == "label:hwe "
 
     def test_no_source_offers_no_label(self, project: Path) -> None:
         assert grow("label:", project) == "label:"

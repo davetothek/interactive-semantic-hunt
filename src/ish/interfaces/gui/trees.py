@@ -1281,7 +1281,8 @@ class TreesView:
         self._refreshed.add(path)
         if chunks:
             home.remember_tree(path)
-        home.note = None
+        loop = asyncio.get_running_loop()
+        home.note = await home.indexer.submit(loop, home.session.left_out)
         home.status.set_text("Ready")
         await home.search_again()
         await self.show_tree_status()

@@ -59,7 +59,7 @@ from ish.application.named_sources import (
     server_of,
 )
 from ish.application.ports.chunk_source import ChunkSource
-from ish.application.ports.embedder import Embedder
+from ish.application.ports.embedder import Embedder, ModelUnavailable
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
@@ -78,7 +78,7 @@ from ish.application.search import Search
 from ish.application.select_stores import select_stores
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
-from ish.domain.text import storable
+from ish.domain.text import check_encodings, storable
 from ish.paths import config_dir, data_dir, on_windows
 from ish.runtime import runtime_dir
 from ish.settings import (
@@ -89,6 +89,7 @@ from ish.settings import (
     Settings,
     config_names,
     include_root,
+    index_settings,
     user_config_path,
 )
 
@@ -257,6 +258,12 @@ def build_parsers(
     return parsers
 
 
+def check_rules(settings: Settings) -> None:
+    """Raise ``ValueError`` when no file can be read again with *settings*."""
+    check_encodings(settings.encodings)
+    build_parsers(settings, answering=True)
+
+
 def kept_documents(settings: Settings) -> Any:
     """Return the documents docling made of each PDF, or None to keep none.
 
@@ -274,15 +281,16 @@ def build_reader(
     settings: Settings,
     files: Files | None = None,
     within: Callable[[Path], Within] | None = None,
+    rules_of: Callable[[Chunk], Sequence[Settings]] | None = None,
 ) -> Reader:
     """Return the reader of the text of a chunk as it was indexed.
 
     A parser may give a chunk text that the file does not hold line for
     line: an AsciiDoc section has its includes resolved. Parse the file
-    again with the same parser and return the text of the chunk with the
-    same lines, so a model reads what the index embedded. Read the lines
-    of the file when the parse fails or no chunk has those lines, as when
-    the file changed after it was indexed.
+    again with the same parser and return the text of the same chunk, or
+    else of a chunk with the same lines, so a model reads what the index
+    embedded. Read the lines of the file when the parse fails or no chunk
+    has those lines, as when the file changed after it was indexed.
 
     Keep the chunks of the last ``ask_files`` files parsed. An answer reads
     ten chunks, most of them from a few files, and a follow-up search adds
@@ -296,7 +304,16 @@ def build_reader(
     same ``Within`` for each file of one tree. Without it, an include
     reads from the sources alone. The parsers and the chunks kept for one
     ``Within`` are never used for another, because each file that a
-    parser read stays in it.
+    parser read stays in it. The same holds for the settings that a parser
+    read a file with.
+
+    *rules_of* gives the settings to read a chunk with, those of the index
+    that gave it first. One search reads several indexes, and the config files
+    of each tree decide how its files became chunks. Try the next settings when
+    no parse with the ones before them gives the chunk: an index can be older
+    than the config of its tree. A chunk that has only the same lines counts
+    after that, because it can be another part of the file. Without *rules_of*,
+    *settings* decide for every file.
 
     The ``prefetch`` of the reader gets the files of a question from a
     tree on a server: the files of its chunks that no parse holds, in
@@ -309,32 +326,56 @@ def build_reader(
 
     reader = files or Files()
     sources = includes_within((), reader)
-    built: dict[Within, dict[str, Parser]] = {}
-    parsed: OrderedDict[tuple[Path, object, Within], dict[tuple[int, int], str]] = (
-        OrderedDict()
-    )
+    built: dict[tuple[Within, Settings], dict[str, Parser]] = {}
+    parsed: OrderedDict[
+        tuple[Path, object, Within, Settings], dict[tuple[int | str | None, ...], str]
+    ] = OrderedDict()
     keep = max(1, settings.ask_files)
 
     def bounds_of(path: Path) -> Within:
         return sources if within is None else within(path)
 
-    def parsers_in(bounds: Within) -> dict[str, Parser]:
-        if bounds not in built:
+    def each_of(chunk: Chunk) -> Sequence[Settings]:
+        return (settings,) if rules_of is None else rules_of(chunk)
+
+    def parsers_in(bounds: Within, rules: Settings) -> dict[str, Parser]:
+        if (bounds, rules) not in built:
             confined = Confined(reader, bounds)
-            built[bounds] = {
+            built[bounds, rules] = {
                 parser.language: parser
-                for parser in build_parsers(settings, files=confined, answering=True)
+                for parser in build_parsers(rules, files=confined, answering=True)
             }
-        return built[bounds]
+        return built[bounds, rules]
 
     def read(chunk: Chunk) -> str | None:
-        bounds = bounds_of(chunk.path)
-        parser = parsers_in(bounds).get(chunk.language)
         try:
             stamp = reader.version(chunk.path)
         except OSError:
             return None
-        key = (chunk.path, stamp, bounds)
+        each = each_of(chunk)
+        for way in (from_same_chunk, from_same_lines, from_place_or_lines):
+            for rules in each:
+                text = way(chunk, stamp, bounds_of(chunk.path), rules)
+                if text is not None:
+                    return text
+        return None
+
+    def from_same_chunk(
+        chunk: Chunk, stamp: object, bounds: Within, rules: Settings
+    ) -> str | None:
+        return parse(chunk, stamp, bounds, rules).get(chunk.identity)
+
+    def from_same_lines(
+        chunk: Chunk, stamp: object, bounds: Within, rules: Settings
+    ) -> str | None:
+        return parse(chunk, stamp, bounds, rules).get(chunk.identity[:2])
+
+    def parse(
+        chunk: Chunk, stamp: object, bounds: Within, rules: Settings
+    ) -> dict[tuple[int | str | None, ...], str]:
+        # Keep each text under its chunk and under its lines.
+        parser = parsers_in(bounds, rules).get(chunk.language)
+        key = (chunk.path, stamp, bounds, rules)
         texts = parsed.get(key)
         if texts is None and parser is not None:
             try:
@@ -342,18 +383,23 @@ def build_reader(
                 found = (
                     cast(Any, parser).parse_bytes(chunk.path, raw)
                     if is_binary(parser)
-                    else parser.parse(chunk.path, decode(raw, settings.encodings))
+                    else parser.parse(chunk.path, decode(raw, rules.encodings))
                 )
-                texts = {(c.start_line, c.end_line): c.text for c in found}
+                texts = {
+                    name: c.text for c in found for name in (c.identity[:2], c.identity)
+                }
             except Exception:
                 log.debug("Could not parse %s again", chunk.path, exc_info=True)
                 texts = {}
             parsed[key] = texts
             if len(parsed) > keep:
                 parsed.popitem(last=False)
-        text = (texts or {}).get((chunk.start_line, chunk.end_line))
-        if text is not None:
-            return text
+        return texts or {}
+
+    def from_place_or_lines(
+        chunk: Chunk, _stamp: object, bounds: Within, rules: Settings
+    ) -> str | None:
+        parser = parsers_in(bounds, rules).get(chunk.language)
         if chunk.place is not None and parser is not None:
             # A file with no lines whose parse has no such chunk, such as
             # a PDF with no kept docling document: its parser may still
@@ -361,26 +407,27 @@ def build_reader(
             text = _read_place(parser, chunk, reader)
             if text is not None:
                 return text
-        return read_lines(chunk, settings.encodings, reader)
+        return read_lines(chunk, rules.encodings, reader)
 
     def prefetch(chunks: Sequence[Chunk]) -> None:
         # Get the files of a tree on a server that no parse holds, then
         # what their includes read, so a question waits for a few
         # requests and not for one a file.
-        by_parser: dict[tuple[Within, str], list[Path]] = {}
-        for path, language in {c.path: c.language for c in chunks}.items():
+        by_parser: dict[tuple[Within, Settings, str], list[Path]] = {}
+        for path, chunk in {c.path: c for c in chunks}.items():
             if reader.mount_of(path) is None:
                 continue
-            bounds = bounds_of(path)
+            bounds, rules = bounds_of(path), each_of(chunk)[0]
             try:
-                if (path, reader.version(path), bounds) in parsed:
+                if (path, reader.version(path), bounds, rules) in parsed:
                     continue
             except OSError:
                 continue
-            by_parser.setdefault((bounds, language), []).append(path)
+            by_parser.setdefault((bounds, rules, chunk.language), []).append(path)
         reader.prefetch([path for paths in by_parser.values() for path in paths])
-        for (bounds, language), paths in by_parser.items():
-            ahead = getattr(parsers_in(bounds).get(language), "prefetch", None)
+        for (bounds, rules, language), paths in by_parser.items():
+            parser = parsers_in(bounds, rules).get(language)
+            ahead = getattr(parser, "prefetch", None)
             if ahead is None:
                 continue
             # A prefetch is a hint. A file its parser cannot read fails
@@ -489,6 +536,8 @@ def build_embedder(settings: Settings) -> Embedder:
 
     A model has to be on the machine already when only a file of a tree
     names it or its backend, so a tree does not choose what ish downloads.
+    Raise ``ModelUnavailable`` when this machine lacks the package of the
+    backend, or such a model.
     """
     try:
         backend = EMBEDDERS[settings.embedder]
@@ -499,13 +548,19 @@ def build_embedder(settings: Settings) -> Embedder:
         ) from None
 
     of_a_tree = isinstance(settings.model, ModelOfATree)
-    return backend.from_option(
-        settings.model,
-        context_tokens=context_window(settings),
-        pull=settings.ollama_pull,
-        runtime=runtime_dir(),
-        **({"local_only": True} if of_a_tree else {}),
-    )
+    try:
+        return backend.from_option(
+            settings.model,
+            context_tokens=context_window(settings),
+            pull=settings.ollama_pull,
+            runtime=runtime_dir(),
+            **({"local_only": True} if of_a_tree else {}),
+        )
+    except ModuleNotFoundError as exc:
+        raise ModelUnavailable(
+            f"Embedder backend {settings.embedder!r} is not installed: {exc}. "
+            "Install the matching optional dependency."
+        ) from exc
 
 
 def build_language_model(
@@ -1067,24 +1122,48 @@ def tree_base(settings: Settings) -> Path:
     return index_dir(settings).resolve() / "trees"
 
 
+def of_no_source(settings: Settings, files: Files, tree: Path) -> bool:
+    """Return True for the root of a source that *files* does not name.
+
+    Such a root is an empty directory beside the indexes. A refresh that reads
+    it as a tree of the disk finds no file, and drops every chunk of the index.
+    """
+    base = tree_base(settings)
+    return (tree == base or base in tree.parents) and not files.virtual(tree)
+
+
+def not_a_source(tree: Path) -> str:
+    """Return what a refresh of *tree* says when ``of_no_source()`` is True."""
+    return (
+        f"{tree} is the directory of a source that your config file does not "
+        "name. ish leaves its index as it is. To refresh it, name the source "
+        f"in sources in {user_config_path()}."
+    )
+
+
 def locate(
     settings: Settings, path: Path, *, within: Sequence[Path] | None = None
 ) -> Path | None:
     """Return the path a person gave, on the disk or by the name of a source.
 
+    The user file names the sources of a stored index. A scan of the disk and
+    an index in memory also take a source from a flag or a variable, so look
+    there after the user file.
+
     With *within*, the trees that a server over HTTP serves, return the
     path resolved, and only when ``served()`` allows it, as
-    ``find_served()`` decides.
+    ``find_served()`` decides. A server serves the sources of the user file
+    alone, because its searches read those.
     """
-    files = build_files(settings)
-    if within is None:
-        return files.find(path)
-    return find_served(path, trees=within, files=files)
+    files = build_files(index_settings(settings, None))
+    if within is not None:
+        return find_served(path, trees=within, files=files)
+    return files.find(path) or build_files(settings).find(path)
 
 
 def build_served(settings: Settings, trees: Sequence[Path]) -> Served:
     """Return the gate of what a server over HTTP sends: *trees* and the sources."""
-    return Served(trees, build_files(settings))
+    return Served(trees, build_files(index_settings(settings, None)))
 
 
 def build_files(settings: Settings, *, indexed: bool = False) -> Files:
@@ -1284,14 +1363,21 @@ def build_scan(
     identity: RepositoryCheckout | None = None,
     files: Files | None = None,
     within: Within | None = None,
+    tree: Path | None = None,
 ) -> Scan:
     """Wire the scan use case.
 
+    *tree* is the tree of the index that the scan fills, which can hold
+    *root*. Without it, *root* is that tree. *settings* are those of the
+    index of *tree*, and each pattern of a file is matched from there. A
+    folder of the tree then reads the same files as the whole tree does.
+
     An exclude pattern and an ignored name are judged from the top of
-    the checkout *root* belongs to, so a tree is never rejected for
-    where it sits. *identity* is the repository and the checkout, when
-    the caller knows them. They are asked of git otherwise, and a pair
-    of None means a tree outside any repository.
+    the checkout *tree* belongs to, so a tree is never rejected for
+    where it sits. *identity* is the repository and the checkout of *tree*,
+    when the caller knows them. They are asked of git otherwise, and a pair
+    of None means a tree outside any repository. Such a tree can hold a
+    repository, and git then hides no file of it.
 
     *files* reads each file. A tree on a server is judged from its root,
     and git is not asked about it, because it lists only what its
@@ -1303,15 +1389,18 @@ def build_scan(
     *within* says what the include of a file may read. Without it, an
     include stays in *root* and the sources.
     """
+    tree = tree or root
     files = files if files is not None else build_files(settings)
     includes = Confined(files, within or includes_within([root], files))
     mount = files.mount_of(root.resolve())
     if mount is not None:
         identity = (None, mount)
     elif identity is None:
-        identity = repository_identity(root)
+        identity = repository_identity(tree)
     _repository, checkout = identity
-    visible = None if mount else build_visible(settings, root, checkout)
+    # Without a checkout, the filter asks git itself, so ask about the tree.
+    asked = tree if checkout is None else root
+    visible = None if mount else build_visible(settings, asked, checkout)
     return Scan(
         parsers=build_parsers(settings, files=includes),
         ignored_dirs=settings.ignore,
@@ -1321,7 +1410,7 @@ def build_scan(
         empty_dir=None if visible is None else visible.empty,
         unignore=settings.unignore,
         grepable=[entry.path for entry in parse_grepable(settings.grepable)],
-        root=root if mount else include_root(root, settings.include) or root,
+        root=tree if mount else include_root(tree, settings.include) or tree,
         anchor=checkout,
         encodings=settings.encodings,
         files=files,
@@ -1360,7 +1449,8 @@ def build_search(
     The includes of an index run stay in the tree of the index that it
     writes, and in the sources. That index can belong to a tree above
     *root*. One file then gives the same chunks to each run that writes
-    the index, whatever path the run was asked for.
+    the index, whatever path the run was asked for. So *settings* are those
+    of the owner of *root*, as ``index_settings()`` gives them.
     """
     embedder = build_embedder(settings)
     resolved = root.resolve()
@@ -1391,7 +1481,16 @@ def build_search(
                 known, resolved, files, federate=settings.federate
             )
             inside = _inside(resolved, list(beside))
-        cover = stored.covered_by(known, resolved, identity, federate=settings.federate)
+        cover = stored.covered_by(
+            known, resolved, identity, files, federate=settings.federate
+        )
+    # What the index holds follows from its own tree and its own repository.
+    tree, scope = resolved, identity
+    if cover is not None:
+        tree = cover.tree
+        # A tree above a path that is in no repository is in none either.
+        if (cover.repository, identity[0]) != (None, None):
+            scope = stored.recorded_scope(cover, repository_identity)
 
     primary, reader = build_stores(
         settings,
@@ -1412,9 +1511,10 @@ def build_search(
             scan=build_scan(
                 settings,
                 root,
-                identity=identity,
+                identity=scope,
                 files=files,
-                within=includes_within([cover.tree if cover else resolved], files),
+                within=includes_within([tree], files),
+                tree=tree,
             ),
             embedder=embedder,
             vector_store=primary,
@@ -1511,9 +1611,9 @@ def refresh_indexes(
     of such a source is an empty directory here, so a refresh would read
     it as a tree with no file and drop every chunk.
 
-    Leave out a tree whose config file nobody can read, *root* too, and
-    refresh the others. The user file alone names the sources, so no file
-    of a tree stops them.
+    Leave out a tree whose config file nobody can read, or with an option
+    that has a wrong value, *root* too, and refresh the others. The user file
+    alone names the sources, so no file of a tree stops them.
     """
     from dataclasses import replace
 
@@ -1521,7 +1621,6 @@ def refresh_indexes(
     from ish.settings import (
         NOT_FROM_A_TREE,
         ConfigError,
-        index_settings,
         load_settings,
         warn_of_unheeded,
     )
@@ -1533,12 +1632,9 @@ def refresh_indexes(
     # is for each tree to name, with the file of that tree.
     warn_of_unheeded(settings, decided, resolved, overrides, among=NOT_FROM_A_TREE)
     files = build_files(decided)
-    base = tree_base(decided)
-
-    def unnamed(tree: Path) -> bool:
-        """Return True for the root of a source that the user file does not name."""
-        return (tree == base or base in tree.parents) and not files.virtual(tree)
-
+    if of_no_source(decided, files, resolved):
+        refresh.note_left_out(resolved, not_a_source(resolved))
+        return []
     trees, identities = refresh.plan(
         catalog(settings),
         resolved,
@@ -1547,7 +1643,7 @@ def refresh_indexes(
         lambda tree: any(path.is_file() for path in config_names(tree)),
         checkouts=checkouts,
         create=create,
-        unnamed=unnamed,
+        unnamed=partial(of_no_source, decided, files),
     )
 
     def settings_of(tree: Path) -> Settings:
@@ -1576,13 +1672,18 @@ def refresh_indexes(
     def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
         # Each tree writes to its own index, so federation must be off.
         per_tree = replace(settings_of(tree), federate=False, refresh=False)
-        if files.mount_of(tree) is None:
-            return build_search(per_tree, tree, identity=identity, create=create)
-        from ish.adapters.vector_store.sqlite import make_directory
+        try:
+            if files.mount_of(tree) is None:
+                return build_search(per_tree, tree, identity=identity, create=create)
+            from ish.adapters.vector_store.sqlite import make_directory
 
-        make_directory(index_dir(per_tree))
-        tree.mkdir(parents=True, exist_ok=True)
-        return build_search(per_tree, tree, files=files, create=create)
+            make_directory(index_dir(per_tree))
+            tree.mkdir(parents=True, exist_ok=True)
+            return build_search(per_tree, tree, files=files, create=create)
+        except ValueError as exc:
+            # An option that a file holds and that nobody can use, such as a
+            # pattern of ``exclude`` that is no regular expression.
+            raise refresh.Misconfigured(str(exc)) from exc
 
     return refresh.refresh_trees(
         trees, identities, files, open_search, on_progress, kept, wait=wait

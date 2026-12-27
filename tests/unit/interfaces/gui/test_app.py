@@ -95,7 +95,7 @@ class FakeSession:
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or Settings()
-        self.path = Path("/tree")
+        self.path = self.owner = Path("/tree")
         self.files = Files()
         self._chunks = (
             list(chunks)
@@ -118,6 +118,8 @@ class FakeSession:
         self.kept: heartbeat.Status | None = None
         # An indexed source beside a tree with no index, which a search reads.
         self._beside = beside
+        # What the session says of a folder that the index above leaves out.
+        self.outside: str | None = None
         self._fail_index = fail_index
         self._fail_search = fail_search
         self.searched: list[tuple[str, bool]] = []
@@ -145,6 +147,9 @@ class FakeSession:
         self.fail_refresh = ""
         self._pending = 0
         self.wrote_closed = False
+
+    def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
+        return self.settings.encodings
 
     def stored(self) -> bool:
         return self._stored
@@ -202,6 +207,9 @@ class FakeSession:
 
     def warm(self) -> None:
         pass
+
+    def left_out(self, found: Sequence[Chunk] = ()) -> str | None:
+        return self.outside
 
     def reach(self) -> Reach:
         missing = None if self._stored else no_index(self.path)
@@ -603,6 +611,25 @@ class TestStartup:
             await ready(window)
             await user.should_see("The index holds no chunk yet.", marker="status")
             assert session.indexed == 0
+
+        simulate(session, test, tmp_path)
+
+    def test_a_folder_that_the_index_above_leaves_out(self, tmp_path: Path) -> None:
+        """Another folder of the tree can fill the index, and none of this one."""
+        session = FakeSession(chunks=[])
+        session.outside = "The index of /tree holds nothing of /tree/gen."
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await user.should_see(session.outside, marker="status")
+            user.find(marker="query").type("bet")
+            await user.should_see(f"0 results. {session.outside}", marker="status")
+            session.outside = "It still holds nothing."
+            await window.trees_view.refresh()
+            assert window.note == "It still holds nothing."
+            session.outside = None
+            await window.trees_view.refresh()
+            assert window.note is None
 
         simulate(session, test, tmp_path)
 
@@ -4097,6 +4124,23 @@ class TestSettings:
             await user.should_see("/tree/ish.toml sets this, over your config file.")
 
         simulate(FakeSession(), test, tmp_path)
+
+    def test_the_tree_of_the_index_sets_what_the_index_holds(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The view named the file of the folder, which decides no index."""
+        asked: dict[str, Path] = {}
+        monkeypatch.setattr(
+            app.config, "overridden_by", lambda start, name: asked.update({name: start})
+        )
+        session = FakeSession()
+        session.path = Path("/tree/sub")
+
+        async def test(user: User, window: app.Window) -> None:
+            assert asked["model"] == Path("/tree")
+            assert asked["tui_limit"] == Path("/tree/sub")
+
+        simulate(session, test, tmp_path)
 
     def test_the_filter_shows_the_settings_that_match(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:

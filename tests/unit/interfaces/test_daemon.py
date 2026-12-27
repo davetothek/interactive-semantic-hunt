@@ -397,6 +397,41 @@ class TestTheCycle:
             keeper.close()
         assert built == ["of-the-tree", "of-the-tree"]
 
+    def test_the_model_of_an_index_that_appears_above_is_warmed(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        """A client of the folder then embeds its query with that model."""
+        from ish.interfaces.python.api import Ish
+
+        monkeypatch.delenv("ISH_NO_CACHE")
+        (tree / "ish.toml").write_text('model = "of-the-tree"\n')
+        folder = tree / "sub"
+        folder.mkdir()
+        (folder / "ish.toml").write_text('model = "of-the-folder"\n')
+        warmed: list[str] = []
+
+        def build(settings: Settings) -> StubEmbedder:
+            made = StubEmbedder()
+            monkeypatch.setattr(
+                made,
+                "embed_query",
+                lambda text: warmed.append(settings.model) or [1.0, 1.0],
+            )
+            return made
+
+        monkeypatch.setattr(bootstrap, "build_embedder", build)
+        keeper = Keeper(load_settings(start=folder), folder)
+        try:
+            keeper.refresh()
+            with Ish(tree, federate=False) as above:
+                above.index()
+            with Ish(folder) as own:
+                own.forget_own()
+            keeper.refresh()
+        finally:
+            keeper.close()
+        assert warmed == ["of-the-folder", "of-the-tree"]
+
     def test_a_backend_that_cannot_warm_is_noted(
         self, keeper: Keeper, tree: Path, monkeypatch, caplog
     ) -> None:

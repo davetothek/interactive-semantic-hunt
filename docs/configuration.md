@@ -25,8 +25,9 @@ matches at any depth and `^/vendor/` only at the top. Outside a repository it
 is searched against the whole path. `include` is anchored at the folder of
 the config file that sets it, so `core/` indexes that directory and not
 `artifacts/core/`, and a tree inside that folder reads the same files. An
-`include` from a flag or a variable is anchored at the root of the tree. Write `(?:.*/)?core/` to take the name at
-any depth. `exclude` wins over `include`.
+`include` from a flag or a variable is anchored at the root of the tree. It
+counts for an index in memory and a listing of the disk alone. Write
+`(?:.*/)?core/` to take the name at any depth. `exclude` wins over `include`.
 
 Both `ignore` and `exclude` judge only what lies inside the checkout, never
 the directories above it. A git worktree kept under `.claude/worktrees/` is
@@ -34,7 +35,7 @@ indexable with the same configuration that keeps `.claude` out of the main
 index.
 
 `--git` is on by default, so anything a `.gitignore` covers stays out of the
-index. Pass `--no-git` to index it all anyway, or name the one ignored tree
+index. Set `git = false` to index it all anyway, or name the one ignored tree
 that belongs in the index with `unignore`, anchored at the root like
 `include`, and let git keep filtering the rest:
 
@@ -587,11 +588,10 @@ stops the files after it in the same way.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user
-file. A search also takes a tree from a file named with `--config`, from
-`ISH_SOURCES`, or from the command line, as `--sources NAME=URL`,
-`NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or `NAME=PATH`. It then reads the
-index that the tree has. Only a tree that the user file names is
-[refreshed](#options-that-decide-what-an-index-holds).
+file. A file named with `--config`, `ISH_SOURCES`, and `--sources` name a tree
+for an index in memory and a listing of the disk alone, as `NAME=URL`,
+`NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or `NAME=PATH`. See
+[what decides an index](#options-that-decide-what-an-index-holds).
 
 ## Leave tables out, and let the model grep them
 
@@ -722,8 +722,10 @@ leaves there.
 
 **Every** config file from the target path upward applies, outermost first, and
 each settles only the keys it names. So a file beside a subtree adds to the one
-above it rather than replacing it — a subtree can set `git = false` for itself
-and still inherit the `type_patterns` the repository above it set.
+above it rather than replacing it — a subtree can set `limit = 5` for itself
+and still inherit the `type_patterns` the repository above it set. A folder
+inside an indexed tree is an exception for the options that
+[decide what an index holds](#options-that-decide-what-an-index-holds).
 
 Set any option from the environment with the `ISH_` prefix, for example
 `ISH_LIMIT=20` or `ISH_TYPE=code,doc`.
@@ -732,8 +734,8 @@ Set any option from the environment with the `ISH_` prefix, for example
 
 Several programs read and refresh one stored index: a shell, an editor, an
 agent, and `ish serve`. When they divide the files in different ways, each
-reads every file again after the other. So the config files alone decide these
-options for a refresh of a stored index:
+reads every file again after the other. So the config files of one tree decide
+these options for each read and each refresh of a stored index:
 
 | options | what they decide |
 |---|---|
@@ -742,42 +744,64 @@ options for a refresh of a stored index:
 | `languages`, `plugins`, `extensions`, `encodings`, `pdf_parser`, `max_chunks` | how a file becomes chunks |
 | `sources`, `source_include`, `source_exclude` | which trees and files come from a source |
 
-`--refresh`, `ish serve`, and the refresh of `ish mcp` read them from the user
-file and from each file at or above the tree. A flag, an `ISH_*` variable, and
-a file that `--config` or `ISH_CONFIG` names do not change them. ish says so
-once for each option, and names the file to use:
+That tree is the owner of the index: the tree that the index describes. ish
+reads the options from the user file and from each file at or above the owner.
+A flag, an `ISH_*` variable, and a file that `--config` or `ISH_CONFIG` names do
+not change them. ish says so once for each option, and names the file to use:
 
 ```
 ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/config.toml.
 ```
 
-- `ish index`, and a search that refreshes its own tree on the way, still take
-  the flag and the variable. The next refresh of `ish serve` then reads
-  the files again. A search with `--refresh` reads what that refresh stored.
-  A chat that you open from the picker of such a line refreshes the tree again,
-  also from the files alone. Set the option in the file, and every program
-  agrees.
+- A folder inside an indexed tree has no index of its own, also when it has a
+  config file. The index of the tree above holds its files, so the options come
+  from the files of that tree. `ish index FOLDER` refreshes the whole index above
+  it and names that tree. An option of the search, such as `limit` or `type`,
+  still comes from the file of the folder.
+- To index a folder that git ignores, name it in `unignore` of the tree above
+  it. `git = false` in the folder does not add it to that index. When the index
+  holds nothing of the folder, a search of the folder, a question, and
+  `ish index` say so. They give the line to write when git can be the cause.
+- A repository inside a plain folder follows the index of the folder. The git
+  rules of the repository then hide no file from that index.
+- A folder with no index of its own can have indexes both above and below it. A
+  search of the folder reads the ones below, unless `federate = false`. `ish
+  index` there refreshes nothing and says so. `ish --refresh FOLDER` refreshes
+  the indexes below.
+- A folder that has an index of its own from an earlier release keeps it. Its own
+  config files decide it, and a refresh of either tree leaves the other as it
+  is. A search of the tree above reads each text with the config files of the
+  index that holds it. When both indexes hold it, the files of the tree above
+  decide. `ish --forget FOLDER` removes it and each index below it.
+  A search of the folder then reads the index of the tree above. ish deletes no
+  such index itself.
+- When an index appears above the folder of an open session, the session takes
+  the options of the new owner at its next search.
+- An open session, such as the picker or `ish mcp`, reads the config files of its
+  own tree at its start, and again when an index appears or goes. After you
+  change one of these options there, start the program again.
 - Each model has vectors of its own. After a change of `model` or `embedder`,
   the next refresh embeds each chunk once with the new model, and the old
-  vectors stay. With such an option in a variable alone, a refresh embeds the
-  whole index with the model of the files. A search still uses the model of the
-  variable or the flag. It finds only the chunks that have a vector of that
-  model, so it can miss a file that a refresh stored. Set the option in the
-  file, and the next refresh makes the vectors that are not there.
+  vectors stay.
+- A search embeds its query once, with the model of the owner of its path. In an
+  index of another model below it, or in a source of another model, it finds
+  only a name that the query writes, such as `parse_config`. To search such a
+  tree by meaning, search in the tree itself.
 - An index in memory, `--no-cache`, and a listing of the files on the disk,
   `ish list`, take every option from every place. Nobody else reads them.
 - A tree on a server can have a file of its own, for a model of its own. Put it
   in the directory of the tree beside the indexes, such as
-  `~/.local/share/ish/trees/specs/.ish/config.toml`.
-- `--refresh`, `ish serve`, and the refresh of `ish mcp` leave out a source that
-  the user file does not name, whatever a flag, a variable, or a named file
-  says. Its index stays as it is until the user file names the source.
-  `ish --forget` removes the index. Do not run `ish index` or a plain search in
-  the directory that ish keeps for such a source. That directory is empty, so
-  the index loses its chunks.
+  `~/.local/share/ish/trees/specs/.ish/config.toml`. Each search and each
+  refresh of that tree then uses it.
+- ish refreshes no source that the user file does not name, whatever a flag, a
+  variable, or a named file says. Its index stays as it is until the user file
+  names the source. A search in the directory of the source still reads that
+  index. `ish --forget` removes it.
 - A config file that ish cannot read, such as one with a syntax error, stops the
-  refresh of its own tree. `--refresh`, `ish serve`, and `ish mcp` name the file
-  in one warning and refresh the other trees.
+  refresh of its own tree. So does a value that ish cannot use, such as a wrong
+  regular expression in `exclude`, and an embedding model that is not on the
+  machine. `--refresh`, `ish serve`, and `ish mcp` name the tree in one warning
+  and refresh the other trees.
 
 ## Read more of each chunk
 
@@ -891,9 +915,9 @@ trust the tree. The error then gives the command, so you decide:
 ollama pull NAME
 ```
 
-To let ish pull that model, set `model` in your user config file. A search
-and `ish index` also take it from `ISH_MODEL` or from `--model`. `ish setup`
-offers a pull only when ish may pull the model.
+To let ish pull that model, set `model` in your user config file. For an
+index in memory (`--no-cache`), `ISH_MODEL` and `--model` name it too. `ish
+setup` offers a pull only when ish may pull the model.
 
 One name is another model for another backend. So when only a config file
 in the tree chooses the backend, with `embedder`, ish also treats a model
