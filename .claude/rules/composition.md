@@ -54,6 +54,11 @@ paths:
   from one listing of the catalog, and `stored.py` forgets
   an index and sweeps the shared store, through `Ish.forget()` and
   `Ish.sweep()`. The catalog adapter lists entries and holds no rule.
+- `resolve_host()` of `adapters/_ollama.py` alone decides the address of
+  the Ollama daemon: `ollama_host`, then `OLLAMA_HOST`, then this machine.
+  `refresh_indexes()` gives each tree the `ollama_host` of its caller, so
+  the refreshes and the queries of a program use one daemon. The marker of
+  a query names no address, because one address has several spellings.
 - `build_vocabulary()` reads aliases and categories off the registry once.
   `Ish` caches the result, because a picker narrows on every keystroke.
 - `build_result_filter()` is the one place a query filter is joined to

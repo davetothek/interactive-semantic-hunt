@@ -20,6 +20,7 @@ from typing import Any
 
 from ish import bootstrap, programs
 from ish.application import named_servers
+from ish.domain.address import shown_url
 from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
@@ -153,6 +154,12 @@ def check_config(start: Path) -> list[Check]:
     return found or [Check("Config", INFO, "No config file. ish uses its defaults.")]
 
 
+def _at(backend: Any) -> str:
+    """Return the words that say which daemon *backend* asks, if it asks one."""
+    host = getattr(backend, "host", "")
+    return f" at {shown_url(host)}" if host else ""
+
+
 def check_embedder(
     settings: Settings,
     build: Callable[[Settings], Any] = bootstrap.build_embedder,
@@ -174,12 +181,14 @@ def check_embedder(
                 EMBEDDER,
                 FAIL,
                 f"{settings.embedder}: {exc}",
-                "Start the backend, and pull the model it names.",
+                "Do what the error says. If it names no step, start the "
+                "backend and pull its model.",
                 ("setup", "embedding"),
             )
         ]
     name = getattr(embedder, "model_name", settings.embedder)
-    return [Check(EMBEDDER, OK, f"{name} answers a query in {took:.0f} ms.")]
+    answers = f"{name}{_at(embedder)} answers a query in {took:.0f} ms."
+    return [Check(EMBEDDER, OK, answers)]
 
 
 def check_language_model(
@@ -202,7 +211,8 @@ def check_language_model(
     except Exception as exc:
         return [Check("Language model", FAIL, str(exc), "Fix what it names.")]
     name = getattr(model, "model_name", settings.language_model)
-    return [Check("Language model", OK, f"{settings.language_model}: {name}")]
+    detail = f"{settings.language_model}: {name}{_at(model)}"
+    return [Check("Language model", OK, detail)]
 
 
 def check_extensions(

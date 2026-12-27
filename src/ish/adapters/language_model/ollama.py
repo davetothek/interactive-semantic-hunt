@@ -3,16 +3,24 @@
 Ollama has no citation feature, so the model replies in the JSON that
 ``_grounded`` fixes, with ``format`` set to its schema.
 
-The text of a document stays on this machine. ``OLLAMA_HOST`` may name a
-daemon elsewhere, which suits embedding vectors but not sending text, so
-this backend refuses any host that is not a loopback address.
+The text of a document stays on this machine. ``ollama_host`` or
+``OLLAMA_HOST`` may name a daemon elsewhere, which suits embedding vectors
+but not sending text, so this backend refuses any host that is not a
+loopback address.
 """
 
 from collections.abc import Sequence
 from pathlib import Path
 
 from ish.adapters import _http
-from ish.adapters._ollama import error_text, is_loopback, resolve_host
+from ish.adapters._ollama import (
+    BadAddress,
+    check_host,
+    error_text,
+    is_loopback,
+    post,
+    resolve_host,
+)
 from ish.adapters.language_model import _grounded
 from ish.adapters.language_model._calls import CallOptions
 from ish.adapters.language_model._prompts import Prompts
@@ -28,6 +36,7 @@ from ish.application.ports.language_model import (
     Title,
     Verdicts,
 )
+from ish.domain.address import shown_url
 
 # The window the daemon gives the model. Ollama starts a model with a
 # window of a few thousand tokens and drops what does not fit without a
@@ -63,27 +72,35 @@ class OllamaLanguageModel:
     ) -> None:
         """Use *model*, such as ``qwen3:8b``, on the daemon at *host*.
 
-        Read ``OLLAMA_HOST`` when no host is given. Require the model, and
-        refuse a host that is not this machine.
+        Without *host*, take the one of *options*, then ``OLLAMA_HOST``.
+        Require the model, and refuse a host that is not this machine.
         The model reads no file, so *tree* changes nothing. Of *options*,
-        the backend takes the timeout and the budget of characters, which
-        sets the window of the model. It keeps no prompt cache and writes
+        the backend also takes the timeout and the budget of characters,
+        which sets the window of the model. It keeps no prompt cache and writes
         no trace.
         """
         if not model:
             raise LanguageModelError(
                 "Set answer_model to an Ollama generation model for the ollama backend."
             )
-        chosen = resolve_host(host)
+        options = options or CallOptions()
+        chosen = resolve_host(host or options.ollama_host)
+        self._shown = shown_url(chosen)
+        try:
+            check_host(chosen)
+        except BadAddress as exc:
+            raise LanguageModelError(
+                f"Cannot reach Ollama at {self._shown}: {exc}."
+            ) from exc
         if not is_loopback(chosen):
             raise LanguageModelError(
                 f"The ollama language model only sends text to this machine, "
-                f"and {chosen} is another. Point OLLAMA_HOST at a local daemon."
+                f"and {self._shown} is another. Point the option ollama_host or "
+                f"the variable OLLAMA_HOST at a local daemon."
             )
         self.model_name = model
         self._prompts = prompts or load_prompts()
         self.host = chosen
-        options = options or CallOptions()
         self._timeout = options.timeout or timeout
         self._window = max(
             CONTEXT_TOKENS, options.budget_chars // CHARS_PER_TOKEN + PROMPT_TOKENS
@@ -201,12 +218,10 @@ class OllamaLanguageModel:
     def _post(self, payload: dict[str, object]) -> dict:
         """Send one chat request and return the decoded reply."""
         try:
-            return _http.post_json(
-                f"{self.host}/api/chat", payload, timeout=self._timeout
-            )
+            return post(self.host, "/api/chat", payload, timeout=self._timeout)
         except _http.Timeout as exc:
             raise LanguageModelError(
-                f"Ollama at {self.host} did not answer within {self._timeout:g} s."
+                f"Ollama at {self._shown} did not answer within {self._timeout:g} s."
             ) from exc
         except _http.Refused as exc:
             hint = (
@@ -220,9 +235,9 @@ class OllamaLanguageModel:
             ) from exc
         except _http.Unreachable as exc:
             raise LanguageModelError(
-                f"Cannot reach Ollama at {self.host}: {exc.reason}"
+                f"Cannot reach Ollama at {self._shown}: {exc.reason}"
             ) from exc
         except _http.NotJson as exc:
             raise LanguageModelError(
-                f"Ollama at {self.host} returned a reply that is not JSON."
+                f"Ollama at {self._shown} returned a reply that is not JSON."
             ) from exc

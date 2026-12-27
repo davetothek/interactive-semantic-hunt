@@ -65,6 +65,7 @@ class LlamaCppEmbedder(PrefixingEmbedder):
         pull: bool = False,  # llama.cpp downloads the model itself.
         runtime: Path | None = None,  # The model runs in this process.
         local_only: bool = False,
+        host: str | None = None,  # No daemon runs the model.
     ) -> "LlamaCppEmbedder":
         """Build the backend the ``model`` option names.
 

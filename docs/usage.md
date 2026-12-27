@@ -2008,7 +2008,7 @@ ish doctor ~/src/firmware
 
 ```text
   ok  Config: ~/.config/ish/config.toml reads.
-  ok  Embedder: nomic-embed-text answers a query in 310 ms.
+  ok  Embedder: nomic-embed-text at http://localhost:11434 answers a query in 310 ms.
   ok  Language model: claude-cli: sonnet
   ok  Index: ~/src/firmware: 7508 chunks in 335 files.
   --  Servers: No ish-serve runs. A client refreshes the index itself.

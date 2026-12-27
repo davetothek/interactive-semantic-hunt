@@ -12,10 +12,17 @@ from pathlib import Path
 
 from ish import programs
 from ish.adapters import _http
-from ish.adapters._ollama import error_text, is_loopback, resolve_host
+from ish.adapters._ollama import (
+    BadAddress,
+    error_text,
+    is_loopback,
+    post,
+    resolve_host,
+)
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
 from ish.adapters.embedder._turn import Turn
 from ish.application.ports.embedder import ModelUnavailable
+from ish.domain.address import shown_url
 
 log = logging.getLogger(__name__)
 
@@ -66,8 +73,8 @@ class _Transient(RuntimeError):
 class OllamaEmbedder(PrefixingEmbedder):
     """Generate embeddings through a running Ollama daemon.
 
-    Read ``OLLAMA_HOST`` when no host is given, matching the Ollama
-    command-line tools.
+    Read ``OLLAMA_HOST`` when no host is given, as the ``ollama`` command
+    does.
     """
 
     def __init__(
@@ -85,6 +92,8 @@ class OllamaEmbedder(PrefixingEmbedder):
         # each embedder. A second refusal after a pull is an error.
         self._pull = pull
         self.host = resolve_host(host)
+        # The address for a message, without a password that it can hold.
+        self._shown = shown_url(self.host)
         self._batch_size = max(1, batch_size)
         # The marker a query leaves, which holds a document request back.
         # Every process of the user shares one, because they share the
@@ -104,6 +113,7 @@ class OllamaEmbedder(PrefixingEmbedder):
         pull: bool = False,
         runtime: Path | None = None,
         local_only: bool = False,  # *pull* alone lets the daemon download.
+        host: str | None = None,
     ) -> "OllamaEmbedder":
         """Build the backend the ``model`` option names. Empty means the default.
 
@@ -112,7 +122,11 @@ class OllamaEmbedder(PrefixingEmbedder):
         """
         turn = Turn.shared(runtime) if runtime is not None else None
         return cls(
-            model or DEFAULT_MODEL, context_tokens=context_tokens, pull=pull, turn=turn
+            model or DEFAULT_MODEL,
+            host=host,
+            context_tokens=context_tokens,
+            pull=pull,
+            turn=turn,
         )
 
     def _embed(
@@ -184,9 +198,9 @@ class OllamaEmbedder(PrefixingEmbedder):
         """Say how to reach the daemon, for a local host or a remote one."""
         if not is_loopback(self.host):
             return (
-                "OLLAMA_HOST names that machine. Make sure the daemon runs "
-                "there and accepts a remote connection. To embed on this "
-                "machine instead, unset OLLAMA_HOST."
+                "The option ollama_host or the variable OLLAMA_HOST names that "
+                "machine. Make sure the daemon runs there and accepts a remote "
+                "connection. To embed on this machine, remove that value."
             )
         if programs.find("ollama"):
             return (
@@ -204,14 +218,12 @@ class OllamaEmbedder(PrefixingEmbedder):
         """Get the model from the registry of the daemon. Wait for the whole pull."""
         log.warning(
             "Ollama at %s does not have %r. Pulling it. This can take minutes.",
-            self.host,
+            self._shown,
             self.model_name,
         )
         payload = {"model": self.model_name, "stream": False}
         try:
-            _http.post_json(
-                f"{self.host}/api/pull", payload, timeout=PULL_TIMEOUT_SECONDS
-            )
+            post(self.host, "/api/pull", payload, timeout=PULL_TIMEOUT_SECONDS)
         except _http.Refused as exc:
             raise ModelUnavailable(
                 f"Ollama could not pull {self.model_name!r} ({exc.code}): "
@@ -219,7 +231,7 @@ class OllamaEmbedder(PrefixingEmbedder):
             ) from exc
         except _http.HttpFailure as exc:
             raise RuntimeError(
-                f"Ollama at {self.host} did not complete the pull of "
+                f"Ollama at {self._shown} did not complete the pull of "
                 f"{self.model_name!r}: {exc}."
             ) from exc
         log.warning("Ollama pulled %r.", self.model_name)
@@ -230,10 +242,10 @@ class OllamaEmbedder(PrefixingEmbedder):
         if self.context_tokens is not None:
             payload["options"] = {"num_ctx": self.context_tokens}
         try:
-            body = _http.post_json(f"{self.host}/api/embed", payload, timeout=timeout)
+            body = post(self.host, "/api/embed", payload, timeout=timeout)
         except _http.Timeout as exc:
             raise _Transient(
-                f"Ollama at {self.host} did not answer within {timeout:g} s. "
+                f"Ollama at {self._shown} did not answer within {timeout:g} s. "
                 f"It serves one embedding request at a time, so a query waits "
                 f"for the batch an index run has in flight."
             ) from exc
@@ -258,14 +270,16 @@ class OllamaEmbedder(PrefixingEmbedder):
                 f"Ollama refused the request ({exc.code}): "
                 f"{error_text(exc.detail)}. {hint}"
             ) from exc
+        except BadAddress as exc:
+            raise RuntimeError(f"Cannot reach Ollama at {self._shown}: {exc}.") from exc
         except _http.Unreachable as exc:
             raise _Transient(
-                f"Cannot reach Ollama at {self.host}: {exc.reason}. "
+                f"Cannot reach Ollama at {self._shown}: {exc.reason}. "
                 f"{self._unreachable_hint()}"
             ) from exc
         except _http.NotJson as exc:
             raise RuntimeError(
-                f"Ollama at {self.host} returned a reply that is not JSON."
+                f"Ollama at {self._shown} returned a reply that is not JSON."
             ) from exc
 
         embeddings = body.get("embeddings")

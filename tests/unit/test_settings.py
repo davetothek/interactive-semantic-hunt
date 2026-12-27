@@ -668,6 +668,7 @@ class TestAFileInATreeChoosesNoReader:
         'language_model = "claude-cli"\nallowed_language_models = ["claude-cli"]\n'
         'answer_model = "big"\nrerank_model = "big"\ncheck_model = "rerank"\n'
         'claude_fallback_model = "big"\nanswer_tools = false\ncache_dir = "kept"\n'
+        'ollama_host = "gpu.example:1"\n'
     )
 
     @staticmethod
@@ -681,6 +682,7 @@ class TestAFileInATreeChoosesNoReader:
             settings.claude_fallback_model,
             settings.answer_tools,
             settings.cache_dir,
+            settings.ollama_host,
         )
 
     def test_a_project_file_sets_none_of_them(self, tmp_path) -> None:
@@ -711,6 +713,7 @@ class TestAFileInATreeChoosesNoReader:
             "big",
             False,
             "kept",
+            "gpu.example:1",
         )
 
 
