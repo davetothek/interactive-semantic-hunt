@@ -124,7 +124,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/paths.py` | The config and data directories of the user: XDG on Linux and macOS, `%APPDATA%` and `%LOCALAPPDATA%` on Windows |
 | Composition | `src/ish/runtime.py` | The directory where the processes of one user share files while they run |
-| Composition | `src/ish/programs.py` | Start another program, never one that the working directory holds, and name the directory outside every tree for a program that reads the one it starts in |
+| Composition | `src/ish/programs.py` | Start another program, never one that the working directory holds, name the directory outside every tree for a program that reads the one it starts in, and end this process when the one that started it goes |
 | Port | `src/ish/application/ports/parser.py` | `Parser` Protocol, `ParseError`, and `ParserUnavailable` |
 | Port | `src/ish/application/ports/embedder.py` | `Embedder` Protocol, and `ModelUnavailable`, the error of a model that this machine does not have |
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, `Ranker`, the policy a store runs, and `StoreUnreadable`, the error of an index that this ish cannot read |
@@ -136,6 +136,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
 | Port | `src/ish/application/ports/login.py` | `Login` Protocol, `SignedIn`, and `LoginError`: sign this machine in to a server |
 | Port | `src/ish/application/ports/chat_store.py` | `ChatStore` Protocol and `StoredChat`: the chats a user keeps |
+| Port | `src/ish/application/ports/indexer.py` | `Indexer` Protocol, `Owner`, `Job`, and `IndexerFailed`: plan a refresh, and refresh one index at a time. The lines of JSON between a program and the process of its indexer |
 | Port | `src/ish/application/ports/index_catalog.py` | `IndexCatalog` Protocol, `IndexEntry`, and `RepositoryCheckout`: which stored index describes which tree, and whether it holds a file |
 | Port | `src/ish/application/ports/channel.py` | `Channel` and `Doorway` Protocols: one line of text between a program and the daemon, its limits, and the errors with a kind and no sentence. `DaemonRecord`, where a program finds the daemon |
 | Port | `src/ish/application/ports/daemon.py` | `Daemon` Protocol, what a front end asks of the one process that writes the indexes, with `TreeState`, `DaemonState`, `Problem`, and `NoDaemon`. No program uses it yet |
@@ -166,9 +167,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each |
 | Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round. No program uses it yet |
 | Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it. No program uses it yet |
+| Application | `src/ish/application/problems.py` | `problem_of()` and `text_of()`: what stopped a refresh, with a text only for an error that ish wrote for a person |
 | Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
 | Adapter | `src/ish/adapters/_extensions.py` | The entry points of the installed packages that the `extensions` option names, for the parsers and the file sources |
 | Adapter | `src/ish/adapters/_file_lock.py` | Take and free the lock of an open file, on POSIX and on Windows. The lock of an index and the lock of the daemon both use it |
+| Adapter | `src/ish/adapters/indexer/process.py` | `ChildIndexer`: refresh each index in a child process, and end it |
 | Adapter | `src/ish/adapters/_ollama.py` | The address of the daemon, and the one request to it, that the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
 | Adapter | `src/ish/adapters/parser/python.py` | Python AST parser |
@@ -237,8 +240,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/log.py` | Logging setup, shared by every entry point, and each argument of a log message as one plain line |
 | Interface | `src/ish/interfaces/busy.py` | The busy line: spinner, step, rate, and time left |
 | Interface | `src/ish/interfaces/heartbeat.py` | The status file of `ish-serve`, with the step of a refresh as text and as numbers, and the nudge beside it |
-| Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one process that fills an index |
-| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the picker and the chat give the terminal back, and the watch that ends a server on stdio when its editor goes |
+| Interface | `src/ish/interfaces/daemon.py` | `ish-serve`, the one server that keeps the indexes of its trees current |
+| Interface | `src/ish/interfaces/indexer.py` | The child of `ish-serve`, which refreshes one index at a time and leaves after a change |
+| Interface | `src/ish/interfaces/signals.py` | SIGTERM as an interrupt, so `ish-serve`, its indexer, `ish-mcp`, and `ish remote mcp` run each `finally` and stop the children they started, and the picker and the chat give the terminal back |
 | Interface | `src/ish/interfaces/threads.py` | `cap_blas_threads()`, the count of OpenBLAS threads that numpy starts with. `rules/interfaces.md` names each caller |
 | Interface | `src/ish/interfaces/completion.py` | Finish a filter word |
 | Interface | `src/ish/interfaces/cli/args.py` | Argument parsing, derived from `Settings` |
@@ -1603,6 +1607,24 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   under the runtime directory. A server whose tree was deleted went on,
   pruned every file from the index, and wrote its status for ever. Hence
   a server stops when its tree is gone.
+- `ish-serve` kept the memory of its first index run. This repository,
+  530 files and 18,174 chunks, a stub of Ollama with 768 dimensions, median
+  of 9 runs in turns: the server held 90 MB after the first index and 90 MB
+  after 120 more rounds, an hour of the usual interval. With each refresh in
+  a child process: 32 MB both times, beside a child of 40 MB while it waits.
+  In private memory, 65 MB against 20 and 24. An idle round took 48.9 ms
+  against 47.6. Its first step came after 8.4 ms against 5.2, and after
+  125 ms when a new child starts, which a change causes. The first numpy
+  import of a round is in the close of a changed index. Hence
+  `interfaces/indexer.py`, which leaves after a change alone.
+- SIGKILL, SIGTERM, and SIGINT at 7 moments of a first index, 0.05 to 1.3 s
+  after the start, to the server, and SIGKILL to the child: no process stayed,
+  and the next refresh completed the 100 files, in 28 of 28 runs. SIGTERM at
+  60 moments in the first 1.2 s of a tree of 4,000 files: 54 stops took at
+  most 0.11 s, and 6 took 5.1 s, the longest that a child has to end.
+  `_by_steps()` of `beneath.py` closed a descriptor twice, and the error of
+  the second close hid the interrupt. With each closed once, 180 of 180 stops
+  took at most 0.12 s.
 - Each MCP host starts an `ish-mcp` of its own and keeps it while it
   runs. One machine held seven, from 3 to 16 days old. With a fake
   embedder, median of 3, on a tree of 11k chunks in one index and on a

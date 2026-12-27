@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from ish import bootstrap
 from ish.interfaces import doctor, extras, launcher, service, updates
 from ish.interfaces.cli import gui
 
@@ -53,6 +54,12 @@ class TestAModuleOfTheTreeIsNotRun:
 
     def test_the_service(self, marker: Path) -> None:
         done = _run([*service.command("linux"), "--help"])
+        assert (done.returncode, marker.exists()) == (0, False)
+
+    def test_the_indexer(self, marker: Path) -> None:
+        words = bootstrap.indexer_command(2)
+        assert words[3:] == ["ish.interfaces.indexer", "-v", "-v"]
+        done = _run([*words, "--help"])
         assert (done.returncode, marker.exists()) == (0, False)
 
     def test_the_shortcut_of_windows(self, marker: Path, tmp_path: Path) -> None:

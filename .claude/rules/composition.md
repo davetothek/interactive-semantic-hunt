@@ -78,6 +78,9 @@ paths:
   `note_left_out()`. A `ModelUnavailable` of the only tree of a refresh is an
   error. Take the sources from the user file alone, so the file of
   the root stops no source.
+  `plan_refresh()` gives the trees, and `refresh_index()` refreshes one of
+  them. The child of `ish-serve` calls these two, and `refresh_indexes()`
+  shares their parts.
   It builds no index and visits no tree without one unless the caller
   passes `create=True`. Only `ish-serve`, `--refresh`,
   `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`
@@ -85,6 +88,9 @@ paths:
   It visits no tree of `kept`, the trees that `Ish.keepers()` says a
   live server keeps. `build_stores()` takes the same set, and warns only
   of the other trees it reads.
+
+- `build_indexer()` makes the command line of the child that refreshes for
+  `ish-serve`. So the adapter that starts it names no interface.
 
 ## settings.py
 

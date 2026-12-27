@@ -2,6 +2,7 @@
 
 from importlib.metadata import EntryPoint
 
+from ish.adapters import _extensions
 from ish.adapters._extensions import entry_points, problem_of, shown, version_of
 from tests.unit.packages import Packages
 
@@ -47,6 +48,25 @@ class TestEntryPoints:
     ) -> None:
         assert entry_points(("",), GROUP) == []
         assert "cannot be read" in caplog.text
+
+
+class TestOutdated:
+    """A process keeps the modules that it imported, so it must start again."""
+
+    def test_a_package_with_another_version_is(self, packages: Packages) -> None:
+        packages.install("ish-one", {})
+        assert not _extensions.outdated()
+        _extensions.entry_points(["ish-one"], "ish.parsers")
+        assert not _extensions.outdated()
+        found = packages.directory / "ish_one-1.0.dist-info" / "METADATA"
+        found.write_text(found.read_text().replace("1.0", "1.1"))
+        assert _extensions.outdated()
+
+    def test_a_package_that_came_is(self, packages: Packages) -> None:
+        _extensions.entry_points(["ish-one"], "ish.parsers")
+        assert not _extensions.outdated()
+        packages.install("ish-one", {})
+        assert _extensions.outdated()
 
 
 class TestShown:

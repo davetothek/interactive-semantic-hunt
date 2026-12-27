@@ -50,11 +50,12 @@ LONGEST_LOOK_SECONDS = 30.0
 _LEFT_OUT: dict[Path, str] = {}
 
 
-class Misconfigured(Exception):
+class Misconfigured(ValueError):
     """Say that the config of a tree gives nothing to refresh it with.
 
     Nobody can read the file, or an option in it has a value that ish cannot
-    use. A refresh leaves the index of that tree as it is.
+    use. A refresh leaves the index of that tree as it is. A caller that takes
+    the ``ValueError`` of a wrong option takes this error too.
     """
 
 
@@ -209,27 +210,44 @@ def refresh_trees(
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
         report = placed(on_progress or _nothing, tree, number, len(trees))
-        if tree in files.places and not tree.is_dir():
-            log.warning("Cannot refresh %s: it is not a directory.", tree)
-            report(Progress(FAILED))
-            continue
-        log.info("Refreshing the index for %s", tree)
-        report(Progress(REFRESH))
-        run = partial(
-            _visited,
+        left_out = refresh_tree(
             tree,
             files,
             partial(open_search, tree, identities.get(tree)),
             report,
-            wait,
-            len(trees) == 1,
+            wait=wait,
+            alone=len(trees) == 1,
         )
-        left_out = again_when_replaced(run)
         if left_out is None:
             refreshed.append(tree)
         else:
             report(left_out)
     return refreshed
+
+
+def refresh_tree(
+    tree: Path,
+    files: Files,
+    open_search: Callable[[], Search],
+    on_progress: ProgressCallback,
+    *,
+    wait: bool = False,
+    alone: bool = False,
+) -> Progress | None:
+    """Bring the index of *tree* up to date, on the terms of ``refresh_trees()``.
+
+    Return None, or the step that says why the index stays as it is. The
+    caller reports that step. Raise the error of a missing model only for a
+    tree *alone*.
+    """
+    if tree in files.places and not tree.is_dir():
+        log.warning("Cannot refresh %s: it is not a directory.", tree)
+        return Progress(FAILED)
+    log.info("Refreshing the index for %s", tree)
+    on_progress(Progress(REFRESH))
+    return again_when_replaced(
+        partial(_visited, tree, files, open_search, on_progress, wait, alone)
+    )
 
 
 def _nothing(_step: Progress) -> None:

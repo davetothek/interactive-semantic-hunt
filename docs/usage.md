@@ -2072,4 +2072,6 @@ the window runs the same command, and only when you click it. Nothing
 updates by itself.
 
 A window or an `ish serve` that runs keeps the old version until it
-starts again.
+starts again. The child process of `ish serve`, which does each refresh, has the
+new version from the next refresh. Start the server again too, so both have the
+same version.

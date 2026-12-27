@@ -549,7 +549,8 @@ def mcp(settings: Settings) -> int:
         client_meta,
         installed_version,
     )
-    from ish.interfaces.signals import parent_watched, terminated_as_interrupt
+    from ish.interfaces.signals import terminated_as_interrupt
+    from ish.programs import parent_watched
 
     try:
         tools = RemoteTools(settings)

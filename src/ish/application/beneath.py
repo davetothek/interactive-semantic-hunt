@@ -145,8 +145,10 @@ def _by_steps(top: Path, real: Path, flags: int) -> int:
     try:
         for name in names[:-1]:
             below = os.open(name, _LIST | _PASS, dir_fd=directory)
-            os.close(directory)
-            directory = below
+            # Close no descriptor twice. An interrupt can come after a close, and
+            # the error of a second close hides it.
+            above, directory = directory, below
+            os.close(above)
         return os.open(names[-1], flags, dir_fd=directory)
     finally:
         os.close(directory)

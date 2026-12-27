@@ -6,6 +6,7 @@ A test named for Windows also runs there, in the ``platforms`` job.
 import ast
 import io
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -259,7 +260,7 @@ class TestEachCaller:
 
         The type of an argument starts no program, so skip it.
         """
-        with_a_path = {"claude_cli.py", "_convert.py"}
+        with_a_path = {"claude_cli.py", "_convert.py", "process.py"}
         found = set()
         for path in sorted(SRC.rglob("*.py")):
             if path == SRC / "programs.py":
@@ -293,3 +294,46 @@ class TestEachCaller:
                 and not (node.attr == "Popen" and path.name in with_a_path)
             }
         assert found == set()
+
+
+class TestParentWatched:
+    """A server busy with an answer outlived a killed VS Code until the answer ended."""
+
+    def test_a_new_parent_ends_the_process(self, monkeypatch) -> None:
+        monkeypatch.setattr(programs.sys, "platform", "linux")
+        parents = iter([100, 100, 100, 1])
+        ended: list[bool] = []
+        with programs.parent_watched(
+            0, parent=lambda: next(parents), end=lambda: ended.append(True)
+        ) as thread:
+            assert thread is not None
+            thread.join(10)
+        assert ended == [True]
+
+    def test_the_same_parent_ends_nothing_and_the_watch_stops_with_the_block(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(programs.sys, "platform", "linux")
+        ended: list[bool] = []
+        with programs.parent_watched(
+            0, parent=lambda: 100, end=lambda: ended.append(True)
+        ) as thread:
+            assert thread is not None and thread.is_alive()
+        thread.join(10)
+        assert not thread.is_alive()
+        assert ended == []
+
+    def test_windows_gives_an_orphan_no_new_parent_so_no_watch_starts(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(programs.sys, "platform", "win32")
+        with programs.parent_watched(parent=lambda: 1 / 0) as thread:
+            assert thread is None
+
+    def test_the_end_is_a_termination_signal_to_this_process(self, monkeypatch) -> None:
+        sent: list[tuple[int, int]] = []
+        monkeypatch.setattr(
+            programs.os, "kill", lambda pid, sig: sent.append((pid, sig))
+        )
+        programs.terminate()
+        assert sent == [(programs.os.getpid(), signal.SIGTERM)]

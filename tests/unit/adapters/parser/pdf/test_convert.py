@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import uuid
@@ -241,7 +242,7 @@ class TestTheChildCommand:
         path = json.loads(command[4])
         assert path[0] == str(tmp_path)
         assert "" not in path and "relative" not in path
-        assert command[5:] == ["text", "5", "1", "4", "2"]
+        assert command[5:] == ["text", "5", "1", "4", "2", str(os.getpid())]
 
     def test_the_child_starts_from_its_command(self) -> None:
         """The real child runs, from the path given, with no PYTHONPATH."""
@@ -306,3 +307,32 @@ def test_no_process_outlives_a_stopped_child() -> None:
         read("docling", b"", Limits(10, 1, 0.5), command=_child(hang))
     listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True)
     assert marker not in listed.stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows gives an orphan no new parent")
+def test_no_child_outlives_the_process_that_started_it() -> None:
+    """A document can take docling an hour, and a killed server reads no result.
+
+    The test holds the input of the child open, so only the watch of its
+    parent ends the child. Both processes write to one pipe, and its end
+    says that both are gone.
+    """
+    started = (
+        "import subprocess\n"
+        "from ish.adapters.parser.pdf import _convert\n"
+        "words = _convert.child_command('text', _convert.TEXT_LIMITS)\n"
+        "child = subprocess.Popen(words, start_new_session=True)\n"
+        "print('started', flush=True)\n"
+        "child.wait()\n"
+    )
+    given, held = os.pipe()
+    parent = subprocess.Popen(
+        [sys.executable, "-c", started], stdin=given, stdout=subprocess.PIPE
+    )
+    os.close(given)
+    assert parent.stdout is not None
+    assert parent.stdout.readline() == b"started\n"
+    parent.kill()
+    out, _err = parent.communicate(timeout=30)
+    os.close(held)
+    assert out == b""

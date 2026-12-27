@@ -66,8 +66,9 @@ from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport
 from ish.interfaces.python.api import LISTINGS, Ish
 from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.results import query_words
-from ish.interfaces.signals import parent_watched, terminated_as_interrupt
+from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
+from ish.programs import parent_watched
 from ish.settings import Settings, choices_of, load_settings
 
 log = logging.getLogger("ish.mcp")

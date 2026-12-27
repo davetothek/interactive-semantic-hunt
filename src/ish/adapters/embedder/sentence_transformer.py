@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ish.adapters.embedder._hub import in_a_file, not_on_this_machine, quiet_hub
 from ish.adapters.embedder._prefixes import PrefixingEmbedder
-from ish.application.ports.embedder import ModelUnavailable
+from ish.application.ports.embedder import EmbedderFailed, ModelUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ def _name_to_load(model: str, *, of_a_tree: bool) -> str:
             continue
         if of_a_tree:
             raise _folder_of_a_tree(f"./{folder}")
-        raise RuntimeError(
+        raise EmbedderFailed(
             f"The working directory holds {folder!r}, and the st backend loads "
             "a folder before a model of Hugging Face. To load the folder, give "
             f"the model as {f'./{folder}'!r}. To load the model of Hugging "
