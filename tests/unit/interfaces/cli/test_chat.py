@@ -1650,7 +1650,7 @@ class TestTheLineChatStartsBeforeTheRefresh:
         assert "Embedded 1 of 2 chunks" in capsys.readouterr().err
 
     def test_a_reply_says_that_the_refresh_runs(self, caplog) -> None:
-        from ish.application.index import REFRESHING
+        from ish.application.freshness import REFRESHING
 
         session = Session()
         session.reached = Reach(stale=True)
@@ -1768,7 +1768,7 @@ class TestTheLineChatStartsBeforeTheRefresh:
         self, caplog, monkeypatch
     ) -> None:
         """A log line over the prompt erased the question a person typed."""
-        from ish.application.index import not_refreshed
+        from ish.application.freshness import not_refreshed
 
         self._terminal(monkeypatch)
         refresh = Refreshing()

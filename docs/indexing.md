@@ -46,6 +46,36 @@ keyed by its text, so none of that is paid twice.
 Searching a parent never rewrites an index below it. Pass `--no-federate` to use
 only the index of the exact path.
 
+## How old an index is
+
+Beside each index file, a `.checked` file holds the time when the last complete
+check of the tree ended, and nothing about the tree. A check that finds no
+change records its time too, and writes nothing to the index. ish says how
+long ago that was in two places:
+
+- `index_status` of `ish-mcp` has the line `checked  : 3 h ago`.
+- A search of a parent warns that it refreshes none of the indexes below it.
+  The warning gives the age.
+
+For several indexes, both give the one checked longest ago. From Python,
+`Ish.checks()` gives the time of each index.
+
+A check counts only when it reaches its end and covers the whole tree of the
+index. A run that somebody stops records no time. A search in a folder checks
+that folder alone, so it records none either. Two more runs record none:
+
+- A run that cannot list the top folder of the tree.
+- A run in which a server does not give a changed file that it listed. While
+  the server does not give that file, the index keeps its older time.
+
+A file or a folder on the disk, inside the tree, that ish cannot read does not
+stop the time. ish keeps the chunks that it has of that file or folder.
+
+When there is no time, ish says `not on record`. That is so for an index that
+only a release up to 0.29.0 refreshed, until the next complete check. Such a
+release records no time, so after it refreshes an index, ish gives the older
+time. `ish --forget` removes the file with the index.
+
 ## One program writes an index at a time
 
 Several programs can read one index at one time, also while another program

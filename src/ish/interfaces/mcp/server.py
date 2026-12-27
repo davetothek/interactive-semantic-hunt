@@ -33,6 +33,7 @@ from ish.application.answer import Answer
 from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
 from ish.application.files import Files
+from ish.application.freshness import last_check
 from ish.application.grepable import listing, parse_grepable
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.vector_store import StoreUnreadable
@@ -1310,10 +1311,16 @@ class IshTools:
         )
         gaps = self._gaps(replace(session.reach(), missing=None))
         left_out = f"  left out : {gaps}\n" if gaps else ""
+        checks = session.checks()
+        checked = (
+            f"  checked  : {last_check(checks.values(), time.time())}\n"
+            if checks
+            else ""
+        )
         return (
             f"Index for {root}\n"
             f"  refreshing: {doing or 'no'}\n"
-            f"{keeper}{left_out}"
+            f"{keeper}{left_out}{checked}"
             f"  chunks   : {status['chunks']}\n"
             f"  files    : {status['files']} with chunks, "
             f"{status['empty_files']} with none\n"

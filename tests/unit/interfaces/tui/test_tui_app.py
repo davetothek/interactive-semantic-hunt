@@ -2111,7 +2111,7 @@ class TestATreeWithNoIndex:
     """The picker builds no index, and says how to make one."""
 
     def test_the_pane_shows_the_shared_text(self) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         session = FakeSession(chunks=[])
         session.missing = no_index(Path("/tree"))
@@ -2133,7 +2133,7 @@ class TestATreeBesideAnIndexedPlace:
     """The picker lists the sources beside a tree with no index, and says so."""
 
     def test_the_listing_shows_with_the_shared_text(self) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         session = FakeSession()
         session.missing = no_index(Path("/tree"))

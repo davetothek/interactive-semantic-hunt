@@ -231,8 +231,3 @@ class TestTrees:
         )
         assert services.describe(found[1], now).endswith("not kept current")
         assert services.kept([]) != []
-
-    def test_a_short_span(self) -> None:
-        assert services.ago(40) == "40 s"
-        assert services.ago(600) == "10 min"
-        assert services.ago(7200) == "2 h"

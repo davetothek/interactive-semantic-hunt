@@ -302,6 +302,15 @@ paths:
   `MATRIX_SUFFIXES`. A save removes the file of format 1 when its stamp
   is not the stamp of the index, and leaves a current one. Remove and
   list every name of `MATRIX_SUFFIXES` with the files of an index.
+- `Index.refresh()` alone records a check, through `record_check()`, at the
+  end of a pass over the whole tree of the index. A pass that stops, one of
+  a folder alone, and one that leaves the index record none. Nor does a pass
+  that cannot list the root, or that does not get a changed file from a
+  server. `Scan.answered` decides both. It does not count a file or a folder
+  of the disk that nobody can read, because its tree would never get a time.
+  The time is in a file beside the index, so a pass with no change writes no
+  row and bumps no `generation`. `IndexCatalog.checked()` reads it. None means
+  that nobody knows. Never show such an index as fresh.
 - The user alone reads a file of an index: mode 0600, and 0700 for a
   directory that ish makes. The first write of a store sets the mode of
   an index that is there. Opening one changes no mode.

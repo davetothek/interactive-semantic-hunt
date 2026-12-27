@@ -6,11 +6,12 @@ the catalog and opens the stores.
 """
 
 import logging
+import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.files import Files
-from ish.application.index import no_index
+from ish.application.freshness import no_index, not_kept
 from ish.application.ports.index_catalog import (
     IndexCatalog,
     IndexEntry,
@@ -27,7 +28,6 @@ from ish.application.refresh import note_not_ours
 from ish.application.stored import (
     covered_by,
     indexes_for,
-    named_trees,
     recorded_scope,
     sources_beside,
     together,
@@ -212,15 +212,9 @@ def select_stores(
         # one look the same. Stay quiet when a refresh has just run,
         # which is the very thing the warning asks for, and name only
         # the trees that no server keeps current.
-        log.warning(
-            "Reading %d stored %s under %s that no ish-serve keeps "
-            "current, without refreshing them: %s. "
-            "Pass --refresh to bring them up to date first.",
-            len(stale),
-            "index" if len(stale) == 1 else "indexes",
-            resolved,
-            named_trees(stale),
-        )
+        places = {**existing, **beside}
+        checks = {tree: catalog.checked(places[tree]) for tree in stale}
+        log.warning("%s", not_kept(resolved, checks, time.time()))
     mine = [] if primary is None else [(resolved, primary)]
     readers = checked([*mine, *others, *([] if folder else opened(beside))])
     if others:

@@ -29,6 +29,7 @@ from nicegui import background_tasks, ui
 
 from ish.application import named_servers
 from ish.application.division import IndexLeft
+from ish.application.freshness import ago
 from ish.application.ports.vector_store import StoreUnreadable
 from ish.application.progress import (
     DISCOVER,
@@ -48,7 +49,6 @@ from ish.interfaces.gui.service import ServiceCard
 from ish.interfaces.places import listed, short_path
 from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.refresher import Refresher
-from ish.interfaces.service import ago
 from ish.interfaces.vocabulary import (
     Index,
     index_words,

@@ -108,8 +108,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `Ish.refresh_all()`, or `bootstrap.refresh_indexes()`. A read calls
   `Ish.refresh()`, which refreshes a stored index alone.
 - A read of a tree with no index shows the text of `Ish.no_index()`,
-  which `application.index.no_index()` writes. No interface writes a
+  which `application.freshness.no_index()` writes. No interface writes a
   text of its own for it, or calls `no_index()` itself.
+- Put a new text about the age or the state of an index in
+  `application/freshness.py`. The errors of a store keep their own text.
+  `last_check()` gives the age. It names no tree and no path, because
+  `index_status` gives it over HTTP too.
 - `Ish.stored()` alone decides whether a tree has an index: its own,
   one below it, or one above it. An indexed source beside the tree is
   not its index.

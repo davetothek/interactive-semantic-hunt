@@ -36,7 +36,7 @@ from ish.application.categories import by_language
 from ish.application.division import IndexLeft
 from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
-from ish.application.index import no_index
+from ish.application.freshness import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
@@ -5550,7 +5550,7 @@ class TestTheWindowRefreshesBehindItsViews:
         self, tmp_path: Path, monkeypatch
     ) -> None:
         from ish import bootstrap
-        from ish.application.index import REFRESHING
+        from ish.application.freshness import REFRESHING
         from tests.integration.cli.test_cli_ask import FakeEmbedder, FakeModel
 
         tree = tmp_path / "tree"

@@ -64,6 +64,15 @@ class IndexCatalog(Protocol):
         """
         ...
 
+    def checked(self, index: Path) -> float | None:
+        """Return when the last complete pass over the tree of *index* ended.
+
+        Give it in seconds of the wall clock. *index* is an ``IndexEntry.path``.
+        Return None when no such pass is on record, as for an index of an ish
+        that records none. Open no store.
+        """
+        ...
+
     def holds(
         self, tree: Path, path: Path, part: Sequence[int | str | None] = ()
     ) -> bool:

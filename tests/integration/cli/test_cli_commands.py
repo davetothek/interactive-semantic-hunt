@@ -426,7 +426,7 @@ class TestChat:
         """
         import threading
 
-        from ish.application.index import REFRESHING
+        from ish.application.freshness import REFRESHING
 
         release = threading.Event()
 
@@ -673,7 +673,7 @@ class TestATreeWithNoIndex:
     def test_the_line_says_so_and_writes_no_file(
         self, project: Path, caplog, argv: list[str]
     ) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         cache = project / "idx"
         assert main([*argv, "--cache-dir", str(cache)]) == 1
@@ -710,7 +710,7 @@ class TestATreeBesideAnIndexedPlace:
     def test_the_search_answers_from_the_place_and_says_so(
         self, world, tmp_path: Path, caplog, capsys
     ) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tree, flags = world
         capsys.readouterr()
@@ -721,7 +721,7 @@ class TestATreeBesideAnIndexedPlace:
         assert new_files(tmp_path / "idx", before) == set()
 
     def test_a_listing_of_the_place_exits_3(self, world, caplog, capsys) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tree, flags = world
         capsys.readouterr()
@@ -732,7 +732,7 @@ class TestATreeBesideAnIndexedPlace:
     def test_an_answer_from_the_place_exits_3(
         self, world, caplog, monkeypatch, capsys
     ) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tree, flags = world
         _model(monkeypatch, FakeModel())
@@ -748,7 +748,7 @@ class TestATreeBesideAnIndexedPlace:
         assert main(["ask", QUESTION, str(tree), *flags]) == 2
 
     def test_a_chat_with_the_place_exits_3(self, world, caplog, monkeypatch) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tree, flags = world
         _model(monkeypatch, FakeModel())
