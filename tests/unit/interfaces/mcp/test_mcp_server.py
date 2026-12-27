@@ -423,9 +423,7 @@ class TestEntryPoint:
         reply = json.loads(out.getvalue().splitlines()[0])
         assert reply["result"]["instructions"] == AGENT_INSTRUCTIONS
 
-    def test_the_handshake_gives_the_keymap(
-        self, monkeypatch, tmp_path: Path
-    ) -> None:
+    def test_the_handshake_gives_the_keymap(self, monkeypatch, tmp_path: Path) -> None:
         """The VS Code extension takes it while its setting is ``auto``."""
         import io
         import json
@@ -2507,7 +2505,7 @@ class TestAReadBuildsNoIndex:
         assert tools._watchers == []
 
     def test_a_search_fails_with_the_shared_text(self, stored, project) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, _cache = stored
         with pytest.raises(ValueError) as raised:
@@ -2664,7 +2662,7 @@ class TestATreeBesideAnIndexedPlace:
         made.close()
 
     def test_a_search_starts_no_watch_and_says_so(self, world) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
         from tests.index_files import listing, new_files
 
         tools, tree, index = world
@@ -2678,7 +2676,7 @@ class TestATreeBesideAnIndexedPlace:
 
     def test_a_search_gives_the_note_in_meta_for_an_editor(self, world) -> None:
         """An editor client reads the note in ``_meta``, in every shape."""
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, tree, _index = world
         for shape in ("plain", "grep", "text"):
@@ -2699,7 +2697,7 @@ class TestATreeBesideAnIndexedPlace:
             }
 
     def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, tree, _index = world
         found = tools.search({"query": "walrus", "lang": ["cpp"]})
@@ -2712,7 +2710,7 @@ class TestATreeBesideAnIndexedPlace:
 
     def test_the_call_reply_carries_the_note(self, world) -> None:
         """The note reaches a client as ``_meta`` of the tool result."""
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
         from ish.interfaces.mcp.protocol import Server
 
         tools, tree, _index = world
@@ -2738,7 +2736,7 @@ class TestATreeBesideAnIndexedPlace:
 
     def test_index_status_reports_the_tree_itself(self, world) -> None:
         """index_status reports the tree itself, and names the place apart."""
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, tree, _index = world
         status = tools.index_status({"path": str(tree)})
@@ -2753,7 +2751,7 @@ class TestATreeBesideAnIndexedPlace:
         self, world, monkeypatch
     ) -> None:
         from ish.application.answer import Answer
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, tree, _index = world
         note = no_index(tree.resolve())
@@ -2769,7 +2767,7 @@ class TestATreeBesideAnIndexedPlace:
         assert json.loads(tools.ask({"question": "walrus?"}))["note"] == note
 
     def test_the_list_tool_gives_the_note(self, world) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, tree, _index = world
         reply = json.loads(tools.listing({"kind": "types"}))
@@ -2778,7 +2776,7 @@ class TestATreeBesideAnIndexedPlace:
 
     def test_the_chat_tool_gives_the_note(self, world, monkeypatch) -> None:
         from ish.application.answer import Answer
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         tools, tree, _index = world
         session = tools._session_for(tree.resolve())

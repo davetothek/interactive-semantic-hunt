@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ish.application.index import no_index
+from ish.application.freshness import no_index
 from ish.interfaces import doctor, heartbeat, processes
 from ish.interfaces import install as installs
 from ish.settings import Settings

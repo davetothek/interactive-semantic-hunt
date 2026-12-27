@@ -47,9 +47,9 @@ from ish.application.files import (
     readable,
 )
 from ish.application.filters import Filters, parse_query
+from ish.application.freshness import no_index
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
-from ish.application.index import no_index
 from ish.application.named_sources import parse_texts
 from ish.application.ports.chunk_source import Sources
 from ish.application.ports.index_catalog import IndexEntry
@@ -1179,6 +1179,33 @@ class Ish:
         on_a_server = self._on_a_server
         building = not on_a_server and self.kept_by() is not None
         return no_index(self.path, on_a_server=on_a_server, building=building)
+
+    @_one_listing
+    def checks(self) -> dict[Path, float | None]:
+        """Return when the last complete check of each index of this tree ended.
+
+        Take each stored index that a search of this tree reads, and none of a
+        source beside it. It leaves out the index of a newer ish, as a search
+        does. The time is in seconds of the wall clock. It is None for an index
+        with no complete check on record. The result is empty for a tree with
+        no stored index, and for an index in memory.
+        """
+        if self._given.no_cache:
+            return {}
+        entries = self._entries()
+        trees = stored.stored_trees(
+            entries,
+            self.path,
+            self.identity,
+            self._index_files,
+            federate=self._given.federate,
+        )
+        indexes = bootstrap.catalog(self._given)
+        return {
+            e.tree: indexes.checked(e.path)
+            for e in entries
+            if e.tree in trees and not e.newer
+        }
 
     def read_below(self) -> list[Path]:
         """Return the trees whose indexes a search reads in place of one of this tree.

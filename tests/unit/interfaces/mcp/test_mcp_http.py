@@ -1133,6 +1133,21 @@ class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
         assert "  chunks   : 1\n" in status
         assert "  files    : 1 with chunks, 0 with none\n" in status
 
+    def test_the_age_names_no_tree_and_no_path(self, tree, monkeypatch) -> None:
+        """The index belongs to the tree above, which the gate does not pass."""
+        import time
+
+        tools, running = self.serve(tree)
+        (checked,) = tools._session_for(tree).checks().values()
+        monkeypatch.setattr(time, "time", lambda: checked + 3 * 3600)
+        try:
+            status = call_tool(running, "index_status", {})[1]
+        finally:
+            running.close()
+            tools.close()
+        assert "\n  checked  : 3 h ago\n" in status
+        assert str(tree.parent) not in status.replace(str(tree), "")
+
     def test_an_ish_serve_of_the_tree_above_is_not_named(self, tree) -> None:
         import time
 

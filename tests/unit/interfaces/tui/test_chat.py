@@ -1921,7 +1921,7 @@ class TestATreeWithNoIndex:
     """
 
     def test_a_partial_answer_shows_the_note(self) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         session = Session()
         note = no_index(Path("/tree"))
@@ -1938,7 +1938,7 @@ class TestATreeWithNoIndex:
         run(body)
 
     def test_a_tree_that_reaches_nothing_asks_no_model(self) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         session = Session()
         note = no_index(Path("/tree"))
@@ -3101,7 +3101,7 @@ class TestTheChatStartsBeforeTheRefresh:
     """
 
     def test_the_field_takes_a_question_while_the_refresh_runs(self) -> None:
-        from ish.application.index import REFRESHING
+        from ish.application.freshness import REFRESHING
 
         session = Session()
         refresh = Refreshing()

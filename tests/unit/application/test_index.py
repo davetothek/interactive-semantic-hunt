@@ -17,8 +17,10 @@ from ish.application.index import (
     embed_text,
     window_texts,
 )
+from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.parser import ParseError, ParserUnavailable
-from ish.application.ports.vector_store import STALE
+from ish.application.ports.vector_store import STALE, StoreBusy
+from ish.application.progress import EMBED
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
@@ -1115,7 +1117,6 @@ class TestATreeFromASource:
     def test_a_source_that_is_down_stops_the_refresh_and_keeps_the_index(
         self, embedder, store
     ) -> None:
-        from ish.application.ports.file_source import FileSourceError
         from tests.unit.application.fake_source import FakeSource
 
         source = FakeSource({"a.py": b"alpha\n"})
@@ -1610,6 +1611,164 @@ class TestAPassOverAFolderOfTheTree:
             before = _generation(db)
             index.refresh(tree / "one")
             assert _generation(db) == before
+
+
+class CheckedStore(PurePythonVectorStore):
+    """Keep each time that a pass records, and hold the store when told to."""
+
+    def __init__(self) -> None:
+        super().__init__(ranker=rank)
+        self.checks: list[float] = []
+        self.busy = False
+
+    def writing(self, *, wait=False, on_wait=lambda: None):
+        if self.busy:
+            raise StoreBusy("held")
+        return super().writing()
+
+    def record_check(self, ended: float) -> None:
+        super().record_check(ended)
+        self.checks.append(ended)
+
+
+class TestTheEndOfACompletePassIsRecorded:
+    """Verify that only a pass over the whole tree of the index counts as a check."""
+
+    @pytest.fixture()
+    def checked(self) -> CheckedStore:
+        return CheckedStore()
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "one").mkdir()
+        (tmp_path / "one" / "a.py").write_text("a\n")
+        (tmp_path / "b.py").write_text("b\n")
+        return tmp_path
+
+    def _index(self, store, at: float, **options) -> Index:
+        return Index(
+            scan=Scan(parsers=[LineParser()]),
+            embedder=RecordingEmbedder(),
+            vector_store=store,
+            now=lambda: at,
+            **options,
+        )
+
+    def test_with_a_change_and_with_none(self, checked, tree: Path) -> None:
+        assert self._index(checked, 10.0).refresh(tree).changed
+        assert not self._index(checked, 20.0, tree=tree).refresh(tree).changed
+        assert checked.checks == [10.0, 20.0]
+
+    def test_the_time_is_the_end_of_the_pass(self, checked, tree: Path) -> None:
+        clock = iter([30.0])
+        steps: list[str] = []
+
+        def now() -> float:
+            steps.append("asked")
+            return next(clock)
+
+        index = Index(
+            scan=Scan(parsers=[LineParser()]),
+            embedder=RecordingEmbedder(),
+            vector_store=checked,
+            now=now,
+        )
+        index.refresh(tree, lambda step: steps.append(step.stage))
+        assert steps.count("asked") == 1
+        assert steps[-1] == "asked"
+
+    def test_not_after_a_pass_over_a_folder(self, checked, tree: Path) -> None:
+        self._index(checked, 10.0, tree=tree).refresh(tree / "one")
+        assert checked.checks == []
+
+    @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
+    def test_not_after_a_pass_that_stops(self, checked, tree: Path, error) -> None:
+        def stop(step) -> None:
+            if step.stage == EMBED:
+                raise error
+
+        with pytest.raises(error):
+            self._index(checked, 10.0).refresh(tree, stop)
+        assert checked.checks == []
+
+    @pytest.mark.parametrize("error", [FileSourceError, FileNotFoundError])
+    def test_not_after_a_server_kept_back_a_changed_file(
+        self, checked, monkeypatch, error
+    ) -> None:
+        """The server lists the tree, but gives only one of two changed files."""
+        source = FakeSource({"a.py": b"alpha\n", "b.py": b"beta\n"})
+        read = source.read
+
+        def reads(path: str, *args, **kwargs) -> bytes:
+            if path in source.lost:
+                raise error(path)
+            return read(path, *args, **kwargs)
+
+        monkeypatch.setattr(source, "read", reads)
+        files = Files({SOURCE_ROOT: source})
+
+        times = iter([10.0, 30.0])
+        index = Index(
+            scan=Scan(parsers=[LineParser()], files=files),
+            embedder=RecordingEmbedder(),
+            vector_store=checked,
+            now=lambda: next(times),
+        )
+        index.refresh(SOURCE_ROOT)
+        source.put("a.py", b"gamma\n")
+        source.put("b.py", b"delta\n")
+        source.lost.add("b.py")
+        assert index.refresh(SOURCE_ROOT).files_parsed == 1
+        assert checked.checks == [10.0]
+        # The same scan gets the file on the next pass.
+        source.lost.clear()
+        assert index.refresh(SOURCE_ROOT).files_parsed == 1
+        assert checked.checks == [10.0, 30.0]
+
+    @pytest.mark.parametrize("mode", [0o000, 0o311, 0o444])
+    def test_not_when_nobody_can_list_the_tree(self, checked, tree: Path, mode) -> None:
+        index = self._index(checked, 10.0)
+        tree.chmod(mode)
+        try:
+            index.refresh(tree)
+        finally:
+            tree.chmod(0o755)
+        assert checked.checks == []
+        # The same scan sees the tree again.
+        index.refresh(tree)
+        assert checked.checks == [10.0]
+
+    def test_a_file_as_the_tree_counts(self, checked, tree: Path) -> None:
+        self._index(checked, 10.0).refresh(tree / "b.py")
+        assert checked.checks == [10.0]
+
+    def test_a_folder_or_a_file_that_nobody_can_read_does_not_stop_it(
+        self, checked, tree: Path
+    ) -> None:
+        """Such a tree would otherwise never get a time."""
+        (tree / "one").chmod(0)
+        (tree / "b.py").chmod(0)
+        (tree / "c.py").write_bytes(b"\xff\n")
+        try:
+            assert self._index(checked, 10.0).refresh(tree).files_parsed == 0
+        finally:
+            (tree / "one").chmod(0o755)
+            (tree / "b.py").chmod(0o644)
+        assert checked.checks == [10.0]
+
+    def test_not_for_an_index_that_it_leaves(self, checked, tree: Path) -> None:
+        checked.set_chunking("2:8000")
+        stats = self._index(checked, 10.0, chunking="1:8000").refresh(tree)
+        assert stats.left is not None
+        assert checked.checks == []
+
+    def test_not_for_an_index_that_another_program_holds(
+        self, checked, tree: Path
+    ) -> None:
+        checked.busy = True
+        with pytest.raises(StoreBusy):
+            self._index(checked, 10.0).refresh(tree)
+        assert checked.checks == []
 
 
 class TestAMovedFileIsFoundThroughTheRefresh:

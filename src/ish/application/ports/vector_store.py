@@ -334,6 +334,15 @@ class VectorStore(VectorReader, Protocol):
         """
         ...
 
+    def record_check(self, ended: float) -> None:
+        """Record that a complete pass over the tree ended at *ended*.
+
+        *ended* is in seconds of the wall clock. ``IndexCatalog.checked()``
+        gives it to every program. Write nothing to the index itself, so a pass
+        with no change costs a reader nothing. Call it inside ``writing()``.
+        """
+        ...
+
 
 @runtime_checkable
 class Stores(Protocol):

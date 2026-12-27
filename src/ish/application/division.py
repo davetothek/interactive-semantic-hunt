@@ -13,6 +13,8 @@ the digest of the parsers of the user. A program takes the index then.
 from collections.abc import Collection, Sequence
 from pathlib import Path
 
+from ish.application.freshness import missing_packages, newer_division
+
 # Starts the chunking stamp of a store while a pass reads every file again.
 # The store then holds chunks of two divisions, so no settings may match it.
 UNFINISHED = "unfinished"
@@ -63,22 +65,11 @@ def reason_to_leave(
     here = _packages(own)
     missing = [n for n in extensions if n in _packages(stored) and n not in here]
     if missing:
-        named = ", ".join(missing)
-        return (
-            f"This ish has no parser of the package {named}, which the option "
-            f"extensions names. An ish with that package made the index of {tree}, "
-            "so this ish leaves the index as it is. "
-            f"Install {named} beside this ish, or remove it from extensions."
-        )
+        return missing_packages(tree, missing)
     ours, theirs = _version(own), _version(stored)
     if asked or ours is None or theirs is None or theirs <= ours:
         return ""
-    # Only --refresh asks a server for its files.
-    command = "ish --refresh --reindex" if on_a_server else "ish index --reindex"
-    return (
-        f"A newer ish divided the files of {tree}. This ish leaves the index as "
-        f"it is. Update ish, or run: {command} {tree}"
-    )
+    return newer_division(tree, on_a_server=on_a_server)
 
 
 def _version(stamp: str) -> int | None:

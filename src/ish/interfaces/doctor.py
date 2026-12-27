@@ -20,12 +20,12 @@ from typing import Any
 
 from ish import bootstrap, programs
 from ish.application import named_servers
+from ish.application.freshness import ago
 from ish.application.ports.vector_store import StoreTooNew, StoreUnreadable
 from ish.domain.address import shown_url
 from ish.interfaces import heartbeat, processes, updates
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
-from ish.interfaces.service import ago
 from ish.settings import (
     ConfigError,
     Settings,

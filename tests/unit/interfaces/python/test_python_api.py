@@ -1980,7 +1980,7 @@ class TestAReadBuildsNoIndex:
         assert ish.search("configure") == []
 
     def test_the_shared_text_names_the_command(self, ish: Ish, project) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         assert ish.no_index() == no_index(project.resolve())
 
@@ -2033,7 +2033,7 @@ class TestAReadBuildsNoIndex:
         self, ish: Ish, monkeypatch
     ) -> None:
         """The text asked for a second build while the server ran the first."""
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         status = heartbeat.Status(tree=ish.path, pid=7, updated=time.time())
         monkeypatch.setattr(Ish, "kept_by", lambda self: status)
@@ -2067,7 +2067,7 @@ class TestATreeBesideAnIndexedPlace:
         session.close()
 
     def test_status_counts_nothing_for_the_tree(self, world: Ish) -> None:
-        from ish.application.index import no_index
+        from ish.application.freshness import no_index
 
         status = world.status()
         assert status["chunks"] == 0
@@ -2416,7 +2416,7 @@ class TestTheSessionMarksTheRefresh:
         assert refreshed == [1]
 
     def test_the_reach_says_that_a_refresh_runs(self, tmp_path: Path) -> None:
-        from ish.application.index import REFRESHING
+        from ish.application.freshness import REFRESHING
 
         ish = _ish(tmp_path)
         assert ish.reach().note is None
@@ -2431,7 +2431,7 @@ class TestTheSessionMarksTheRefresh:
         assert api.Reach("no index", stale=True, failed="x").note == "no index"
 
     def test_an_index_that_no_read_opens_comes_before_the_refresh(self) -> None:
-        from ish.application.index import REFRESHING, not_refreshed
+        from ish.application.freshness import REFRESHING, not_refreshed
 
         assert api.Reach(unread="left").note == "left"
         assert api.Reach(unread="left", stale=True).note == f"left {REFRESHING}"
@@ -2458,7 +2458,7 @@ class TestAQuestionAfterAFailedRefresh:
     def test_a_question_after_a_failed_refresh_does_not_refresh_in_line(
         self, project: Path, monkeypatch
     ) -> None:
-        from ish.application.index import not_refreshed
+        from ish.application.freshness import not_refreshed
 
         class Down:
             model_name = "fake"

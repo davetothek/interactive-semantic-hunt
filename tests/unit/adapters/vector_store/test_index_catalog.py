@@ -349,6 +349,19 @@ class TestForget:
         assert {"proj.db", "proj.db-matrix", "proj.db-matrix-v2"} <= removed
         assert list(indexes.iterdir()) == []
 
+    def test_the_time_of_the_last_check_goes_and_the_lock_stays(
+        self, tmp_path: Path
+    ) -> None:
+        """The time would describe the next index of the tree. A lock never goes."""
+        indexes = tmp_path / "idx"
+        _index(indexes, "proj", tmp_path / "proj")
+        for suffix in (".checked", ".lock"):
+            (indexes / f"proj.db{suffix}").write_bytes(b"")
+        catalog = IndexCatalog(indexes)
+        (entry,) = catalog.entries()
+        assert indexes / "proj.db.checked" in catalog.forget(entry)
+        assert [p.name for p in indexes.iterdir()] == ["proj.db.lock"]
+
     def test_what_is_not_there_is_not_counted(self, tmp_path: Path) -> None:
         indexes = tmp_path / "idx"
         _index(indexes, "proj", tmp_path / "proj")

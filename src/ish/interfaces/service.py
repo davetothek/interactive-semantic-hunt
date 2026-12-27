@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ish import programs
+from ish.application.freshness import ago
 from ish.interfaces import heartbeat
 from ish.settings import ConfigError, load_settings, user_config_path
 
@@ -322,15 +323,6 @@ def describe(item: Kept, now: float) -> str:
     if item.status.left:
         last += ", leaves an index as it is"
     return f"{item.tree}  ish-serve {item.status.pid}, {doing}{last}"
-
-
-def ago(seconds: float) -> str:
-    """Return *seconds* as a short span, such as ``40 s`` or ``3 min``."""
-    if seconds < 90:
-        return f"{seconds:.0f} s"
-    if seconds < 5400:
-        return f"{seconds / 60:.0f} min"
-    return f"{seconds / 3600:.0f} h"
 
 
 def change_trees(add: Sequence[str] = (), remove: Sequence[str] = ()) -> list[Path]:

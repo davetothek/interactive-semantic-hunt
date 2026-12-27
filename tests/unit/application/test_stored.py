@@ -58,6 +58,8 @@ class FakeCatalog:
         self.during_wait: Callable[[], None] = lambda: None
         # The tree of an index, and a chunk in it.
         self.chunks: list[tuple[Path, Chunk]] = []
+        # The end of the last complete check of each index file.
+        self.checks: dict[Path, float] = {}
         # What another program does before the sweep locks the shared store.
         self.before_sweep: Callable[[], None] = lambda: None
 
@@ -107,6 +109,9 @@ class FakeCatalog:
 
     def mark(self, index: Path) -> str | None:
         raise AssertionError("no rule of a tree asks this")
+
+    def checked(self, index: Path) -> float | None:
+        return self.checks.get(index)
 
     def holds_below(
         self, tree: Path, folder: Path, passes: Callable[[Path], bool] | None = None

@@ -65,6 +65,9 @@ class FakeVectorStore:
     def set_chunking(self, stamp: str, expected: str | None = None) -> None:
         return None
 
+    def record_check(self, ended: float) -> None:
+        return None
+
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         return {}
 

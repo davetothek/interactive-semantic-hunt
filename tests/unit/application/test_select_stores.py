@@ -202,6 +202,18 @@ class TestAParentOfSeveralIndexes:
         )
         assert "and 1 more" in caplog.text
 
+    def test_the_warning_says_how_old_the_oldest_is(self, monkeypatch, caplog) -> None:
+        monkeypatch.setattr("ish.application.select_stores.time.time", lambda: 7200.0)
+        catalog = FakeCatalog(*self.entries())
+        catalog.checks = {entry.path: 7100.0 for entry in catalog.listed}
+        catalog.checks[at(REPO / "b").path] = 0.0
+        select(catalog, REPO)
+        assert "Last complete check of the oldest: 2 h ago." in caplog.text
+        caplog.clear()
+        # A server keeps the oldest one, so its age does not count.
+        select(catalog, REPO, kept={REPO / "b"})
+        assert "Last complete check of the oldest: 2 min ago." in caplog.text
+
     def test_one_index_below_is_still_read_as_one(self) -> None:
         _primary, reader = select(FakeCatalog(at(REPO / "a")), REPO)
         assert isinstance(reader, Federated) and reader.trees == [REPO / "a"]

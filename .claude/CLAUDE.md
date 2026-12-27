@@ -147,6 +147,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/division.py` | `reason_to_leave()`: whether this ish may divide the files of a stored index again. `IndexLeft`, the refresh that must not |
+| Application | `src/ish/application/freshness.py` | The texts about the age and the state of an index, for every interface, and `ago()`, a span of time as text |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
 | Application | `src/ish/application/ranking.py` | The one ranking policy every store runs |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
@@ -214,7 +215,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/channel/_daemon_file.py` | Write and read the record of the daemon that runs, a JSON file in the data directory |
 | Adapter | `src/ish/adapters/channel/_parts.py` | `part_of()`: the name of a file of the daemon before its rename, and the delete of the parts that a kill left |
 | Adapter | `src/ish/adapters/channel/_errors.py` | An error of the system as an error of the channel port |
-| Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py` |
+| Adapter | `src/ish/adapters/vector_store/sqlite/` | Persistent vector store (default): `store.py`, its tables in `_schema.py`, its matrix file in `_matrix.py`, the lock of its writer in `_lock.py`, the time of its last complete check in `_checked.py` |
 | Adapter | `src/ish/adapters/vector_store/sqlite/_lock.py` | `writing()`: the lock file beside an index, which lets one writer in at a time, across processes and threads. `sweeping()`: the lock of the vectors store that indexes share |
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |

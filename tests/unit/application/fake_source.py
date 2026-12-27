@@ -11,7 +11,8 @@ class FakeSource:
 
     A file's stamp is its version and its size, and every version of a
     file stays readable by its stamp until ``forget()``. ``down`` makes
-    every call fail as a server that cannot be reached does.
+    every call fail as a server that cannot be reached does. A read of a
+    name in ``lost`` fails, and the listing still holds the name.
     """
 
     def __init__(self, files: Mapping[str, bytes] | None = None) -> None:
@@ -22,6 +23,7 @@ class FakeSource:
             (name, 1): data for name, data in self.files.items()
         }
         self.down = False
+        self.lost: set[str] = set()
         self.listed = 0
         self.reads: list[str] = []
         self.prepared: list[list[str]] = []
@@ -52,6 +54,8 @@ class FakeSource:
     def read(self, path: str, stamp: FileStamp | None = None) -> bytes:
         self._check()
         self.reads.append(path)
+        if path in self.lost:
+            raise FileSourceError(f"Cannot read {path} of {self.url}")
         if stamp is not None:
             if (path, stamp.mtime_ns) not in self.history:
                 raise FileNotFoundError(f"{path} at version {stamp.mtime_ns}")

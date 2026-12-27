@@ -160,6 +160,9 @@ class PurePythonVectorStore:
         if expected is None or self._chunking == expected:
             self._chunking = stamp
 
+    def record_check(self, ended: float) -> None:
+        """Record nothing. No other program reads this store."""
+
     def close(self) -> None:
         """Release nothing. The store lives only in memory."""
 

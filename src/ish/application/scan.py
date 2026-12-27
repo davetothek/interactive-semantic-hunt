@@ -160,6 +160,8 @@ class Scan:
         # file that ``parse_file()`` read last.
         self._walked: Path | None = None
         self._stamp = FileStamp(0, 0)
+        # Whether the tree gave what this run asked it for.
+        self._answered = True
         # A predicate supplied by the caller, so the application never
         # learns how a version control system is asked.
         self._ignored_by = ignored_by
@@ -206,6 +208,17 @@ class Scan:
         self.report_refused()
         log.info("Scan complete: extracted %d chunks", len(chunks))
         return chunks
+
+    @property
+    def answered(self) -> bool:
+        """Return True when the tree gave what the run asked for since ``discover()``.
+
+        Return False when nobody can list the root of a tree on the disk, or
+        when a server listed a file and then did not give it. A folder or a
+        file of the disk that this user cannot read does not count, because it
+        can stay so for ever.
+        """
+        return self._answered
 
     def _report_skipped(self) -> None:
         """Say how many files were skipped, not which ones."""
@@ -404,6 +417,9 @@ class Scan:
             self._stamp = exc.stamp
             return self._too_large(path, parser, exc)
         except (OSError, UnicodeDecodeError) as exc:
+            # A server can also say that a file it listed is not there.
+            if isinstance(exc, OSError) and self._files.mount_of(path) is not None:
+                self._answered = False
             self._unreadable.append(path)
             log.info("Cannot read %s: %s", path, exc)
             return None
@@ -522,7 +538,7 @@ class Scan:
         Return the discovered paths sorted, so results stay stable. List
         a tree that comes from a source, and walk any other tree.
         """
-        self._walked = root
+        self._walked, self._answered = root, True
         mount = self._files.mount_of(root)
         if mount is not None:
             listed = self._files.listing(mount)
@@ -571,14 +587,16 @@ class Scan:
         from the listing, and build a ``Path`` only for a directory that
         the walk may enter and for a file that a parser may claim.
         """
-        open_dirs = [(directory, self._entries_of(directory))]
+        top = self._entries_of(directory)
+        self._answered = top is not None
+        open_dirs = [(directory, top or iter(()))]
         while open_dirs:
             here, entries = open_dirs[-1]
             for entry in entries:
                 if _is(entry.is_dir):
                     found = here / entry.name
                     if self._enters(found):
-                        open_dirs.append((found, self._entries_of(found)))
+                        open_dirs.append((found, self._entries_of(found) or iter(())))
                         break
                 elif entry.name.endswith(self._suffixes) and _is(entry.is_file):
                     found = here / entry.name
@@ -588,20 +606,20 @@ class Scan:
                 open_dirs.pop()
 
     @staticmethod
-    def _entries_of(directory: Path) -> Iterator[os.DirEntry[str]]:
-        """Return the sorted entries of *directory*, or none if nobody can list it.
+    def _entries_of(directory: Path) -> Iterator[os.DirEntry[str]] | None:
+        """Return the sorted entries of *directory*, or None if nobody can list it.
 
         Sort by name, which is the order of the paths of one directory.
         A listing of a directory that nobody can search names its entries
-        but gives no type for any of them, so such a directory has none.
+        but gives no type for any of them, so nobody can list that one either.
         """
         try:
             if not os.access(directory, os.X_OK):
-                return iter(())
+                return None
             with os.scandir(directory) as listing:
                 return iter(sorted(listing, key=_by_name))
         except OSError:
-            return iter(())
+            return None
 
     def _enters(self, directory: Path) -> bool:
         """Return True unless an ignored name or a pattern prunes *directory*.

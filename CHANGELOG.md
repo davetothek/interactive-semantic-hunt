@@ -18,6 +18,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   model. It wins over the variable `OLLAMA_HOST`. A config file in a tree
   cannot set it, because the daemon gets the text of the tree and each query.
 - `ish doctor` shows the address of the Ollama daemon.
+- ish records when the last complete check of an index ended, in a `.checked`
+  file beside the index. `index_status` of `ish-mcp` gives the age in the line
+  `checked`, and the warning of a search over several indexes gives the age of
+  the oldest. An index with no such time shows `not on record`. `Ish.checks()`
+  gives the times to a Python program.
 
 ### Changed
 

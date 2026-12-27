@@ -16,10 +16,12 @@ from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite import (
+    CHECKED_SUFFIX,
     MATRIX_SUFFIXES,
     SqliteVectorStore,
     holds_below,
     holds_chunk,
+    read_checked,
     shared_name,
     sweeping,
     writing,
@@ -171,6 +173,10 @@ class IndexCatalog:
         found = _entry(index)
         return None if found is None else found.mark
 
+    def checked(self, index: Path) -> float | None:
+        """Return when the last complete pass over the tree of *index* ended."""
+        return read_checked(index)
+
     def holds(
         self, tree: Path, path: Path, part: Sequence[int | str | None] = ()
     ) -> bool:
@@ -207,7 +213,7 @@ class IndexCatalog:
         go on beside one that makes a new file.
         """
         gone: list[Path] = []
-        for suffix in ("", "-wal", "-shm", *MATRIX_SUFFIXES):
+        for suffix in ("", "-wal", "-shm", *MATRIX_SUFFIXES, CHECKED_SUFFIX):
             companion = entry.path.with_name(entry.path.name + suffix)
             if companion.exists():
                 companion.unlink()

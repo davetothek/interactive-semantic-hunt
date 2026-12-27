@@ -39,39 +39,6 @@ from ish.domain.stamp import FileStamp
 log = logging.getLogger(__name__)
 
 
-def no_index(tree: Path, *, on_a_server: bool = False, building: bool = False) -> str:
-    """Return what a read of *tree* says when no index of it is stored.
-
-    Every interface shows this text, so a search, a listing, and a check
-    name the same command. Only a refresh reads a tree *on_a_server*.
-    With *building*, an ``ish-serve`` builds the index now, so the text
-    asks for no second build.
-    """
-    if building:
-        return f"{tree} has no index yet. ish-serve is building it."
-    command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
-    return f"{tree} has no index yet. Run {command} to make one."
-
-
-# What a reply says when it reads the index while a refresh of the tree
-# runs on a thread. Every chat shows this text.
-REFRESHING = (
-    "The refresh of the index is not complete. "
-    "This answer reads the index as it was before the refresh."
-)
-
-
-def not_refreshed(reason: str) -> str:
-    """Return what a reply says when the refresh of its tree failed for *reason*.
-
-    Every chat shows this text. A new refresh tries again.
-    """
-    return (
-        f"The refresh of the index failed: {reason.rstrip('.')}. This answer reads the "
-        "index as it was before, which can be out of date."
-    )
-
-
 # Store vectors this many at a time, and write the rows of every file
 # whose vectors are all stored right after. A first index of a large
 # tree runs for hours, and a coarser batch loses more when it is
@@ -252,6 +219,7 @@ class Index:
         holds: Callable[[Path], bool] = _any_path,
         after_refresh: Callable[[Path, Collection[Path]], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], float] = time.time,
     ) -> None:
         self._scanner = scan
         self._embedder = embedder
@@ -286,6 +254,8 @@ class Index:
         self._after_refresh = after_refresh
         # Measure how long the run has parsed since it last embedded.
         self._clock = clock
+        # The wall clock, for the time of a check that another process reads.
+        self._now = now
         # The vectors this run embedded, the texts it had to embed, and
         # the texts it reused, over every batch of files so far.
         self._embedded = self._to_embed = self._reused = 0
@@ -334,13 +304,23 @@ class Index:
         Drop the files that are gone only after the new rows are written.
         A moved file then stays at its old place until its new place is
         ready, and a refresh that stops leaves a stale entry, not a hole.
+
+        Record the time in the store when a pass over the whole tree of the
+        store reaches its end. A pass over a folder says nothing about the
+        files outside it, so it records none. A pass that could not list the
+        tree, or did not get a changed file from a server, records none
+        either, as ``Scan.answered`` says.
         """
         report = on_progress or (lambda _step: None)
         with self._store.writing(wait=wait, on_wait=lambda: report(Progress(WAIT))):
             # A refresh of another thread that holds the store reports to
             # its own caller until it ends.
             self._report = report
-            return self._refresh(root)
+            stats = self._refresh(root)
+            whole = root == (self._tree or root) and self._scanner.answered
+            if stats.left is None and whole:
+                self._store.record_check(self._now())
+            return stats
 
     # ------------------------------------------------------------------
     # Internal helpers

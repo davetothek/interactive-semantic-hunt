@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, Concatenate, NamedTuple
 
 from ish.adapters.vector_store._words import terms_of
+from ish.adapters.vector_store.sqlite._checked import checked_file, write_checked
 from ish.adapters.vector_store.sqlite._lock import sweeping, warn_once, writing
 from ish.adapters.vector_store.sqlite._matrix import (
     FILE_MODE,
@@ -679,6 +680,10 @@ class SqliteVectorStore:
 
     def _make_tables(self, held: Mapping[str, str] | None) -> None:
         """Make every table, in place of those of the index that *held* describes."""
+        # The new tables hold no file, so the time of a check of the old ones
+        # does not describe them. A deleted index can leave that time behind.
+        with contextlib.suppress(OSError):
+            checked_file(self._path).unlink()
         meta = held or {}
         kept = False
         if held is not None:
@@ -1186,6 +1191,10 @@ class SqliteVectorStore:
                 with self._lock, self._db:
                     self._db.execute("DELETE FROM meta WHERE key = ?", (JOINED,))
             yield
+
+    def record_check(self, ended: float) -> None:
+        """Record *ended* in the file beside the index, and write no row."""
+        write_checked(self._path, ended)
 
     def _replaced(self) -> bool:
         """Return True when the open file no longer has its name.

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
-from ish.application.index import REFRESHING, not_refreshed
+from ish.application.freshness import REFRESHING, not_refreshed
 from ish.domain.chunk import Chunk
 from ish.settings import Settings
 
