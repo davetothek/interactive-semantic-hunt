@@ -5891,7 +5891,6 @@ class TestTheWindowRefreshesBehindItsViews:
         self, tmp_path: Path, monkeypatch
     ) -> None:
         from ish import bootstrap
-        from ish.application.freshness import REFRESHING
         from tests.integration.cli.test_cli_ask import FakeEmbedder, FakeModel
 
         tree = tmp_path / "tree"
@@ -5927,16 +5926,28 @@ class TestTheWindowRefreshesBehindItsViews:
 
         monkeypatch.setattr(Ish, "refresh", counted)
 
+        # The refresh is held at this step, so the text stays the same. A reply
+        # gives another text until the daemon says its step, so wait for this one.
+        said = (
+            f"The ish daemon refreshes the index of {tree.resolve()}: embedding 1 "
+            "chunks (0 reused). This result comes from the index as it is now."
+        )
+
+        def daemon_said_it() -> bool:
+            fresh = session.freshness()
+            return fresh is not None and fresh.text == said
+
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await until(
-                lambda: session.refreshing, "No refresh started.", THREAD_SECONDS
+                daemon_said_it, "The daemon never said its step.", THREAD_SECONDS
             )
+            assert session.refreshing
             window.chat_view.question.set_value("what does the watchdog do")
             await window.chat_view.ask()
             reply = replies(user)[0]
             assert "The watchdog resets the board" in reply
-            note = chat.reply_html(f"> {REFRESHING}").strip()
+            note = chat.reply_html(f"> {said}").strip()
             assert reply.rstrip().endswith(note)
             # The question did not wait: the refresh is still held.
             assert session.refreshing
