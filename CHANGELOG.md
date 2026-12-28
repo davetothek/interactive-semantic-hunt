@@ -20,6 +20,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - In the Chat view of the window, a new chat ends a `/edit` that waits. The next
   question then asks as a new question.
+- In the Chat view of the window, a new chat that you start while an answer is on its
+  way gets no part of that answer. The answer ends in the chat that asked for it, and
+  the list of the kept chats shows it there. If you go back to that chat, the answer
+  shows when it comes.
+- A chat that you delete while an answer for it is on its way stays deleted.
 
 ## 0.30.1 - 2026-12-28
 

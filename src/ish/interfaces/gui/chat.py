@@ -898,6 +898,9 @@ class ChatView:
         self._asker = DaemonWorker("ish-gui-ask")
         # The chat of the view, made at its first question.
         self.conversation: Conversation | None = None
+        # The chat of the question asked last, which can be a chat that the
+        # view left before its answer came.
+        self._asking: Conversation | None = None
         # True while the field holds the last question for /edit.
         self.editing = False
         # True while the question field is large. It lasts while the window
@@ -1884,8 +1887,13 @@ class ChatView:
         of the last turn removes every reply of that turn, a failed reply
         too. A new turn for the question whose answer failed removes that
         failed reply.
+
+        The person can leave the chat before the answer comes. The answer
+        then ends in the chat that asked for it, and the store keeps it
+        there. The chat that the view shows gets no part of it.
         """
         self._take_filters()
+        conversation = self._asking = self._conversation()
         steps = StepLog()
         with self.messages:
             asked = ui.label(question).classes("ish-asked").mark("asked")
@@ -1905,6 +1913,8 @@ class ChatView:
         loop = self._loop = asyncio.get_running_loop()
 
         def shown(text: str) -> None:
+            if self.conversation is not conversation:
+                return
             stepping.cancel()
             reply.set_content(reply_html(text))
             self.follow()
@@ -1918,6 +1928,11 @@ class ChatView:
         try:
             try:
                 answered = await self._asker.submit(loop, run, show, step)
+            except Exception as exc:
+                if self.conversation is conversation:
+                    raise
+                log.warning("The answer in a chat that you left failed: %s", exc)
+                return
             finally:
                 stepping.cancel()
         except LanguageModelError as exc:
@@ -1941,6 +1956,9 @@ class ChatView:
             self._failed_reply([asked, answer], turn)
             if self.home.remote_on and needs_login(exc):
                 self.home.ask_sign_in()
+            return
+        if self.conversation is not conversation:
+            await self._late(conversation)
             return
         if turn == REPLACE:
             for element in self._last_shown:
@@ -1973,9 +1991,25 @@ class ChatView:
         self.follow()
         # The store keeps the title the rerank model wrote after the first
         # answer, which names the chat in place of its first question.
-        self._title = self._conversation().title() or self._title
+        self._title = conversation.title() or self._title
         self._show_head()
         await self.show_chats()
+
+    async def _late(self, conversation: Conversation) -> None:
+        """List the chat of an answer that came after the view left *conversation*.
+
+        A person who went back to that chat sees its turns as the store
+        held them before the answer. Show them again with the answer,
+        unless a later question waits there.
+        """
+        await self.show_chats()
+        kept = self.open_chat()
+        if (
+            kept is not None
+            and kept.id == conversation.chat.id
+            and self._asking is conversation
+        ):
+            self.resume(kept)
 
     def _failed_reply(self, parts: list[Any], turn: str) -> None:
         """Keep the elements of a failed reply with what it stands to."""
@@ -2474,9 +2508,13 @@ class ChatView:
         background_tasks.create(self._read_ahead(self._kept_round))
 
     def new_chat(self) -> None:
-        """Forget the chat so far, and clear its messages and its sources."""
+        """Forget the chat so far, and clear its messages and its sources.
+
+        The new chat is another conversation, so an answer on its way ends
+        in the chat before.
+        """
         if self.conversation is not None:
-            self.conversation.new()
+            self.conversation = self.conversation.afresh()
         self._kept_texts.clear()
         self._kept_reading.clear()
         self._kept_round += 1

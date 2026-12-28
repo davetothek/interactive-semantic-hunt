@@ -1807,8 +1807,10 @@ After a refresh that failed, the answer says why, and that the index
 can be out of date. Enter sends the question, and Shift+Enter writes a new
 line. The commands of the chat of the terminal work here too: `/retry`,
 `/edit`, `/model`, `/type`, `/label`, `/under`, `/pin`, `/unpin`,
-`/why`, `/fork`, `/export`, and `/new`. `/new` does what `ctrl+n` does: it
-starts a new chat, and keeps the model and the filters. `/type` and `/label` set the Type and
+`/why`, `/fork`, `/export`, and `/new`. `/new` does what `ctrl+n` does:
+it starts a new chat, and keeps the model, the filters, and the pins. An
+answer that is on its way then ends in the chat that asked for it, which
+the list of the kept chats shows. `/type` and `/label` set the Type and
 Label fields below the question, which Search shows as chips. `/why`
 shows its lines in the chat, and `/fork` opens the new chat as a click
 on a kept chat does.

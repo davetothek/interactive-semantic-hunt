@@ -2124,6 +2124,145 @@ class TestTheNewCommand:
         simulate(session, test, tmp_path)
 
 
+class TestAReplyThatEndsAfterItsChatLeft:
+    """An answer of the chat before landed in the new chat: head, sources, history."""
+
+    @staticmethod
+    def _held(session: FakeSession) -> tuple[threading.Event, threading.Event]:
+        """Hold the answer of each question that starts with "slow"."""
+        started, go = threading.Event(), threading.Event()
+        cite = citing(chunk("alpha"))
+
+        def answer(question: str, **kwargs: Any) -> Answer:
+            if "slow" in question.rsplit("Question: ", 1)[-1]:
+                started.set()
+                go.wait(10)
+                part = AnswerPart("Claim alpha.", (chunk("alpha"),))
+                kwargs["on_block"](AnswerBlock("prose", parts=(part,)))
+                if "fails" in question:
+                    raise RuntimeError("the model went away")
+            return cite(question)
+
+        session.answer = answer
+        return started, go
+
+    @pytest.mark.parametrize("way", ["/new", "ctrl+n", "side"])
+    def test_it_stays_out_of_the_new_chat(self, tmp_path: Path, way: str) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            followed: list[bool] = []
+            with user:
+                if way == "/new":
+                    await sent(window, "/new")
+                elif way == "ctrl+n":
+                    press(user, "n", ctrl=True)
+                else:
+                    view.forget(tree=False)
+            view.follow = lambda always=False: followed.append(always)  # type: ignore[method-assign]
+            go.set()
+            await late
+            assert view.turns == []
+            assert view._title == ""
+            assert followed == []
+            await user.should_not_see(marker="reply")
+            await user.should_not_see(marker="source")
+            # The store keeps the answer under the chat that asked for it.
+            [kept] = store.chats()
+            assert [t.question for t in kept.turns] == ["slow question"]
+            await user.should_see("slow question", marker="kept-chat")
+            # The new chat has no history of it, and an id of its own.
+            with user:
+                view.begin_edit()
+            assert not view.editing
+            await sent(window, "what counts?")
+            assert [t.question for t in view.turns] == ["what counts?"]
+            assert "slow" not in session.asked[-1]
+            assert len(store.chats()) == 2
+
+        simulate(session, test, tmp_path)
+
+    def test_one_that_fails_shows_nothing_and_logs_why(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        session = FakeSession()
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            late = asyncio.create_task(sent(window, "slow and fails"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+            go.set()
+            await late
+            await user.should_not_see(marker="reply")
+            assert view._failed_shown == []
+            assert "the model went away" in caplog.text
+
+        simulate(session, test, tmp_path)
+
+    def test_it_shows_in_its_own_chat_when_the_person_went_back(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+                [kept] = store.chats()
+                view.open_kept(kept)
+            assert [t.question for t in view.turns] == ["first?"]
+            go.set()
+            await late
+            assert [t.question for t in view.turns] == ["first?", "slow question"]
+
+        simulate(session, test, tmp_path)
+
+    def test_it_replaces_no_question_that_waits_in_its_own_chat(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+                [kept] = store.chats()
+                view.open_kept(kept)
+            next_ = asyncio.create_task(sent(window, "and then?"))
+            await asyncio.sleep(0)
+            go.set()
+            await asyncio.gather(late, next_)
+            assert [t.question for t in view.turns] == ["first?", "and then?"]
+            # The store lost no turn of the three.
+            [kept] = store.chats()
+            assert [t.question for t in kept.turns] == [
+                "first?",
+                "slow question",
+                "and then?",
+            ]
+
+        simulate(session, test, tmp_path)
+
+
 def large_key(user: User, window: app.Window) -> None:
     """Send the event that ctrl+g sends from the page."""
     layout = window.chat_view.keys.client.layout
