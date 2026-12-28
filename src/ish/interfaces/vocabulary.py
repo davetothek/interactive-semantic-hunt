@@ -256,6 +256,12 @@ SHARED = tuple(Shared)
 ASK_KEYS_TERMINAL = "ctrl+l, alt+enter"
 ASK_KEYS_WINDOW = "alt+Enter"
 
+# The key that makes the question field of a chat large, and small again, in
+# every front end with a chat. Enter sends the question in both sizes.
+LARGE_KEY = "ctrl+g"
+LARGE_BAR = "large"
+LARGE_HELP = "make the question field large, or small again"
+
 # The actions whose key bar shows the first of their keys alone.
 FIRST_KEY_ONLY = frozenset({Shared.ASK})
 
