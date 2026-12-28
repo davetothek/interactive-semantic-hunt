@@ -262,6 +262,8 @@ class Record(NamedTuple):
     chunking: str = ""
     # The version of its tables, or empty.
     schema: str = ""
+    # The count of its writes, or empty.
+    generation: str = ""
 
 
 class SqliteVectorStore(Queries):
@@ -732,6 +734,7 @@ class SqliteVectorStore(Queries):
             too_new(meta),
             meta.get("chunking", ""),
             meta.get("schema_version", ""),
+            meta.get("generation", ""),
         )
 
     @staticmethod

@@ -22,6 +22,7 @@ from ish.application.refresh import NotRefreshed
 from ish.interfaces.cli import run
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings, load_settings, user_config_path
+from tests.aged import daemon_of_the_test
 from tests.config_files import of_the_user
 from tests.local_daemon import LocalDaemon
 from tests.paused_refresh import StubEmbedder
@@ -488,3 +489,12 @@ def test_a_stop_says_that_the_daemon_goes_on(tree: Path, monkeypatch, capsys) ->
     assert run(["index", str(tree)]) == 130
     said = "ish: The ish daemon goes on. See: ish daemon status\n"
     assert capsys.readouterr().err.endswith(said)
+
+
+def test_a_request_for_the_tree_of_no_source_says_so_and_asks_nobody() -> None:
+    """The user file does not name the source, so no refresh reads its server."""
+    tree = bootstrap.tree_base(Settings()) / "specs"
+    tree.mkdir(parents=True)
+    with Ish(tree) as ish, pytest.raises(NotRefreshed, match="does not name"):
+        ish.ask_index()
+    assert daemon_of_the_test().asked == []

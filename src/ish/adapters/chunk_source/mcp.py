@@ -181,6 +181,7 @@ class McpChunkSource:
             # A server of an older release sends no note.
             note = reply.get("note")
             note = None if note is None else str(note)
+            complete = reply.get("complete") is True
         except (
             # An entry that is no object, and a line number of Infinity.
             AttributeError,
@@ -194,7 +195,7 @@ class McpChunkSource:
                 f"{self.host} answered the sources tool in a shape this ish "
                 "cannot read. Install the same ish release on both machines."
             ) from exc
-        return Sources(chunks, terms, note)
+        return Sources(chunks, terms, note, complete)
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> str:
         """Return the text of *tool*, after ``_check()``."""

@@ -236,7 +236,7 @@ class RemoteIsh:
             for term in found.terms:
                 self._glossary.keep(term)
             matches = [Match(entry.chunk, entry.score) for entry in found.chunks]
-            return asking.Fetched(matches, found.note)
+            return asking.Fetched(matches, found.note, found.complete)
 
         answer = asking.ask(
             question,

@@ -532,7 +532,7 @@ def ask(
         return 130
     if not answer.covered:
         return 2
-    return PARTIAL if answer.note else 0
+    return PARTIAL if answer.note and not answer.complete else 0
 
 
 def mcp(settings: Settings) -> int:

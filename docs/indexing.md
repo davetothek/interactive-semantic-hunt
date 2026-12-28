@@ -100,11 +100,12 @@ parse, to its log, which `ish daemon status` names. To see them on the terminal,
 Beside each index file, a `.checked` file holds the time when the last complete
 check of the tree ended, and nothing about the tree. A check that finds no
 change records its time too, and writes nothing to the index. `index_status` of
-`ish-mcp` has the line `checked  : 3 h ago`.
+`ish mcp` has the line `checked  : 3 h ago`.
 
 A search, a question, and a listing write what is not current on stderr, after the
 results. The exit code stays. The picker, the chats, and the window show the same
-texts once the refresh ends, and the step of the refresh until then:
+texts once the refresh ends, and the step of the refresh until then. `ish mcp`
+gives them in the `note` of a reply. Over HTTP, a client gets the age alone:
 
 | Text | When |
 |---|---|
@@ -115,6 +116,12 @@ texts once the refresh ends, and the step of the refresh until then:
 | `The index of TREE was checked 3 h ago. No ish daemon ...` | no daemon can refresh it. The text gives the reason and the command to use |
 | `The last refresh of TREE failed: ...` | the daemon could not refresh it. The text gives the reason |
 | `The index of TREE can be incomplete. ...` | no complete check is on record |
+
+What the daemon does stays in the text for 2 minutes. After that, a program that
+heard nothing new gives the age alone. The same holds for a daemon that gave no
+answer, because it can answer again. A reason that a person has to change, such as
+`daemon = "never"`, stays in the text, and so does a failed refresh until a check
+ends.
 
 The picker, a chat, and the window ask the daemon for a refresh as they open, and so
 does `Ish.refresh()`. When no daemon does that refresh, the text says so, however new
@@ -154,7 +161,8 @@ writes it. Only one program writes it. The others do one of these:
 |---|---|
 | A search, a question | It does not wait. It reads what is stored. When the daemon has to wait for the other program, the search says so. |
 | The picker, a chat, the window | It reads what is stored at once. Behind that, it asks the daemon again each second, until the other program ends. The status line says that it waits. |
-| `ish-mcp`, `ish-daemon` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. `index_status` of `ish-mcp` says that it waits. |
+| `ish-daemon` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. |
+| `ish mcp` | It reads what is stored at once. `index_status` says that the refresh waits for another program. |
 | Refresh in the window | It waits behind the window and says so, and then refreshes the index. The window stays in use. To open another tree ends the wait of the open tree. To open, remove, or delete a tree of the list ends the wait of that tree. |
 | `ish index`, `ish --refresh` | It asks the daemon, which refreshes an index once for all who ask. When a program beside the daemon writes the index, it waits, says so, and asks again. When a `--forget` came first, it builds the index again. |
 | `ish --forget`, `ish --sweep` | It waits, says so, and then does its work. `--sweep` waits for each index of the repository. The first refresh of a new index of the repository waits for a sweep. |
@@ -204,13 +212,13 @@ the release.
 
 After an update, an index can have the tables of an older ish. A search changes
 nothing, so it cannot read such an index. It says so and asks the daemon to convert
-it. Search again a moment later. A search of a parent leaves such an index out and
-names it, and the daemon converts it too.
+it. Search again a moment later. When another index answers, such as that of a source
+or of a tree beside it, the search leaves such an index out and names it. The daemon
+converts it then too.
 
 An `ish-daemon` that leaves an index says so in its status, before it refreshes
-its first tree. `ish-mcp` of this release then refreshes that index itself, and
-does not wait for the daemon. The other clients read what is stored and say why the
-daemon leaves the index.
+its first tree. Each client reads what is stored and says why the daemon leaves
+the index.
 `ish doctor` names the daemon and its reason. Update the ish of that daemon, and
 start it again.
 
@@ -398,9 +406,9 @@ when each new version of one file ends the parser.
 
 Each program that reads or refreshes a stored index starts the daemon in the
 background when none runs: a search, a question, a listing, the picker, a chat, the
-window, and `ish index`. So does `ish daemon restart`. A search starts it after its
-results. A search of a tree with no index, a command with `--no-cache`, and `ish mcp`
-start none. When the [service](#run-it-as-a-service) is
+window, `ish index`, and a call of `ish mcp` that searches, answers, or refreshes. So does `ish daemon restart`. A search starts it after its
+results. A search of a tree with no index and a program with `--no-cache` start none.
+Neither does a poll of `index_status`. When the [service](#run-it-as-a-service) is
 installed, ish asks the system to start it. Without a service, or when the system
 does not start it, ish starts the daemon as a process of its own. That daemon
 outlives the terminal and the program that started it. On Windows a program can put
@@ -539,9 +547,8 @@ it leaves the refreshing to the daemon and reads what is stored:
   tree. While the daemon is mid-refresh, the run says so on stderr, with
   the step the daemon is at, how fast it embeds, and about how long is
   left, because the answer may not hold the latest edit yet.
-- `ish-mcp` starts no refresh thread for a tree the daemon keeps, and
-  `refresh_index` asks the daemon for a refresh now. `index_status` reports
-  what the daemon is doing.
+- `ish mcp` answers from the stored index, and `refresh_index` asks the daemon
+  for a refresh now. `index_status` reports what the daemon is doing.
 - Nothing in the editor clients changes.
 
 A search goes first. Ollama serves one embedding request at a time, so a
@@ -572,11 +579,8 @@ again every 30 seconds.
   can read it. When you set `XDG_DATA_HOME` to another place, make sure that no
   other user can read that place.
 
-Without a daemon everything works as before: `ish` brings the index up to
-date in front of the answer, behind a line that shows what it is doing, and
-`ish-mcp` refreshes on a thread of its own. A daemon that was killed leaves
-a status file nobody writes, and after 30 seconds the clients read past it
-and refresh themselves again. A new daemon takes its place at once.
+When no daemon can run, each program still answers from the stored index, and
+says how old it is. `ish index --here` then refreshes an index in its own process.
 
 ## Worktrees and other checkouts
 

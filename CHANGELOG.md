@@ -72,6 +72,25 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   in the next search. To find it in the first one, run `ish --refresh QUERY`. Before,
   a search read the tree for changes and embedded them before it answered. A Python
   program tells the daemon as it closes its `Ish`, so use `with`.
+- `ish mcp` only reads a stored index, on stdio and over HTTP. Each answer comes at
+  once from what is stored. Behind it, the `ish daemon` refreshes each index that
+  the call read, and starts when none runs. The `note` of a reply says how old the
+  index is, when it is not current. Over HTTP, it gives the age alone. Before,
+  `ish mcp` refreshed each tree itself on a thread, and the tree of the first
+  question before it answered. An edit since the last refresh now shows in a later
+  call.
+- `refresh_index` of `ish mcp` asks the daemon and returns at once. When no daemon
+  can start, the call fails with the reason, and `ish index --here` does the work.
+  Over HTTP, the log of the server has the reason.
+- `index_status` of `ish mcp` has no line `kept by`. The line `problem` says why the
+  last refresh failed, also for a source beside the tree. Over HTTP, no reply gives
+  that line.
+- `sources` of `ish mcp --http` gives `complete`, because a `note` can now give the
+  age alone. `ish remote ask` ends with exit code 0 for such an answer. An older
+  `ish remote ask` ends with 3 for each note, so update each client.
+- After an update, a call of `ish mcp` on an index with the tables of an older ish
+  fails, and asks the daemon to convert the index. Call it again a moment later. When
+  another index answers, such as that of a source, the reply names the one left out.
 - A search in a folder of an indexed tree, or in a parent of several, gets each of
   these indexes refreshed as a whole. Before, a search of a parent refreshed none.
 - To quit the picker or a chat, or to open another tree there, leaves the refresh to

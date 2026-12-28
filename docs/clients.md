@@ -136,9 +136,9 @@ in, so nvim draws one over the last screen row — the statusline itself.
 The picker never blocks the editor: results are written as they arrive, so
 typing stays smooth however long a search takes.
 
-Saving a buffer tells the server to refresh, once a search has started it,
-so an edit is searchable moments after the save. The server would otherwise
-notice on its next poll, up to `refresh_seconds` later.
+Saving a buffer asks for a refresh, once a search has started the server, so an
+edit is searchable moments after the save. The `ish daemon` would otherwise find
+it in its next round, up to `refresh_seconds` later.
 
 #### A result of a server in Neovim
 
@@ -542,26 +542,56 @@ not in the top results can still be in the tree. `search_code` with
 `format` set to `text` returns the start of each chunk under its line, so
 the agent reads without a second call.
 
-The server re-checks a tree every `refresh_seconds`, 30 by default, while
-calls come. After a round with no call since the round before, it waits
-for the next call, and that call starts a round at once. An editor knows
-the moment a file is saved, so the Neovim and VS Code clients call
-`refresh_index` then, and an edit is searchable moments later. A client
-of your own should do the same.
+The server answers from the stored index, and refreshes no stored index itself.
+Behind an answer, it tells the [`ish daemon`](indexing.md#when-ish-starts-the-daemon)
+which indexes the call read, at most once a minute for each index. The daemon
+then keeps them current, and starts when none runs. An edit since the last
+refresh shows in a later call. When an index is not current, `note` says
+[how old it is](indexing.md#how-old-an-index-is), and `search_code` gives the
+same text on its last line.
+
+An editor knows the moment a file is saved, so the Neovim and VS Code clients
+call `refresh_index` then. A client of your own should do the same.
+`refresh_index` asks the daemon for a refresh and returns at once. It also has
+the index of a tree with none built. When no daemon can start, the call fails
+with the reason, and `ish index --here` in a terminal does the work.
+
+`index_status` shows what the daemon does with the index:
+
+| Line | What it says |
+|---|---|
+| `refreshing:` | the step of the refresh, or `no` |
+| `checked  :` | how long ago the last complete check ended |
+| `chunks   :` | how many chunks the index holds |
+| `problem  :` | why the last refresh failed, or why this ish cannot ask the daemon. There is no such line when all is well |
+
+`refreshing:` and `problem  :` also name a source beside the tree. It starts no
+daemon and counts as no use of the index, so a client can poll it.
+
+When a daemon runs and does not answer, a poll waits for a few seconds. For the
+next minute, each poll gives the same `problem` and asks nobody. That time ends early
+when a `refresh_index` gets an answer or another daemon starts.
+
+`chunks   :` does not count an index with the tables of an older ish, and a line
+`left out :` says why. The status bar of VS Code can then say that the tree has no
+index. A search or a `refresh_index` has the daemon convert the index.
+
+With `no_cache`, the index is in the memory of the server, and no daemon reads
+it. A call then looks for changed files first, when the last look is older than
+`refresh_seconds`. `refresh_index` refreshes the index behind the calls.
 
 A host keeps its server for as long as it runs. After `mcp_idle_seconds`
 with no call, 600 by default, the server closes its indexes and gives
 the memory back. The process and its tools stay. The next call opens the
-indexes again, and the watch brings each tree it reads up to date
-behind the call. Set `mcp_idle_seconds = 0` to keep them open. A poll of
-`index_status` is a cheap read: it keeps the idle time and starts no
-refresh, so a status bar that polls does not keep a server awake.
+indexes again. Set `mcp_idle_seconds = 0` to keep them open. A poll of
+`index_status` keeps the idle time, so a status bar that polls does not
+keep a server awake.
 `ish doctor` lists the servers that run.
 
 Each directory that a call names as `path` keeps its index open after the
 call. The server keeps 16 of them, on stdio and over HTTP, and closes the
-one used least recently first. It closes none that a call, a refresh, or
-an open chat uses. The next call that names a closed one opens it again.
+one used least recently first. It closes none that a call, a refresh in
+memory, or an open chat uses. The next call that names a closed one opens it again.
 
 A call may narrow one search with `lang`, `under`, `type`, `label`, and `limit`, or
 write the same filters into the query text. It cannot change
@@ -585,8 +615,8 @@ gets 401 and runs nothing. The server refuses to start without a token.
 `token`, the default, admits the token in `ISH_MCP_TOKEN`. A
 bare port, such as `--http 8765`, listens on `127.0.0.1` only. Each request
 runs on its own thread, so a slow search for one client does not hold up
-another. Run it in the tree it serves, beside an `ish-daemon` that keeps the
-index current.
+another. Run it in the tree it serves. It asks the `ish daemon` of its own user
+for each refresh, and starts one when none runs. No client reaches that daemon.
 
 The server serves the directory it starts in, and each place and tree of
 its `sources` option. Start it in the tree, never in `/` or in a home
@@ -739,8 +769,11 @@ The path of each chunk that a tool sends over HTTP resolves inside a
 served place, links and junctions included. The server drops each other
 chunk before it replies, and counts only the chunks that it keeps. A
 reply names no other path of the server: no index file, no place of a
-source, and no tree of an `ish-daemon` outside the served places. An
-index can hold chunks of other paths. The index of a tree above the
+source, and no tree that the `ish daemon` refreshes outside the served places.
+Of an index that is not current, a reply gives the age alone, such as
+`The index was checked 3 h ago.` It gives no reason and no process. The log of
+the server says why no daemon answered a `refresh_index`, and
+`ish daemon status` on the server says why a refresh failed. An index can hold chunks of other paths. The index of a tree above the
 served tree holds that whole tree. The scan follows a link to a file, so
 an index holds a chunk of the file that a link in the tree points to.
 Such a chunk stays in the index, and the server drops it from each

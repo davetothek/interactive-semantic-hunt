@@ -274,17 +274,17 @@ class Answer:
             wrote to its prompt cache, over every turn.
         cache_read_tokens: Of *input_tokens*, the tokens the backend read
             from its prompt cache, over every turn.
-        note: The text of a partial answer that a search of the answer
-            sent, or that the reach before a chat gave: the tree has no
-            index, and the chunks come from the sources beside it. None
-            when no search and no reach sent one. A front end of a tree
-            here reads the reach before it asks, so outside a chat the
-            note of its partial answer is None too.
+        note: What a search of the answer sent beside its chunks, or what the
+            reach before a chat gave: what the chunks leave out, and how old
+            the index is. None when no search and no reach sent one. A front
+            end of a tree here reads the reach before it asks, so outside a
+            chat the note of its answer is None too.
         reasons: Why the answer read each of *sources*, in the same
             order. Empty when the caller kept no reason.
         reranked: The chunks the rerank model chose, best first, or empty
             when none ran. A chunk of the first search that is not here
             was not chosen, though a later search can find it again.
+        complete: The note of a search says that its chunks leave nothing out.
     """
 
     parts: tuple[AnswerPart, ...]
@@ -315,6 +315,7 @@ class Answer:
     note: str | None = None
     reasons: tuple[Reason, ...] = ()
     reranked: tuple[Chunk, ...] = ()
+    complete: bool = False
 
 
 class SourceNumbers:

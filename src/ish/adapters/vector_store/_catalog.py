@@ -102,9 +102,11 @@ def _entry(db_path: Path) -> IndexEntry | None:
         present=present,
         newer=record.newer,
         chunking=record.chunking,
-        # A change of the tables can wait in the WAL file, and the time of the
-        # index file then stays. So the version of the tables counts too.
-        mark="newer" if record.newer else f"{record.schema} {written}",
+        # A write can wait in the WAL file, and the time of the index file then
+        # stays. So the version of the tables and the count of the writes count too.
+        mark="newer"
+        if record.newer
+        else f"{record.schema} {record.generation} {written}",
     )
 
 

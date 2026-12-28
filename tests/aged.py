@@ -4,6 +4,7 @@ The texts come from one function. The tests of the CLI, the picker, and the chat
 take these cases, so each front end shows each text.
 """
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,6 +121,14 @@ def daemon_of_the_test() -> LocalDaemon:
     daemon = bootstrap.build_daemon()
     assert isinstance(daemon, LocalDaemon)
     return daemon
+
+
+def join_uses() -> None:
+    """Wait for each call to the daemon that runs on a thread."""
+    for thread in threading.enumerate():
+        if thread.name == "ish-use":
+            thread.join(10)
+            assert not thread.is_alive()
 
 
 def mark_of(tree: Path) -> Path:

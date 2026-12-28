@@ -202,8 +202,8 @@ paths:
 - A refresh that passed an index by is still owed, because the other program
   read the tree before the last edits. The daemon says so with a problem of the
   kind `LOCK`. `Ish.refresh_waits` says that the last answer had one, and
-  `Refresher` asks again until it is False. `ish-daemon` and the watch of
-  `ish-mcp` look again after `next_look()`. No question waits for that.
+  `Refresher` asks again until it is False. `ish-daemon` looks
+  again after `next_look()`. No question waits for that.
 - `refresh_trees()` reports one step with `left_out` for each tree that it
   did not refresh: `HELD` for an index that another program writes, `LEFT`
   for one that this ish must not write, with its tree and the reason, and

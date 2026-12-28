@@ -125,6 +125,24 @@ def used(
         daemon.index(follows, create=False, on_state=follow)
 
 
+def doing(states: Sequence[TreeState], *, named: bool = True) -> str | None:
+    """Return the step of the refresh that *states* tell of, or None for none.
+
+    A round that runs comes first, then one that waits for the daemon, then one that
+    waits for a program beside it. *named* names the tree when there are several.
+    """
+    trees = [state.tree for state in states]
+    for phase in (Phase.REFRESHING, Phase.WAITING):
+        for state in states:
+            if state.phase is phase:
+                step = _step_of(state, QUEUED)
+                if step is None:
+                    return "starting"
+                return str(_placed(step, state.tree, trees) if named else step)
+    held = any(s.problem and s.problem.kind is ProblemKind.LOCK for s in states)
+    return str(Progress(WAIT)) if held else None
+
+
 def _step_of(state: TreeState, waits: str) -> Progress | None:
     """Return the step of *state*, or None when it has nothing to show.
 

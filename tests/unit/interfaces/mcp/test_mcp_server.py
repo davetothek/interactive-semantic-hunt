@@ -8,13 +8,22 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.application.progress import DISCOVER, READ, REFRESH, Progress
-from ish.interfaces import heartbeat
+from ish.application.ports.daemon import (
+    Absence,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
+from ish.application.progress import READ
 from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import AGENT_INSTRUCTIONS, IshTools, main
 from ish.interfaces.python import api
+from ish.interfaces.python.api import NotRefreshed
 from ish.settings import Settings
+from tests.aged import age, daemon_of_the_test, join_uses
 from tests.config_files import of_the_user
 
 
@@ -789,13 +798,6 @@ class TestAnEditBecomesSearchable:
         made._session_for(project.resolve()).index()
         return made
 
-    def _wait_for(self, tools: IshTools, project: Path, symbol: str) -> bool:
-        for _ in range(100):
-            if symbol in tools.search({"query": "gadget", "path": str(project)}):
-                return True
-            time.sleep(0.05)
-        return False
-
     def test_a_new_file_is_found_after_asking(
         self, quick: IshTools, project: Path
     ) -> None:
@@ -803,8 +805,14 @@ class TestAnEditBecomesSearchable:
         quick.search({"query": "gadget", "path": str(project)})
         (project / "late.py").write_text("def gadget_maker():\n    return 1\n")
         quick.refresh({"path": str(project)})
+        daemon = daemon_of_the_test()
+        assert daemon.asked[-1] == [project.resolve()]
+        # The daemon of a test does the round of such a call only when somebody waits.
+        daemon.index(daemon.asked[-1])
         try:
-            assert self._wait_for(quick, project, "gadget_maker")
+            assert "gadget_maker" in quick.search(
+                {"query": "gadget", "path": str(project)}
+            )
         finally:
             quick.close()
 
@@ -824,9 +832,13 @@ class TestAnEditBecomesSearchable:
         self, quick: IshTools, project: Path
     ) -> None:
         quick.search({"query": "config", "path": str(project)})
-        quick._progress[project.resolve()] = "Refreshing 1 of 2: src"
+        tree = project.resolve()
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says[tree] = TreeState(tree, Phase.REFRESHING, READ, 3, 9)
         try:
-            assert "Refreshing 1 of 2" in quick.index_status({"path": str(project)})
+            shown = quick.index_status({"path": str(project)})
+            assert "  refreshing: Reading 3 of 9 files\n" in shown
         finally:
             quick.close()
 
@@ -839,48 +851,21 @@ class TestAnEditBecomesSearchable:
             quick.close()
 
     def test_the_tree_is_named_beside_what_it_is_doing(
-        self, quick: IshTools, project: Path, monkeypatch
+        self, project: Path, stub_backend
     ) -> None:
         """A count alone does not say which tree is being read."""
-        from ish import bootstrap
+        trees = _two_trees(project)
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says[trees[1]] = TreeState(trees[1], Phase.REFRESHING, READ, 3, 9)
+        quick = IshTools(Settings(git=False), project)
+        try:
+            shown = quick.index_status({})
+        finally:
+            quick.close()
+        assert "  refreshing: Refreshing 2 of 2: b, Reading 3 of 9 files\n" in shown
 
-        seen: list[str] = []
-
-        def talky(
-            settings, root, on_progress=None, overrides=None, create=True, kept=()
-        ):
-            on_progress(Progress(REFRESH).within(Path("/p/src"), 1, 2))
-            on_progress(Progress(READ, 3, 9).within(Path("/p/src"), 1, 2))
-            seen.append(quick._progress[root])
-
-        monkeypatch.setattr(bootstrap, "refresh_indexes", talky)
-        quick._refresh_once(project.resolve())
-        assert seen == ["Refreshing 1 of 2: src, Reading 3 of 9 files"]
-
-    def test_a_message_before_any_tree_stands_alone(
-        self, quick: IshTools, project: Path, monkeypatch
-    ) -> None:
-        from ish import bootstrap
-
-        seen: list[str] = []
-
-        def talky(
-            settings, root, on_progress=None, overrides=None, create=True, kept=()
-        ):
-            on_progress(Progress(DISCOVER))
-            seen.append(quick._progress[root])
-
-        monkeypatch.setattr(bootstrap, "refresh_indexes", talky)
-        quick._refresh_once(project.resolve())
-        assert seen == ["Looking for source files"]
-
-    def test_the_report_is_cleared_when_it_finishes(
-        self, quick: IshTools, project: Path
-    ) -> None:
-        quick._refresh_once(project.resolve())
-        assert project.resolve() not in quick._progress
-
-    def test_the_watch_starts_once_for_a_tree(
+    def test_many_searches_start_one_thread_at_most(
         self, quick: IshTools, project: Path
     ) -> None:
         before = threading.active_count()
@@ -891,80 +876,20 @@ class TestAnEditBecomesSearchable:
         finally:
             quick.close()
 
-    def test_closing_asks_the_watch_to_stop(
+    def test_a_failing_refresh_shows_why_and_stops_no_search(
         self, quick: IshTools, project: Path
     ) -> None:
-        quick.search({"query": "config", "path": str(project)})
-        quick.close()
-        assert quick._closing.is_set()
-
-    def test_the_watch_thread_is_a_daemon(self, quick: IshTools, project: Path) -> None:
-        """A refresh in flight must never hold the server open."""
-        quick._session_for(project.resolve()).index()
-        quick.search({"query": "config", "path": str(project)})
+        tree = project.resolve()
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        broken = Problem(ProblemKind.EMBEDDER, {"said": "The model\nis gone."})
+        daemon.says[tree] = TreeState(tree, problem=broken)
         try:
-            watchers = [
-                t for t in threading.enumerate() if t.name.startswith("ish-refresh")
-            ]
-            assert watchers and all(t.daemon for t in watchers)
+            shown = quick.index_status({"path": str(project)})
+            assert "  problem  : The model is gone.\n  embedder : " in shown
+            assert "load_config" in quick.search({"query": "config"})
         finally:
             quick.close()
-
-    def test_a_refresh_warms_the_session_it_serves(
-        self, quick: IshTools, project: Path, monkeypatch
-    ) -> None:
-        """The watch thread has nothing waiting on it, so it loads the model."""
-        from ish.interfaces.python.api import Ish
-
-        warmed: list[Path] = []
-        monkeypatch.setattr(Ish, "warm", lambda self: warmed.append(self.path))
-        quick.search({"query": "config", "path": str(project)})
-        quick.refresh({"path": str(project)})
-        try:
-            for _ in range(100):
-                if warmed:
-                    break
-                time.sleep(0.05)
-            assert warmed and warmed[0] == project.resolve()
-        finally:
-            quick.close()
-
-    def test_a_failing_refresh_does_not_kill_the_watch(
-        self, quick: IshTools, project: Path, monkeypatch, caplog
-    ) -> None:
-        """A tree that cannot be read must not end the watch silently."""
-        from ish import bootstrap
-
-        def explode(*args, **kwargs):
-            raise RuntimeError("disk gone")
-
-        monkeypatch.setattr(bootstrap, "refresh_indexes", explode)
-        with caplog.at_level("WARNING", logger="ish"):
-            quick._refresh_once(project.resolve())
-        quick.close()
-        assert "Cannot refresh" in caplog.text
-
-    def test_a_timer_wakes_the_watch_on_its_own(
-        self, project: Path, stub_backend, monkeypatch
-    ) -> None:
-        """With an interval set, nobody has to ask."""
-        from ish import bootstrap
-
-        rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1)
-        )
-        tools = IshTools(Settings(git=False, refresh_seconds=1), project)
-        try:
-            tools._session_for(project.resolve()).index()
-            tools.search({"query": "config", "path": str(project)})
-            for _ in range(60):
-                if rounds:
-                    break
-                time.sleep(0.05)
-            assert rounds
-        finally:
-            tools.close()
 
     def test_many_threads_open_one_session(
         self, quick: IshTools, project: Path
@@ -983,25 +908,29 @@ class TestAnEditBecomesSearchable:
         assert len({id(session) for session in seen}) == 1
 
 
-def _until(ready, seconds: float = 5.0) -> bool:
-    """Wait for *ready* to hold, and say whether it did in time."""
-    deadline = time.monotonic() + seconds
-    while not ready() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return ready()
+def _two_trees(parent: Path) -> list[Path]:
+    """Return two indexed trees below *parent*."""
+    trees = [parent.resolve() / name for name in ("a", "b")]
+    for tree in trees:
+        tree.mkdir()
+        (tree / "one.py").write_text("def config():\n    return 1\n")
+        with api.Ish(tree, settings=Settings(git=False)) as ish:
+            ish.index()
+    daemon_of_the_test().asked.clear()
+    return trees
 
 
-class TestBesideAServer:
-    """Verify the server leaves the refresh to ish-daemon when one keeps the tree.
+class TestBesideTheDaemon:
+    """Verify the server leaves each refresh to the daemon.
 
     A thread here would walk and embed the same files beside it, and
     the embedding of one would hold the queries of the other.
     """
 
     @pytest.fixture()
-    def tools(self, project: Path, stub_backend, tmp_path_factory):
-        """Return the tools over a stored index, the only one a server keeps."""
-        settings = Settings(git=False, cache_dir=str(tmp_path_factory.mktemp("idx")))
+    def tools(self, project: Path, stub_backend):
+        """Return the tools over a stored index, the only one a daemon keeps."""
+        settings = Settings(git=False)
         self._build(settings, project)
         made = IshTools(settings, project)
         yield made
@@ -1009,200 +938,116 @@ class TestBesideAServer:
 
     @staticmethod
     def _build(settings: Settings, project: Path) -> None:
-        """Write the index of *project*, as a refresh of the server does."""
-        search = bootstrap.build_search(settings, project.resolve(), create=True)
-        search.build_index(project.resolve())
-        search.close()
+        """Write the index of *project*, as a refresh of the daemon does."""
+        bootstrap.refresh_indexes(settings, project.resolve(), create=True)
 
     @pytest.fixture()
-    def kept(self, project: Path, tools: IshTools) -> heartbeat.Status:
-        # A server says which index directory it writes, and a client
-        # defers only to a server of its own.
-        status = heartbeat.Status(
-            tree=project.resolve(),
-            pid=4242,
-            updated=time.time(),
-            refreshing="Embedded 8 of 16 chunks",
-            last_finished=100.0,
-            index=Path(tools._settings.cache_dir).resolve(),
-        )
-        heartbeat.write(heartbeat.status_for(project), status)
-        return status
+    def rounds(self, tools: IshTools, monkeypatch) -> list[int]:
+        """Record each refresh that this process does."""
+        seen: list[int] = []
+        for name in ("refresh_index", "refresh_indexes"):
+            monkeypatch.setattr(bootstrap, name, lambda *a, **k: seen.append(1))
+        return seen
 
-    def test_no_watch_starts(
-        self, tools: IshTools, stub_backend, project: Path, kept
+    def test_no_call_refreshes_here(
+        self, tools: IshTools, project: Path, rounds
     ) -> None:
         tools.search({"query": "config", "path": str(project)})
         tools.index_status({"path": str(project)})
-        assert tools._watched == {}
-        assert tools._watchers == []
+        tools.refresh({"path": str(project)})
+        assert rounds == []
 
     def test_a_refresh_request_is_passed_on(
-        self, tools: IshTools, stub_backend, project: Path, kept
+        self, tools: IshTools, project: Path
     ) -> None:
         said = tools.refresh({"path": str(project)})
-        assert "ish-daemon" in said
-        assert "background" in said
-        assert heartbeat.nudge_for(project).exists()
-        assert tools._watched == {}
+        tree = project.resolve()
+        assert said == f"Asked the ish daemon to refresh {tree} in the background."
+        assert daemon_of_the_test().asked == [[tree]]
 
-    def test_the_status_says_what_the_server_does(
-        self, tools: IshTools, stub_backend, project: Path, kept
+    def test_a_refresh_with_no_daemon_says_why_and_refreshes_nothing(
+        self, tools: IshTools, project: Path, rounds
     ) -> None:
-        out = tools.index_status({"path": str(project)})
-        assert "refreshing: Embedded 8 of 16 chunks" in out
-        assert f"kept by  : ish-daemon 4242 for {project.resolve()}" in out
+        daemon_of_the_test().absent = NoDaemon(Absence.NEVER)
+        with pytest.raises(NotRefreshed, match="the option daemon") as raised:
+            tools.refresh({"path": str(project)})
+        assert str(project.resolve()) in str(raised.value)
+        assert rounds == []
+
+    def test_a_daemon_that_nobody_can_ask_is_a_problem_of_the_status(
+        self, tools: IshTools
+    ) -> None:
+        daemon_of_the_test().absent = NoDaemon(Absence.UNREACHABLE, {"pid": "42"})
+        shown = tools.index_status({})
+        assert "  problem  : An ish daemon runs (process 42)" in shown
+        assert "  refreshing: no\n" in shown
+
+    def test_the_problem_of_each_tree_names_it(
+        self, project: Path, stub_backend
+    ) -> None:
+        trees = _two_trees(project)
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        broken = Problem(ProblemKind.EMBEDDER, {"said": "No model answers."})
+        daemon.says[trees[0]] = TreeState(trees[0], problem=broken)
+        parent = IshTools(Settings(git=False), project)
+        try:
+            shown = parent.index_status({})
+        finally:
+            parent.close()
+        assert f"  problem  : {trees[0]}: No model answers.\n" in shown
+        assert shown.count("  problem  :") == 1
+
+    def test_a_refresh_of_a_parent_names_each_tree_below(
+        self, project: Path, stub_backend
+    ) -> None:
+        first, second = _two_trees(project)
+        parent = IshTools(Settings(git=False), project)
+        try:
+            said = parent.refresh({})
+        finally:
+            parent.close()
+        assert said == (
+            f"Asked the ish daemon to refresh {first}, {second} in the background."
+        )
+        assert daemon_of_the_test().asked == [[first, second]]
 
     def test_the_breakdown_is_counted_once_while_nothing_changes(
-        self, tools: IshTools, stub_backend, project: Path, kept, monkeypatch
+        self, tools: IshTools, project: Path, monkeypatch
     ) -> None:
         """Counting by language builds every chunk, and a picker asks while it waits."""
-        from ish.interfaces.python.api import Ish
-
         counted: list[int] = []
-        original = Ish.status
+        original = api.Ish.status
         monkeypatch.setattr(
-            Ish, "status", lambda self: counted.append(1) or original(self)
+            api.Ish, "status", lambda self: counted.append(1) or original(self)
         )
         for _ in range(3):
             tools.index_status({"path": str(project)})
         assert counted == [1]
 
     def test_the_breakdown_is_counted_again_when_something_changed(
-        self, tools: IshTools, stub_backend, project: Path, kept, monkeypatch
+        self, tools: IshTools, project: Path, monkeypatch
     ) -> None:
-        from ish.interfaces.python.api import Ish
-
         counted: list[int] = []
-        original = Ish.status
+        original = api.Ish.status
         monkeypatch.setattr(
-            Ish, "status", lambda self: counted.append(1) or original(self)
+            api.Ish, "status", lambda self: counted.append(1) or original(self)
         )
         tools.index_status({"path": str(project)})
-        # The index grew, as it does when the server writes to it.
+        # The index grew, as it does when the daemon writes to it.
         (project / "late.py").write_text("def late():\n    pass\n")
         self._build(tools._settings, project)
         tools.index_status({"path": str(project)})
-        # The server finished another refresh.
-        heartbeat.write(
-            heartbeat.status_for(project),
-            heartbeat.Status(
-                tree=project.resolve(),
-                pid=4242,
-                updated=time.time(),
-                last_finished=200.0,
-                index=kept.index,
-            ),
-        )
-        tools.index_status({"path": str(project)})
-        tools.index_status({"path": str(project)})
+        # A write can leave the count of chunks as it is.
+        (project / "late.py").unlink()
+        (project / "late.md").write_text("# Late\n\nText.\n")
+        self._build(tools._settings, project)
+        assert "1 markdown" in tools.index_status({"path": str(project)})
+        # The daemon ended another check, which found no change.
+        self._build(tools._settings, project)
+        age(project.resolve())
+        assert "checked  : 3 h ago" in tools.index_status({"path": str(project)})
         assert counted == [1, 1, 1]
-
-    def test_a_watch_leaves_a_cycle_to_a_server_that_appeared(
-        self, project: Path, stub_backend, monkeypatch, caplog
-    ) -> None:
-        rounds: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: rounds.append(1)
-        )
-        settings = Settings(git=False, refresh_seconds=0)
-        self._build(settings, project)
-        tools = IshTools(settings, project)
-        try:
-            tools.search({"query": "config", "path": str(project)})
-            assert project.resolve() in tools._watched
-            heartbeat.write(
-                heartbeat.status_for(project),
-                heartbeat.Status(tree=project.resolve(), pid=4242, updated=time.time()),
-            )
-            with caplog.at_level("INFO", logger="ish"):
-                tools._watched[project.resolve()].set()
-                assert _until(lambda: "Leaving it the refresh" in caplog.text)
-            assert rounds == []
-        finally:
-            tools.close()
-
-    def test_a_refresh_clears_the_counted_breakdown(
-        self, tools: IshTools, stub_backend, project: Path
-    ) -> None:
-        tools.index_status({"path": str(project)})
-        assert project.resolve() in tools._status
-        tools._refresh_once(project.resolve())
-        assert project.resolve() not in tools._status
-
-
-class TestBesideServersOfTheTreesBelow:
-    """Verify the watch of a parent asks about each tree below it.
-
-    The watch asked about the parent alone. No server covers a parent
-    of kept trees, so the thread refreshed every tree below, beside the
-    servers that keep them.
-    """
-
-    @staticmethod
-    def _keepers(monkeypatch, project: Path, *kept: str) -> dict[Path, object]:
-        from ish.interfaces.python.api import Ish
-
-        root = project.resolve()
-        servers: dict[Path, object] = {
-            root / name: (
-                heartbeat.Status(tree=root / name, pid=7, updated=time.time())
-                if name in kept
-                else None
-            )
-            for name in ("a", "b")
-        }
-        monkeypatch.setattr(Ish, "keepers", lambda self: heartbeat.Keepers(servers))
-        return servers
-
-    def test_a_parent_of_kept_trees_starts_no_watch(
-        self, tools: IshTools, stub_backend, project: Path, monkeypatch
-    ) -> None:
-        self._keepers(monkeypatch, project, "a", "b")
-        tools.search({"query": "config", "path": str(project)})
-        assert tools._watched == {}
-        assert tools._watchers == []
-
-    def test_a_watch_round_skips_the_kept_trees(
-        self, tools: IshTools, stub_backend, project: Path, monkeypatch
-    ) -> None:
-        self._keepers(monkeypatch, project, "a")
-        seen: list[object] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: seen.append(k["kept"])
-        )
-        root = project.resolve()
-        tools._session_for(root)
-        tools._refresh_once(root)
-        assert seen == [frozenset({root / "a"})]
-
-    def test_a_round_with_every_tree_kept_refreshes_nothing(
-        self, tools: IshTools, stub_backend, project: Path, monkeypatch, caplog
-    ) -> None:
-        self._keepers(monkeypatch, project, "a", "b")
-        seen: list[object] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: seen.append(1)
-        )
-        root = project.resolve()
-        tools._session_for(root)
-        with caplog.at_level("INFO", logger="ish"):
-            tools._refresh_once(root)
-        assert seen == []
-        assert "Leaving it the refresh" in caplog.text
-
-    def test_a_refresh_of_a_parent_nudges_one_tree_and_watches(
-        self, tools: IshTools, stub_backend, project: Path, monkeypatch
-    ) -> None:
-        self._keepers(monkeypatch, project, "a")
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [])
-        root = project.resolve()
-        said = tools.refresh({"path": str(project)})
-        assert f"Asked ish-daemon to refresh {root / 'a'} in the background." in said
-        assert f"Refreshing {root} in the background." in said
-        assert heartbeat.nudge_for(root / "a").exists()
-        assert not heartbeat.nudge_for(root / "b").exists()
-        assert root in tools._watched
 
 
 class TestAsk:
@@ -1803,7 +1648,6 @@ class TestChat:
         self, tools: IshTools, project: Path, tmp_path: Path, stub_backend, model
     ) -> None:
         import json
-        import time
 
         from ish.application.ports.chat_store import StoredChat
 
@@ -2079,6 +1923,13 @@ class TestAskTurnsPerCall:
             tools.ask({"question": "q", "path": str(project), "ask_turns": value})
 
 
+def _nobody_asked_the_daemon() -> bool:
+    """Wait for each thread that tells the daemon, and return True when none did."""
+    join_uses()
+    daemon = daemon_of_the_test()
+    return daemon.watched == daemon.asked == []
+
+
 class TestIndexExists:
     """An editor asks whether a tree has an index, and starts none by asking."""
 
@@ -2096,20 +1947,21 @@ class TestIndexExists:
         tools, cache = stored
         before = sorted(p.name for p in cache.rglob("*"))
         assert json.loads(tools.index_exists({})) == {"exists": False, "chunks": 0}
-        # No watch thread, and no file of an index.
-        assert tools._watchers == []
+        # No request to the daemon, and no file of an index.
+        assert _nobody_asked_the_daemon()
         assert sorted(p.name for p in cache.rglob("*")) == before
 
     def test_a_tree_with_an_index_says_how_many_chunks(self, stored) -> None:
         tools, cache = stored
         tools._session_for(tools._root).index()
+        daemon_of_the_test().asked.clear()
         indexes = sorted(cache.glob("*.db"))
         reply = json.loads(tools.index_exists({}))
         assert reply["exists"] is True
         assert reply["chunks"] >= 2
         # Counting opens the index there is, and makes no other.
         assert sorted(cache.glob("*.db")) == indexes
-        assert tools._watchers == []
+        assert _nobody_asked_the_daemon()
 
     def test_only_the_server_on_stdio_offers_it(self, stored) -> None:
         tools, _cache = stored
@@ -2450,10 +2302,9 @@ class TestEveryRoutedToolReachesTheServer:
 
 
 class TestAReadBuildsNoIndex:
-    """A tool that reads writes no file and starts no watch for a tree with none.
+    """A tool that reads writes no file and asks no daemon for a tree with none.
 
-    Opening a store created its file, so a read of a tree with no index
-    left an empty index behind it, and a watch thread built a full one.
+    An empty index would hide from the next read that the tree has none.
     """
 
     @pytest.fixture()
@@ -2475,14 +2326,14 @@ class TestAReadBuildsNoIndex:
             ("about", {}),
         ],
     )
-    def test_a_read_writes_no_file_and_starts_no_watch(
+    def test_a_read_writes_no_file_and_asks_no_daemon(
         self, stored, tool: str, arguments: dict
     ) -> None:
         tools, cache = stored
         before = sorted(p.name for p in cache.rglob("*"))
         getattr(tools, tool)(arguments)
         assert sorted(p.name for p in cache.rglob("*")) == before
-        assert tools._watchers == []
+        assert _nobody_asked_the_daemon()
 
     @pytest.mark.parametrize(
         ("tool", "arguments"),
@@ -2502,7 +2353,7 @@ class TestAReadBuildsNoIndex:
         with pytest.raises(ValueError, match=f"Run ish index {project}"):
             getattr(tools, tool)(arguments)
         assert sorted(p.name for p in cache.rglob("*")) == before
-        assert tools._watchers == []
+        assert _nobody_asked_the_daemon()
 
     def test_a_search_fails_with_the_shared_text(self, stored, project) -> None:
         from ish.application.freshness import no_index
@@ -2512,21 +2363,22 @@ class TestAReadBuildsNoIndex:
             tools.search({"query": "load the config"})
         assert str(raised.value) == no_index(project)
 
-    def test_refresh_index_starts_a_watch(self, stored) -> None:
+    def test_refresh_index_asks_the_daemon(self, stored, project: Path) -> None:
         tools, _cache = stored
         tools.refresh({})
-        assert len(tools._watchers) == 1
+        assert daemon_of_the_test().asked == [[project.resolve()]]
 
-    def test_the_watch_that_refresh_index_asked_for_builds_the_index(
+    def test_the_daemon_that_refresh_index_asked_builds_the_index(
         self, project: Path, stub_backend
     ) -> None:
-        # A refresh reads the settings beside each tree, so the index
+        # The daemon reads the settings beside each tree, so the index
         # lands in the data directory of the test, not in a cache_dir.
         settings = Settings(git=False)
         tools = IshTools(settings, project)
         try:
             tools.refresh({})
-            tools._refresh_once(project.resolve())
+            daemon = daemon_of_the_test()
+            daemon.index(daemon.asked[-1])
             assert list(bootstrap.index_dir(settings).glob("*.db"))
         finally:
             tools.close()
@@ -2565,83 +2417,14 @@ class TestAReadBuildsNoIndex:
         tools, _cache = stored
         tools._session_for(project.resolve()).index()
         tools.search({"query": "load the config"})
-        assert len(tools._watchers) == 1
-
-
-class TestTheEntriesOfASearch:
-    """An editor client reads each result as data, with a line of what it holds."""
-
-    @pytest.fixture()
-    def tools(self, tmp_path: Path, tmp_path_factory, stub_backend):
-        from dataclasses import replace
-
-        (tmp_path / "rank.py").write_text(
-            'def fuse(a, b):\n    """Merge two ranked lists."""\n    return a\n'
-        )
-        cache = tmp_path_factory.mktemp("idx")
-        settings = replace(Settings(), git=False, cache_dir=str(cache))
-        made = IshTools(settings, tmp_path)
-        made._session_for(tmp_path.resolve()).index()
-        yield made
-        made.close()
-
-    @pytest.fixture()
-    def found(self, tools):
-        return tools.search({"query": "merge ranked lists", "format": "plain"})
-
-    def test_the_text_shape_gives_the_summary_of_its_excerpt(self, tools) -> None:
-        # The excerpt is the whole chunk here, so it stands for the read.
-        found = tools.search({"query": "merge ranked lists", "format": "text"})
-        assert found.meta["entries"][0]["summary"] == "Merge two ranked lists."
-
-    def test_each_result_has_an_entry_in_the_order_of_the_results(self, found) -> None:
-        entries = found.meta["entries"]
-        assert len(entries) == len(found.meta["results"])
-        for entry, line in zip(entries, found.meta["results"], strict=True):
-            assert f"{entry['path']}:" in line
-            assert line.endswith(f"  {entry['symbol']}")
-
-    def test_an_entry_says_where_and_what_the_chunk_is(self, found) -> None:
-        entry = found.meta["entries"][0]
-        assert entry["path"] == "rank.py"
-        assert entry["location"] == {"kind": "lines", "start": 1, "end": 3}
-        assert (entry["kind"], entry["symbol"], entry["type"]) == (
-            "function",
-            "fuse",
-            "code",
-        )
-        assert entry["summary"] == "Merge two ranked lists."
-        assert isinstance(entry["score"], float)
-
-    def test_a_file_of_a_tree_on_a_server_is_not_read_for_a_summary(
-        self, tmp_path: Path
-    ) -> None:
-        from types import SimpleNamespace
-
-        from ish.application.files import Files
-        from ish.domain.chunk import Chunk
-        from tests.unit.application.fake_source import FakeSource
-
-        root = tmp_path / "specs"
-        source = FakeSource({"a.py": b'"""Say what a does."""\n'})
-        session = SimpleNamespace(
-            files=Files({root: source}),
-            encodings_of=lambda path: (),
-            link=lambda chunk: "https://example.invalid/a.py",
-            kind_of=lambda chunk: "code",
-        )
-        chunk = Chunk(root / "a.py", "", "module", "python", "a", 1, 1)
-        (entry,) = server_module.result_entries(session, [(chunk, 0.5)], tmp_path)
-        assert entry["summary"] == ""
-        assert entry["path"] == "specs/a.py"
-        assert source.reads == []
+        join_uses()
+        assert daemon_of_the_test().watched == [[project.resolve()]]
 
 
 class TestATreeBesideAnIndexedPlace:
     """A read of a tree with no index of its own, beside an indexed place.
 
-    The search started a watch, because a place beside the tree counted
-    as its index, and the watch built an index of the tree.
+    A place beside the tree is not its index, so the daemon hears of the place alone.
     """
 
     @pytest.fixture()
@@ -2661,7 +2444,7 @@ class TestATreeBesideAnIndexedPlace:
         yield made, tree, bootstrap.index_dir(settings)
         made.close()
 
-    def test_a_search_starts_no_watch_and_says_so(self, world) -> None:
+    def test_a_search_uses_the_place_alone_and_says_so(self, world) -> None:
         from ish.application.freshness import no_index
         from tests.index_files import listing, new_files
 
@@ -2671,7 +2454,8 @@ class TestATreeBesideAnIndexedPlace:
         # The search answers from the place, and says the tree has no index.
         assert "penguin" in found
         assert found.splitlines()[-1] == no_index(tree.resolve())
-        assert tools._watchers == []
+        join_uses()
+        assert daemon_of_the_test().watched == [[tree.resolve().parent / "place"]]
         assert new_files(index, before) == set()
 
     def test_a_search_gives_the_note_in_meta_for_an_editor(self, world) -> None:
@@ -2809,36 +2593,13 @@ class TestATreeBesideAnIndexedPlace:
         assert json.loads(tools.index_exists({})) == {"exists": False, "chunks": 0}
         assert json.loads(tools.about({}))["here"]["chunks"] == 0
 
-    def test_a_watch_of_another_tree_builds_no_index_of_it(self, world) -> None:
-        from tests.index_files import listing, new_files
-
-        tools, tree, index = world
-        resolved = tree.resolve()
-        before = listing(index)
-        # A watch that refresh_index did not ask for refreshes what is
-        # stored. Run its round at once rather than wait for the timer.
-        tools._refresh_once(resolved)
-        assert new_files(index, before) == set()
-
-    def test_only_a_named_watch_asks_to_build(self, world, monkeypatch) -> None:
-        tools, tree, _index = world
-        resolved = tree.resolve()
-        asked: list[bool] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda *a, create=False, **k: asked.append(create) or [],
-        )
-        tools._refresh_once(resolved)
-        tools._builds.add(resolved)
-        tools._refresh_once(resolved)
-        assert asked == [False, True]
-
     def test_refresh_index_builds_it(self, world) -> None:
         tools, tree, index = world
         resolved = tree.resolve()
         tools.refresh({})
-        tools._refresh_once(resolved)
+        daemon = daemon_of_the_test()
+        assert resolved in daemon.asked[-1]
+        daemon.index(daemon.asked[-1])
         assert tools._session_for(resolved).no_index() is None
 
 

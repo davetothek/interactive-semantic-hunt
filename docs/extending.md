@@ -47,13 +47,10 @@ and now loads counts as a change, such as after you install a library that it
 imports. ish does not see another change of code that a parser imports from
 another place. Run `ish index --reindex` after such a change.
 
-`ish daemon` and the background refresh of `ish mcp` use the new parser from
-their next refresh. Every other program that you keep open keeps the parsers
-it started with: the picker, a chat, the window, and a Python session. `ish mcp`
-also keeps them to read the text of an answer. Start such a program again after
-you change a parser. Otherwise a refresh that you ask it for writes the chunks
-of the old parser. The next refresh by another program then reads again
-every file that it reaches.
+`ish daemon` uses the new parser from its next refresh, for each program that asks
+it. Every other program that you keep open keeps the parsers it started with to
+read the text of an answer: the picker, a chat, the window, `ish mcp`, and a
+Python session. Start such a program again after you change a parser.
 
 Give the same parsers to every program that refreshes one tree. Otherwise each
 refresh reads again every file that it reaches, in turn. This happens when one

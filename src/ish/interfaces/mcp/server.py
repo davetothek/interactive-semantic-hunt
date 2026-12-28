@@ -5,12 +5,13 @@ backend and the persistent index are opened once and reused by every
 call, so a query costs a search rather than a startup.
 
 A host keeps its server for as long as it runs, often for days. After
-``mcp_idle_seconds`` with no call, the server closes its indexes and
-stops its watches, and the next call opens them again.
+``mcp_idle_seconds`` with no call, the server closes its indexes, and
+the next call opens them again.
 
-The server refreshes each tree it is asked about on a thread of its
-own, unless ``ish-daemon`` keeps the tree current. Then it reads what
-that process writes, and passes a request for a refresh on to it.
+The server reads what is stored, and refreshes no stored index itself. It
+tells the ish daemon which indexes its calls read, and passes a request for
+a refresh on to it. No connection to the daemon stays open between calls.
+Only an index in memory is the work of this process.
 """
 
 import gc
@@ -20,28 +21,28 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path
 from typing import Any
 
 from ish import bootstrap
-from ish.application import named_servers
+from ish.application import following, named_servers
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
 from ish.application.files import Files
-from ish.application.freshness import last_check
+from ish.application.freshness import last_check, no_daemon
 from ish.application.grepable import listing, parse_grepable
+from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
+from ish.application.ports.daemon import Absence, NoDaemon, TreeState
 from ish.application.ports.vector_store import StoreTooOld, StoreUnreadable
 from ish.application.preview import MAX_WHOLE_BYTES
-from ish.application.progress import HELD, Progress
-from ish.application.refresh import next_look
+from ish.application.problems import text_of
 from ish.domain.chunk import Chunk
-from ish.interfaces import heartbeat
 from ish.interfaces.conversation import turn_usage
 from ish.interfaces.format import (
     NOT_COVERED_TEXT,
@@ -62,33 +63,32 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.log import setup_logging
 from ish.interfaces.mcp.chats import ACTIONS, MAX_CHATS, Chats, Outcome
+from ish.interfaces.mcp.in_memory import InMemory
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport, StdioTransport
 from ish.interfaces.protocol import Reply, Server, Tool
-from ish.interfaces.python.api import LISTINGS, Ish
+from ish.interfaces.python.api import LISTINGS, Ish, Uses
 from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.results import query_words
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
 from ish.programs import parent_watched
-from ish.settings import Settings, choices_of, load_settings
+from ish.settings import ConfigError, Settings, choices_of, load_settings
 
 log = logging.getLogger("ish.mcp")
 
-# How long closing waits for a watch to finish what it is doing.
-# Long enough for a refresh between two checks of the flag, short
-# enough that nobody notices.
-WATCH_STOP_SECONDS = 5.0
-
-# How long an idle server waits to release its indexes again, when a
-# refresh ran at the time it was due.
-RELEASE_RETRY_SECONDS = 30.0
+# How long closing waits for the thread of the idle release.
+CLOSE_SECONDS = 5.0
 
 # The tools that a client polls. A call of one keeps the idle time as it
 # was, and starts no refresh, so a poll does not keep a server awake.
 PASSIVE_TOOLS = frozenset({"index_status"})
 
+# How long a poll repeats that a daemon runs and does not answer. To ask one takes
+# seconds, and on stdio the next call waits for the poll.
+QUIET_SECONDS = 60.0
+
 # The most sessions that stay open once a call ends. Each one holds four
-# files for each index it reads, and a thread that watches its tree.
+# files for each index it reads.
 MAX_SESSIONS = 16
 
 # Each text of a call over HTTP whose length sets the time of the call:
@@ -309,19 +309,15 @@ class IshTools:
         self._over_http = over_http
         self._served = bootstrap.build_served(settings, (root,)) if over_http else None
         # The session of each tree, the one used last at the end. How many
-        # calls and rounds of a watch use each one, and the trees that the
+        # calls and refreshes in memory use each one, and the trees that the
         # call on this thread took.
         self._by_root: dict[Path, Ish] = {}
         self._in_use: Counter[Path] = Counter()
         self._taken = threading.local()
-        # Trees a thread is already keeping current, and what each is
-        # doing, so a caller can say so while it reads stale answers.
-        self._watched: dict[Path, threading.Event] = {}
-        # How many calls asked to keep each tree current, and the trees
-        # whose watch waits for the next call. A call wakes a waiting
-        # watch, so a tree read after a long idle is refreshed at once.
-        self._asked: dict[Path, int] = {}
-        self._dozing: set[Path] = set()
+        # When each index was last in use, whichever session read it.
+        self._uses = Uses()
+        # The index in memory of each session, with ``no_cache``.
+        self._in_memory: dict[Path, InMemory] = {}
         # The idle release. A call passes the gate to start, and a
         # release holds it, so no call runs while the indexes close.
         self._gate = threading.Lock()
@@ -333,22 +329,11 @@ class IshTools:
         self._holding = False
         self._called = threading.Event()
         self._idle: threading.Thread | None = None
-        # The threads themselves, so closing can wait for them. The
-        # thread of each tree, and each thread a release stopped in the
-        # middle of a round, which the next watch of its tree waits for.
-        self._watchers: list[threading.Thread] = []
-        self._threads: dict[Path, threading.Thread] = {}
-        self._stopped: dict[Path, threading.Thread] = {}
-        self._progress: dict[Path, str] = {}
-        # Trees whose last round passed by an index that another program
-        # refreshes. The watch of each one looks again soon.
-        self._passed_by: set[Path] = set()
-        # Trees that refresh_index asked to build. A watch of any other
-        # tree refreshes the indexes that are stored, and builds none.
-        self._builds: set[Path] = set()
         # What each index holds, counted again only when it changed.
-        self._status: dict[Path, tuple[tuple[int, float | None], dict[str, Any]]] = {}
+        self._status: dict[Path, tuple[object, dict[str, Any]]] = {}
         self._closing = threading.Event()
+        # When a daemon left a poll with no answer, its record, and why.
+        self._silent: tuple[float, DaemonRecord | None, NoDaemon] | None = None
         # The chats of the host, each by the id its first reply gave.
         self._chats = Chats()
         # The servers that the config names, and the tools of each by its
@@ -357,34 +342,23 @@ class IshTools:
         self._servers = named_servers.servers(settings.remote, settings.remotes)
         self._names = tuple(server.name for server in self._servers if server.name)
         self._remote_tools: dict[str, Any] = {}
-        # The host's calls and the watch threads reach these at once,
-        # and a tree must get one session and one watch however many ask.
+        # Calls of several threads reach these at once, and a tree must get
+        # one session however many ask.
         self._lock = threading.Lock()
 
     def close(self) -> None:
-        """Release every index this server opened, and stop watching.
+        """Release every index this server opened.
 
-        Wait briefly for each watch to notice. A thread that outlives
-        this call would go on writing to wherever it last resolved the
-        index directory to be, which in a test is a directory that has
-        already been taken away.
+        Wait a short time for each refresh of an index in memory, and for each
+        thread that tells the daemon of a use. The daemon goes on.
         """
         self._closing.set()
         self._called.set()
-        with self._lock:
-            wakes = list(self._watched.values())
-            watchers = [*self._watchers, *self._stopped.values()]
-        for wake in wakes:
-            wake.set()
-        for watcher in watchers:
-            watcher.join(timeout=WATCH_STOP_SECONDS)
-        with self._lock:
-            self._watchers.clear()
-            self._watched.clear()
-            self._threads.clear()
-            self._stopped.clear()
+        for memory in self._in_memory.values():
+            memory.close()
+        self._in_memory.clear()
         if self._idle is not None:
-            self._idle.join(timeout=WATCH_STOP_SECONDS)
+            self._idle.join(timeout=CLOSE_SECONDS)
         self._chats.close()
         for session in self._by_root.values():
             session.close()
@@ -441,10 +415,10 @@ class IshTools:
         """Take the sessions past ``MAX_SESSIONS`` out of the table.
 
         Call it under the lock. Take the one used least recently first.
-        Leave a session that a call, a round of a watch, or an open chat
-        uses, and one whose watch has a refresh to run. Leave the session
-        of the tree of the server, which holds the files that
-        ``ask_warm`` parsed. A tree that is named again gets a new session.
+        Leave a session that a call, a refresh in memory, or an open chat
+        uses. Leave the session of the tree of the server, which holds the
+        files that ``ask_warm`` parsed. A tree that is named again gets a new
+        session.
         """
         if len(self._by_root) <= MAX_SESSIONS:
             return []
@@ -453,30 +427,12 @@ class IshTools:
         for root, session in list(self._by_root.items()):
             if len(self._by_root) <= MAX_SESSIONS:
                 break
-            wake = self._watched.get(root)
             if root == self._root or self._in_use[root] or session in chatting:
                 continue
-            if wake is not None and wake.is_set():
-                continue
             spare.append(self._by_root.pop(root))
-            self._forget_watch(root)
+            self._status.pop(root, None)
+            self._in_memory.pop(root, None)
         return spare
-
-    def _forget_watch(self, root: Path) -> None:
-        """End the watch of *root*, which waits, and drop what it kept.
-
-        Call it under the lock. The watch takes the lock to start a
-        round, finds that it is no longer the watch of the tree, and ends.
-        """
-        wake = self._watched.pop(root, None)
-        if wake is not None:
-            wake.set()
-            self._watchers.remove(self._threads.pop(root))
-        self._asked.pop(root, None)
-        self._status.pop(root, None)
-        self._dozing.discard(root)
-        self._passed_by.discard(root)
-        self._builds.discard(root)
 
     def _start_idle(self) -> None:
         """Start the thread of the idle release, once, when the setting asks for it.
@@ -505,11 +461,9 @@ class IshTools:
         """Release the indexes when no call came for ``mcp_idle_seconds``.
 
         Return the seconds to wait before the next look, or None when
-        nothing is open until the next call. Close every session and
-        stop every watch, then give the free memory back to the system.
-        Keep each session object, so a chat goes on with it. Wait while
-        a call or a refresh runs: a refresh writes to the index, and a
-        call reads it.
+        nothing is open until the next call. Close every session, then
+        give the free memory back to the system. Keep each session object,
+        so a chat goes on with it. Wait while a call runs.
         """
         with self._gate:
             if not self._holding:
@@ -520,44 +474,18 @@ class IshTools:
                 return idle
             if left > 0:
                 return left
-            if self._progress:
-                return RELEASE_RETRY_SECONDS
             self._release()
             return None
 
     def _release(self) -> None:
         """Close what the calls opened, and keep the process and its tools.
 
-        Call it under the gate. Stop each watch apart from the others,
-        so a watch that outlives the wait never takes the place of the
-        watch the next call starts. Keep each watch that still runs, so
-        the next watch of its tree waits for it. Mark each tree a watch
-        kept, so the next call refreshes it at once.
-
-        Keep each session object with what it learned: the files that
-        ``ask_warm`` parsed, the glossary, and the files of a tree on a
-        server. Each of them costs seconds to minutes to read again, and
-        a chat holds its session.
+        Call it under the gate. Keep each session object with what it
+        learned: the files that ``ask_warm`` parsed, the glossary, and the
+        files of a tree on a server. Each of them costs seconds to minutes to
+        read again, and a chat holds its session.
         """
         with self._lock:
-            stopped = dict(self._threads)
-            wakes = list(self._watched.values())
-            self._watched.clear()
-            self._watchers.clear()
-            self._threads.clear()
-        for wake in wakes:
-            wake.set()
-        for watcher in stopped.values():
-            watcher.join(timeout=WATCH_STOP_SECONDS)
-        with self._lock:
-            for root, watcher in stopped.items():
-                if watcher.is_alive():
-                    self._stopped[root] = watcher
-            if self._settings.refresh_seconds:
-                self._dozing.update(stopped)
-            # The next call refreshes what a round passed by, too.
-            self._dozing.update(self._passed_by & stopped.keys())
-            self._passed_by.clear()
             sessions = list(self._by_root.values())
         for session in sessions:
             session.release()
@@ -599,180 +527,25 @@ class IshTools:
             raise ValueError(f"Path does not exist: {given.resolve()}")
         return located.resolve()
 
-    def _keep_current(self, root: Path, session: Ish, *, build: bool = False) -> None:
-        """Keep the index for *root* current behind the questions.
-
-        The server outlives the files it describes, and an editor asks
-        about code it is in the middle of changing. Refreshing on the
-        way to an answer would put a walk of the tree in front of every
-        keystroke, so refresh on a thread instead and let a search read
-        whatever is there. The stored matrix notices another connection
-        committing, so a search never serves what a refresh replaced.
-
-        A parent read from the indexes below it is not writable, and
-        refreshing through it did nothing at all. Refresh each tree
-        beneath it, which is what brings an edit into view.
-
-        Start nothing while ``ish-daemon`` keeps every tree under *root*
-        current. A thread here would walk and embed the same files beside
-        it. Start nothing for a tree with no index unless *build* asks:
-        the thread refreshes with a build, and a read builds no index.
-
-        Wake a watch that waits for a call, and start one that refreshes
-        at once for a tree a release stopped. A tree read after a long
-        idle then comes up to date behind this call.
-        """
-        if not session.keepers().unkept:
-            return
-        if not build and session.no_index() is not None:
-            return
-        with self._lock:
-            self._asked[root] = self._asked.get(root, 0) + 1
-            wake = self._watched.get(root)
-            if wake is not None:
-                if root in self._dozing:
-                    wake.set()
-                return
-            wake = threading.Event()
-            if root in self._dozing:
-                wake.set()
-            self._watched[root] = wake
-            watcher = threading.Thread(
-                target=self._refresh_forever,
-                args=(root, wake, self._stopped.pop(root, None)),
-                name=f"ish-refresh-{root.name}",
-                daemon=True,
-            )
-            self._watchers.append(watcher)
-            self._threads[root] = watcher
-            watcher.start()
-
-    def watch(self, root: Path) -> None:
-        """Keep *root* current from now on, build its index, and look at it now."""
-        with self._lock:
-            self._builds.add(root)
-        self._keep_current(root, self._session_for(root), build=True)
-        wake = self._watched.get(root)
-        if wake is not None:
-            wake.set()
-
-    def _refresh_forever(
-        self,
-        root: Path,
-        wake: threading.Event,
-        previous: threading.Thread | None = None,
-    ) -> None:
-        """Bring every index under *root* up to date, when asked or in time.
-
-        Refresh on the interval only while calls come. After a round
-        with no call since the round before, wait for the next call, so
-        an idle server walks no tree. Stop when the watch of *root* is
-        no longer this one: the server closed, or a release stopped it.
-        Wait first for the *previous* watch of the tree, which a release
-        stopped in the middle of a round, so two rounds never run at once.
-
-        After a round that passed an index by, look again soon, whatever
-        calls come. The request of ``refresh_index`` is then never lost.
-        """
-        if previous is not None:
-            previous.join()
-        interval = self._settings.refresh_seconds or None
-        seen: int | None = None
-        look: float | None = None
-        while self._watching(root, wake):
-            with self._lock:
-                idle = interval is not None and self._asked.get(root, 0) == seen
-                if idle:
-                    self._dozing.add(root)
-            # Wake early when something asks, otherwise on the interval.
-            wake.wait(look or (None if idle else interval))
-            # Hold the session from the moment the round starts, so no
-            # call that ends closes it in the middle of the round.
-            with self._lock:
-                if not self._watching(root, wake):
-                    return
-                wake.clear()
-                self._dozing.discard(root)
-                seen = self._asked.get(root, 0)
-                self._in_use[root] += 1
-            try:
-                self._refresh_once(root)
-            finally:
-                self._let_go([root])
-            passed = root in self._passed_by
-            look = next_look(look, interval or 0) if passed else None
-
-    def _watching(self, root: Path, wake: threading.Event) -> bool:
-        """Return True while *wake* belongs to the watch of *root* that runs."""
-        return not self._closing.is_set() and self._watched.get(root) is wake
-
-    def _refresh_once(self, root: Path) -> None:
-        """Refresh each tree under *root* that no ``ish-daemon`` keeps current.
-
-        Record what the refresh is doing as it goes. Ask again on each
-        round, because a server can start or stop while the watch runs.
-        Pass by an index that another program refreshes, and note it.
-        Refresh an index in memory through its session, because a search
-        reads no other copy of it.
-        """
-        self._passed_by.discard(root)
-        session = self._by_root.get(root)
-        kept = session.keepers() if session is not None else None
-        if kept is not None and not kept.unkept:
-            log.info("ish-daemon keeps %s current now. Leaving it the refresh.", root)
-            return
-        self._progress[root] = "starting"
-
-        def note(step: Progress) -> None:
-            self._progress[root] = str(step)
-            if step.stage == HELD:
-                self._passed_by.add(root)
-
-        try:
-            if session is not None and kept is not None and kept.in_memory:
-                session.refresh(note)
-            else:
-                bootstrap.refresh_indexes(
-                    self._settings,
-                    root,
-                    on_progress=note,
-                    create=root in self._builds,
-                    kept=kept.kept if kept is not None else (),
-                )
-            # The watch thread has nothing waiting on it, so pay the
-            # model load here rather than on the next query. A watch
-            # that a release stopped opens no index again.
-            session = self._by_root.get(root)
-            if session is not None and root in self._watched:
-                session.warm()
-        except StoreUnreadable as exc:
-            # The refresh warned of each such index, once in this process.
-            log.info("Cannot warm the backend: %s", exc)
-        except Exception as exc:  # noqa: BLE001 - a watch must not die
-            log.warning("Cannot refresh %s: %s", root, exc)
-        finally:
-            self._progress.pop(root, None)
-            self._status.pop(root, None)
-
     def refresh(self, arguments: Mapping[str, Any]) -> str:
         """Ask for a refresh now, and return without waiting for it.
 
         An editor opens a picker over code it has been changing, so this
         is the moment to look, and the answers must keep coming while it
-        does. Report progress through ``index_status``. Pass the request
-        on to each ``ish-daemon`` that keeps a tree under the path, and
-        refresh the other trees here.
+        does. ``index_status`` reports the progress. The daemon does the work,
+        and builds the index of a tree with none. When no daemon can do it,
+        fail with the reason, which a client over HTTP does not read.
         """
         root = self._resolve(arguments.get("path"))
-        keepers = self._session_for(root).keepers()
-        lines = [
-            f"Asked ish-daemon to refresh {self._shown(status.tree)} in the background."
-            for status in keepers.nudge()
-        ]
-        if keepers.unkept:
-            self.watch(root)
-            lines.append(f"Refreshing {root} in the background.")
-        return "\n".join(lines)
+        session = self._session_for(root)
+        if self._settings.no_cache:
+            self._in_memory[root].ask(
+                lambda: self._in_use.update([root]), lambda: self._let_go([root])
+            )
+            return f"Refreshing {root} in the background."
+        trees = dict.fromkeys(self._shown(tree) for tree in session.ask_index())
+        self._silent = None
+        return f"Asked the ish daemon to refresh {', '.join(trees)} in the background."
 
     def warm_reader(self, root: Path | None = None) -> threading.Thread | None:
         """Parse the files of *root* for answers on a thread, with ``ask_warm``.
@@ -807,32 +580,47 @@ class IshTools:
         thread.start()
         return thread
 
-    def _reading(self, root: Path) -> tuple[Ish, str | None]:
-        """Return the session for *root*, and the text of a partial answer.
+    def _reading(self, root: Path) -> tuple[Ish, Reach]:
+        """Return the session for *root*, and what an answer of it reaches.
 
-        Keep the tree current when it has an index. Ask ``Ish.reach()``:
-        raise ``ValueError`` with the text of a tree that reaches no
-        index, and return the text beside the session for an answer from
-        the sources beside a tree with no index. A read builds none.
+        A reply shows the ``note`` of the reach: what the answer leaves out,
+        and how old the index is. Raise ``ValueError`` with the text of a tree
+        that reaches no index. A read builds none. The session tells the daemon
+        of the use once it answered.
         """
         session = self._session_for(root)
-        self._keep_current(root, session)
         reach = session.reach()
         if reach.empty:
             raise ValueError(reach.missing)
         # Only an open finds a damaged index, so ask before the answer.
-        unread = _converted(session, session.unread)
-        return session, self._gaps(replace(reach, unread=unread))
+        unread = self._open(session, root)
+        return session, self._cleaned(replace(reach, unread=unread))
 
-    def _gaps(self, reach: Reach) -> str | None:
-        """Return what an answer of *reach* leaves out, or None for a full one.
+    def _open(self, session: Ish, root: Path) -> str | None:
+        """Open what a call on *root* reads, and name each index that it leaves out.
+
+        Bring an index in memory up to date. Have the daemon convert an index with
+        the tables of an older ish, and fail with the text that says so.
+        """
+        if root in self._in_memory:
+            self._in_memory[root].look()
+        try:
+            return session.unread()
+        except StoreTooOld as exc:
+            said = session.convert(exc)
+            if said is None or self._over_http:
+                raise
+            raise ValueError(said) from exc
+
+    def _cleaned(self, reach: Reach) -> Reach:
+        """Return *reach* as a client may read it.
 
         Over HTTP, name no index that this ish cannot read, because its tree
         can lie outside what the server serves.
         """
         if self._over_http and reach.unread is not None:
-            reach = replace(reach, unread=UNREAD_INDEX)
-        return reach.gaps
+            return replace(reach, unread=UNREAD_INDEX)
+        return reach
 
     def _session_for(self, root: Path) -> Ish:
         """Return the session for *root*, opening it on first use.
@@ -845,8 +633,14 @@ class IshTools:
             if session is None:
                 log.info("Opening an index for %s", root)
                 session = Ish(
-                    root, settings=self._settings, served=self._served, tells=False
+                    root,
+                    settings=self._settings,
+                    served=self._served,
+                    uses=self._uses,
                 )
+                if self._settings.no_cache:
+                    seconds = self._settings.refresh_seconds
+                    self._in_memory[root] = InMemory(session, seconds, self._clock)
             self._by_root[root] = session
             if taken is not None:
                 taken.append(root)
@@ -864,14 +658,13 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         limit = self._search_limit(arguments.get("limit"))
 
-        session, note = self._reading(root)
-        session.refresh_first()
+        session, reach = self._reading(root)
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
         # A source beside the tree can give each result.
         found = [chunk for chunk, _ in results]
-        note = joined(note, session.left_out(found))
+        note = joined(reach.note, session.left_out(found))
         if not results:
             return found_reply(
                 [],
@@ -929,8 +722,7 @@ class IshTools:
         """
         question = required(arguments, "question")
         root = self._resolve(arguments.get("path"))
-        session, note = self._reading(root)
-        session.refresh_first()
+        session, reach = self._reading(root)
         brief = bool(arguments.get("brief"))
         answer = session.ask(
             question,
@@ -948,7 +740,9 @@ class IshTools:
             files=session.files,
             credit_of=session.credit_of,
         )
-        return json.dumps(noted(reply, joined(note, answer.note)), ensure_ascii=False)
+        return json.dumps(
+            noted(reply, joined(reach.note, answer.note)), ensure_ascii=False
+        )
 
     def _with_source(self, tool: Tool) -> Tool:
         """Return *tool* with a ``source`` argument, when it reads either place."""
@@ -1033,7 +827,7 @@ class IshTools:
         one holds more. Name the indexes that the counts leave out.
         """
         session = self._session_for(root)
-        chunks = _converted(session, session.held)
+        chunks = session.held()
         held: dict[str, Any] = {"about": session.settings.about, "chunks": chunks}
         if chunks:
             for kind in ("types", "labels"):
@@ -1046,7 +840,7 @@ class IshTools:
             sources = self._for_client(session.entries("sources"))
             if sources:
                 held["sources"] = sources
-        return noted(held, self._gaps(replace(session.reach(), missing=None)))
+        return noted(held, self._cleaned(replace(session.reach(), missing=None)).gaps)
 
     def _for_client(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Return the *entries* of a listing as a client may read them.
@@ -1106,7 +900,11 @@ class IshTools:
         if not self._settings.remote:
             return "here"
         session = self._session_for(self._resolve(arguments.get("path")))
-        return "here" if session.held() > 0 else "server"
+        try:
+            return "here" if session.held() > 0 else "server"
+        except StoreTooOld:
+            # The tree has an index, and the tool says why it cannot read it.
+            return "here"
 
     def _routed(
         self, name: str, here: Callable[[Mapping[str, Any]], str]
@@ -1133,13 +931,12 @@ class IshTools:
         The reply adds ``chat``, the id that the next question passes,
         and ``searched``, the queries this turn searched for. The chat
         asks ``reach()`` itself, as every chat does: a tree that reaches
-        no index fails the call, and a partial answer gives ``note``.
+        no index fails the call, and the reach gives ``note``.
         ``chat_result()`` writes the reply, and its ``_meta``.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
-        self._keep_current(root, session)
-        session.refresh_first()
+        self._open(session, root)
         try:
             outcome = self._chats.turn(session, arguments, chat_narrowing(arguments))
         except NothingToRead as exc:
@@ -1171,8 +968,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         asked = arguments.get("limit")
         limit = _limit(asked, self._settings.limit, MAX_SOURCES, SOURCES_COUNTED)
-        session, note = self._reading(root)
-        session.refresh_first()
+        session, reach = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:
@@ -1195,6 +991,8 @@ class IshTools:
         return json.dumps(
             noted(
                 {
+                    # A note can also give the age of the index alone.
+                    "complete": reach.gaps is None,
                     "sources": [
                         described(entry.chunk)
                         | {"score": entry.score, "text": entry.text}
@@ -1209,7 +1007,7 @@ class IshTools:
                         for term in found.terms
                     ],
                 },
-                note,
+                reach.note,
             ),
             ensure_ascii=False,
         )
@@ -1230,8 +1028,7 @@ class IshTools:
             raise ValueError(NO_PATH)
         name = required(arguments, "file")
         root = self._resolve(None)
-        session, _note = self._reading(root)
-        session.refresh_first()
+        session, _reach = self._reading(root)
         whole = session.whole_file(name)
         if whole.text is None:
             # Over HTTP a file out of the served trees gets the one text of
@@ -1245,17 +1042,17 @@ class IshTools:
     def index_exists(self, arguments: Mapping[str, Any]) -> str:
         """Say whether a stored index holds chunks for a path, as JSON.
 
-        Count what is stored, and start no index, no refresh, and no
-        watch. A tree with no index gets no file. An editor asks before it
-        chooses between this tree and a server, and an index that the
-        question started would cost the hours the choice was to save. The
-        index that this ish cannot read exists, and a search of it says why.
-        An editor then offers to build no index.
+        Count what is stored, and start no index and no refresh. A tree with
+        no index gets no file. An editor asks before it chooses between this
+        tree and a server, and an index that the question started would cost
+        the hours the choice was to save. The index that this ish cannot read
+        exists, and a search of it says why. An editor then offers to build no
+        index.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
         try:
-            chunks = _converted(session, session.held)
+            chunks = session.held()
         except StoreUnreadable:
             return json.dumps({"exists": True, "chunks": 0})
         return json.dumps({"exists": chunks > 0, "chunks": chunks})
@@ -1265,6 +1062,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
         chunks = session.scan(**narrowing_of(arguments))
+        session.used()
         if not chunks:
             return f"No source files found under {root}."
         files = session.scan_files
@@ -1281,25 +1079,43 @@ class IshTools:
         decides.
         """
         root = self._resolve(arguments.get("path"))
-        session, note = self._reading(root)
+        session, reach = self._reading(root)
         kind = str(arguments.get("kind") or "")
         entries = session.listing(kind, **narrowing_of(arguments))
         reply = {"kind": kind, "entries": self._for_client(entries)}
-        return json.dumps(noted(reply, note), ensure_ascii=False)
+        return json.dumps(noted(reply, reach.note), ensure_ascii=False)
 
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Report what the stored index holds for a path.
 
-        Say what ``ish-daemon`` is doing when one keeps the tree, and
-        what the watch thread is doing otherwise. Report the tree itself,
-        as ``Ish.status()`` does. Start no watch and no refresh: a client
-        polls this, and a poll is a cheap read. Over HTTP, name a tree
-        or a file only when the gate passes it.
+        Say what the daemon does with it, and why its last refresh failed.
+        Report the tree itself, as ``Ish.status()`` does. Start no daemon and
+        no refresh, and count no use: a client polls this, and a poll is a
+        cheap read. Over HTTP, name a tree or a file only when the gate passes
+        it, and give no problem, because its text is for the operator.
         """
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
-        kept = session.kept_by()
-        status = self._status_of(root, session, kept)
+        checks = session.checks()
+        # A source beside the tree gives chunks too. A first index has no check yet.
+        first = [] if checks else [session.owner]
+        trees = list(dict.fromkeys([*first, *session.trees_in_use()]))
+        doing, problems = self._work_on(root, trees)
+        checked = (
+            f"  checked  : {last_check(checks.values(), time.time())}\n"
+            if checks
+            else ""
+        )
+        try:
+            status = self._status_of(root, session, trees)
+        except StoreTooOld as exc:
+            # An editor that follows the conversion goes on after this reply.
+            return (
+                f"Index for {root}\n"
+                f"  refreshing: {doing or 'no'}\n"
+                f"  left out : {UNREAD_INDEX if self._over_http else exc}\n{checked}"
+                f"  chunks   : 0\n{problems}"
+            )
 
         languages: Any = status["languages"]
         breakdown = ", ".join(f"{n} {lang}" for lang, n in languages.items())
@@ -1311,29 +1127,17 @@ class IshTools:
             for e in entries
         )
 
-        doing = self._doing(root) if kept is None else self._step(kept)
-        keeper = (
-            ""
-            if kept is None
-            else f"  kept by  : ish-daemon {kept.pid} for {self._shown(kept.tree)}\n"
-        )
-        gaps = self._gaps(replace(session.reach(), missing=None))
+        gaps = self._cleaned(replace(session.reach(), missing=None)).gaps
         left_out = f"  left out : {gaps}\n" if gaps else ""
-        checks = session.checks()
-        checked = (
-            f"  checked  : {last_check(checks.values(), time.time())}\n"
-            if checks
-            else ""
-        )
         return (
             f"Index for {root}\n"
             f"  refreshing: {doing or 'no'}\n"
-            f"{keeper}{left_out}{checked}"
+            f"{left_out}{checked}"
             f"  chunks   : {status['chunks']}\n"
             f"  files    : {status['files']} with chunks, "
             f"{status['empty_files']} with none\n"
             f"  languages: {breakdown or 'none'}\n"
-            f"{grepable}"
+            f"{grepable}{problems}"
             f"  embedder : {session.settings.embedder}\n"
             f"{self._where(root, status)}"
         )
@@ -1359,28 +1163,58 @@ class IshTools:
         """Return True when a reply over HTTP must not name *path*."""
         return self._served is not None and not self._served(path)
 
-    def _doing(self, root: Path) -> str | None:
-        """Return the step of the watch of *root*, or None when it does nothing.
+    def _work_on(self, root: Path, trees: Sequence[Path]) -> tuple[str | None, str]:
+        """Return the step of the refresh of *trees*, and the lines of their problems.
 
-        A watch that passed an index by waits for the other program.
+        They are the trees of the indexes that a read of *root* takes. An index in
+        memory is the work of this process, so ask no daemon for it.
         """
-        waiting = str(Progress(HELD)) if root in self._passed_by else None
-        return self._progress.get(root, waiting)
+        said: list[str] = []
+        doing = None
+        if root in self._in_memory:
+            memory = self._in_memory[root]
+            doing = memory.step
+            if memory.problem is not None:
+                said.append(memory.problem)
+        else:
+            try:
+                states = self._states_of(trees)
+            except NoDaemon as exc:
+                if exc.kind is not Absence.NONE:
+                    said.append(no_daemon(exc))
+            else:
+                doing = following.doing(states, named=not self._over_http)
+                for state in states:
+                    if state.problem is not None:
+                        where = f"{state.tree}: " if len(states) > 1 else ""
+                        said.append(where + text_of(state.problem))
+        if self._over_http:
+            said.clear()
+        return doing, "".join(f"  problem  : {' '.join(t.split())}\n" for t in said)
 
-    def _step(self, kept: heartbeat.Status) -> str | None:
-        """Return the step of the refresh of an ``ish-daemon``, as a reply shows it.
+    def _states_of(self, trees: Sequence[Path]) -> Sequence[TreeState]:
+        """Ask a daemon that runs for the state of each of *trees*, and start none.
 
-        Over HTTP, write "its tree" in place of the name of a tree that
-        the gate does not pass.
+        After one that did not answer, raise the same ``NoDaemon`` for
+        ``QUIET_SECONDS`` and ask nobody, unless the record names another daemon.
         """
-        text = kept.refreshing
-        tree = kept.step_tree
-        if not text or tree is None or not self._hidden(tree):
-            return text
-        return text.replace(f": {tree.name}", ": its tree", 1)
+        record = None
+        with suppress(Unreachable):
+            record = bootstrap.read_daemon()
+        if self._silent is not None:
+            at, silent, absent = self._silent
+            if record == silent and self._clock() - at < QUIET_SECONDS:
+                raise NoDaemon(absent.kind, absent.fields)
+        try:
+            with closing(bootstrap.build_daemon(self._settings)) as daemon:
+                return daemon.status(trees).trees
+        except NoDaemon as exc:
+            if exc.kind in (Absence.SILENT, Absence.UNREACHABLE):
+                self._silent = self._clock(), record, exc
+            raise
 
     def _shown(self, tree: Path) -> str:
-        """Return the name of the tree of an ``ish-daemon`` in a reply.
+        """Return the name of a tree that the daemon refreshes, in a reply.
 
         Over HTTP, write "its tree" for a tree that the gate does not
         pass, such as a tree above the served tree.
@@ -1388,21 +1222,19 @@ class IshTools:
         return "its tree" if self._hidden(tree) else str(tree)
 
     def _status_of(
-        self, root: Path, session: Ish, kept: heartbeat.Status | None
+        self, root: Path, session: Ish, trees: Iterable[Path]
     ) -> dict[str, Any]:
         """Return what the index holds, counted again only when it changed.
 
         Counting by language builds every chunk, which on a root over
         73,000 chunks costs about a second, and a picker asks while it
-        waits. The count of chunks, and the end of the last refresh of
-        ``ish-daemon``, tell a change from a repeat.
+        waits. The count of chunks, and the mark of the index of each of *trees*,
+        tell a change from a repeat. An index in memory has no mark, and costs
+        little to count.
         """
-        key = (
-            _converted(session, session.held),
-            None if kept is None else kept.last_change,
-        )
+        key = (session.held(), session.marks(trees))
         cached = self._status.get(root)
-        if cached is None or cached[0] != key:
+        if cached is None or cached[0] != key or root in self._in_memory:
             cached = (key, session.status())
             self._status[root] = cached
         return cached[1]
@@ -1569,7 +1401,10 @@ NO_INDEX_TEXT = (
     "'sources' option answers from that source alone, a partial answer, "
     "and says so"
 )
-NOTE_IN_JSON = NO_INDEX_TEXT + " in 'note'."
+NOTE_IN_JSON = (
+    NO_INDEX_TEXT + " in 'note', which also gives the age of an index that is "
+    "not current."
+)
 
 
 def search_tool(
@@ -1601,7 +1436,8 @@ def search_tool(
             "each chunk. A line that starts with 'Credit:' below such texts "
             "names whom they come from: keep it with a text that you pass on."
             + NO_INDEX_TEXT
-            + " on the last line, after the results."
+            + " on the last line, after the results. That line also gives the "
+            "age of an index that is not current."
         ),
         schema={
             "type": "object",
@@ -1733,7 +1569,8 @@ def status_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         description=(
             "Report how many chunks the stored index holds for a path, "
             "which languages they came from, which embedding backend "
-            "produced them, and whether a refresh is running."
+            "produced them, how old the last check of the files is, and "
+            "whether a refresh is running."
         ),
         schema={
             "type": "object",
@@ -1777,7 +1614,7 @@ def exists_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         description=(
             "Say whether a stored index holds chunks for a path, and how "
             "many. Returns JSON with 'exists' and 'chunks'. It starts no "
-            "index and no refresh, unlike index_status. An editor calls it "
+            "index and no refresh. An editor calls it "
             "to choose between this tree and a server."
         ),
         schema={
@@ -1886,20 +1723,6 @@ def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         },
         handler=handler,
     )
-
-
-def _converted[T](session: Ish, read: Callable[[], T]) -> T:
-    """Return what *read* gives. Convert an index with older tables first.
-
-    A read converts no table, and ``ish-mcp`` asks no daemon to do so. Refresh
-    nothing here, because a client polls some of these reads.
-    """
-    with suppress(StoreTooOld):
-        found = read()
-        if not session.has_older_tables():
-            return found
-    session.convert()
-    return read()
 
 
 def answers_here(settings: Settings) -> bool:
@@ -2281,7 +2104,7 @@ def found_reply(
     """Return the reply of ``search_code``: the text, and the results as data.
 
     The text holds one entry for each result, or *nothing* when there is
-    none, and the text of a partial answer as the last line, for an
+    none, and *note* as the last line, for an
     agent. ``_meta`` holds the entries as ``results`` and the text as
     ``note``, for an editor client, which reads both there and never
     guesses which line is a result. An entry of the text shape spans
@@ -2340,10 +2163,10 @@ def credited(entry: dict[str, Any], credit: str) -> dict[str, Any]:
 
 
 def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
-    """Return *reply* with the text of a partial answer as ``note``, when there is one.
+    """Return *reply* with *note*, when there is one.
 
-    A partial answer comes from the sources beside a tree with no index,
-    and a client shows the note beside it.
+    It says what the answer leaves out, and how old the index is. A client shows
+    it beside the answer.
     """
     return reply if note is None else {**reply, "note": note}
 
@@ -2714,6 +2537,15 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
             trusted = _trusted(settings.trusted_proxy)
             _refuse_a_password_from_the_network(address[0], access.methods(), trusted)
             transport = HttpTransport(*address, access.admit, access, trusted=trusted)
+        # The first call keeps the version of this program, before an update
+        # changes it on the disk. A call of a tool then asks for a daemon of the
+        # version that runs here.
+        bootstrap.build_daemon(settings).close()
+        # Load what a call reads with, and what starts a daemon, now too. A search
+        # names a wrong option.
+        bootstrap.load_readers()
+        with suppress(ConfigError):
+            bootstrap.build_starter(settings)
         # Over HTTP, the tools read the sources option as they start.
         tools = IshTools(settings, root, over_http=bool(args.http))
         # The instructions name the files that the index leaves out.
