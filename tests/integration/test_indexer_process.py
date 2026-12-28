@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import ClassVar
 
@@ -23,6 +24,7 @@ from ish.application.index import EMBED_BATCH
 from ish.application.keeping import Keeping
 from ish.application.ports.daemon import ProblemKind
 from ish.application.ports.indexer import IndexerFailed, Job, Owner
+from ish.application.ports.vector_store import StoreUnreadable
 from ish.application.progress import READY, REFRESH, Progress
 from ish.application.watching import WAITS
 from ish.interfaces.python.api import Ish
@@ -392,7 +394,14 @@ class TestTheServer:
         ollama()
         (deadly / "n.deadly").write_text("SIGSTOP")
         serving = Serving(deadly, other, monkeypatch=monkeypatch, at_once=True)
+
+        def filled() -> bool:
+            # The daemon makes the file of an index before its tables.
+            with suppress(StoreUnreadable):
+                return stored_files(other) == 1
+            return False
+
         # The other tree gets its index while the first child hangs.
-        wait_until(lambda: stored_files(other) == 1)
+        wait_until(filled)
         serving.process.terminate()
         assert serving.end() == (0, "")
