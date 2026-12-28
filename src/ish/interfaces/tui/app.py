@@ -809,7 +809,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             first=around.first,
             marked=around.marked,
             lit=lit,
-            top=self.view_top(chunk),
+            start=self.view_start(chunk),
+            wrap=self.long_lines.wrap(self.session, chunk),
             # The read above reached the source, so this asks no server.
             credits=credit_lines([chunk.path], self.session.credit_of),
         )

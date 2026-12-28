@@ -1180,6 +1180,8 @@ The picker fits a terminal of 80 columns. From the top, it shows:
   when the line holds a word of the query. No line gets a background, in
   any theme. The preview of the chat, the preview of Search in the
   window, and the source view of the window draw the same two marks.
+  A long line of a document wraps beside its number, at 100 characters at
+  most. A long line of code ends in `…`.
 - A key bar.
 
 Below 120 columns the results stand above the preview, and the list is
@@ -1261,11 +1263,12 @@ On the command line: `--tui-kind-style nerd --tui-kinds function=λ`.
 
 Drag with the mouse over the source in the preview of the picker or of
 the chat, then press `ctrl+c`. The copy is the text of the file, without
-the line numbers, and a tab stays a tab. When the selection reaches the
-`…` of a cut line, the copy holds the rest of that line. A double click
+the line numbers, and a tab stays a tab. A line of a document that wraps
+is one line in the copy. When the selection reaches the `…` of a cut line,
+the copy holds the rest of that line. A double click
 selects the whole text of the preview, and a click ends the selection.
 The selection stays on its text while `alt+j`, `alt+k`, and the mouse
-wheel move the view.
+wheel move the view, and while a resize wraps the lines again.
 
 The copy goes to the terminal as an OSC 52 sequence. See
 [Act on an answer](#act-on-an-answer) for the terminals that accept it.

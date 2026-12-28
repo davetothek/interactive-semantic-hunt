@@ -34,7 +34,6 @@ from pygments.util import ClassNotFound
 
 from ish import bootstrap
 from ish.application import named_servers
-from ish.application.categories import DOC
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
@@ -71,7 +70,7 @@ from ish.interfaces.places import (
     short_path,
 )
 from ish.interfaces.python.session import Session, joined
-from ish.interfaces.results import whole_marks
+from ish.interfaces.results import LongLines, whole_marks
 from ish.interfaces.vocabulary import (
     LARGE_KEY,
     Index,
@@ -298,10 +297,10 @@ class Window:
         # The text of a partial answer, from the sources beside a tree
         # with no index. Each local search shows it.
         self.note: str | None = None
+        self._long_lines = LongLines()
         # The text of each source the Chat view lists. A server keeps the
         # texts of the last answer alone, so a source of an earlier answer
         # would have none when the person opens it.
-        self._documents: tuple[Settings, frozenset[str]] | None = None
         self.source_texts: dict[Chunk, str] = {}
         # The session of the server, built the first time Remote turns on.
         self._connect = connect or self._remote_session
@@ -687,24 +686,10 @@ class Window:
     def wraps(self, chunk: Chunk) -> bool:
         """Return True when a long line of *chunk* wraps in the window.
 
-        A line of a document is a paragraph, which a person reads whole. A line
-        of code scrolls sideways, because its shape says something. The type
-        decides, or the language: a document in a directory of tests has the type
-        of a test, and a source of a kept chat of a server has no type.
+        ``LongLines`` decides it, as for the terminal. A line that does not wrap
+        scrolls sideways.
         """
-        kind = self.source.kind_of(chunk)
-        return kind == DOC or chunk.language in self._document_languages()
-
-    def _document_languages(self) -> frozenset[str]:
-        """Return the languages of documents for the settings of the open side.
-
-        Keep them while the settings stay, because each question loads the
-        parsers of the user again.
-        """
-        settings = self.source.settings
-        if self._documents is None or self._documents[0] is not settings:
-            self._documents = settings, bootstrap.document_languages(settings)
-        return self._documents[1]
+        return self._long_lines.wrap(self.source, chunk)
 
     def code_html(self, chunk: Chunk, text: str) -> str:
         """Return *text*, the lines of *chunk*, as HTML in the code colors."""

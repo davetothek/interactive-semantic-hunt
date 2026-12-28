@@ -3,20 +3,27 @@
 The picker of the terminal, the chat of the terminal, and the window of
 ``ish gui`` show the same results. Each draws its own rows, and all take
 from here how results group by file, which tag or label a kind gets,
-where a chunk starts, which lines of a chunk hold a word of the query, and
-which lines of a preview carry the mark of a result.
+where a chunk starts, which lines of a chunk hold a word of the query,
+which lines of a preview carry the mark of a result, and whether a long line
+of a source wraps.
 """
 
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from ish.application.categories import DOC
 from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import split_lines
 from ish.domain.words import marks_in, nfc, words_in
+
+if TYPE_CHECKING:
+    from ish.interfaces.python.session import Session
+    from ish.settings import Settings
 
 # The short tag of each kind in the `text` style. Another kind shows
 # its first three letters.
@@ -105,6 +112,10 @@ _FILLER = frozenset(
 
 # The fewest letters of a word that marks a hit.
 HIT_LETTERS = 2
+
+# The most cells of text in a row of a document that wraps. A person loses the
+# place in a wider row.
+WRAP_COLUMNS = 100
 
 # Where a word starts: after a character that is no letter and no digit.
 # An underscore starts a word too, so ``rank`` marks ``fuse_rankings``.
@@ -256,3 +267,36 @@ def marks_of(
     """
     hits = {first - 1 + number for number in hit_lines(text, query)}
     return list(marked), frozenset(hits.intersection(marked))
+
+
+class LongLines:
+    """Decide whether a long line of a source wraps in a front end.
+
+    A line of a document is a paragraph, which a person reads whole. A line of
+    code keeps its shape, because the shape says something. The type decides,
+    or the language: a document in a directory of tests has the type of a test,
+    and a source of a kept chat of a server has no type.
+    """
+
+    def __init__(self) -> None:
+        self._documents: tuple[Settings, frozenset[str]] | None = None
+
+    def wrap(self, session: "Session", chunk: Chunk) -> bool:
+        """Return True when a long line of *chunk*, a source of *session*, wraps."""
+        if session.kind_of(chunk) == DOC:
+            return True
+        return chunk.language in self._languages(session.settings)
+
+    def _languages(self, settings: "Settings") -> frozenset[str]:
+        """Return the languages of documents under *settings*.
+
+        Keep them while the settings stay, because each question loads the
+        parsers of the user again.
+        """
+        # Each front end imports this module, and most of what it holds needs no
+        # adapter. So load the adapters when a source needs the answer.
+        from ish import bootstrap
+
+        if self._documents is None or self._documents[0] is not settings:
+            self._documents = settings, bootstrap.document_languages(settings)
+        return self._documents[1]

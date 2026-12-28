@@ -1,9 +1,13 @@
 """Test how every front end lays out the results of a search."""
 
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from ish import bootstrap
 from ish.domain.chunk import Chunk
 from ish.domain.location import SlideRange
 from ish.domain.match import Match
@@ -11,6 +15,7 @@ from ish.interfaces.results import (
     MISC_ICON,
     NERD_ICONS,
     Group,
+    LongLines,
     asks_about,
     first_line,
     group_by_file,
@@ -23,6 +28,7 @@ from ish.interfaces.results import (
     tag_of,
     whole_marks,
 )
+from ish.settings import Settings
 
 
 def code(start: int = 69, end: int = 84, path: str = "src/a.py") -> Chunk:
@@ -200,3 +206,53 @@ class TestTheMarksOfAWholeResult:
 
     def test_no_text_has_no_mark(self) -> None:
         assert whole_marks("", 1) == ([], frozenset())
+
+
+class TestWhichLinesWrap:
+    """The window, the picker, and the chat ask one rule."""
+
+    @staticmethod
+    def session(kind: str) -> Any:
+        return SimpleNamespace(settings=Settings(), kind_of=lambda _chunk: kind)
+
+    @pytest.mark.parametrize(
+        ("kind", "language", "wraps"),
+        [
+            ("doc", "python", True),
+            ("doc", "", True),
+            ("test", "markdown", True),
+            ("", "markdown", True),
+            ("test", "python", False),
+            ("code", "", False),
+        ],
+    )
+    def test_the_type_or_the_language_says_it(
+        self, kind: str, language: str, wraps: bool
+    ) -> None:
+        chunk = Chunk(Path("a"), "", "section", language, "Chuck", 1, 1)
+        assert LongLines().wrap(self.session(kind), chunk) is wraps
+
+    def test_the_languages_stay_while_the_settings_do(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[Settings] = []
+
+        def languages(settings: Settings) -> frozenset[str]:
+            asked.append(settings)
+            return frozenset({"markdown"})
+
+        monkeypatch.setattr(bootstrap, "document_languages", languages)
+        chunk = Chunk(Path("a"), "", "section", "markdown", "Chuck", 1, 1)
+        session, lines = self.session("test"), LongLines()
+        first = session.settings
+        assert lines.wrap(session, chunk) and lines.wrap(session, chunk)
+        session.settings = replace(first, limit=7)
+        assert lines.wrap(session, chunk)
+        assert asked == [first, session.settings]
+
+    def test_a_document_by_its_type_loads_no_parser(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(bootstrap, "document_languages", None)
+        chunk = Chunk(Path("a"), "", "section", "markdown", "Chuck", 1, 1)
+        assert LongLines().wrap(self.session("doc"), chunk)

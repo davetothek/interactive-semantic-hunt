@@ -35,6 +35,7 @@ from ish.interfaces.palettes import (
     raised,
     readable,
 )
+from ish.interfaces.results import WRAP_COLUMNS
 
 MODES = ("system", "dark", "light")
 
@@ -660,7 +661,8 @@ pre {{ line-height: 125%; }}
 .{CODE_PANE} .{CODE_CLASS}.{WRAP_CLASS} pre {{ white-space: pre-wrap; }}
 .{WRAP_CLASS} .ish-row {{
   display: block; padding-left: var(--ish-gutter);
-  text-indent: calc(-1 * var(--ish-gutter)); max-width: calc(100ch + var(--ish-gutter));
+  text-indent: calc(-1 * var(--ish-gutter));
+  max-width: calc({WRAP_COLUMNS}ch + var(--ish-gutter));
 }}
 .{CODE_CLASS}.{WRAP_CLASS} .linenos {{
   display: inline-block; box-sizing: border-box; width: var(--ish-gutter);
