@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-28
+
 ### Fixed
 
 - A result of the server previews and opens the file that the server holds, in the
