@@ -164,6 +164,9 @@ class FakeSession:
     def credit_of(self, path: Path) -> str:
         return getattr(self, "credits", {}).get(path, "")
 
+    def kind_of(self, chunk: Chunk) -> str:
+        return HOLDS(chunk)
+
     def text_of(self, chunk: Chunk) -> str | None:
         return self.parsed.get(chunk.symbol or "")
 

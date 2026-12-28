@@ -53,6 +53,7 @@ from ish.interfaces.places import (
     why_not,
 )
 from ish.interfaces.plain import plain, plain_line
+from ish.interfaces.results import LongLines
 from ish.interfaces.signals import exit_on_signal, terminated_as_interrupt
 from ish.interfaces.tui.cursor import with_beam
 from ish.interfaces.tui.keymap import Modes
@@ -577,10 +578,11 @@ class Framed[R](App[R]):
         # Why the theme could not be kept, for the caller to show after
         # the window has left the screen.
         self.theme_failure = ""
-        # The chunk the preview shows, and how far down its view starts. None
-        # is a view that no person moved.
+        # The chunk the preview shows, and the line and the character where its
+        # view starts. None is a view that no person moved.
         self._previewed: Any = None
-        self._preview_top: int | None = None
+        self._preview_start: tuple[int, int] | None = None
+        self.long_lines = LongLines()
         self.places = places
         self.carried = carried
         # Whether the terminal is wide enough for the panes side by side,
@@ -1019,15 +1021,15 @@ class Framed[R](App[R]):
         """
         self.exit()
 
-    def view_top(self, shown: object) -> int | None:
-        """Return the first line in view of the preview of *shown*.
+    def view_start(self, shown: object) -> tuple[int, int] | None:
+        """Return the line and the character where the preview of *shown* starts.
 
         Return None for another chunk, whose view no person moved yet.
         """
         if shown != self._previewed:
             self._previewed = shown
-            self._preview_top = None
-        return self._preview_top
+            self._preview_start = None
+        return self._preview_start
 
     def action_preview(self, direction: int) -> None:
         """Move the view of the preview half its rows of text down, or up."""
@@ -1036,24 +1038,23 @@ class Framed[R](App[R]):
         if not isinstance(shown, Source):
             return
         step = direction * max(1, pane.text_rows // 2)
-        self._view_from(pane, shown.at(shown.top + step))
+        self._view_from(pane, shown.stepped(step, pane.size.width))
 
     def on_source_pane_wheel(self, event: SourcePane.Wheel) -> None:
         """Move the view of the preview as the wheel turns, and stop at its end.
 
-        The view stops when its last line shows above the credit. A view that
+        The view stops when its last row shows above the credit. A view that
         the keys moved further down stays there.
         """
         pane = self.query_one(self.PREVIEW, SourcePane)
         shown = pane.content
         if not isinstance(shown, Source):
             return
-        end = max(shown.top, shown.count - pane.text_rows)
-        self._view_from(pane, shown.at(min(end, shown.top + event.lines)))
+        self._view_from(pane, shown.turned(event.rows, pane.text_rows, pane.size.width))
 
     def _view_from(self, pane: SourcePane, shown: Source) -> None:
         """Show *shown* in *pane*, and keep how far down its view starts."""
-        self._preview_top = shown.top
+        self._preview_start = shown.start
         pane.open(shown, moved=True)
 
     def take_theme(self) -> None:
@@ -1394,7 +1395,8 @@ def show_source(
     first: int,
     marked: range = range(0),
     lit: Collection[int] = (),
-    top: int | None = None,
+    start: tuple[int, int] | None = None,
+    wrap: bool = False,
     credits: Sequence[str] = (),
 ) -> None:
     """Show *text* in *pane*, from line *first*, with the lines of *marked* marked.
@@ -1403,13 +1405,15 @@ def show_source(
     *lit* holds the line too.
 
     The border of the pane names the source. The picker and the chat
-    show a source this way, in the colors of the theme. The view starts
-    *top* lines down. With None, it starts where the first marked line shows.
+    show a source this way, in the colors of the theme. *start* is the line and
+    the character where the view starts. With None, it starts where the first
+    marked line shows. With *wrap*, a long line wraps beside its number.
     The line of *credits*, which the text asks for, stays dim at the end of
     the pane.
     """
     pane.border_title = Content(plain_line(title))
     pane.border_subtitle = Content(plain_line(subtitle)) if subtitle else None
+    top, into = start or (0, 0)
     pane.open(
         Source(
             plain(text),
@@ -1417,11 +1421,13 @@ def show_source(
             syntax_theme(app),
             first,
             marked,
-            top=top or 0,
+            top=top,
+            into=into,
             lit=lit,
             credit=" ".join(credits),
+            wrap=wrap,
         ),
-        moved=top is not None,
+        moved=start is not None,
     )
 
 

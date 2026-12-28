@@ -1851,7 +1851,8 @@ class ChatApp(Framed[Switch | None]):
             lexer=lexer_of(chunk),
             first=chunk.start_line,
             marked=marked,
-            top=self.view_top(chunk),
+            start=self.view_start(chunk),
+            wrap=self.long_lines.wrap(self.session, chunk),
             credits=(
                 credit_lines([chunk.path], self.session.credit_of)
                 if text and reads

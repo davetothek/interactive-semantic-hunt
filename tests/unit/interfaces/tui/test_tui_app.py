@@ -920,6 +920,9 @@ class TestStaleWorkIsDropped:
         def credit_of(self, path):
             return ""
 
+        def kind_of(self, chunk):
+            return "code"
+
         def refresh_pending(self):
             return nullcontext()
 
@@ -1057,6 +1060,9 @@ class TestQuittingIsImmediate:
 
         def credit_of(self, path):
             return ""
+
+        def kind_of(self, chunk):
+            return "code"
 
         def refresh_pending(self):
             return nullcontext()
@@ -1203,6 +1209,9 @@ class TestTypingBeforeTheIndexOpens:
 
         def credit_of(self, path):
             return ""
+
+        def kind_of(self, chunk):
+            return "code"
 
         def refresh_pending(self):
             return nullcontext()
@@ -1805,6 +1814,9 @@ class TestPaintBeforeTheScan:
 
         def credit_of(self, path):
             return ""
+
+        def kind_of(self, chunk):
+            return "code"
 
         def refresh_pending(self):
             return nullcontext()

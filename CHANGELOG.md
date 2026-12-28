@@ -37,6 +37,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   Search, in a source card of Chat, and in the view of Read file. Each line keeps its
   number. A line of code still scrolls sideways. In all three places, a copy of a
   selection holds no line number.
+- In the terminal, a long line of a document wraps beside its number, in the preview of
+  the picker and of the chat, at 100 characters at most. A copy of a selection gives the
+  text of the file, with no line break where a line wraps. The preview opens with the
+  lines above the result in a quarter of its rows at most. A line of code still ends in
+  `…`.
 - Neovim asks its questions of yes or no as `[Y]es, [N]o`. A typed `y` or
   `yes`, in capitals or small letters, is a yes. Before, the dialog ended at
   the first letter, and the other letters of `yes` ran as commands. The
