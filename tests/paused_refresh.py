@@ -72,6 +72,8 @@ def main(tree: str, point: str) -> None:
             store_vectors(self, vectors)
 
     SqliteVectorStore.add_vectors = add_vectors
+    # Another process can remove the index as soon as the refresh ends.
+    Ish.held = lambda self: 0
     with Ish(Path(tree)) as ish:
         ish.index(here=True)
 
