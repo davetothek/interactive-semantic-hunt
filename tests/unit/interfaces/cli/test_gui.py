@@ -15,6 +15,7 @@ import pytest
 from ish import bootstrap
 from ish.interfaces import launcher
 from ish.interfaces.cli import STOPPED, gui
+from ish.interfaces.python.api import Ish
 
 
 def finds(*present: str):
@@ -72,6 +73,16 @@ class TestMain:
         with caplog.at_level(logging.ERROR, logger="ish"):
             assert gui.main([str(tmp_path / "gone")]) == 1
         assert "is no directory" in caplog.text
+
+    def test_a_config_that_does_not_read_opens_no_window(
+        self, tmp_path: Path, shown, monkeypatch, caplog
+    ) -> None:
+        monkeypatch.setattr(gui, "Ish", Ish)
+        (tmp_path / "ish.toml").write_text("= x")
+        with caplog.at_level(logging.ERROR, logger="ish"):
+            assert gui.main([str(tmp_path), "--browser"]) == 1
+        assert "ish.toml" in caplog.text
+        assert shown == []
 
     def test_the_window_opens_the_tree(
         self, tmp_path: Path, shown, monkeypatch

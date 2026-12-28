@@ -361,6 +361,20 @@ class TestUnreadableConfig:
             folder.chmod(0o700)
         assert config_stamp(tree) == open_stamp
 
+    def test_a_config_that_goes_before_the_read_is_absent(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        config = tmp_path / CONFIG_FILENAME
+        config.write_text("limit = 3\n")
+
+        def look(path: Path) -> bool:
+            there = path == config
+            config.unlink(missing_ok=True)
+            return there
+
+        monkeypatch.setattr("ish.settings.may_be_config", look)
+        assert load_settings(start=tmp_path, environ={}) == Settings()
+
     def test_a_directory_of_that_name_is_not_a_config(
         self, tmp_path, monkeypatch
     ) -> None:

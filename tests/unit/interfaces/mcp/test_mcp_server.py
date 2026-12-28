@@ -405,6 +405,16 @@ class TestCompleteFilter:
 class TestEntryPoint:
     """Verify the process wrapper."""
 
+    def test_a_config_that_does_not_read_is_one_line(
+        self, monkeypatch, tmp_path: Path, capsys
+    ) -> None:
+        (tmp_path / "ish.toml").write_text("= x")
+        monkeypatch.chdir(tmp_path)
+        assert main([]) == 1
+        said = capsys.readouterr()
+        assert said.out == ""
+        assert "ish.toml" in said.err and "Traceback" not in said.err
+
     def test_empty_stdin_exits_cleanly(self, monkeypatch, tmp_path: Path) -> None:
         import io
         import sys

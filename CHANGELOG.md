@@ -333,8 +333,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   it, and `ish serve` did not start.
 - A config file in a folder that does not open is an error that names the file, on
   each release of Python. On 3.14 ish passed over the file in silence, and took other
-  options for the tree. On 3.12 and 3.13 every program of the tree ended with a
-  traceback.
+  options for the tree. On 3.12 and 3.13 some programs, such as `ish mcp` and
+  `ish doctor`, ended with a traceback.
+- `ish mcp` and `ish gui` say in one line which config file does not read. They ended
+  with a traceback.
+- The Settings view and the other places that write an option no longer put a new
+  file in place of a link to a config file that ish cannot look at.
 
 ## 0.29.0 - 2026-12-26
 

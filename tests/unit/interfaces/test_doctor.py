@@ -135,6 +135,7 @@ class TestConfig:
             folder.chmod(0o700)
         assert [c.level for c in checks] == [doctor.FAIL, doctor.FAIL]
         assert all("Permission denied" in c.detail for c in checks)
+        assert {c.fix for c in checks} == {doctor.UNREADABLE}
 
     def test_a_value_an_option_cannot_hold_fails(self, home: Path) -> None:
         (home / "ish.toml").write_text("tui_limit = 'many'\n")

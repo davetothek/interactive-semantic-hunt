@@ -20,6 +20,26 @@ tui_limit = 20
 """
 
 
+def test_a_link_to_a_file_that_does_not_open_stays(tmp_path: Path) -> None:
+    kept = tmp_path / "closed" / "config.toml"
+    kept.parent.mkdir()
+    kept.write_text(KEPT)
+    path = tmp_path / "config.toml"
+    path.symlink_to(kept)
+    kept.parent.chmod(0o000)
+    try:
+        for change in (
+            lambda: config.write(path, "limit", 5),
+            lambda: config.remove(path, "limit"),
+        ):
+            with pytest.raises(ConfigError, match="Cannot read"):
+                change()
+    finally:
+        kept.parent.chmod(0o700)
+    assert path.is_symlink()
+    assert kept.read_text() == KEPT
+
+
 class TestAList:
     def test_the_comments_beside_the_items_that_stay_stay(self, tmp_path: Path) -> None:
         path = tmp_path / "config.toml"

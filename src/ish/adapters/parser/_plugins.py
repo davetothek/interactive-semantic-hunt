@@ -103,7 +103,8 @@ def _digests(directory: Path) -> dict[Path, bytes]:
     Leave out a name that starts with a dot. An editor keeps the lock of an
     unsaved file under such a name.
     """
-    if not directory.is_dir():
+    # This test raises no error for a folder that does not open.
+    if not os.path.isdir(directory):
         return {}
     held: dict[Path, bytes] = {}
     for path in sorted(directory.glob("*.py")):

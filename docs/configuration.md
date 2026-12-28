@@ -732,6 +732,11 @@ and still inherit the `type_patterns` the repository above it set. A folder
 inside an indexed tree is an exception for the options that
 [decide what an index holds](#options-that-decide-what-an-index-holds).
 
+ish looks for a config file in each folder above the tree, up to the root of the
+disk. A file there that ish cannot read, or a `.ish` folder that does not open, stops
+ish for each tree below it. The error names the path. Let your user read it, or
+remove it. `--config` does not pass over it.
+
 Set any option from the environment with the `ISH_` prefix, for example
 `ISH_LIMIT=20` or `ISH_TYPE=code,doc`.
 

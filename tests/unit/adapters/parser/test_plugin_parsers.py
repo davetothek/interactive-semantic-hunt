@@ -62,6 +62,14 @@ class TestDiscovery:
     def test_no_directory(self, tmp_path: Path) -> None:
         assert load_parsers(tmp_path / "absent") == {}
 
+    def test_a_directory_that_does_not_open(self, tmp_path: Path) -> None:
+        (tmp_path / "closed" / "parsers").mkdir(parents=True)
+        (tmp_path / "closed").chmod(0o000)
+        try:
+            assert load_parsers(tmp_path / "closed" / "parsers") == {}
+        finally:
+            (tmp_path / "closed").chmod(0o700)
+
     def test_an_empty_directory(self, tmp_path: Path) -> None:
         tmp_path.mkdir(exist_ok=True)
         assert load_parsers(tmp_path) == {}
