@@ -598,9 +598,10 @@ def test_a_log_in_a_file_gets_no_text_of_an_error(
         raise ValueError("hunter2")
 
     monkeypatch.setattr(indexer.bootstrap, "indexes_to_leave", fails)
-    child.ask(plan(tree))
-    child.close()
+    take(monkeypatch, 1)
+    child.ask(plan(tree), plan(tree))
     _code, events = child.run(*line)
+    child.close()
     said = json.dumps(events)
     assert "Cannot tell which indexes to leave: " in said
     assert ("hunter2" in said) is not bool(line)
