@@ -22,6 +22,15 @@ from ish.interfaces.tui.frame import ModalField
 WORD_START = re.compile(r"(?<=\W)\w")
 
 
+def pasted(text: str) -> str:
+    """Drop the line breaks at the end of a paste, and keep the ones inside it.
+
+    A copy of a whole line ends with one. A small field then shows the
+    empty line after it.
+    """
+    return "\n".join(text.splitlines()).rstrip("\n")
+
+
 class QuestionField(ModalField, TextArea):
     """The question of a chat, with the keys and the look of the query field.
 
@@ -138,16 +147,17 @@ class QuestionField(ModalField, TextArea):
         return False
 
     def on_paste(self, event: events.Paste) -> None:
-        """Drop the line breaks at the end of a paste, and keep the ones inside it.
-
-        A copy of a whole line ends with one. A small field then shows the
-        empty line after it.
-        """
-        event.text = "\n".join(event.text.splitlines()).rstrip("\n")
+        """Give the text of the terminal to the handler of the widget."""
+        event.text = pasted(event.text)
 
     def action_paste(self) -> None:
-        """Paste the clipboard of the window as the terminal pastes a text."""
-        self.post_message(events.Paste(self.app.clipboard))
+        """Paste the clipboard of the window as the terminal pastes a text.
+
+        Edit here, because an event would wait behind an Enter in the queue.
+        """
+        if self._normal() is None:
+            text = pasted(self.app.clipboard)
+            self.replace(text, *self.selection, maintain_selection_offset=False)
 
     def on_resize(self) -> None:
         """Keep the cursor in view as the field gets another size."""
@@ -182,6 +192,26 @@ class QuestionField(ModalField, TextArea):
             raise SkipAction()
         super().action_cursor_down(select)
         self._stand_on_character()
+
+    def action_cursor_page_up(self) -> None:
+        """Go up by the height of the field."""
+        super().action_cursor_page_up()
+        self._stand_on_character()
+
+    def action_cursor_page_down(self) -> None:
+        """Go down by the height of the field."""
+        super().action_cursor_page_down()
+        self._stand_on_character()
+
+    def action_select_line(self) -> None:
+        """Select the line. The normal mode of Vim selects nothing."""
+        if self._normal() is None:
+            super().action_select_line()
+
+    def action_select_all(self) -> None:
+        """Select all the text. The normal mode of Vim selects nothing."""
+        if self._normal() is None:
+            super().action_select_all()
 
     def _stand_on_character(self) -> None:
         """Take the cursor of the normal mode back from the end of a shorter line.

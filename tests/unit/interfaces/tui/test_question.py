@@ -443,6 +443,39 @@ class TestMovingBetweenLines:
 
         run(app, body)
 
+    @pytest.mark.parametrize("large", [False, True])
+    def test_a_page_of_the_normal_mode_stops_on_a_character(self, large) -> None:
+        app = chat(VIM, carried=Carried(large=large))
+
+        async def body(pilot) -> None:
+            field = question(app)
+            field.value = "ab\nabcdef\nab"
+            field.cursor_position = 7
+            await pilot.press("escape", "pagedown")
+            assert field.cursor_location == (2, 1)
+            field.cursor_position = 7
+            await pilot.press("pageup")
+            assert field.cursor_location == (0, 1)
+            # The insert mode goes on to the end of a shorter line.
+            field.cursor_position = 7
+            await pilot.press("i", "pagedown")
+            assert field.cursor_location == (2, 2)
+
+        run(app, body)
+
+    @pytest.mark.parametrize(("key", "selected"), [("f6", "two"), ("f7", "one\ntwo")])
+    def test_the_normal_mode_selects_nothing(self, key, selected) -> None:
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            await pilot.press(*"one", "shift+enter", *"two", "escape", key)
+            assert question(app).selected_text == ""
+            assert state(app) == ("one\ntwo", 6, True)
+            await pilot.press("i", key)
+            assert question(app).selected_text == selected
+
+        run(app, body)
+
     def test_the_help_says_that_j_and_k_move_by_line_first(self) -> None:
         app = chat(VIM)
 
@@ -559,6 +592,40 @@ class TestTheTextOfTheField:
             assert state(app) == ("what does it do?", 16, False)
             assert drawn(app) == "what does it do?"
             assert border(app) == "↵ send"
+
+        run(app, body)
+
+    @pytest.mark.parametrize("settings", [STANDARD, VIM])
+    def test_enter_right_after_ctrl_v_sends_the_pasted_text(self, settings) -> None:
+        """Enter overtook the paste, and the pasted text was lost."""
+        app = chat(settings)
+
+        async def body(pilot) -> None:
+            app.write_field("explain ")
+            app.copy_to_clipboard("clip\n")
+            app.post_message(events.Key("ctrl+v", None))
+            app.post_message(events.Key("enter", "\r"))
+            for _ in range(200):
+                if app.session.asked:
+                    break
+                await asyncio.sleep(0.02)
+            assert [text for text, _ in app.session.asked] == ["explain clip"]
+            assert question(app).value == ""
+
+        run(app, body)
+
+    def test_ctrl_v_right_after_escape_pastes_nothing(self) -> None:
+        """The field reads ctrl+v before the window starts the normal mode."""
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            app.write_field("keep")
+            app.copy_to_clipboard("clip")
+            app.post_message(events.Key("escape", None))
+            app.post_message(events.Key("ctrl+v", None))
+            await pilot.pause()
+            await pilot.pause()
+            assert state(app) == ("keep", 3, True)
 
         run(app, body)
 
