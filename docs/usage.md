@@ -2034,25 +2034,57 @@ ish doctor ~/src/firmware
   ok  Embedder: nomic-embed-text at http://localhost:11434 answers a query in 310 ms.
   ok  Language model: claude-cli: sonnet
   ok  Index: ~/src/firmware: 7508 chunks in 335 files.
-  --  Servers: No ish-daemon runs. A client refreshes the index itself.
+  ok  Daemon: ish daemon 0.30.0 runs, process 40112, started 3 h ago by another program, from ~/.local/share/uv/tools/interactive-semantic-hunt. Its log is ~/.local/state/ish/daemon.log
+  ok  Tree: ~/src/firmware  up to date, last check 12 s ago
+  --  Service: ish daemon does not run as a service.
       Run: ish watch PATH, then ish install service
   ok  ish-mcp: ish-mcp 41213 of claude, 3 d old, 88 MB, 5.0 s of CPU, in ~/src/firmware
 warn  ish-mcp: ish-mcp 39870 of systemd, 16 d old, 240 MB, 19.0 s of CPU, in ~/src/firmware. Its host is gone.
       Run: kill 39870
-  --  Service: ish daemon does not run as a service.
-      Run: ish watch PATH, then ish install service
+  ok  Daemon: ish daemon 40112, 3 h old, 32 MB, 4.1 s of CPU
   ok  Remote: docs.example.com answers, ish 0.17.0.
 ```
 
-It reads each config file and names a key that no option has. It
-names the ish-daemon that runs, with each tree it keeps, or says that it keeps none.
-It warns of one that
-leaves an index as it is. It says whether a service keeps trees current. It lists each
-`ish-mcp` of the user: the host that started
-it, its age, its memory, its CPU time, and the tree it reads. It warns
-of a server whose host is gone, and suggests the service when two or
-more servers read one tree that no ish-daemon keeps. Linux shows all of
-it, macOS shows no tree, and Windows lists no server. It asks
+It reads each config file and names a key that no option has. It then
+checks these:
+
+- **Daemon** says which `ish daemon` runs: its release, its process, who
+  started it, its install, and its log. It names a daemon of another release
+  or of another install, because its packages decide what an index holds. With
+  no daemon that answers, it says why. No daemon at all is no warning, because
+  a program that uses an index starts one. It is a warning when nobody can write
+  in the data directory, because no daemon can start then.
+- **Tree** says how the index of each path of `watch_trees` is: when its last
+  check was, and why its last refresh failed. For a path with several indexes
+  below it, the line names the worst one after the path. An old check, or a path
+  with no index, is a warning when no daemon answers and the next program starts
+  none. Any other index has a line only when its last refresh in the daemon failed.
+  A daemon that a program starts does not get the variable `ISH_WATCH_TREES`, so it
+  does not keep a path that only this variable names.
+- **Service** says whether the daemon runs as a service, how many paths it
+  keeps, and whether the service starts an older ish.
+- **Environment** names each variable that sets an option about the content of an
+  index, such as `ISH_EXCLUDE`, with the config file to set the option in. Such a
+  variable does not change a stored index. The check also names a proxy variable or
+  an `OLLAMA_HOST` with a user or a password, which a program does not give to the
+  daemon.
+- **Sources** says when a URL of `sources` holds a password.
+
+The Environment lines show no value, and the Sources lines show no password. A line
+about a config file that is not valid, such as a Config or a Tree line, can show the
+value. So read the report before you share it.
+
+It lists each `ish-mcp` of the user: the host that started it, its age, its
+memory, its CPU time, and the tree it reads. It warns of a server whose host is
+gone. It lists the daemon and its indexer, the process that reads the
+trees, beside them. Linux shows all of it, macOS shows no tree, and Windows
+lists no process.
+
+The report starts no daemon and refreshes nothing. A watched path on a disk that
+does not answer gets a line that says so after 10 seconds, and any other check
+that hangs fails after 60. To find the index of a tree, ish looks at each tree that
+has an index. When the disk of one of them does not answer, the report ends after
+20 seconds with one line that says so. It asks
 the embedding backend one query, and pulls no model. It builds the
 language model and asks it nothing. It lists what each package of
 `extensions` gives, or why it did not load. It exits with 1 when a check fails,

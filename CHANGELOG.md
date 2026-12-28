@@ -18,6 +18,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   model. It wins over the variable `OLLAMA_HOST`. A config file in a tree
   cannot set it, because the daemon gets the text of the tree and each query.
 - `ish doctor` shows the address of the Ollama daemon.
+- `ish doctor` says whether an `ish daemon` runs, which release and install it is,
+  who started it, and why none answers. It gives a line for each path of
+  `watch_trees`, with its last check and why its last refresh failed.
+- `ish doctor` names each `ISH_*` variable that sets an option about the content of an
+  index, because it does not change a stored index. It gives the config file to set the
+  option in. It names a proxy variable or an `OLLAMA_HOST`
+  that the daemon does not get, because the value holds more than an address. It
+  says when a URL of `sources` holds a password. These lines show no password.
+- The error for an entry of `remotes` with no usable name gives its number, and quotes
+  no text that is not a URL. Before, it could show a password.
 - `ish watch PATH` adds folders to the list of `ish daemon`, `ish unwatch PATH`
   removes them, and `ish watch` shows each one with what the daemon does with it.
   A daemon that runs takes a change within 30 seconds. The switch Watch of the window does the same.
@@ -78,6 +88,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   during the update, as `ish update` does.
 - The window opens another tree while Refresh or Build the index runs. The daemon goes
   on with the refresh.
+- `ish doctor` lists the `ish daemon` and its indexer beside each `ish-mcp`, and no
+  longer says that an `ish-mcp` refreshes the index. An installed service that is
+  stopped is no warning while `watch_trees` names no path. A check that gives no
+  answer ends: the check of a watched path after 10 seconds, another one after 60.
+  When the disk of a tree with an index does not answer, the report ends after 20
+  seconds and says so. A config file that does not parse gets a line, and no
+  traceback.
 - A search only reads. `ish QUERY`, `ish ask`, `ish list`, the picker, the chats, the
   window, and the questions of `Ish` answer at once from the stored index and write
   nothing to it. Behind the answer, the `ish daemon` refreshes each index that they
@@ -148,7 +165,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   written a status file runs too.
 - `ish daemon` refreshes each index on the `refresh_seconds` of its own tree.
   Before, one interval held for every index below a path of the list. The last
-  refresh that `ish service`, `ish doctor`, and the window show is the one of the
+  refresh that `ish service` and the window show is the one of the
   index that waits longest.
 - `ish daemon` refreshes each index in a child process, which leaves after a
   refresh that changed an index. An idle `ish daemon` holds about 30 MB of

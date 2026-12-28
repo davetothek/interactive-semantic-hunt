@@ -285,7 +285,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/terminal.py` | An answer rendered for a terminal: the compact form of `ish ask` in 80 columns, with one line for each file of its sources and a one-line footer, the rendered reply of a chat, and the grey of the timing table |
 | Interface | `src/ish/interfaces/tui/app.py` | Textual TUI (`ish -i`): the picker, its layout, and its keys |
 | Interface | `src/ish/interfaces/places.py` | The places a front end can read, the trees and the server: the rows of the list, the trees opened last, a search of either side, `Refresh` of an open tree, and `Places` with `in_turn()`, which show one app of the terminal after another in one process |
-| Interface | `src/ish/interfaces/vocabulary.py` | The words that the picker, the chat of the terminal, and the window share: the state of an index, the side a search reads, and the shared keys in one order with one label each |
+| Interface | `src/ish/interfaces/vocabulary.py` | The words that the picker, the chat of the terminal, and the window share: the state of an index, its line in `ish daemon status` and `ish doctor`, the side a search reads, and the shared keys in one order with one label each |
 | Interface | `src/ish/interfaces/results.py` | The results as the picker, the chat, and the window lay them out: grouped by file, the tag or label of a kind, where a chunk starts, the lines that hold a word of the query, and `marks_of()`, the lines of a result in a preview and the hits among them |
 | Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, F1 and F2, and the open of a source in this terminal |
 | Interface | `src/ish/interfaces/editing.py`, `assets/editing.js` | The keys of the normal mode of Vim as pure rules on a text and a cursor, in Python and in JavaScript. One table of cases tests both |
@@ -306,8 +306,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/daemon.py` | `ish daemon` entry point: with no word the daemon itself, else `status`, `stop`, or `restart` of the one that runs |
 | Interface | `src/ish/interfaces/daemon_control.py` | End, start, restart, and describe the daemon, for `ish daemon` and the Daemon card, and hold its lock during an update |
 | Interface | `src/ish/interfaces/cli/watch.py` | `ish watch` and `ish unwatch` entry point |
-| Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI |
-| Interface | `src/ish/interfaces/processes.py` | The `ish-mcp` processes of the user, for `ish doctor`, and whether a pid is an ish daemon of the user: from `/proc` on Linux, from `ps` on macOS |
+| Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI, each with an end in time |
+| Interface | `src/ish/interfaces/processes.py` | The processes of ish that stay, for `ish doctor`: each `ish-mcp`, the daemon, and its indexer, and whether a pid is an ish daemon of the user: from `/proc` on Linux, from `ps` on macOS |
 | Interface | `src/ish/interfaces/installed.py` | The version of ish, whether the disk holds another one now, and the tool that installed it: uv, pipx, mise, or another |
 | Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
 | Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and `apply()`, the update with the tool that installed ish, while no daemon runs |

@@ -17,12 +17,10 @@ import time
 from ish import bootstrap
 from ish.application.freshness import old_service
 from ish.application.ports.daemon import Absence, DaemonState, NoDaemon
-from ish.interfaces import processes
 from ish.interfaces.cli.watch import HOW_TO_START
 from ish.interfaces.daemon_control import (
     FAILURES,
     about_lines,
-    index_line,
     reason_of,
     restart_daemon,
     stop_daemon,
@@ -30,6 +28,7 @@ from ish.interfaces.daemon_control import (
 from ish.interfaces.installed import version
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain_line
+from ish.interfaces.vocabulary import index_line, state_in_daemon
 
 ACTIONS = ("status", "stop", "restart")
 
@@ -120,8 +119,7 @@ def status_lines(state: DaemonState, now: float) -> list[str]:
     """Return the report of ``ish daemon status``: the daemon, then each index."""
     lines = about_lines(state, now)
     lines += [
-        f"  {processes.shown(tree.tree)}  {index_line(tree, now)}"
-        for tree in state.trees
+        f"  {index_line(tree, state_in_daemon(tree), now)}" for tree in state.trees
     ]
     if not state.trees:
         lines.append("  It has no index to show yet.")

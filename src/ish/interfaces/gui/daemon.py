@@ -29,6 +29,7 @@ from ish.interfaces.format import cut_left
 from ish.interfaces.gui.home import Home, labelled, tilde
 from ish.interfaces.installed import version
 from ish.interfaces.places import short_path
+from ish.interfaces.vocabulary import starter_words, state_in_daemon, state_line
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
 
@@ -213,7 +214,7 @@ class DaemonCard:
                 problem = f"{failed.tree.name}: {text_of(failed.problem)}"
             if problem:
                 level = doctor.WARN
-            starter = control.STARTERS.get(state.started_by, state.started_by)
+            starter = starter_words(state.started_by)
             age = ago(max(0.0, heard.at - state.started))
             facts = [f"ish {state.version}, started {age} ago by {starter}"]
             if state.prefix != Path(sys.prefix):
@@ -282,7 +283,7 @@ class DaemonCard:
         state = None if self.heard is None else self.heard.states.get(tree)
         if state is None:
             return "No word of the ish daemon about this folder"
-        return control.index_line(state, time.time())
+        return state_line(state, state_in_daemon(state), time.time())
 
     # ------------------------------------------------------------------
     # What a person changes

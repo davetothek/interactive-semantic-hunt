@@ -80,6 +80,7 @@ from ish.interfaces.gui.pill import Pill
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
+from ish.interfaces.vocabulary import state_in_daemon, state_line
 from ish.settings import WINDOW, ConfigError, Settings
 
 HOLDS = by_language({"markdown": "doc", "python": "code"})
@@ -3666,7 +3667,7 @@ class TestDaemonCard:
             await user.should_see(
                 "No word of the ish daemon about this folder", marker="watched-state"
             )
-            said = control.index_line(behind, time.time())
+            said = state_line(behind, state_in_daemon(behind), time.time())
             await user.should_see(said, marker="watched-state")
 
         simulate(FakeSession(), test, home)

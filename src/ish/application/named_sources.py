@@ -18,7 +18,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ish.domain.address import words_of
+from ish.domain.address import quoted_entry
 
 OPTION = "sources"
 SEPARATOR = "="
@@ -149,7 +149,7 @@ def parse_sources(
         if "://" in named or not _NAME.fullmatch(name):
             raise ValueError(
                 f"The {OPTION!r} option has an entry with no usable name, "
-                f"number {number}{_quoted(entry)}. "
+                f"number {number}{quoted_entry(entry)}. "
                 f"A name holds letters, digits, '_', '.', and '-', and '/' puts "
                 f"the source in a folder. Write it as 'NAME{SEPARATOR}URL', "
                 f"'NAME{SEPARATOR}URL{SEPARATOR}REVISION', or 'NAME{SEPARATOR}PATH'."
@@ -185,19 +185,6 @@ def parse_sources(
                 )
         parsed.append(NamedSource(name, url, revision, link, path, labels, kinds or ()))
     return tuple(parsed)
-
-
-def _quoted(entry: str) -> str:
-    """Return ``: 'ENTRY'`` for an error, or "" for an entry with no URL.
-
-    A shell splits an entry with a space in its password when no quotes
-    hold it together, and the rest of the password then reads as an entry.
-    So show nothing before an "@", and no text that holds no URL.
-    """
-    if "://" not in entry:
-        return ""
-    before, _at, after = words_of(entry).rpartition("@")
-    return f": {('...' if before else '') + after!r}"
 
 
 def _in_link(link: str) -> bool:

@@ -14,24 +14,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ish import bootstrap
-from ish.application.freshness import END_BY_HAND, HELD, ago, last_check, no_daemon
+from ish.application.freshness import END_BY_HAND, HELD, ago, no_daemon
 from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.daemon import (
     Absence,
     DaemonState,
     NoDaemon,
-    Phase,
     StopReason,
-    TreeState,
 )
 from ish.application.ports.service_manager import ServiceError, ServiceManager
 from ish.application.ports.starter import Starter
-from ish.application.problems import text_of
-from ish.application.progress import Progress
-from ish.application.stored import named_trees
 from ish.interfaces import processes
 from ish.interfaces.plain import plain_line
-from ish.interfaces.vocabulary import index_words, state_in_daemon
+from ish.interfaces.vocabulary import starter_words
 from ish.paths import on_windows
 from ish.settings import ConfigError, load_settings
 
@@ -62,12 +57,6 @@ TASK_MANAGER = (
 """The advice on Windows, where ish cannot tell what a process is, and ends none."""
 
 SERVICE = "service"
-
-STARTERS = {
-    SERVICE: "the service of the user",
-    "person": "a person",
-    "host": "another program",
-}
 
 TRIES = 3
 """How many daemons to end. Another one can take the lock just after each end."""
@@ -107,28 +96,13 @@ def about_lines(state: DaemonState, now: float) -> list[str]:
     age = ago(max(0.0, now - state.started))
     lines = [
         f"ish daemon {state.version}, process {state.pid}, started {age} ago",
-        f"  started by: {STARTERS.get(state.started_by, state.started_by)}",
+        f"  started by: {starter_words(state.started_by)}",
         f"  install   : {processes.shown(state.prefix)}",
         f"  indexes in: {processes.shown(state.index)}",
     ]
     if state.log is not None:
         lines.append(f"  log       : {processes.shown(state.log)}")
     return lines
-
-
-def index_line(state: TreeState, now: float) -> str:
-    """Return the state of one index, the age of its last check, and its problem."""
-    said = index_words(state_in_daemon(state))
-    if state.phase is Phase.REFRESHING and state.stage is not None:
-        step = str(Progress(state.stage, state.done, state.total, state.reused))
-        said += f" ({step})" if step else ""
-    if state.behind:
-        ahead = [Path(processes.shown(tree)) for tree in state.behind]
-        said += f" for {named_trees(ahead)}"
-    line = f"{said}, last check {last_check([state.checked], now)}"
-    if state.problem is not None:
-        line += f". The last refresh failed: {text_of(state.problem)}"
-    return line
 
 
 def stop_daemon(say: Say) -> None:
