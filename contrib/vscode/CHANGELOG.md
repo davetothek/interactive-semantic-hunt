@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-28
+
 ### Changed
 
 - After an update of ish, the status bar says that the index is not read, with the
