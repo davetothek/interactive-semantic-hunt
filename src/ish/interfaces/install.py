@@ -23,6 +23,7 @@ from typing import Any
 
 from ish import bootstrap, programs
 from ish.application.ports.service_manager import ServiceError
+from ish.interfaces import daemon_control
 
 CLIENTS = Path(__file__).parent / "clients"
 
@@ -404,11 +405,25 @@ class Service(Target):
         ]
 
     def install(self) -> list[str]:
+        manager = self._manager()
+        other = daemon_control.other_daemon_runs()
         try:
-            self._manager().install(self._environ.get("PATH", ""))
+            manager.install(self._environ.get("PATH", ""))
         except ServiceError as exc:
             raise InstallError(str(exc)) from exc
-        return ["Installed. The service starts now, and at each login."]
+        lines = ["Installed. The service starts now, and at each login."]
+        if other:
+            # The service finds that daemon and ends at once with success, so systemd
+            # starts it no more before the next login.
+            try:
+                daemon_control.restart_daemon(lines.append)
+            except daemon_control.FAILURES as exc:
+                lines.append(
+                    "The ish daemon that ran did not change to the service. "
+                    f"{daemon_control.reason_of(exc)} "
+                    "To try again, run: ish daemon restart"
+                )
+        return lines
 
     def uninstall(self) -> list[str]:
         try:

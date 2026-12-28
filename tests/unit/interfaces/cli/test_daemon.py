@@ -565,6 +565,31 @@ class TestRestart:
         assert len(asked) == 1
 
 
+class TestAnotherDaemonRuns:
+    """What an install of the service asks before it takes over."""
+
+    @pytest.mark.parametrize(
+        ("starter", "other"), [("host", True), ("person", True), ("service", False)]
+    )
+    def test_the_daemon_of_the_service_is_no_other_one(
+        self, held, starter: StartedBy, other: bool
+    ) -> None:
+        assert not control.other_daemon_runs()
+        held(starter)
+        assert control.other_daemon_runs() is other
+
+    def test_a_daemon_that_nothing_names_is_another_one(
+        self, held, monkeypatch
+    ) -> None:
+        held("service")
+
+        def refuses() -> None:
+            raise Unreachable("EACCES", Path("/run/daemon.json"))
+
+        monkeypatch.setattr(bootstrap, "read_daemon", refuses)
+        assert control.other_daemon_runs()
+
+
 class TestTheLine:
     def test_the_help_names_each_action(self, capsys) -> None:
         with pytest.raises(SystemExit):
