@@ -2282,6 +2282,135 @@ check('a no asks no server', offered('no'), { 1, 1 })
 check('Esc asks no server', offered(nil), { 1, 1 })
 vim.ui.input = real_input
 
+-- ---------------------------------------------------------------------
+-- The large question.
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = false }) end
+result = { code = 0, stdout = 'An answer.', stderr = '' }
+local function keys(text)
+  vim.api.nvim_feedkeys(vim.keycode(text), 'xt', false)
+end
+local function floats()
+  return vim.tbl_filter(function(window)
+    return vim.api.nvim_win_get_config(window).relative ~= ''
+  end, vim.api.nvim_tabpage_list_wins(0))
+end
+local origin
+local function large(text, options)
+  vim.cmd('silent! only')
+  vim.cmd('enew!')
+  origin = vim.api.nvim_get_current_win()
+  ran = {}
+  ask_module.ask(text, vim.tbl_extend('force', { cwd = '/tree', large = true }, options or {}))
+end
+-- Open the float from a key, then type *then_keys*, as a person does. So the
+-- insert mode starts before the first of them.
+local function written(then_keys, text)
+  vim.keymap.set('n', '<F5>', function() large(text) end)
+  keys('<F5>' .. then_keys)
+  vim.keymap.del('n', '<F5>')
+end
+local function label(value)
+  return table.concat(vim.tbl_map(function(part) return part[1] end, value or {}))
+end
+
+vim.o.columns, vim.o.lines = 100, 40
+large()
+local float = vim.api.nvim_get_current_win()
+local config = vim.api.nvim_win_get_config(float)
+check('one float opens and has the cursor', floats(), { float })
+check('the float takes 60 % of the width and 40 % of the height', { config.width, config.height }, { 60, 16 })
+check('the float is in the center', { config.relative, config.col, config.row }, { 'editor', 19, 11 })
+check('the float has a rounded border', config.border[1], '╭')
+check('the float has a title', label(config.title), ' Ask ish ')
+check('the footer names the keys', label(config.footer), ' ctrl+s, normal Enter: send | q, Esc: close ')
+check('the footer fits a terminal of 80 columns', vim.fn.strdisplaywidth(label(config.footer)) <= 48, true)
+check('the float holds Markdown that wraps', {
+  vim.bo.filetype, vim.wo.wrap, vim.api.nvim_buf_get_lines(0, 0, -1, false),
+}, { 'markdown', true, { '' } })
+check('ctrl+g keeps its meaning in the float', vim.fn.maparg('<C-g>', 'n'), '')
+vim.api.nvim_win_close(float, true)
+-- The key after the send records the mode that the person is in then.
+local mode_after
+vim.keymap.set({ 'n', 'i' }, '<F6>', function() mode_after = vim.api.nvim_get_mode().mode end)
+written('first line<CR>second line<C-s><F6>')
+vim.keymap.del({ 'n', 'i' }, '<F6>')
+check('typing starts at once, and Enter in the insert mode is a new line', ran, {
+  { 'ish', 'ask', '--', 'first line\nsecond line', '/tree' },
+})
+check('the float closes on send', floats(), {})
+check('the send leaves the insert mode', mode_after, 'n')
+check('the heading of the answer is one line', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'An answer.' })
+vim.cmd('wincmd p')
+check('the answer splits the window of the question', vim.api.nvim_get_current_win(), origin)
+
+result = { code = 1, stdout = '', stderr = 'boom' }
+written('first  <CR><CR>  second<Esc><CR>')
+check('Enter in the normal mode sends', ran[1] and ran[1][4], 'first  \n\n  second')
+check('the heading of a failure is one line', vim.api.nvim_buf_get_lines(0, 0, 3, false),
+  { '# first second', '', 'ish gave no answer (exit code 1).' })
+result = { code = 0, stdout = 'An answer.', stderr = '' }
+
+written('  trimmed  <Esc><C-s>')
+check('ctrl+s in the normal mode sends the trimmed text', ran[1] and ran[1][4], 'trimmed')
+
+for _, close in ipairs({ 'q', '<Esc>' }) do
+  written('unsent<Esc>' .. close)
+  check(close .. ' closes the float and asks nothing', { floats(), ran, vim.api.nvim_get_current_win() == origin },
+    { {}, {}, true })
+end
+
+for _, empty in ipairs({ '<C-s>', '  <CR>  <Esc><CR>' }) do
+  prompts = {}
+  vim.ui.input = function(opts) table.insert(prompts, opts.prompt) end
+  written(empty)
+  vim.ui.input = real_input
+  check('an empty question asks nothing: ' .. empty, { floats(), ran, prompts }, { {}, {}, {} })
+end
+
+written(' and more<C-s>', 'some words')
+check('a text given starts the float, with the cursor at its end', ran[1] and ran[1][4], 'some words and more')
+large('one\ntwo')
+check('a text of two lines fills two lines', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'one', 'two' })
+keys('<Esc>q')
+
+local shared = { cwd = '/tree', large = true }
+vim.cmd('silent! only')
+vim.keymap.set('n', '<F5>', function() ask_module.ask(nil, shared) end)
+keys('<F5>x<C-s>')
+vim.keymap.del('n', '<F5>')
+check('the options of the caller stay', shared, { cwd = '/tree', large = true })
+
+vim.fn.executable = function() return 0 end
+local missing = {}
+vim.notify = function(message) table.insert(missing, message) end
+large()
+check('with no ish no float opens', { floats(), missing }, { {}, { 'ish is not on PATH' } })
+vim.system, vim.schedule, vim.fn.executable = kept.system, kept.schedule, kept.executable
+server.choose, vim.notify = kept.choose, kept.notify
+
+-- The bang of the command.
+local asked = {}
+local keep_question = ask_module.ask
+ask_module.ask = function(...) table.insert(asked, { ... }) end
+local refused = {}
+vim.notify = function(message) table.insert(refused, message) end
+vim.cmd('Ish ask!')
+vim.cmd('Ish ask!  why is it')
+check('ask! writes the question in a window, with the words', asked, {
+  { nil, { large = true } }, { 'why is it', { large = true } },
+})
+for _, line in ipairs({ 'search! words', 'index!', 'side! local' }) do
+  pcall(commands.run, { args = line, range = 0 })
+end
+pcall(commands.run, { args = 'serach!', range = 0 })
+check('a bang that means nothing is refused', refused, {
+  'ish: "search" takes no !. Only ask! does.',
+  'ish: "index" takes no !. Only ask! does.',
+  'ish: "side" takes no !. Only ask! does.',
+  'ish: "serach!" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]',
+})
+ask_module.ask = keep_question
+vim.notify = saved_notify
 end)()
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))

@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In Neovim, `:Ish ask!` opens a floating window for a question of several
+  lines. `require('utils.ish_ask').ask(nil, { large = true })` does the same
+  from a mapping. `ctrl+s` sends the question.
+
 ### Changed
 
 - Neovim asks its questions of yes or no as `[Y]es, [N]o`. A typed `y` or

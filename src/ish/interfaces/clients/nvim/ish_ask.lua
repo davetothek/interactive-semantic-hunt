@@ -16,6 +16,9 @@
 --
 --   vim.keymap.set('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
 --     { desc = 'Ask ish a question' })
+--
+-- A longer question has a floating window of its own, with the Vim rules of
+-- a buffer: `require('utils.ish_ask').ask(nil, { large = true })`.
 
 local M = {}
 
@@ -25,6 +28,13 @@ M.split = 'vsplit'
 
 -- Keys that open the source under the cursor, in the answer only.
 M.link_keys = { 'gf' }
+
+-- The part of the editor that the window of a large question takes.
+local LARGE_WIDTH = 0.6
+local LARGE_HEIGHT = 0.4
+
+-- The keys of that window, which its footer names.
+local LARGE_KEYS = ' ctrl+s, normal Enter: send | q, Esc: close '
 
 -- How often the waiting line counts the seconds, in milliseconds.
 local TICK_MS = 1000
@@ -89,10 +99,16 @@ local function lines_of(text)
   return vim.split(vim.trim(text), '\n', { plain = true })
 end
 
+-- The heading of the buffer of an answer. A buffer line holds no line end, so
+-- a question of several lines joins into one.
+local function heading(question)
+  return '# ' .. (question:gsub('%s*[\r\n]%s*', ' '))
+end
+
 -- Return the text a buffer shows for a run that gave no answer: the
 -- question, the exit code, and what ish wrote on stderr.
 local function failure(question, code, stderr)
-  local lines = { '# ' .. question, '', ('ish gave no answer (exit code %d).'):format(code) }
+  local lines = { heading(question), '', ('ish gave no answer (exit code %d).'):format(code) }
   local said = vim.trim(stderr or '')
   if said ~= '' then
     vim.list_extend(lines, { '', '```text' })
@@ -142,15 +158,72 @@ local function open(question)
   return buffer
 end
 
+-- Open a floating window that takes a question of several lines, with *text*
+-- in it, and call *send* with the question. An empty question sends nothing.
+local function compose(text, send)
+  local origin = vim.api.nvim_get_current_win()
+  local buffer = vim.api.nvim_create_buf(false, true)
+  vim.bo[buffer].bufhidden = 'wipe'
+  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, vim.split(text, '\n', { plain = true }))
+  local width = math.max(1, math.floor(vim.o.columns * LARGE_WIDTH))
+  local height = math.max(1, math.floor(vim.o.lines * LARGE_HEIGHT))
+  local window = vim.api.nvim_open_win(buffer, true, {
+    relative = 'editor',
+    width = width,
+    height = height,
+    -- The border adds one cell on each side.
+    col = math.max(0, math.floor((vim.o.columns - width) / 2) - 1),
+    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
+    border = 'rounded',
+    title = ' Ask ish ',
+    title_pos = 'center',
+    footer = LARGE_KEYS,
+    footer_pos = 'center',
+  })
+  vim.wo[window].wrap = true
+  vim.wo[window].linebreak = true
+  vim.bo[buffer].filetype = 'markdown'
+
+  local function close()
+    -- The insert mode must not go on in the window behind.
+    vim.cmd('stopinsert')
+    if vim.api.nvim_win_is_valid(window) then
+      vim.api.nvim_win_close(window, true)
+    end
+    if vim.api.nvim_win_is_valid(origin) then
+      vim.api.nvim_set_current_win(origin)
+    end
+  end
+  local function submit()
+    local question = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buffer, 0, -1, false), '\n'))
+    close()
+    if question ~= '' then
+      send(question)
+    end
+  end
+  local function map(modes, key, action, desc)
+    vim.keymap.set(modes, key, action, { buffer = buffer, nowait = true, desc = desc })
+  end
+  -- After the filetype, so these keys win over the ones a ftplugin sets.
+  map('n', '<CR>', submit, 'Send the question')
+  map({ 'n', 'i' }, '<C-s>', submit, 'Send the question')
+  map('n', 'q', close, 'Close and ask nothing')
+  map('n', '<Esc>', close, 'Close and ask nothing')
+
+  vim.api.nvim_win_set_cursor(window, { vim.api.nvim_buf_line_count(buffer), 0 })
+  vim.cmd('startinsert!')
+end
+
 --- Ask *question* and show the answer in a split. With no question, ask
 --- for one first.
 --- @param question string|nil
 --- @param opts table|nil  cwd: the tree to ask about, the repository by
----   default. args: more flags for ish, such as { '--brief' }.
+---   default. args: more flags for ish, such as { '--brief' }. large: write
+---   the question in a floating window, which starts with *question*.
 function M.ask(question, opts)
   opts = opts or {}
   question = question and vim.trim(question) or ''
-  if question == '' then
+  if question == '' and not opts.large then
     vim.ui.input({ prompt = 'Ask ish: ' }, function(typed)
       if typed and vim.trim(typed) ~= '' then
         M.ask(typed, opts)
@@ -161,6 +234,11 @@ function M.ask(question, opts)
   if vim.fn.executable('ish') ~= 1 then
     vim.notify('ish is not on PATH', vim.log.levels.WARN)
     return
+  end
+  if opts.large then
+    return compose(question, function(written)
+      M.ask(written, vim.tbl_extend('force', opts, { large = false }))
+    end)
   end
 
   opts.cwd = opts.cwd or root()
@@ -194,7 +272,7 @@ answer = function(question, argv, after)
   local function waiting()
     if vim.api.nvim_buf_is_valid(buffer) then
       local seconds = math.floor((vim.uv.now() - started) / 1000)
-      fill(buffer, { '# ' .. question, '', ('Waiting for the answer, %d s.'):format(seconds) })
+      fill(buffer, { heading(question), '', ('Waiting for the answer, %d s.'):format(seconds) })
     end
   end
   waiting()

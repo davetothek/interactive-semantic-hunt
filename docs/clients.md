@@ -31,6 +31,7 @@ list with an empty query.
 | `:Ish lang {language} [query]` | search one language |
 | `:Ish type {type} [query]` | search one type: `code`, `doc`, `test`, or `config` |
 | `:Ish ask [question]` | ask a question and read the answer in a split |
+| `:Ish ask! [words]` | write [a longer question](#a-longer-question) in a floating window |
 | `:Ish index` | build or refresh the index of this tree |
 | `:Ish side [local\|server\|auto]` | say the side, or set it |
 | `:Ish clear` | take the mark of the last result away |
@@ -41,12 +42,14 @@ completes the subcommands, the three sides after `side`, and the languages
 and types after `lang` and `type`.
 
 `:'<,'>Ish search`, `:'<,'>Ish here`, and `:'<,'>Ish ask` take the selected
-text as the query or the question when no words follow. A selection of part
+text as the query or the question when no words follow. `:'<,'>Ish ask!`
+starts the window of a longer question with that text. A selection of part
 of a line gives that part, and a block selection gives the block. A selection
 of whole lines gives the lines as one text. This holds when the range is the
 marks of the last selection, however the command ran: typed, from a `<Cmd>`
 mapping, or from `vim.cmd`. A range that you type, such as `:2,3Ish ask`, gives
-those whole lines. `index` and `clear` take no word.
+those whole lines. `index` and `clear` take no word. Only `ask` takes `!`, and
+an `!` after another subcommand is an error.
 An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
 catches it. The command line completes the languages and types from
 `ish-complete --values`.
@@ -246,6 +249,25 @@ question goes. It needs `ish` on PATH. A call can give the question, the tree, a
 require('utils.ish_ask').ask('how is the watchdog configured',
     { cwd = 'docs/', args = { '--brief' } })
 ```
+
+#### A longer question
+
+`:Ish ask!` opens a floating window for a question of several lines. Words
+after it start the text. For a mapping, call
+`require('utils.ish_ask').ask(nil, { large = true })`. The window takes 60 %
+of the width and 40 % of the height of the editor. It holds a Markdown
+buffer, starts in the insert mode, and wraps long lines. The rules of Vim
+hold in it, so `Enter` in the insert mode gives a new line. The keys work in
+that buffer only:
+
+| key | what it does |
+|---|---|
+| `ctrl+s` | send the question, in the normal mode and the insert mode |
+| `Enter` | send the question, in the normal mode |
+| `q`, `Esc` | close the window and ask nothing, in the normal mode |
+
+An empty question asks nothing. `ctrl+g` keeps the meaning that Neovim gives
+it.
 
 In the answer, `gf` opens the source the cursor points at in the window
 the question came from, so the answer stays in view. The module sets the

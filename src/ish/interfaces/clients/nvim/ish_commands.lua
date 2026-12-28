@@ -180,7 +180,8 @@ end
 -- `help` line, and a `complete(lead)` that returns the candidates of the
 -- word after the name, or none. A `plug` names the `<Plug>` mapping of
 -- the action. An action that needs a word first has none. A `bare`
--- subcommand takes no word.
+-- subcommand takes no word. A `bang` subcommand also takes `!` after its
+-- name, which `run` gets as its third value.
 M.subcommands = {
   {
     name = 'search',
@@ -228,10 +229,15 @@ M.subcommands = {
   },
   {
     name = 'ask',
-    help = 'ask a question, with the words or the selection',
+    help = 'ask a question, with the words or the selection. ask! writes it in a window',
     plug = 'ish-ask',
-    run = function(rest, opts)
-      return require('utils.ish_ask').ask(text_of(rest, opts))
+    bang = true,
+    run = function(rest, opts, bang)
+      local ask = require('utils.ish_ask').ask
+      if bang then
+        return ask(text_of(rest, opts), { large = true })
+      end
+      return ask(text_of(rest, opts))
     end,
   },
   {
@@ -295,14 +301,18 @@ function M.run(opts)
   if not name then
     name, rest = 'search', ''
   end
-  local sub = find(name)
+  local word, bang = name:match('^(.-)(!?)$')
+  local sub = find(word)
   if not sub then
     return fail(('"%s" is no subcommand. %s'):format(plain(name), M.usage()))
+  end
+  if bang == '!' and not sub.bang then
+    return fail(('"%s" takes no !. Only ask! does.'):format(sub.name))
   end
   if sub.bare and rest ~= '' then
     return fail(('"%s" takes no word. Use: Ish %s'):format(sub.name, sub.name))
   end
-  return sub.run(rest, opts)
+  return sub.run(rest, opts, bang == '!')
 end
 
 --- Return the candidates for the word that ends *line*, up to *position*,
