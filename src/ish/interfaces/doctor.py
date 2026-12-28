@@ -51,6 +51,7 @@ from ish.interfaces import install as installs
 from ish.interfaces import processes, updates
 from ish.interfaces.processes import Role, shown
 from ish.interfaces.vocabulary import index_line, starter_words, words_of_freshness
+from ish.paths import folder_gone
 from ish.settings import (
     ConfigError,
     Settings,
@@ -580,7 +581,7 @@ def _watched(
     """
     from ish.interfaces.python.api import Ish
 
-    if not path.is_dir():
+    if folder_gone(path):
         fix = f"To take it out of the list, run: ish unwatch {shlex.quote(shown(path))}"
         gone = f"watch_trees names {shown(path)}, and no folder is there now."
         return Check(TREE, WARN, gone, fix), {path}

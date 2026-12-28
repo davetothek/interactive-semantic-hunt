@@ -730,6 +730,21 @@ class TestTrees:
         assert check.level == doctor.WARN
         assert "boom" in check.detail
 
+    def test_a_watched_folder_that_does_not_open_is_not_gone(
+        self, home: Path, monkeypatch
+    ) -> None:
+        inner = home / "closed" / "inner"
+        inner.mkdir(parents=True)
+        monkeypatch.setenv("ISH_WATCH_TREES", str(inner))
+        inner.parent.chmod(0o000)
+        try:
+            (check,) = self.check()
+        finally:
+            inner.parent.chmod(0o700)
+        assert check.level == doctor.WARN
+        assert "Permission denied" in check.detail
+        assert "unwatch" not in check.fix
+
     def test_an_index_with_no_chunk_warns(self, tree: Path) -> None:
         """A refresh of a tree to nothing reads as a success for days."""
         (tree / "a.py").unlink()
@@ -776,14 +791,14 @@ class TestTrees:
         """Its line says so, and the other path keeps its own."""
         away, back = home / "away", threading.Event()
         monkeypatch.setenv("ISH_WATCH_TREES", f"{away},{indexed}")
-        looks = Path.is_dir
+        looks = Path.stat
 
-        def is_dir(path: Path) -> bool:
+        def stat(path: Path, **more: bool) -> os.stat_result:
             if path == away:
                 back.wait()
-            return looks(path)
+            return looks(path, **more)
 
-        monkeypatch.setattr(Path, "is_dir", is_dir)
+        monkeypatch.setattr(Path, "stat", stat)
         begun: list[Any] = []
         begin = doctor._begin
 
