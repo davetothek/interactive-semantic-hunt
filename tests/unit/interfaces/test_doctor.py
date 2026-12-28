@@ -125,6 +125,17 @@ class TestConfig:
         checks = doctor.check_config(home)
         assert [c.level for c in checks] == [doctor.FAIL, doctor.FAIL]
 
+    def test_a_file_in_a_folder_that_does_not_open_fails(self, home: Path) -> None:
+        folder = home / ".ish"
+        folder.mkdir()
+        folder.chmod(0o000)
+        try:
+            checks = doctor.check_config(home)
+        finally:
+            folder.chmod(0o700)
+        assert [c.level for c in checks] == [doctor.FAIL, doctor.FAIL]
+        assert all("Permission denied" in c.detail for c in checks)
+
     def test_a_value_an_option_cannot_hold_fails(self, home: Path) -> None:
         (home / "ish.toml").write_text("tui_limit = 'many'\n")
         checks = doctor.check_config(home)

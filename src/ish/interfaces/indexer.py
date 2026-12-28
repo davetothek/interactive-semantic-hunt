@@ -46,6 +46,7 @@ from ish.interfaces.log import message_of, on_one_line, setup_logging
 from ish.interfaces.log_file import problem_for_a_person, without_text
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
+from ish.paths import folder_gone
 from ish.settings import ConfigError, Settings, load_settings
 
 log = logging.getLogger("ish.indexer")
@@ -104,7 +105,7 @@ class InProcess:
         A path of the watch list, which is *watched*, must be a directory.
         """
         settings = settings_of(path)
-        there = path.is_dir() or (path.is_file() and not watched)
+        there = not folder_gone(path) or (path.is_file() and not watched)
         # The directory of a source comes with its first index.
         if not there and path not in bootstrap.source_roots(settings):
             return None

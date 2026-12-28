@@ -802,10 +802,10 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
   variable, or a named file says. Its index stays as it is until the user file
   names the source. A search in the directory of the source still reads that
   index. `ish --forget` removes it.
-- A config file that ish cannot read, such as one with a syntax error, stops the
-  refresh of its own tree. So does a value that ish cannot use, such as a wrong
-  regular expression in `exclude`, and an embedding model that is not on the
-  machine. `--refresh` and `ish daemon` name the tree in one warning
+- A config file that ish cannot read, such as one with a syntax error or one in a
+  folder that does not open, stops the refresh of its own tree. So does a value
+  that ish cannot use, such as a wrong regular expression in `exclude`, and an
+  embedding model that is not on the machine. `--refresh` and `ish daemon` name the tree in one warning
   and refresh the other trees.
 
 ## Read more of each chunk

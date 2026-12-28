@@ -405,6 +405,44 @@ class TestInProcess:
         assert steps[-1].left_out
         assert made.changed is False
 
+    def test_a_folder_that_does_not_open_stops_its_own_index_alone(
+        self, tree: Path
+    ) -> None:
+        inner = tree / "closed" / "inner"
+        (inner / ".ish").mkdir(parents=True)
+        (inner / ".ish" / "config.toml").write_text("refresh_seconds = 9\n")
+        (inner / "b.py").write_text("def b():\n    pass\n")
+        made = InProcess()
+        for path in (inner, tree):
+            made.refresh(Job(Owner(path), create=True), lambda _step: None)
+        inner.parent.chmod(0o000)
+        try:
+            for path, trees in ((tree, {tree, inner}), (inner, {inner})):
+                found = made.plan(path, create=True, watched=True)
+                assert found is not None
+                assert {owner.tree for owner in found.owners} == trees
+            made.refresh(Job(Owner(tree)), lambda _step: None)
+            steps: list[Progress] = []
+            made.refresh(Job(Owner(inner)), steps.append)
+            assert "Cannot read" in steps[-1].left[inner]
+        finally:
+            inner.parent.chmod(0o700)
+
+    def test_a_config_that_does_not_open_is_a_config(self, tree: Path) -> None:
+        """A folder with a config is a tree, not only a folder of indexes."""
+        inner = tree / "inner"
+        inner.mkdir()
+        InProcess().refresh(Job(Owner(inner), create=True), lambda _step: None)
+        config = tree / ".ish"
+        config.mkdir()
+        config.chmod(0o000)
+        try:
+            found = InProcess().plan(tree, create=True, watched=True)
+        finally:
+            config.chmod(0o700)
+        assert found is not None
+        assert {owner.tree for owner in found.owners} == {tree, inner}
+
     def test_it_passes_an_index_by_that_another_program_writes(
         self, tree: Path
     ) -> None:

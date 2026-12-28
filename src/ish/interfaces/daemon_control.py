@@ -8,7 +8,6 @@ import contextlib
 import logging
 import os
 import signal
-import stat
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +30,7 @@ from ish.application.ports.starter import Starter
 from ish.interfaces import processes
 from ish.interfaces.plain import plain_line
 from ish.interfaces.vocabulary import starter_words, state_in_daemon, state_line
-from ish.paths import on_windows
+from ish.paths import folder_gone, on_windows
 from ish.settings import ConfigError, load_settings
 
 if TYPE_CHECKING:
@@ -128,7 +127,7 @@ def watched_line(tree: Path, states: Iterable[TreeState], now: float) -> str:
     one with a problem first, then one that a refresh reads, then the one checked
     longest ago. The call can ask git, so no window makes it on its loop.
     """
-    if _gone(tree):
+    if folder_gone(tree):
         return "Folder is gone"
     found = _of_path(tree, states)
     if not found:
@@ -145,19 +144,6 @@ def watched_line(tree: Path, states: Iterable[TreeState], now: float) -> str:
     return line if state.tree == tree else f"{processes.shown(state.tree)}: {line}"
 
 
-def _gone(tree: Path) -> bool:
-    """Return whether no folder is at *tree*.
-
-    An error such as one of permission means "cannot tell", and hides no index.
-    """
-    try:
-        return not stat.S_ISDIR(os.stat(tree).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        return False
-
-
 def _of_path(tree: Path, states: Iterable[TreeState]) -> list[TreeState]:
     """Return those of *states* that are of the indexes of *tree*.
 
@@ -170,7 +156,7 @@ def _of_path(tree: Path, states: Iterable[TreeState]) -> list[TreeState]:
     for state in states:
         if state.tree == tree:
             found.append(state)
-        elif tree in state.tree.parents and not _gone(state.tree):
+        elif tree in state.tree.parents and not folder_gone(state.tree):
             if not are_checkouts(own, identity_of(state.tree)):
                 found.append(state)
         elif state.tree in tree.parents and identity_of(state.tree)[1] in (

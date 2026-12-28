@@ -56,6 +56,7 @@ from ish.settings import (
     Settings,
     index_settings,
     load_settings,
+    may_be_config,
     note_unheeded,
     option_names,
     project_configs,
@@ -216,7 +217,7 @@ def check_config(start: Path) -> list[Check]:
     known = set(option_names())
     found: list[Check] = []
     for path in [user_config_path(), *project_configs(start)]:
-        if not path.is_file():
+        if not may_be_config(path):
             continue
         try:
             raw = tomllib.loads(path.read_text(encoding="utf-8"))

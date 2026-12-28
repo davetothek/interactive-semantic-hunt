@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.paths import config_dir, data_dir, on_windows, state_dir
+from ish.paths import config_dir, data_dir, folder_gone, on_windows, state_dir
 from ish.runtime import runtime_dir
 
 HOME = {"HOME": "/home/me"}
@@ -99,3 +99,20 @@ class TestOnWindows:
         import sys
 
         assert on_windows() == (sys.platform == "win32")
+
+
+class TestAFolderThatIsGone:
+    def test_only_an_absent_folder_is_gone(self, tmp_path: Path) -> None:
+        (tmp_path / "file").touch()
+        assert not folder_gone(tmp_path)
+        for name in ("absent", "file", "file/below"):
+            assert folder_gone(tmp_path / name)
+
+    def test_one_that_does_not_open_is_not_gone(self, tmp_path: Path) -> None:
+        inner = tmp_path / "closed" / "inner"
+        inner.mkdir(parents=True)
+        inner.parent.chmod(0o000)
+        try:
+            assert not folder_gone(inner)
+        finally:
+            inner.parent.chmod(0o700)

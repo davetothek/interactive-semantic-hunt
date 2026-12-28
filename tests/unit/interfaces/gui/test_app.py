@@ -5753,6 +5753,30 @@ class TestTreeRows:
 
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
 
+    def test_a_folder_that_does_not_open_is_not_gone(self, tmp_path: Path) -> None:
+        inner = tmp_path / "closed" / "inner"
+        inner.mkdir(parents=True)
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(inner)])
+        )
+
+        def open_session(path: Path) -> FakeSession:
+            raise ConfigError("Cannot read the config")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            for look in (view.show_trees, view.tick):
+                await look()
+                assert not view._reads[inner].gone
+                assert view._reads[inner].unread == "Cannot read the config"
+
+        inner.parent.chmod(0o000)
+        try:
+            simulate(FakeSession(), test, tmp_path, open_session=open_session)
+        finally:
+            inner.parent.chmod(0o700)
+
     def test_a_tree_that_cannot_be_read_waits_for_trees_to_show_again(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:

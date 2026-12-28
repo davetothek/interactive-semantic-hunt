@@ -331,6 +331,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   as a wrong regular expression in `exclude`, stops the refresh of its own tree
   alone. Before, `--refresh`, `ish serve`, and `ish mcp` refreshed no tree after
   it, and `ish serve` did not start.
+- A config file in a folder that does not open is an error that names the file, on
+  each release of Python. On 3.14 ish passed over the file in silence, and took other
+  options for the tree. On 3.12 and 3.13 every program of the tree ended with a
+  traceback.
 
 ## 0.29.0 - 2026-12-26
 

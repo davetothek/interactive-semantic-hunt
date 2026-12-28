@@ -103,6 +103,7 @@ from ish.settings import (
     config_names,
     include_root,
     index_settings,
+    may_be_config,
     user_config_path,
 )
 
@@ -1937,7 +1938,7 @@ def plan_refresh(
         resolved,
         files,
         repository_identity,
-        lambda tree: any(path.is_file() for path in config_names(tree)),
+        lambda tree: any(may_be_config(path) for path in config_names(tree)),
         create=create,
         whole=whole,
         unnamed=partial(of_no_source, decided, files),
