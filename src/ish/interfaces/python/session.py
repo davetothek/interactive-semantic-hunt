@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
-from ish.application.freshness import REFRESHING, not_refreshed
+from ish.application.freshness import REFRESHING, Freshness, not_refreshed
 from ish.domain.chunk import Chunk
 from ish.settings import Settings
 
@@ -44,7 +44,9 @@ class Reach:
     as it is, which is no failure, or is None. *unread* names each index that this
     ish cannot read, and that a read leaves out, or is None. *own_unread* says
     that no index of the tree itself is left to answer, or that its own is one
-    of them. Another index, such as that of a source, can still answer.
+    of them. Another index, such as that of a source, can still answer. *freshness*
+    is what ``freshness_of()`` gives for the indexes of the tree, or None when
+    nobody can tell. An index that this ish must not write is in *left* alone.
     """
 
     missing: str | None = None
@@ -54,29 +56,38 @@ class Reach:
     unread: str | None = None
     left: str | None = None
     own_unread: bool = False
+    freshness: Freshness | None = None
 
     @property
     def note(self) -> str | None:
         """Return the text a reply shows beside it, or None.
 
-        The text of ``gaps`` comes first. A refresh that runs gives
-        ``REFRESHING``. A refresh that failed says why, and so does one that
-        left the index as it is.
+        The text of ``gaps`` comes first. A refresh that runs gives the text of
+        *freshness*, or ``REFRESHING`` for a current index. A refresh that failed
+        says why, and so does one that left the index as it is.
         """
         if self.missing is None and self.stale:
-            return joined(self.gaps, REFRESHING)
+            return joined(self.gaps, self.aged or REFRESHING)
         if self.missing is None and self.failed not in (None, self.unread):
             return joined(self.gaps, not_refreshed(self.failed))
         return self.notice
 
     @property
     def notice(self) -> str | None:
-        """Return what a front end says once a refresh ended well, or None.
+        """Return what a front end says once a refresh ended, or None.
 
         The text of ``gaps`` comes first, then why the refresh left the index
-        as it is.
+        as it is, then how old the index is.
         """
-        return joined(self.gaps, self.left)
+        return joined(self.gaps, self.left, self.aged)
+
+    @property
+    def aged(self) -> str | None:
+        """Return what *freshness* says of an index that is not current, or None.
+
+        For a tree with no index, it is about a source beside the tree.
+        """
+        return None if self.freshness is None else self.freshness.text
 
     @property
     def gaps(self) -> str | None:

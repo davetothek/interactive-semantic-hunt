@@ -21,9 +21,11 @@ from ish.application.ports.service_manager import ServiceState
 from ish.application.progress import EMBED, Progress
 from ish.interfaces.busy import ProgressLine
 from ish.interfaces.cli import daemon as program
+from ish.interfaces.cli import main as cli
 from ish.interfaces.cli import run
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
+from tests.aged import age
 from tests.stub_ollama import StubOllama
 from tests.unit.interfaces.daemon.talking import SOON
 
@@ -232,3 +234,34 @@ def test_with_no_daemon_it_names_the_other_way(tree: Path, monkeypatch, capsys) 
         assert ish.held() == FILES
     with pytest.raises(NoDaemon):
         bootstrap.build_daemon().status()
+
+
+def test_a_search_starts_the_round_that_the_next_one_reads(
+    tree: Path, ollama: StubOllama, monkeypatch, capsys
+) -> None:
+    """The first search finds no daemon. It answers, and then starts one."""
+    with monkeypatch.context() as alone:
+        alone.setenv("ISH_DAEMON", "never")
+        assert run(["index", "--here", str(tree)]) == 0
+    age(tree)
+    (tree / "sub" / "late.py").write_text("def late():\n    pass\n")
+    capsys.readouterr()
+    # The program waits as long as the machine needs to start a daemon.
+    monkeypatch.setattr(cli, "DAEMON_SECONDS", float(SOON))
+    assert run(["late", str(tree / "sub")]) == 0
+    first = capsys.readouterr()
+    assert "late.py" not in first.out
+    # The answer can come before the round begins, or during it.
+    assert f"The index of {tree} was checked 3 h ago" in first.err or (
+        f"The ish daemon refreshes the index of {tree}" in first.err
+    )
+    with closing(bootstrap.build_daemon()) as client:
+        # A round that this call joins or begins ends before it returns.
+        (state,) = client.index([tree], create=False)
+        assert [found.tree for found in client.status().trees] == [tree]
+    assert state.problem is None
+    assert run(["late", str(tree / "sub")]) == 0
+    second = capsys.readouterr()
+    assert "late.py" in second.out
+    assert second.err == ""
+    assert len(_documents(ollama)) == FILES + 1

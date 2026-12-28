@@ -21,7 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path
@@ -36,7 +36,7 @@ from ish.application.files import Files
 from ish.application.freshness import last_check
 from ish.application.grepable import listing, parse_grepable
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
-from ish.application.ports.vector_store import StoreUnreadable
+from ish.application.ports.vector_store import StoreTooOld, StoreUnreadable
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.application.progress import HELD, Progress
 from ish.application.refresh import next_look
@@ -821,7 +821,8 @@ class IshTools:
         if reach.empty:
             raise ValueError(reach.missing)
         # Only an open finds a damaged index, so ask before the answer.
-        return session, self._gaps(replace(reach, unread=session.unread()))
+        unread = _converted(session, session.unread)
+        return session, self._gaps(replace(reach, unread=unread))
 
     def _gaps(self, reach: Reach) -> str | None:
         """Return what an answer of *reach* leaves out, or None for a full one.
@@ -843,7 +844,9 @@ class IshTools:
             session = self._by_root.pop(root, None)
             if session is None:
                 log.info("Opening an index for %s", root)
-                session = Ish(root, settings=self._settings, served=self._served)
+                session = Ish(
+                    root, settings=self._settings, served=self._served, tells=False
+                )
             self._by_root[root] = session
             if taken is not None:
                 taken.append(root)
@@ -862,6 +865,7 @@ class IshTools:
         limit = self._search_limit(arguments.get("limit"))
 
         session, note = self._reading(root)
+        session.refresh_first()
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
         results = session.search(query, limit, **narrowing_of(arguments))
@@ -926,6 +930,7 @@ class IshTools:
         question = required(arguments, "question")
         root = self._resolve(arguments.get("path"))
         session, note = self._reading(root)
+        session.refresh_first()
         brief = bool(arguments.get("brief"))
         answer = session.ask(
             question,
@@ -1028,17 +1033,17 @@ class IshTools:
         one holds more. Name the indexes that the counts leave out.
         """
         session = self._session_for(root)
-        chunks = session.held()
+        chunks = _converted(session, session.held)
         held: dict[str, Any] = {"about": session.settings.about, "chunks": chunks}
         if chunks:
             for kind in ("types", "labels"):
-                listed = session.listing(kind, stored=True)
+                listed = session.entries(kind)
                 held[kind] = {e["name"]: e["chunks"] for e in listed if e["chunks"]}
                 if kind == "types" and self._served is not None:
                     # Each chunk has one type, so the types count each once.
                     counts = (e["chunks"] for e in listed)
                     held["chunks"] = sum(c for c in counts if isinstance(c, int))
-            sources = self._for_client(session.listing("sources", stored=True))
+            sources = self._for_client(session.entries("sources"))
             if sources:
                 held["sources"] = sources
         return noted(held, self._gaps(replace(session.reach(), missing=None)))
@@ -1134,6 +1139,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
         self._keep_current(root, session)
+        session.refresh_first()
         try:
             outcome = self._chats.turn(session, arguments, chat_narrowing(arguments))
         except NothingToRead as exc:
@@ -1166,6 +1172,7 @@ class IshTools:
         asked = arguments.get("limit")
         limit = _limit(asked, self._settings.limit, MAX_SOURCES, SOURCES_COUNTED)
         session, note = self._reading(root)
+        session.refresh_first()
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def described(chunk: Chunk) -> dict[str, Any]:
@@ -1224,6 +1231,7 @@ class IshTools:
         name = required(arguments, "file")
         root = self._resolve(None)
         session, _note = self._reading(root)
+        session.refresh_first()
         whole = session.whole_file(name)
         if whole.text is None:
             # Over HTTP a file out of the served trees gets the one text of
@@ -1247,7 +1255,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         session = self._session_for(root)
         try:
-            chunks = session.held()
+            chunks = _converted(session, session.held)
         except StoreUnreadable:
             return json.dumps({"exists": True, "chunks": 0})
         return json.dumps({"exists": chunks > 0, "chunks": chunks})
@@ -1275,7 +1283,7 @@ class IshTools:
         root = self._resolve(arguments.get("path"))
         session, note = self._reading(root)
         kind = str(arguments.get("kind") or "")
-        entries = session.listing(kind, **narrowing_of(arguments), stored=True)
+        entries = session.listing(kind, **narrowing_of(arguments))
         reply = {"kind": kind, "entries": self._for_client(entries)}
         return json.dumps(noted(reply, note), ensure_ascii=False)
 
@@ -1389,7 +1397,10 @@ class IshTools:
         waits. The count of chunks, and the end of the last refresh of
         ``ish-daemon``, tell a change from a repeat.
         """
-        key = (session.held(), None if kept is None else kept.last_change)
+        key = (
+            _converted(session, session.held),
+            None if kept is None else kept.last_change,
+        )
         cached = self._status.get(root)
         if cached is None or cached[0] != key:
             cached = (key, session.status())
@@ -1875,6 +1886,20 @@ def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         },
         handler=handler,
     )
+
+
+def _converted[T](session: Ish, read: Callable[[], T]) -> T:
+    """Return what *read* gives. Convert an index with older tables first.
+
+    A read converts no table, and ``ish-mcp`` asks no daemon to do so. Refresh
+    nothing here, because a client polls some of these reads.
+    """
+    with suppress(StoreTooOld):
+        found = read()
+        if not session.has_older_tables():
+            return found
+    session.convert()
+    return read()
 
 
 def answers_here(settings: Settings) -> bool:

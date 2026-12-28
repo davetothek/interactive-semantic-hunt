@@ -18,8 +18,15 @@ from typing import TYPE_CHECKING, Any
 from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
 from ish.application.division import IndexLeft
+from ish.application.freshness import converted_now
 from ish.application.ports.daemon import NoDaemon
-from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreUnreadable
+from ish.application.ports.vector_store import (
+    LockFailed,
+    StoreBusy,
+    StoreTooOld,
+    StoreUnreadable,
+)
+from ish.application.problems import text_of
 from ish.application.refresh import NotRefreshed, told
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
@@ -55,36 +62,72 @@ log = logging.getLogger("ish.cli")
 
 
 def _session(args: CliArgs, settings: Settings | None = None) -> Ish:
-    """Open the tree of the line, with *settings* in place of those of the line.
+    """Open the tree of the line, with *settings* in place of those of the line."""
+    return Ish(args.path, settings=settings or args.settings, flags=args.overrides)
 
-    With ``--refresh``, ``main()`` refreshed the stored indexes before
-    this, so the session reads what that refresh stored.
+
+# How long a program that ends waits for the daemon, once its results are out. A
+# daemon that hangs is known after ``HANDSHAKE_SECONDS`` of its client, 2 s. Wait a
+# little longer, so the program can name it.
+DAEMON_SECONDS = 2.25
+
+
+def _one_read(args: CliArgs) -> Ish:
+    """Open the tree of the line for a command that reads once and ends.
+
+    The command tells the daemon of the read itself, through ``_tell_the_daemon()``.
     """
-    session = Ish(args.path, settings=settings or args.settings, flags=args.overrides)
+    return Ish(args.path, settings=args.settings, flags=args.overrides, tells=False)
+
+
+def _tell_the_daemon(args: CliArgs, ish: Ish) -> None:
+    """Have the daemon refresh what *ish* read, and say how old that is.
+
+    Call it once the results are written, because it can wait for the daemon.
+    After ``--refresh`` do nothing. The daemon knows of the tree then, and the line
+    said what failed.
+    """
+    sys.stdout.flush()
     if args.settings.refresh:
-        session.take_as_current()
-    return session
+        return
+    ish.use(DAEMON_SECONDS)
+    reach = ish.reach()
+    for text in (reach.left, reach.aged):
+        if text is not None:
+            log.warning("%s", text)
+
+
+def _converting(args: CliArgs, old: StoreTooOld) -> str | None:
+    """Return what to say of *old* tables, or None when no daemon answers.
+
+    A read converts nothing, so ask the daemon for a refresh now. When its last
+    one failed, give the reason.
+    """
+    if args.settings.refresh:
+        return None
+    with _one_read(args) as ish:
+        ish.use(DAEMON_SECONDS)
+        for state in ish.in_the_daemon.values():
+            if state.problem is not None:
+                return text_of(state.problem)
+        if not ish.in_the_daemon:
+            return None
+        ish.use(DAEMON_SECONDS, now=True)
+    return converted_now(", ".join(map(str, old.reasons)))
 
 
 def _run_query(args: CliArgs) -> int:
     """Search for the query and print the ranked results.
 
-    Bring the index up to date first, behind a line that says what is
-    happening, unless ``ish-daemon`` keeps it current. The run then reads
-    what the server wrote, and says so while the server is mid-refresh,
-    because the answer may not hold the latest edit yet. Return 1 for a
-    tree with no index, and build none. Return 3 when only the sources
-    beside such a tree answer.
+    Read the index as it is. Then have the daemon refresh it, and say how old
+    it is when it is not current. Return 1 for a tree with no index, and build
+    none. Return 3 when only the sources beside such a tree answer.
     """
     cap_blas_threads()
-    line = ProgressLine()
-    with _session(args) as ish:
-        state = _refreshed(ish, line)
+    with _one_read(args) as ish:
+        state = _filled(ish)
         if state == 1:
             return 1
-        kept = ish.kept_by()
-        if kept is not None and kept.refreshing:
-            line.note(f"ish-daemon: {kept.refreshing}")
         shape = args.settings.format
         results = ish.search(args.query)
         found = [chunk for chunk, _ in results]
@@ -108,6 +151,7 @@ def _run_query(args: CliArgs) -> int:
         if shape == "text":
             _write_credits(ish.credit_of, found)
         _say_left_out(ish.left_out(found))
+        _tell_the_daemon(args, ish)
     return state
 
 
@@ -142,17 +186,17 @@ def on_terminal(shape: str) -> bool:
 PARTIAL = 3
 
 
-def _refreshed(ish: Ish, line: ProgressLine) -> int:
-    """Refresh the stored index behind *line*, and say when the tree has none.
+def _filled(ish: Ish) -> int:
+    """Fill an index in memory behind a progress line, and return ``_reached()``.
 
-    Return 0 to go on with a full answer, ``PARTIAL`` to go on with the
-    sources beside the tree, and 1 to stop. A read builds no index. The
-    mark keeps the search after this from a second refresh, when another
-    program refreshes the index now.
+    A stored index stays as it is.
     """
-    with ish.refresh_pending():
-        ish.refresh(on_progress=line.show)
-    line.clear()
+    if ish.settings.no_cache:
+        line = ProgressLine()
+        try:
+            ish.refresh(on_progress=line.show)
+        finally:
+            line.clear()
     return _reached(ish)
 
 
@@ -203,11 +247,10 @@ def _run_ask(args: CliArgs) -> int:
             copy=args.copy,
         )
     cap_blas_threads()
-    line = ProgressLine()
     ticker = Ticker()
-    with _session(args) as ish:
+    with _one_read(args) as ish:
         try:
-            state = _refreshed(ish, line)
+            state = _filled(ish)
             if state == 1:
                 return 1
             answer, text, sources = answered(
@@ -216,7 +259,6 @@ def _run_ask(args: CliArgs) -> int:
         except KeyboardInterrupt:
             # Ctrl-C reaches a claude child as well, which stops with it.
             # Leave a clean line and the exit code a shell expects.
-            line.clear()
             ticker.stop()
             sys.stderr.write("ish: interrupted\n")
             return 130
@@ -235,6 +277,7 @@ def _run_ask(args: CliArgs) -> int:
         if state == 0:
             # A tree with no index has said so before the search.
             _say_left_out(answer.note)
+        _tell_the_daemon(args, ish)
         then = after_answer(
             args.settings,
             ish,
@@ -623,10 +666,7 @@ def _run_tui(args: CliArgs) -> int:
             return _print_selection(selected[0], now) if selected else 0
         if here:
             root = _root_of(now, first, args)
-            # A file can change while the picker is open, so the chat
-            # refreshes the tree again.
-            settings = opening.after_a_refresh(now.session.settings)
-            args = replace(args, path=root, settings=settings)
+            args = replace(args, path=root, settings=now.session.settings)
         if here and args.settings.no_cache:
             # The index lives in this session alone, so the chat reads it
             # here. A new session would embed the whole tree again. The chat
@@ -700,9 +740,7 @@ def _run_index(args: CliArgs) -> int:
     that the index leaves them out. A folder with indexes below it alone gets
     none of its own, so say which ones this run refreshed.
     """
-    # The count reads the indexes after their refresh, as --refresh says.
-    settings = replace(args.settings, refresh=True)
-    with Ish(args.path, settings=settings, flags=args.overrides) as ish:
+    with _session(args) as ish:
         held = _refresh_all(ish)
         owner, below, left_out = ish.owner, ish.read_below(), ish.left_out()
     _say_left_out(left_out)
@@ -820,13 +858,13 @@ def _run_listing(args: CliArgs) -> int:
     such a tree are listed, as a search does.
     """
     cap_blas_threads()
-    with _session(args) as ish:
-        state = _refreshed(ish, ProgressLine())
+    with _one_read(args) as ish:
+        state = _filled(ish)
         if state == 1:
             return 1
-        entries = ish.listing(args.listed)
-    for line in listing_lines(entries):
-        sys.stdout.write(f"{line}\n")
+        for line in listing_lines(ish.listing(args.listed)):
+            sys.stdout.write(f"{line}\n")
+        _tell_the_daemon(args, ish)
     return state
 
 
@@ -950,7 +988,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_scan(args) or int(not refreshed)
     except (IndexLeft, StoreUnreadable) as exc:
         # The refresh of this line can have said it.
-        log.log(logging.INFO if told(exc) else logging.ERROR, "%s", exc)
+        said = _converting(args, exc) if isinstance(exc, StoreTooOld) else None
+        log.log(logging.INFO if told(exc) else logging.ERROR, "%s", said or exc)
     except NotRefreshed as exc:
         log.log(logging.INFO if exc.said else logging.ERROR, "%s", exc)
     except Exception as exc:

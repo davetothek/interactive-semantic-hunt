@@ -21,6 +21,7 @@ from ish.adapters.vector_store.sqlite import store as store_module
 from ish.adapters.vector_store.sqlite._lock import lock_file, sweeping, writing
 from ish.application import refresh as refresh_module
 from ish.application.index import Index
+from ish.application.ports.daemon import Problem, ProblemKind, TreeState
 from ish.application.ports.vector_store import LockFailed, StoreBusy
 from ish.application.progress import HELD, WAIT
 from ish.application.search import Search
@@ -165,30 +166,28 @@ class Waiter(logging.Handler):
 class TestARefreshOfAReadDoesNotWait:
     """Two refreshes of one index embed the same files, so one of them is enough."""
 
-    def test_it_reads_what_is_stored_beside_another_process(
-        self, tree, paused, caplog
-    ) -> None:
+    def test_it_reads_what_is_stored_beside_another_process(self, tree, paused) -> None:
         other = paused()
         with Ish(tree) as ish:
-            with caplog.at_level(logging.INFO, logger="ish"):
-                assert soon(ish.refresh) == 1
-                assert soon(ish.refresh) == 1
+            assert soon(ish.refresh) == 1
+            assert soon(ish.refresh) == 1
             busy = f"Another ish program refreshes the index of {tree} now."
-            said = [r.levelno for r in caplog.records if r.getMessage() == busy]
-            assert said == [logging.INFO]
-            assert ish.passed_by
+            assert ish.refresh_waits
             assert ish.reach().failed is None
+            assert (ish.reach().aged or "").startswith(busy)
             other.go_on()
             write(tree, "third")
             assert soon(ish.refresh) == 3
-            assert not ish.passed_by
+            assert not ish.refresh_waits
 
-    def test_the_next_question_of_the_session_tries_again(self, tree, paused) -> None:
+    def test_the_next_refresh_of_the_session_tries_again(self, tree, paused) -> None:
         other = paused()
         with Ish(tree) as ish:
+            assert soon(ish.refresh) == 1
             assert soon(lambda: names(ish)) == {"first"}
             other.go_on()
             write(tree, "third")
+            assert soon(ish.refresh) == 3
             assert soon(lambda: names(ish)) == {"first", "second", "third"}
 
     def test_a_session_that_refreshed_before_owes_the_skipped_one(
@@ -201,6 +200,7 @@ class TestARefreshOfAReadDoesNotWait:
             assert soon(ish.refresh) == 2
             other.go_on()
             write(tree, "fourth")
+            assert soon(ish.refresh) == 4
             assert soon(lambda: names(ish)) == {"first", "second", "third", "fourth"}
 
     def test_a_refresh_behind_a_field_reads_what_the_other_program_missed(
@@ -231,10 +231,10 @@ class TestARefreshOfAReadDoesNotWait:
                 refresher.stop()
                 thread.join(30)
 
-    def test_one_query_tries_once_and_says_so_once(
+    def test_one_query_tries_nothing_and_says_so_once(
         self, tree, paused, monkeypatch, capsys
     ) -> None:
-        """A second try could refresh inside the search, with no progress line."""
+        """The daemon meets the other program, and the query only reads."""
         tried: list[Path] = []
         refresh = Index.refresh
 
@@ -244,11 +244,13 @@ class TestARefreshOfAReadDoesNotWait:
 
         monkeypatch.setattr(Index, "refresh", counted)
         paused()
-        assert soon(lambda: main(["-v", "anything", str(tree)])) == 0
         busy = f"Another ish program refreshes the index of {tree} now."
+        problem = Problem(ProblemKind.LOCK, {"said": busy})
+        bootstrap.build_daemon().says[tree] = TreeState(tree, problem=problem)
+        assert soon(lambda: main(["-v", "anything", str(tree)])) == 0
         printed = capsys.readouterr()
         assert printed.err.count(busy) == 1
-        assert tried == [tree]
+        assert tried == []
         assert "first.py" in printed.out
 
     def test_a_request_of_an_editor_is_kept_until_the_index_is_free(
@@ -418,6 +420,8 @@ class TestAnIndexThatGoesBeforeItsWriter:
         opened: list[Search] = []
 
         def swapped(*args, **options) -> Search:
+            if options.get("reads"):
+                return build(*args, **options)
             opened.append(build(*args, **options))
             if len(opened) == 1:
                 bootstrap.catalog(Settings()).forget(entry)
@@ -506,13 +510,11 @@ class TestALockFileThatDoesNotOpen:
         assert f"through {shut}: " in said
         assert len(said.splitlines()) == 1
 
-    def test_a_read_goes_on_with_what_is_stored(self, tree, shut, caplog) -> None:
+    def test_a_read_goes_on_with_what_is_stored(self, tree, shut) -> None:
         with Ish(tree) as ish:
             assert ish.refresh() == 1
-            assert str(shut) in (ish.reach().failed or "")
-            assert not ish.passed_by
-        warned = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert [str(shut) in r.getMessage() for r in warned] == [True]
+            assert str(shut) in (ish.reach().aged or "")
+            assert not ish.refresh_waits
 
 
 class TestASweepWaits:
@@ -622,7 +624,7 @@ class TestANewIndexDuringASweep:
             assert HELD in steps
             with Ish(new) as ish:
                 assert soon(ish.refresh) == 0
-                assert ish.passed_by
+                assert ish.refresh_waits
         assert bootstrap.refresh_indexes(settings, new, create=True) == [new]
         assert without_vector(index_of(new)) == []
 
@@ -653,7 +655,7 @@ class TestANewIndexDuringASweep:
     def test_a_read_of_a_tree_with_no_index_takes_no_lock(self, repo) -> None:
         with sweeping(self.shared(repo), repo), Ish(repo / "new") as ish:
             assert soon(ish.refresh) == 0
-            assert not ish.passed_by
+            assert not ish.refresh_waits
         index = index_of(repo / "new")
         assert not index.exists()
         assert not lock_file(index).exists()
@@ -718,7 +720,7 @@ def test_an_index_in_memory_waits_for_nobody(tree) -> None:
             with Ish(tree, settings=settings) as ish:
                 soon(lambda act=act, ish=ish: act(ish))
                 assert ish.held() == 2
-                assert not ish.passed_by
+                assert not ish.refresh_waits
         tools = IshTools(settings, tree)
         try:
             assert "second.py" in soon(
@@ -734,5 +736,5 @@ def test_a_search_takes_no_lock(tree, paused) -> None:
     """A refresh of another process never stops a read of the index."""
     paused()
     with Ish(tree) as ish:
-        found = ish.search("anything", stored=True)
+        found = ish.search("anything")
     assert [match.chunk.symbol for match in found] == ["first"]

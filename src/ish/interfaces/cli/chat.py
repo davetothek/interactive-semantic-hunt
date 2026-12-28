@@ -87,7 +87,7 @@ from ish.interfaces.places import (
     why_not,
 )
 from ish.interfaces.plain import plain, plain_line
-from ish.interfaces.python.session import Session
+from ish.interfaces.python.session import Session, joined
 from ish.interfaces.stream import StreamedAnswer
 from ish.settings import Settings
 
@@ -368,8 +368,15 @@ class _Refreshing:
             if not (self.ended.is_set() or self.loop.replying or self.typing):
                 self.line.show(step)
 
-    def ready(self, _reach: "Reach") -> None:
-        """Clear the line, and say when the refresh changed the index."""
+    def ready(self, reach: "Reach") -> None:
+        """Clear the line, and say when the refresh changed the index.
+
+        Say why the index is not current when it is not.
+        """
+        said = joined(reach.left, reach.aged)
+        if said is not None:
+            self._said(logging.WARNING, said)
+            return
         with self.loop.line_lock:
             if self.ended.is_set():
                 return

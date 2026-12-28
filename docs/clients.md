@@ -346,13 +346,23 @@ with Ish("src/") as ish:
     for chunk, score in ish.search("type:doc how to configure", limit=5):
         print(score, chunk.path, chunk.symbol)
     print(ish.status())
+    print(ish.reach().notice)
 ```
 
 `Ish` holds the index open, so a second query costs a search rather than a
 process start. It offers `search()`, `chunks()`, `index()`, and
 `status()`, and reads `lang:`, `type:`, `label:`, and `under:` out of the query
-exactly as the other interfaces do. A keyword, as in `Ish("src/", limit=5)`,
-sets one option. The config files alone set an option that
+exactly as the other interfaces do.
+
+A read answers from what is stored, and tells the daemon on a thread, which then
+refreshes the index. Use `with`, or call `close()`: it waits up to 2 seconds until
+the daemon knows of the read. A program that ends without it can end before the
+daemon knows. `reach().notice` says how old the index is and what a refresh left out,
+or is `None` for a current index. To find an edit at once, call `refresh()` before
+the search. It waits for the daemon. It raises nothing when no daemon can refresh the
+index, and `reach().notice` then gives the reason.
+
+A keyword, as in `Ish("src/", limit=5)`, sets one option. The config files alone set an option that
 [decides what an index holds](configuration.md#options-that-decide-what-an-index-holds).
 
 ## Use from an agent

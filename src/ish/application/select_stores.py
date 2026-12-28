@@ -6,12 +6,11 @@ the catalog and opens the stores.
 """
 
 import logging
-import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.files import Files
-from ish.application.freshness import no_index, not_kept
+from ish.application.freshness import no_index
 from ish.application.ports.index_catalog import (
     IndexCatalog,
     IndexEntry,
@@ -21,7 +20,6 @@ from ish.application.ports.vector_store import (
     StoreBusy,
     Stores,
     StoreUnreadable,
-    StoreUnwritable,
     VectorReader,
     VectorStore,
 )
@@ -47,11 +45,9 @@ def select_stores(
     identity: RepositoryCheckout | None,
     federate: bool,
     create: bool,
-    kept: Collection[Path],
-    refreshed: bool,
+    reads: bool,
     known: Sequence[IndexEntry] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
-    on_unwritable: Callable[[StoreUnwritable], None] = lambda _exc: None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Open what a search of *resolved* reads, and what a refresh of it writes.
 
@@ -61,19 +57,15 @@ def select_stores(
     reader releases everything.
 
     Open to write only the index that a refresh of *resolved* writes: its own,
-    or the one that covers it. Open each other index to read. When this process
-    may not write that one index, read it too, and give *on_unwritable* the
-    error, so its refresh can say why it changes nothing. With *create*, raise
-    the error, because the caller asks for the refresh.
+    or the one that covers it. Open each other index to read. With *reads*, the
+    caller refreshes nothing, so open that one to read too. Raise
+    ``StoreUnwritable`` for an index that a refresh may not write.
 
     List the catalog once, unless the caller gives *known*, a
     listing it already holds. *identity* is the repository and the
     checkout of *resolved*, when the caller knows them. *identity_of*
     asks for them otherwise, and for a tree whose index records none.
-    *kept* names the trees that another process keeps current, so a
-    read of several warns only of the others. *refreshed* says that a
-    refresh has just run, so the indexes read are current. *files*
-    names the trees on a server. A search of the disk reads the stored
+    *files* names the trees on a server. A search of the disk reads the stored
     index of each beside its own.
 
     Open the index of the named tree only when it exists, unless
@@ -163,24 +155,21 @@ def select_stores(
                 unread.append(exc)
         return found
 
-    def opened_to_write(
+    def opened_own(
         path: Path, tree: Path
     ) -> tuple[VectorStore | None, list[tuple[Path, VectorReader]]]:
         # Return what a refresh writes, and what a search reads of it. Both are
         # empty for an index that nobody here can read. The indexes that a
         # search reads with it can still answer.
         try:
+            if reads:
+                return None, [(tree, stores.read(path, tree, shared_of(tree)))]
             store = open_to_write(path, tree)
         except StoreUnreadable as exc:
             if create:
                 raise
             unread.append(exc)
             return None, []
-        except StoreUnwritable as exc:
-            if create:
-                raise
-            on_unwritable(exc)
-            return None, opened({tree: path})
         return store, [(tree, store)]
 
     def joined(
@@ -217,27 +206,17 @@ def select_stores(
                 cover.tree,
                 resolved,
             )
-            store, above = opened_to_write(cover.path, cover.tree)
+            store, above = opened_own(cover.path, cover.tree)
             return store, joined(checked([*above, *opened(beside)]))
         own = catalog.path_for(resolved)
         if create or own.exists():
-            primary, mine = opened_to_write(own, resolved)
+            primary, mine = opened_own(own, resolved)
 
     others = opened({t: db for t, db in existing.items() if t != resolved})
     others += opened(beside) if folder else []
     if not mine and not others and (existing or folder) and not unread:
         # Every index this search was going to read is held.
         raise StoreBusy(f"Another process holds every index under {resolved}.")
-    stale = [tree for tree, _reader in others if tree not in kept]
-    if primary is None and stale and not refreshed:
-        # Nothing here may be written, so a search reads whatever the
-        # indexes below already hold. Say so: a stale answer and a fresh
-        # one look the same. Stay quiet when a refresh has just run,
-        # which is the very thing the warning asks for, and name only
-        # the trees that no server keeps current.
-        places = {**existing, **beside}
-        checks = {tree: catalog.checked(places[tree]) for tree in stale}
-        log.warning("%s", not_kept(resolved, checks, time.time()))
     readers = checked([*mine, *others, *([] if folder else opened(beside))])
     if others:
         log.info(

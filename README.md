@@ -127,9 +127,10 @@ See [answer questions](https://davetothek.github.io/interactive-semantic-hunt/co
 `ish chat` asks again from each answer, and keeps the conversation while it
 runs.
 
-The first search of a tree builds its index, and `ish index PATH` builds it
-with no search. Later searches parse only the files that changed and embed
-only text they have not seen.
+A search reads the index that `ish index PATH` built, and answers at once. Behind
+it, the ish daemon parses the files that changed and embeds only new text. The next
+search finds them. See
+[indexing](https://davetothek.github.io/interactive-semantic-hunt/indexing/).
 
 Check what ish needs on this machine, and how to fix what is wrong:
 
@@ -172,7 +173,7 @@ ish watch ~/src/firmware ~/src/specs
 ish install service
 ```
 
-Every client then reads the index and refreshes nothing itself. See
+The daemon then refreshes these trees also when nobody searches them. See
 [indexing](https://davetothek.github.io/interactive-semantic-hunt/indexing/#keep-the-index-current).
 
 ## Configure

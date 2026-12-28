@@ -159,7 +159,7 @@ paths:
   `forget_stamps()`. The walk does not reach a file outside the folder, or
   one in a directory that nobody can read. A rebuild under the same stamp
   marks none. Record the stamp after a pass over a folder too. Otherwise
-  each search in a folder reads the whole folder again, until a refresh of
+  each refresh of the folder reads the whole folder again, until a refresh of
   the tree.
 - Compare the stamp of the store with the division of the run in the
   transaction of each `set_file`, and store the file as stale when they
@@ -196,11 +196,12 @@ paths:
   nothing.
 - A held lock raises `StoreBusy`. Only a caller that passes `wait` waits:
   `Ish.index()`, `Ish.forget()`, and `Ish.sweep()`.
-  The window calls `Ish.index(wait=False)`. Every other
-  refresh leaves the index out, logs the text of the error at INFO, and
-  reads what is stored. It is no failed refresh.
+  The window calls `Ish.index(wait=False)`, which raises it. Every other
+  refresh leaves the index out, and a read answers from what is stored. It is no
+  failed refresh.
 - A refresh that passed an index by is still owed, because the other program
-  read the tree before the last edits. `Ish.passed_by` says so, and
+  read the tree before the last edits. The daemon says so with a problem of the
+  kind `LOCK`. `Ish.refresh_waits` says that the last answer had one, and
   `Refresher` asks again until it is False. `ish-daemon` and the watch of
   `ish-mcp` look again after `next_look()`. No question waits for that.
 - `refresh_trees()` reports one step with `left_out` for each tree that it
@@ -271,9 +272,10 @@ paths:
 - `SqliteReader` makes, converts, and drops no table, and writes no matrix
   file. A new query goes into `_queries.py`, which the reader and the writer
   share. Never give the reader a statement that writes. It raises
-  `StoreTooOld` for older tables, because only a refresh may convert them. It
+  `StoreTooOld` for older tables, because only an open to write converts them. A
+  command then asks the daemon for a round, and says so with `converted_now()`. It
   raises `StoreUnreadable` for a file with no tables yet, because another program
-  can be making it. Never raise `StoreBusy` there. A session looks again only at
+  can be making it, and for a file that SQLite cannot open here. Never raise `StoreBusy` there. A session looks again only at
   the mark of an index with a `StoreUnreadable`.
 - `_open.py` alone opens a file to read it, and decides for each file alone.
   Try `mode=ro` first. Use `immutable=1` only where SQLite cannot make the WAL
@@ -284,8 +286,6 @@ paths:
   may not write the files. Each caller of a refresh handles it as a lock that
   fails. SQLite can open an index file of mode 444 in a directory that takes new
   files. The first write of a refresh then fails with an error of SQLite.
-- A session tries that open again at its next refresh, with the embedder of the
-  search that it drops, because a backend can load its model as ish builds it.
 - The traceback of an error holds the readers of a search, and the files then
   stay open. So `Search` keeps the text of a refused open, never the error.
   `select_stores()` gives `on_unread` each error with no traceback, no cause, and
@@ -339,7 +339,9 @@ paths:
 - The matrix file is a cache. SQLite stays the source of truth, and the
   file holds ids, vectors, and the content hash of each row. Write it
   under a temporary name and rename it into place, and never on a miss
-  within `SETTLE_SECONDS` of a write by this store. A matrix brought up
+  within `SETTLE_SECONDS` of a write by this store. No search writes it, because a
+  search only reads. Until the next refresh that changes the index, each new
+  process then reads the vectors from the rows. A matrix brought up
   to date waits for close to reach the file.
 - Each format of the matrix file has a name of its own, in
   `MATRIX_SUFFIXES`. A save removes the file of format 1 when its stamp
@@ -362,8 +364,8 @@ paths:
 
 ## Federation
 
-- A search of a parent reads the indexes below it and writes to none. It
-  warns that it refreshed nothing. `refresh_indexes()` visits each tree.
+- A search of a parent reads the indexes below it, and the daemon refreshes each.
+  `refresh_indexes()` visits each tree.
 - Asking inside an indexed tree reads that tree's index and narrows the
   answers to the path asked for.
 - A search reads the indexes of its own checkout. `indexes_for()` applies

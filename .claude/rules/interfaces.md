@@ -117,12 +117,42 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Before the files of an index go, `Ish.forget()` and `Ish.forget_own()` end its
   use in the daemon. They refuse the index of a path in `watch_trees`.
 - A program that stays open makes its first call of `build_daemon()` as it starts,
-  so an update of the disk does not change its version. `ish gui` does so.
+  so an update of the disk does not change its version. `ish gui` and `places()` of
+  `cli/opening.py` do so.
+- A read of a stored tree opens each index to read, looks for no changed file, and
+  writes nothing. Only an index in memory is filled on the way to an answer.
+- Tell the daemon of each read, with the owner of the path and never a folder of it.
+  `Ish.use()` sends `watch`, and each question of a session does so once a minute on
+  a thread. A command that ends goes through `_tell_the_daemon()`: flush the
+  results first, wait at most `DAEMON_SECONDS`, and then write how old the index is.
+  That time is longer than `HANDSHAKE_SECONDS`, so the text can name a daemon that
+  hangs. `Ish.close()` waits at most `TELL_SECONDS` for the thread of the last
+  question, because a script can end at once. After `refresh_pending()` it does not
+  wait, so a front end quits at once.
+  A program that stays open goes through `Refresher`, and so through
+  `Ish.refresh()` and `following.used()`. That one follows each round with
+  `index(create=False)`, which ends in every case and never clears the wait of an
+  index that failed.
+- Never send `unwatch` as a program leaves a tree, because it ends the use of every
+  program and stops a run. `Ish.hang_up()` closes the connection alone, and the use
+  lapses in the daemon.
+- `freshness_of()` alone decides the state and the text of an index that a read
+  takes. `Reach.freshness` carries both. `state_of()` gives the word of a window,
+  and `aged` the text. A front end shows them, and compares no time itself. The
+  state is that of the indexes of the tree, `Ish.checks()`. A source beside the tree
+  gives the text only when these give none. `Heard.missed` names a refresh that
+  somebody asked for and no daemon did, so a check before it is never called current.
+  A complete `Ish.index()` clears it, because a check counts whole seconds.
+- A wrong word in the option `daemon` stops no read. `reach()` gives the text of the
+  error, and `Ish.index()` raises it.
+- `ish-mcp` refreshes with its own watch and asks no daemon. It opens `Ish` with
+  `tells=False`, and calls `Ish.refresh_first()` before an answer. Nothing else does.
+  A tool that only counts or lists refreshes nothing. For an index with older tables,
+  `_converted()` calls `Ish.convert()`, which embeds nothing.
 - A read builds no index and writes no file for a tree with no index.
   Only `ish index`, `--refresh`, `ish-daemon`, the Refresh of the GUI,
   and the `refresh_index` tool build one, through `Ish.index()`
-  or `bootstrap.refresh_indexes()`. A read calls
-  `Ish.refresh()`, which refreshes a stored index alone.
+  or `bootstrap.refresh_indexes()`. `Ish.refresh()` never does.
 - A read of a tree with no index shows the text of `Ish.no_index()`,
   which `application.freshness.no_index()` writes. No interface writes a
   text of its own for it, or calls `no_index()` itself.
@@ -268,12 +298,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   thread, through `Refresher` of `interfaces/refresher.py`. It marks the
   refresh through `Ish.refresh_pending()` before the work starts. A
   question during the refresh reads what is stored, and the reach of
-  the session is stale, so a reply carries `REFRESHING` as its note.
-  Once marked, a session never refreshes on the way to a question. After
-  a failed refresh, a reply carries `not_refreshed()` as its note, and
-  only `Ish.index()` tries again. A failure of the model is reported
+  the session is stale, so a reply carries the text of the freshness as its note,
+  or `REFRESHING` for a current index.
+  Once marked, a session fills no index in memory on the way to a question. After
+  a failed refresh in memory, a reply carries `not_refreshed()` as its note. A failure of the model is reported
   apart. Each front end calls `Refresher.stop()` before its session
-  closes: the GUI waits for the end of the refresh before it closes the
+  closes. It ends the following at once, and not the refresh of the daemon. The GUI
+  waits for the end of the following before it closes the
   session of a tree it leaves, and switches one tree at a time, to the
   tree asked for last. A program that ends closes its session at once.
   The chat shows the step of the refresh in its status line, the GUI in
@@ -612,7 +643,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - The list can change while a round runs. Work that no path of the list needs
   after the change stops, and nothing owes it. A round that goes on can build an
   index that a person deleted.
-- `Ish.keepers()` alone decides who refreshes. It gives the live server
+- `Ish.keepers()` alone tells `ish-mcp` and the Trees view who keeps a tree. It gives the live server
   of each stored tree that a search of the path reads, or of the path
   itself when none is stored, through `heartbeat.keepers()`. A parent is
   kept when a server keeps each tree below it, though no server keeps
@@ -621,14 +652,12 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   reaches a path from the same repository, wherever the checkout is, or
   from a tree above it. For an index, the repository is the one that the
   index records. A status nobody has written for `STALE_SECONDS`
-  is a dead server, and the client refreshes itself again. A server keeps
-  no index that `Status.left` names: one that it must not write. The client
+  is a dead server, and `ish-mcp` refreshes itself again. A server keeps
+  no index that `Status.left` names: one that it must not write. `ish-mcp`
   refreshes that index itself, or says why it cannot. Each plan looks at
   the stamp of each index that it means, through
   `bootstrap.indexes_to_leave()`, and each round corrects it. A client then
   does not wait for the round to reach the index.
-- The warning of a search of several indexes names only the trees that
-  no server keeps, and stays quiet when every tree is kept.
 - The `refresh_index` tool nudges the server of each kept tree through
   `Keepers.nudge()`, says so, and refreshes only the other trees. `Ish.index()`
   asks the daemon over its channel, and nudges nobody. A read nudges

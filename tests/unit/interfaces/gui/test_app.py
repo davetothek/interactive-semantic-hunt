@@ -43,7 +43,7 @@ from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
 from ish.application.ports.service_manager import ServiceError, ServiceState
-from ish.application.ports.vector_store import StoreTooNew
+from ish.application.ports.vector_store import StoreBusy, StoreTooNew
 from ish.application.preview import Whole
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
@@ -88,8 +88,6 @@ def chunk(symbol: str, line: int = 1, language: str = "python", **kw) -> Chunk:
 class FakeSession:
     """Stand in for the Ish session, with the real filter parser."""
 
-    passed_by = False
-
     def __init__(
         self,
         chunks: Sequence[Chunk] | None = None,
@@ -129,7 +127,7 @@ class FakeSession:
         self.outside: str | None = None
         self._fail_index = fail_index
         self._fail_search = fail_search
-        self.searched: list[tuple[str, bool]] = []
+        self.searched: list[str] = []
         self.indexed = 0
         # Set once the other program that holds the index ends, if there is one.
         self.other: threading.Event | None = None
@@ -156,6 +154,11 @@ class FakeSession:
         self.left: str | None = None
         self._pending = 0
         self.wrote_closed = False
+
+    refresh_waits = False
+
+    def hang_up(self) -> None:
+        """Hold no call of a daemon."""
 
     def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
         return self.settings.encodings
@@ -228,10 +231,10 @@ class FakeSession:
         missing = None if self._stored else no_index(self.path)
         return Reach(missing, missing is not None and self._beside, left=self.left)
 
-    def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
-        if stored and self.listing_hold is not None:
+    def chunks(self, query: str = "") -> list[Chunk]:
+        if self.listing_hold is not None:
             self.listing_hold.wait(timeout=THREAD_SECONDS)
-        if stored and not (self._stored or self._beside):
+        if not (self._stored or self._beside):
             return []
         keep = build_result_filter(self.filters_of(query), HOLDS)
         return [c for c in self._chunks if keep is None or keep(c)]
@@ -239,19 +242,18 @@ class FakeSession:
     def filters_of(self, query: str = "") -> Filters:
         return parse_query(query)[1].or_else(Filters())
 
-    def search(self, query: str, limit: int = 5, *, stored: bool = False):
+    def search(self, query: str, limit: int = 5):
         if self._fail_search:
             raise RuntimeError(self._fail_search)
         text, _ = parse_query(query)
-        self.searched.append((text, stored))
+        self.searched.append(text)
         return [Match(c, 0.9) for c in self.chunks(query) if text in c.symbol][:limit]
 
     def index(self, on_progress=None, *, wait: bool = True) -> int:
         assert not wait, "a window ends no wait of this call"
-        self.passed_by = self.other is not None and not self.other.is_set()
-        if self.passed_by:
+        if self.other is not None and not self.other.is_set():
             self.looks += 1
-            return self.held()
+            raise StoreBusy("Another ish writes the index.")
         self.indexed += 1
         if on_progress is not None:
             on_progress(Progress(EMBED, done=1, total=2))
@@ -287,14 +289,14 @@ class FakeSession:
         self.closed = True
 
     def entries(self, kind: str) -> list[dict]:
-        return self.listing(kind, stored=True)
+        return self.listing(kind)
 
     # Show and open a source as the session of a tree here does.
     preview = Ish.preview
     opening = Ish.opening
     whole = Ish.whole
 
-    def listing(self, kind: str, *, stored: bool = False) -> list[dict[str, object]]:
+    def listing(self, kind: str) -> list[dict[str, object]]:
         if self.listing_fails:
             raise RuntimeError("no index")
         names = {"types": ["code", "doc"], "labels": ["hwe", "sys"]}[kind]
@@ -617,9 +619,9 @@ class TestStartup:
         class Older(FakeSession):
             opened = False
 
-            def chunks(self, query: str = "", *, stored: bool = False) -> list[Chunk]:
+            def chunks(self, query: str = "") -> list[Chunk]:
                 self.opened = True
-                return super().chunks(query, stored=stored)
+                return super().chunks(query)
 
             def reach(self) -> Reach:
                 # Only an open finds a damaged index.
@@ -677,7 +679,7 @@ class TestStartup:
     def test_an_index_that_cannot_be_read_says_why(self, tmp_path: Path) -> None:
         session = FakeSession()
 
-        def broken(query: str = "", *, stored: bool = False) -> list[Chunk]:
+        def broken(query: str = "") -> list[Chunk]:
             raise RuntimeError("disk full")
 
         session.chunks = broken
@@ -736,7 +738,7 @@ class TestSearch:
             assert '<span class="ish-sym">beta</span>' in row
             assert '<span class="ish-lines">5-6</span>' in row
             assert 'aria-label="Score 0.90" style="--ish-fill: 90%"' in row
-            assert ("bet", True) in session.searched
+            assert "bet" in session.searched
             assert session.indexed == 0
 
         simulate(session, test, tmp_path)
@@ -763,7 +765,7 @@ class TestSearch:
             await ready(window)
             window._ready = False
             await typed(window, "bet", "beta")
-            assert ("bet", True) in session.searched
+            assert "bet" in session.searched
 
         simulate(session, test, tmp_path)
 
@@ -807,7 +809,7 @@ class TestSearch:
             await window.search_view.search("bet")
             await first
             assert labels(window) == ["beta"]
-            assert ("alp", False) not in session.searched
+            assert "alp" not in session.searched
 
         simulate(session, test, tmp_path)
 
@@ -838,9 +840,9 @@ class TestSearch:
             await ready(window)
             real = session.search
 
-            def slow(query: str, limit: int = 5, *, stored: bool = False):
+            def slow(query: str, limit: int = 5):
                 held.wait(2)
-                return real(query, limit, stored=stored)
+                return real(query, limit)
 
             await window.search_view.search_now("a")
             session.search = slow
@@ -2204,7 +2206,7 @@ class TestRemote:
             assert window.state.remote
             assert opened == ([1] if "ish remote login" in failure else [])
             await typed(window, "bet", "beta")
-            assert ("bet", True) in session.searched
+            assert "bet" in session.searched
 
         simulate(session, test, tmp_path, connect=connect)
 
@@ -2548,9 +2550,9 @@ class TestFilters:
         calls: list[str] = []
         real = session.listing
 
-        def counted(kind: str, *, stored: bool = False):
+        def counted(kind: str):
             calls.append(kind)
-            return real(kind, stored=stored)
+            return real(kind)
 
         session.listing = counted
 
@@ -2576,10 +2578,10 @@ class TestFilters:
         calls: list[str] = []
         real = session.listing
 
-        def slow(kind: str, *, stored: bool = False):
+        def slow(kind: str):
             calls.append(kind)
             held.wait(2)
-            return real(kind, stored=stored)
+            return real(kind)
 
         session.listing = slow
 
@@ -6850,7 +6852,7 @@ class TestARefreshBesideAnotherProgram:
             with user:
                 build = asyncio.create_task(view.build_index(tree))
             await self.waits(window, tree)
-            (session if opened else made[0]).left = text
+            (session if opened else made[-1]).left = text
             other.set()
             await build
             await until(

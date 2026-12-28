@@ -144,7 +144,7 @@ class StoreTooNew(StoreUnreadable):
 class StoreTooOld(StoreUnreadable):
     """Raise for a reader of an index with the tables of an older ish.
 
-    Only a refresh makes the tables of this ish, because a reader changes
+    Only an open to write makes the tables of this ish, because a reader changes
     nothing. *tree* is as for ``StoreTooNew``.
     """
 

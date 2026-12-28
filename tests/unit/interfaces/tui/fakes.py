@@ -71,8 +71,6 @@ class FakeSession:
     relies on rather than a copy of it.
     """
 
-    passed_by = False
-
     def __init__(
         self,
         chunks: Sequence[Chunk] | None = None,
@@ -96,6 +94,12 @@ class FakeSession:
         self.no_model = False
         self.broken: Exception | None = None
         self.prepared = 0
+        self._pending = False
+
+    refresh_waits = False
+
+    def hang_up(self) -> None:
+        """Hold no call of a daemon."""
 
     def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
         return self.settings.encodings
@@ -108,9 +112,11 @@ class FakeSession:
             raise LanguageModelError("No language model is set.")
 
     def refresh_pending(self):
+        self._pending = True
         return nullcontext()
 
     def refresh(self, on_progress=None) -> int:
+        self._pending = False
         if on_progress is not None:
             on_progress(Progress(EMBED, done=1, total=2))
         if self._fail:
@@ -138,10 +144,10 @@ class FakeSession:
         ]
         return [Match(c, 0.91) for c in chosen[:limit]]
 
-    def chunks(self, query: str = "", stored: bool = False) -> list[Chunk]:
+    def chunks(self, query: str = "") -> list[Chunk]:
         # Nothing was stored before this run. The tests that need a
         # stored index bring a session of their own.
-        if stored:
+        if self._pending:
             return []
         keep = build_result_filter(self.filters_of(query), HOLDS)
         return [c for c in self._chunks if keep is None or keep(c)]
@@ -340,7 +346,7 @@ class Session:
         return self.rereads.get(chunk.path, gone)
 
     def entries(self, kind: str) -> list[dict]:
-        return self.listing(kind, stored=True)
+        return self.listing(kind)
 
     # Show and open a source as the real session of each place does.
     _sent = RemoteIsh._sent
@@ -356,7 +362,7 @@ class Session:
             return Whole(self.wholes[chunk.path])
         return Whole(None, "The server runs ish 0.22.1, which has no read_file tool.")
 
-    def listing(self, kind: str, stored: bool = False) -> list[dict]:
+    def listing(self, kind: str) -> list[dict]:
         if self.listing_fails:
             raise RuntimeError("no index")
         names = {"types": ["code", "doc"], "labels": ["hwe", "sys"]}[kind]
@@ -372,7 +378,7 @@ class Server(Session):
     def entries(self, kind: str) -> list[dict]:
         return json.loads(self.listing(kind))["entries"]
 
-    def listing(self, kind: str, stored: bool = False) -> str:  # type: ignore[override]
+    def listing(self, kind: str) -> str:  # type: ignore[override]
         names = {"types": ["spec"], "labels": ["specs"]}[kind]
         entries = [{"name": name, "chunks": 3} for name in names]
         return json.dumps({"kind": kind, "entries": entries})

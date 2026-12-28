@@ -70,13 +70,12 @@ paths:
   option. No default, no fallback. A search
   never calls it: `Ish` builds the model on the first question.
 - `build_stores()` returns two things: the index a refresh may write, or
-  `None` when a search reads several indexes and may write to none, and the
+  `None` when nothing may be written, and the
   reader a search consults. `select_stores.select_stores()` decides which
   indexes it opens. `bootstrap` gives it the catalog and the `Stores`
-  over SQLite. It opens the one index that a refresh of the path writes
-  through `Stores.open()`, and every other index through `Stores.read()`.
-  When this process may not write that one index, it reads it too, and
-  `Search.build_index()` raises the `StoreUnwritable`. It
+  over SQLite. With `reads`, as each session of a stored tree gives it, it opens
+  every index through `Stores.read()`. Only a refresh leaves `reads` out. The
+  one index that it writes then opens through `Stores.open()`. It
   opens the index of the named tree only when that index exists, unless
   the caller passes `create`. Only `Ish.index()` and `refresh_indexes()`
   pass it.
@@ -189,8 +188,8 @@ paths:
   `stored.rules_trees()` asks the catalog which one holds the chunk, because
   each can leave out what the other holds. It compares `Chunk.identity`, and not
   the lines alone, because two parsers can give two chunks the same lines. The
-  outer tree decides a chunk that both hold, because the search refreshes its
-  index. The settings of the other trees and
+  outer tree decides a chunk that both hold, because a refresh of the path writes
+  its index. The settings of the other trees and
   of the session follow, for an index that is older than its config.
   `stored.text_tree()` keeps the includes in the outer tree. A config that no
   parser takes gives the settings of the session, with one warning. A session
@@ -202,16 +201,12 @@ paths:
   keeps an index: the one that the index records. A server refreshes no index
   that records another, such as the index of a plain folder above a repository.
   `Ish.kept_by()` reads the one index of the owner through `IndexCatalog.entry()`,
-  because a command calls it outside the listing of its search.
+  because a caller can be outside the listing of a search.
 - `Ish.left_out()` alone says that the index above holds nothing of a folder.
   Give it the results of each search or listing of the folder, because a source
   beside the tree can give all of them. It asks `IndexCatalog.holds_below()`,
   which reads no name outside the folder. It names `unignore` only where git
   can hide the folder.
-- A run of the CLI with `--refresh` calls `Ish.take_as_current()`, because a
-  second walk of the tree finds nothing. A window that opens later on such a
-  line refreshes its tree itself. Give its session the settings of
-  `opening.after_a_refresh()`.
 - `warn_of_unheeded()` alone says that such an option does not count, once in
   a process for each option. It names the source and the file to use, and never
   the value.

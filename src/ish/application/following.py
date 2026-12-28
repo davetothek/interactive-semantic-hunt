@@ -5,7 +5,7 @@ interface draws them as it draws a refresh of its own process.
 """
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 from ish.application.ports.daemon import (
@@ -13,6 +13,7 @@ from ish.application.ports.daemon import (
     Phase,
     Problem,
     ProblemKind,
+    StateCallback,
     TreeState,
 )
 from ish.application.problems import text_of
@@ -84,6 +85,44 @@ def refreshed(
             raise KeyboardInterrupt(GOES_ON) from None
         raise
     return problems
+
+
+def used(
+    daemon: Daemon,
+    trees: Sequence[Path],
+    due: Collection[Path],
+    on_progress: ProgressCallback,
+    on_state: StateCallback,
+) -> None:
+    """Say that a program uses the indexes of *trees*, and follow each round to come.
+
+    The daemon builds none of them. *due* names those that the caller wants read
+    again now. Ask for a round of each of these, and of each one that waits or
+    runs, because such a call says when the round ends. An index whose last round
+    failed keeps its wait, so ask for no round of it.
+
+    Give each step to *on_progress*, whose error ends the following alone. Give
+    *on_state* each state, the last one of each index too.
+    """
+    states = daemon.status(trees).trees
+    follows = [
+        state.tree
+        for state in states
+        if state.problem is None
+        and (state.tree in due or state.phase is not Phase.IDLE)
+    ]
+    rest = [tree for tree in trees if tree not in follows]
+    for state in daemon.watch(rest) if rest else ():
+        on_state(state)
+
+    def follow(state: TreeState) -> None:
+        on_state(state)
+        step = _step_of(state, QUEUED)
+        if step is not None:
+            on_progress(_placed(step, state.tree, follows))
+
+    if follows:
+        daemon.index(follows, create=False, on_state=follow)
 
 
 def _step_of(state: TreeState, waits: str) -> Progress | None:

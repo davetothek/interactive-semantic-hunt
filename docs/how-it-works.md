@@ -150,10 +150,8 @@ Latin letter, so `male` also finds `måle`. These limits apply:
   find `måle` there.
 
 An index that an earlier release wrote holds other words for a name with a
-letter past ASCII. The first refresh writes them again and embeds nothing. A
-search of a parent directory refreshes none of the indexes below it. Run
-`ish index` in each tree that no `ish-daemon` keeps. An index that ish cannot
-write keeps its words.
+letter past ASCII. The first refresh writes them again and embeds nothing. An
+index that ish cannot write keeps its words.
 
 A query becomes a safe FTS5 expression. Each word is quoted, and the words
 are joined with `OR`:

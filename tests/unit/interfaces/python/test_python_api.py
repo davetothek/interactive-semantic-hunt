@@ -214,25 +214,11 @@ class TestWhoKeepsTheTrees:
         assert "without refreshing" not in caplog.text
         assert checks[0].detail == f"{parent}: 2 chunks in 2 files."
 
-    def test_the_warning_names_the_tree_no_server_keeps(
-        self, parent: Path, caplog
-    ) -> None:
-        self._keep(parent / "a")
-        with Ish(parent, settings=Settings(git=False)) as ish:
-            with caplog.at_level("WARNING"):
-                ish.search("a")
-        assert "Reading 1 stored index under" in caplog.text
-        assert str(parent / "b") in caplog.text
-        assert str(parent / "a") + "," not in caplog.text
-
-    def test_a_stale_status_keeps_nothing(self, parent: Path, caplog) -> None:
+    def test_a_stale_status_keeps_nothing(self, parent: Path) -> None:
         self._keep(parent / "a")
         self._keep(parent / "b", updated=time.time() - heartbeat.STALE_SECONDS - 1)
         with Ish(parent, settings=Settings(git=False)) as ish:
             assert ish.keepers().unkept == [parent / "b"]
-            with caplog.at_level("WARNING"):
-                ish.search("a")
-        assert str(parent / "b") in caplog.text
 
     def test_index_refreshes_each_tree_and_waits_for_each(
         self, parent: Path, caplog
@@ -330,11 +316,14 @@ class TestListing:
         assert found["manual"] == 1
         assert found["doc"] == found["config"] == found["bench"] == 0
 
-    def test_the_entries_are_the_stored_listing(
+    def test_the_entries_are_the_listing_of_what_is_there(
         self, project: Path, settings: Settings, offline
     ) -> None:
         with Ish(project, settings=settings) as ish:
-            assert ish.entries("types") == ish.listing("types", stored=True)
+            before = ish.entries("types")
+            assert not any(entry["chunks"] for entry in before)
+            listed = ish.listing("types")
+            assert ish.entries("types") == listed != before
 
     def test_labels_come_from_sources_and_globs(
         self, project: Path, settings: Settings, offline
@@ -383,18 +372,18 @@ class TestListing:
         self, project: Path, settings: Settings, offline
     ) -> None:
         """A filtered listing named every other label with a count of 0."""
-        with Ish(project, settings=settings) as ish:
-            whole = ish.listing("labels", stored=True)
-            narrowed = ish.listing("labels", type=["code"], stored=True)
+        with Ish(project, settings=settings) as ish, ish.refresh_pending():
+            whole = ish.listing("labels")
+            narrowed = ish.listing("labels", type=["code"])
         assert {e["name"] for e in whole} == {"board", "fw", "guides"}
         assert all(e["chunks"] == 0 for e in whole)
         assert narrowed == []
 
-    def test_a_stored_listing_refreshes_nothing(
+    def test_a_listing_during_the_first_fill_refreshes_nothing(
         self, project: Path, settings: Settings, offline
     ) -> None:
-        with Ish(project, settings=settings) as ish:
-            found = ish.listing("types", stored=True)
+        with Ish(project, settings=settings) as ish, ish.refresh_pending():
+            found = ish.listing("types")
             assert ish._indexed is False
         assert sum(int(str(e["chunks"])) for e in found) == 0
 
@@ -492,18 +481,22 @@ class TestReadingWhatIsStored:
     runs, so the read must cost no scan and no embedding.
     """
 
-    def test_a_stored_listing_of_a_new_tree_is_empty(self, project: Path) -> None:
+    def test_a_listing_during_the_first_fill_is_empty(self, project: Path) -> None:
         ish = _ish(project)
         try:
-            assert ish.chunks(stored=True) == []
+            with ish.refresh_pending():
+                assert ish.chunks() == []
             assert ish._indexed is False
         finally:
             ish.close()
 
-    def test_a_stored_search_does_not_index(self, project: Path, offline) -> None:
+    def test_a_search_during_the_first_fill_does_not_index(
+        self, project: Path, offline
+    ) -> None:
         ish = _ish(project)
         try:
-            assert ish.search("parse", stored=True) == []
+            with ish.refresh_pending():
+                assert ish.search("parse") == []
             assert ish._indexed is False
         finally:
             ish.close()
@@ -514,9 +507,9 @@ class TestReadingWhatIsStored:
         ish = _ish(project)
         try:
             ish.index()
-            held = ish.chunks(stored=True)
+            held = ish.chunks()
             assert held == ish.chunks()
-            assert ish.search("parse", stored=True) == ish.search("parse")
+            assert ish.search("parse") == ish.search("parse")
         finally:
             ish.close()
 
@@ -554,27 +547,18 @@ class TestKeptByAServer:
         heartbeat.write(heartbeat.status_for(project), status)
         return status
 
-    def test_a_refresh_reads_what_the_server_wrote(
-        self, project: Path, offline, monkeypatch, caplog
+    def test_a_refresh_of_a_kept_tree_asks_the_daemon(
+        self, project: Path, offline
     ) -> None:
-        from ish.application.search import Search
-
         with self._stored(project) as ish:
             held = ish.index()
         self._keep(project)
-        walked: list[Path] = []
-        monkeypatch.setattr(
-            Search,
-            "build_index",
-            lambda self, root, on_progress=None: walked.append(root) or 0,
-        )
-        with self._stored(project) as ish, caplog.at_level("INFO", logger="ish"):
-            assert ish.refresh() == held > 0
-            assert ish._indexed is True
+        local = bootstrap.build_daemon()
+        local.asked.clear()
+        with self._stored(project) as ish:
             assert ish.kept_by() is not None
-            ish.refresh()
-        assert walked == []
-        assert caplog.text.count("ish-daemon keeps") == 1
+            assert ish.refresh() == held > 0
+        assert local.asked == [[project]]
 
     def test_a_stale_server_is_read_past(self, project: Path, offline) -> None:
         self._keep(project, updated=0.0)
@@ -1951,11 +1935,11 @@ class TestAReadBuildsNoIndex:
             lambda ish: ish.status(),
             lambda ish: ish.held(),
             lambda ish: ish.chunks(),
-            lambda ish: ish.chunks(stored=True),
+            lambda ish: ish.chunks(),
             lambda ish: ish.listing("types"),
-            lambda ish: ish.listing("sources", stored=True),
+            lambda ish: ish.listing("sources"),
             lambda ish: ish.search("configure"),
-            lambda ish: ish.search("configure", stored=True),
+            lambda ish: ish.search("configure"),
             lambda ish: ish.complete("type:d"),
             lambda ish: ish.candidates("type:d"),
             lambda ish: ish.warm(),
@@ -2404,7 +2388,7 @@ class TestTheSessionMarksTheRefresh:
     run a second refresh beside it.
     """
 
-    def test_a_question_does_not_refresh_once_a_refresh_is_marked(
+    def test_a_question_fills_nothing_once_a_refresh_is_marked(
         self, tmp_path: Path, monkeypatch
     ) -> None:
         ish = _ish(tmp_path)
@@ -2412,20 +2396,20 @@ class TestTheSessionMarksTheRefresh:
         monkeypatch.setattr(Ish, "refresh", lambda self, *a: refreshed.append(1))
         with ish.refresh_pending():
             assert ish.refreshing
-            ish._ensure_indexed()
+            ish._fill()
         assert not ish.refreshing
         # The caller refreshes the session on a thread of its own, also
         # after this refresh.
-        ish._ensure_indexed()
+        ish._fill()
         assert refreshed == []
 
-    def test_an_unmarked_session_refreshes_on_the_first_question(
+    def test_an_unmarked_session_in_memory_fills_on_the_first_question(
         self, tmp_path: Path, monkeypatch
     ) -> None:
         ish = _ish(tmp_path)
         refreshed: list[int] = []
         monkeypatch.setattr(Ish, "refresh", lambda self, *a: refreshed.append(1))
-        ish._ensure_indexed()
+        ish._fill()
         assert refreshed == [1]
 
     def test_the_reach_says_that_a_refresh_runs(self, tmp_path: Path) -> None:

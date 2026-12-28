@@ -308,14 +308,16 @@ class TestForgetIndex:
         assert middle.stored()
         assert not middle.has_own_index()
         assert middle.own_chunks() == 0
-        middle.refresh()
+        middle.chunks()
         middle.status()
-        middle.close()
         assert not stores["mid"].exists()
         assert {p.name for p in stores[""].parent.glob("*.db")} == files - {
             stores["mid"].name
         }
         assert {name: stores[name].stat().st_mtime_ns for name in kept} == kept
+        middle.refresh()
+        middle.close()
+        assert not stores["mid"].exists()
 
     def test_a_tree_named_with_uri_characters_counts_and_forgets(
         self, tmp_path

@@ -141,6 +141,7 @@ def build_daemon(monkeypatch):
 
     def build(settings=None, *, starter=None) -> LocalDaemon:
         local.settings = settings or local.settings
+        local.starts = starter is not None
         return local
 
     monkeypatch.setattr(bootstrap, "build_daemon", build)

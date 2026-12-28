@@ -172,7 +172,7 @@ def test_the_reindex_of_the_settings_counts_too(
 @pytest.mark.parametrize("here", [False, True])
 def test_an_open_session_reads_what_the_refresh_wrote(tree: Path, here: bool) -> None:
     with Ish(tree) as ish:
-        assert len(ish.chunks()) == 2
+        assert len(ish.chunks()) == 1
         write(tree, "third")
         assert ish.index(here=here) == 3
         assert len(ish.chunks()) == 3
@@ -352,17 +352,16 @@ class TestAnIndexThatAnotherProgramWrites:
     def test_a_person_waits_and_hears_why(self, tree: Path, caplog) -> None:
         with Ish(tree) as ish:
             assert ish.index() == 2
-            assert not ish.passed_by
         said = "Another ish refreshes it. Waiting until it ends."
         assert [r.getMessage() for r in caplog.records].count(said) == 1
 
     def test_a_window_does_not_wait(self, tree: Path) -> None:
         steps: list[Progress] = []
         with Ish(tree) as ish:
-            assert ish.index(wait=False) == 1
-            assert ish.passed_by
+            with pytest.raises(StoreBusy, match="Another ish refreshes it."):
+                ish.index(wait=False)
+            assert ish.held() == 1
             assert ish.index(steps.append, wait=False) == 2
-            assert not ish.passed_by
         assert steps[0] == Progress(WAIT)
 
 

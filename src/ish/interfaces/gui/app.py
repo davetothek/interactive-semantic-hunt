@@ -631,7 +631,7 @@ class Window:
         await self.trees_view.show_tree_status()
 
     def _held(self) -> list[Chunk]:
-        return self.session.chunks(stored=True)
+        return self.session.chunks()
 
     # ------------------------------------------------------------------
     # The editor

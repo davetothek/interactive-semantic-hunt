@@ -7,19 +7,32 @@ import pytest
 
 from ish.application.freshness import (
     REFRESHING,
+    Freshness,
+    Heard,
+    State,
     ago,
+    converted_now,
+    freshness_of,
     last_check,
     missing_packages,
     newer_division,
     no_daemon,
     no_index,
     not_indexed,
-    not_kept,
     not_refreshed,
     old_service,
 )
 from ish.application.ports.channel import Obstacle
-from ish.application.ports.daemon import Absence, NoDaemon
+from ish.application.ports.daemon import (
+    Absence,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
+from ish.application.problems import text_of
+from ish.application.progress import EMBED, READ
 
 TREE = Path("/tmp/tree/repo")
 NOW = 1_800_000_000.0
@@ -91,19 +104,219 @@ class TestTheAgeOfAnIndex:
         assert last_check([NOW + 2 * HOUR], NOW) == "0 s ago"
 
 
-class TestIndexesThatNobodyKeeps:
-    def test_one(self) -> None:
-        assert not_kept(TREE, {TREE / "a": NOW - 3 * HOUR}, NOW) == (
-            f"Reading 1 stored index under {TREE} that no ish-daemon keeps current, "
-            f"without refreshing them: {TREE / 'a'}. Last complete check: 3 h ago. "
-            "Pass --refresh to bring them up to date first."
+def said_of(
+    checked: float | None,
+    state: TreeState | None = None,
+    *,
+    absent: NoDaemon | None = None,
+    service: str | None = None,
+    interval: float = 30.0,
+    missed: float | None = None,
+) -> tuple[State, str | None]:
+    """Return what a read of ``TREE`` says, after an answer of the daemon at NOW."""
+    states = {} if state is None else {state.tree: state}
+    heard = Heard(NOW, states, absent, service, missed)
+    found = freshness_of(
+        {TREE: checked},
+        heard,
+        now=NOW,
+        interval=interval,
+        log=Path("/log"),
+        text_of=text_of,
+    )
+    return found.state, found.text
+
+
+def failed(kind: ProblemKind) -> TreeState:
+    return TreeState(TREE, problem=Problem(kind, {"said": "It went wrong."}))
+
+
+OLD = f"The index of {TREE} was checked 3 h ago."
+AS_IT_IS = "This result comes from the index as it is now."
+
+
+class TestTheAgeOfAnIndexThatIsRead:
+    @pytest.mark.parametrize("seconds", [0.0, 119.0, -HOUR])
+    def test_a_current_one_says_nothing(self, seconds: float) -> None:
+        assert said_of(NOW - seconds, TreeState(TREE)) == (State.CURRENT, None)
+
+    def test_a_long_interval_makes_an_old_check_a_current_one(self) -> None:
+        old = NOW - HOUR
+        assert said_of(old, TreeState(TREE), interval=2 * HOUR)[0] is State.CURRENT
+        assert said_of(old, TreeState(TREE), interval=60.0)[0] is State.BEHIND
+
+    def test_the_daemon_checks_an_old_one_now(self) -> None:
+        assert said_of(NOW - 3 * HOUR, TreeState(TREE)) == (
+            State.BEHIND,
+            f"{OLD} The ish daemon checks it now.",
         )
 
-    def test_several_give_the_age_of_the_oldest(self) -> None:
-        checks = {TREE / "a": NOW - 60, TREE / "b": NOW - 3 * HOUR}
-        said = not_kept(TREE, checks, NOW)
-        assert said.startswith(f"Reading 2 stored indexes under {TREE} that no")
-        assert "Last complete check of the oldest: 3 h ago." in said
+    def test_a_daemon_that_refreshes_nothing_by_itself_checks_nothing(self) -> None:
+        old = NOW - 3 * HOUR
+        assert said_of(old, TreeState(TREE), interval=0)[1] == OLD
+        runs = TreeState(TREE, phase=Phase.REFRESHING)
+        assert (
+            said_of(old, runs, interval=0)[1] == f"{OLD} The ish daemon checks it now."
+        )
+
+    def test_with_no_answer_yet_it_says_the_age_alone(self) -> None:
+        assert said_of(NOW - 3 * HOUR) == (State.BEHIND, OLD)
+        found = freshness_of(
+            {TREE: NOW - 3 * HOUR},
+            None,
+            now=NOW,
+            interval=30.0,
+            log=Path("/log"),
+            text_of=text_of,
+        )
+        assert found == Freshness(State.BEHIND, OLD)
+
+    @pytest.mark.parametrize(
+        ("stage", "step"),
+        [(READ, "reading 120 of 800 files"), (EMBED, "embedded 120 of 800 chunks")],
+    )
+    def test_a_refresh_that_runs_shows_its_step(self, stage: str, step: str) -> None:
+        runs = TreeState(TREE, Phase.REFRESHING, stage, done=120, total=800)
+        state, said = said_of(NOW - 60, runs)
+        assert state is State.REFRESHING
+        assert said is not None
+        assert said.startswith(f"The ish daemon refreshes the index of {TREE}: {step}")
+        assert said.endswith(f". {AS_IT_IS}")
+
+    def test_a_refresh_that_ended_since_the_answer_is_no_news(self) -> None:
+        runs = TreeState(TREE, Phase.REFRESHING, READ, done=1, total=8)
+        assert said_of(NOW + 1, runs) == (State.CURRENT, None)
+
+    def test_a_first_refresh_that_runs_says_so_too(self) -> None:
+        runs = TreeState(TREE, Phase.REFRESHING, READ, done=1, total=8)
+        said = said_of(None, runs)[1]
+        assert said is not None
+        assert said.startswith(
+            f"The index of {TREE} can be incomplete. The ish daemon refreshes the index"
+        )
+
+    def test_one_with_no_complete_check_can_be_incomplete(self) -> None:
+        assert said_of(None, TreeState(TREE)) == (
+            State.BEHIND,
+            f"The index of {TREE} can be incomplete. The ish daemon checks it now.",
+        )
+
+    def test_the_trees_before_it_are_named(self) -> None:
+        waits = TreeState(TREE, Phase.WAITING, behind=(Path("/a"), Path("/b")))
+        assert said_of(NOW - 3 * HOUR, waits) == (
+            State.BEHIND,
+            f"{OLD} The ish daemon refreshes /a, /b first.",
+        )
+
+    def test_with_no_daemon_it_names_the_command(self) -> None:
+        absent = NoDaemon(Absence.NEVER)
+        assert said_of(NOW - 60, absent=absent) == (State.CURRENT, None)
+        assert said_of(NOW - 3 * HOUR, absent=absent) == (
+            State.BEHIND,
+            f"{OLD} {not_indexed(absent, TREE, Path('/log'))}",
+        )
+
+    @pytest.mark.parametrize("asked", [60.0, 5.0])
+    def test_a_refresh_that_no_daemon_did_is_named_at_once(self, asked: float) -> None:
+        absent = NoDaemon(Absence.NEVER)
+        assert said_of(NOW - 60, absent=absent, missed=NOW - asked) == (
+            State.BEHIND,
+            f"The index of {TREE} was checked 60 s ago. "
+            f"{not_indexed(absent, TREE, Path('/log'))}",
+        )
+
+    def test_a_check_after_such_a_refresh_makes_the_index_current(self) -> None:
+        absent = NoDaemon(Absence.NEVER)
+        found = said_of(NOW - 4, absent=absent, missed=NOW - 5)
+        assert found == (State.CURRENT, None)
+
+    def test_a_failure_gives_the_reason_and_the_age(self) -> None:
+        assert said_of(NOW - 3 * HOUR, failed(ProblemKind.OTHER)) == (
+            State.FAILED,
+            f"The last refresh of {TREE} failed: It went wrong. "
+            "This result comes from the index of 3 h ago.",
+        )
+
+    def test_a_failure_of_a_first_index(self) -> None:
+        assert said_of(None, failed(ProblemKind.OTHER))[1] == (
+            f"The last refresh of {TREE} failed: It went wrong. "
+            "This result comes from an index that can be incomplete."
+        )
+
+    @pytest.mark.parametrize("kind", [ProblemKind.EMBEDDER, ProblemKind.SOURCE])
+    def test_a_failure_of_the_environment_names_the_restart(self, kind) -> None:
+        said = said_of(NOW - 3 * HOUR, failed(kind))[1]
+        assert said is not None
+        assert said.endswith("To try again from this terminal, run: ish daemon restart")
+
+    def test_an_index_that_another_program_writes_waits(self) -> None:
+        assert said_of(NOW - 60, failed(ProblemKind.LOCK)) == (
+            State.HELD,
+            f"It went wrong. {AS_IT_IS}",
+        )
+
+    def test_an_index_that_this_ish_must_not_write_keeps_its_text(self) -> None:
+        left = failed(ProblemKind.LEFT)
+        assert said_of(NOW - 60, left) == (State.LEFT, "It went wrong.")
+
+    def test_a_service_of_an_older_ish_is_named_too(self) -> None:
+        fresh = said_of(NOW, TreeState(TREE), service="The service is old.")
+        assert fresh == (State.CURRENT, "The service is old.")
+        said = said_of(NOW - 3 * HOUR, service="The service is old.")[1]
+        assert said == f"{OLD} The service is old."
+
+    def test_of_several_the_worst_one_speaks(self) -> None:
+        one, two, three = Path("/one"), Path("/two"), Path("/three")
+        states = {
+            two: TreeState(two, problem=Problem(ProblemKind.OTHER, {"said": "x"}))
+        }
+
+        def spoken(checks: dict[Path, float | None], heard: Heard) -> str:
+            found = freshness_of(
+                checks,
+                heard,
+                now=NOW,
+                interval=30.0,
+                log=Path("/log"),
+                text_of=text_of,
+            )
+            return found.text or ""
+
+        checks = {one: NOW - 3 * HOUR, two: NOW - 60, three: NOW - 9 * HOUR}
+        assert spoken(checks, Heard(NOW, states)).startswith("The last refresh of /two")
+        assert spoken(checks, Heard(NOW)) == "The index of /three was checked 9 h ago."
+        assert spoken({**checks, one: None}, Heard(NOW)) == (
+            "The index of /one can be incomplete."
+        )
+
+    @pytest.mark.parametrize("kind", [ProblemKind.LEFT, ProblemKind.SOURCE])
+    def test_a_source_never_hides_that_the_tree_is_old(self, kind) -> None:
+        source = Path("/source")
+        problem = Problem(kind, {"said": "It went wrong."})
+        heard = Heard(NOW, {source: TreeState(source, problem=problem)}, service="Old.")
+
+        def found(checked: float | None) -> Freshness:
+            return freshness_of(
+                {} if checked is None else {TREE: checked},
+                heard,
+                beside={source: NOW - 3},
+                now=NOW,
+                interval=30.0,
+                log=Path("/log"),
+                text_of=text_of,
+            )
+
+        assert found(NOW - 3 * HOUR) == Freshness(State.BEHIND, f"{OLD} Old.")
+        for checked in (NOW - 60, None):
+            one = found(checked)
+            assert one.state is State.CURRENT
+            assert "It went wrong." in (one.text or "")
+            assert (one.text or "").endswith(" Old.")
+
+    def test_an_index_whose_tables_are_made_anew(self) -> None:
+        assert converted_now(TREE) == (
+            f"An older ish wrote the index of {TREE}. The ish daemon converts it now."
+        )
 
 
 class TestNoDaemonThatAnswers:

@@ -77,15 +77,16 @@ class TestAPassWithNoChange:
             reader.close()
         assert int(mark_of(tree).read_text()) >= int(older) + HOUR
 
-    def test_a_search_of_the_tree_counts_and_one_of_a_folder_does_not(
-        self, tree
-    ) -> None:
+    def test_a_refresh_of_a_folder_counts_and_a_search_does_not(self, tree) -> None:
         older = age(tree, HOUR)
         with Ish(tree / "sub") as ish:
             assert ish.search("second")
         assert mark_of(tree).read_text() == older
         with Ish(tree) as ish:
             assert ish.search("second")
+        assert mark_of(tree).read_text() == older
+        with Ish(tree / "sub") as ish:
+            ish.refresh()
         assert mark_of(tree).read_text() != older
 
     def test_a_run_that_somebody_kills_does_not_count(self, tree) -> None:
@@ -93,10 +94,10 @@ class TestAPassWithNoChange:
         (tree / "third.py").write_text("def third():\n    return 3\n")
         paused = PausedRefresh(tree, EMBEDDING)
         try:
-            # The search passes by the index that the other run holds.
+            # The daemon passes by the index that the other run holds.
             with Ish(tree) as ish:
                 ish.refresh()
-                assert ish.passed_by
+                assert ish.refresh_waits
         finally:
             paused.kill()
         assert mark_of(tree).read_text() == older
@@ -117,12 +118,12 @@ class TestWhatAPersonSees:
     def test_a_search_of_a_parent_says_it(self, tree, caplog, capsys) -> None:
         age(tree, 3 * HOUR)
         assert main(["first", str(tree.parent)]) == 0
-        assert "Last complete check: 3 h ago." in caplog.text
+        assert f"The index of {tree} was checked 3 h ago." in caplog.text
         assert "first.py" in capsys.readouterr().out
         caplog.clear()
         mark_of(tree).unlink()
         assert main(["first", str(tree.parent)]) == 0
-        assert "Last complete check: not on record." in caplog.text
+        assert f"The index of {tree} can be incomplete." in caplog.text
 
     def test_an_index_of_a_newer_ish_does_not_count(self, tree) -> None:
         """No search reads it, so the status gives the age of the first index."""

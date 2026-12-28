@@ -14,8 +14,6 @@ from ish.interfaces.refresher import Refresher
 class Session:
     """Record what the refresh asks of the session, in order."""
 
-    passed_by = False
-
     def __init__(self, reach: Reach | None = None, failure: str = "") -> None:
         self.done: list[str] = []
         self.reached = reach or Reach()
@@ -24,6 +22,11 @@ class Session:
         # Set when the refresh may end.
         self.release = threading.Event()
         self.release.set()
+
+    refresh_waits = False
+
+    def hang_up(self) -> None:
+        """Hold no call of a daemon."""
 
     def refresh_pending(self) -> ExitStack:
         self.done.append("pending")
@@ -206,14 +209,14 @@ class TestAStoppedRefreshEndsQuietly:
 
 
 class Held(Session):
-    """Pass the first refreshes by, because another program holds the index."""
+    """Refresh nothing at first, because another program holds the index."""
 
     def __init__(self, times: int) -> None:
         super().__init__()
         self.times = times
 
     @property
-    def passed_by(self) -> bool:  # type: ignore[override]
+    def refresh_waits(self) -> bool:  # type: ignore[override]
         return self.done.count("refresh") <= self.times
 
 

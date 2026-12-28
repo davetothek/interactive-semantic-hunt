@@ -14,6 +14,7 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from ish.application import named_servers
+from ish.application.freshness import Freshness, State
 from ish.application.ports.daemon import Phase, TreeState
 from ish.settings import Settings
 
@@ -23,9 +24,8 @@ class Index(StrEnum):
 
     ``WAITING`` is an index whose refresh by the daemon comes later.
     ``UP_TO_DATE`` is an index that a refresh just finished or that a live
-    server keeps. ``INDEXED`` is an index that exists, and that nothing
-    keeps current. ``LEFT`` is an index that this ish must not write, and that
-    a search still reads.
+    server keeps. ``INDEXED`` is an index that exists, and that is old. ``LEFT``
+    is an index that this ish must not write, and that a search still reads.
     """
 
     OPENING = "opening the index"
@@ -57,6 +57,11 @@ class Reached(Protocol):
         """Return why the refresh left the index as it is, or None."""
         ...
 
+    @property
+    def freshness(self) -> Freshness | None:
+        """Return how fresh the index is, or None when nobody can tell."""
+        ...
+
 
 # The side of a tree that this machine holds.
 THIS_MACHINE = "this machine"
@@ -71,12 +76,28 @@ def index_words(state: Index) -> str:
 
 
 def state_of(reach: Reached) -> Index:
-    """Return the state of the index that a read reaches, once it is current."""
+    """Return the state of the index that a read reaches, once its refresh ended."""
     if reach.empty:
         return Index.NO_INDEX
     if reach.partial:
         return Index.PARTIAL
-    return Index.UP_TO_DATE if reach.left is None else Index.LEFT
+    if reach.left is not None:
+        return Index.LEFT
+    return (
+        Index.UP_TO_DATE
+        if reach.freshness is None
+        else _IN_WORDS[reach.freshness.state]
+    )
+
+
+_IN_WORDS = {
+    State.CURRENT: Index.UP_TO_DATE,
+    State.BEHIND: Index.INDEXED,
+    State.REFRESHING: Index.REFRESHING,
+    State.LEFT: Index.LEFT,
+    State.FAILED: Index.FAILED,
+    State.HELD: Index.WAITING,
+}
 
 
 def state_in_daemon(state: TreeState) -> Index:

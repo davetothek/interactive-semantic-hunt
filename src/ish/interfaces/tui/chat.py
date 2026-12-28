@@ -899,7 +899,7 @@ class ChatApp(Framed[Switch | None]):
         """Say that the refresh ended, from its thread."""
         self._from_thread(self.refreshed, state_of(reach))
         said = reach.missing if self.arrived else None
-        for text in (said, reach.left):
+        for text in (said, reach.left, reach.aged):
             if text is not None:
                 self._from_thread(self.show_notice, text)
 
@@ -966,7 +966,7 @@ class ChatApp(Framed[Switch | None]):
         self._index = state
         self.call_later(self._ask_handed_over)
         self.show_status()
-        if self._refresh_worked:
+        if self._refresh_worked and state is Index.UP_TO_DATE:
             self.notify(UP_TO_DATE)
 
     def show_refresh_failed(self, error: str) -> None:
