@@ -6,6 +6,7 @@ from ish.application.progress import (
     DISCOVER,
     EMBED,
     FAILED,
+    LEFT,
     QUEUED,
     READ,
     READY,
@@ -30,6 +31,7 @@ class TestRendering:
 
     def test_failed(self) -> None:
         assert str(Progress(FAILED)) == "Cannot refresh the index"
+        assert str(Progress(LEFT)) == "Leaving the index as it is"
 
     def test_read(self) -> None:
         assert str(Progress(READ, done=3, total=9)) == "Reading 3 of 9 files"

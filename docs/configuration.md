@@ -805,7 +805,7 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
 - A config file that ish cannot read, such as one with a syntax error, stops the
   refresh of its own tree. So does a value that ish cannot use, such as a wrong
   regular expression in `exclude`, and an embedding model that is not on the
-  machine. `--refresh`, `ish daemon`, and `ish mcp` name the tree in one warning
+  machine. `--refresh` and `ish daemon` name the tree in one warning
   and refresh the other trees.
 
 ## Read more of each chunk

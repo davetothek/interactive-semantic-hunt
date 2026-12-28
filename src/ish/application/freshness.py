@@ -114,6 +114,16 @@ def last_check(checks: Collection[float | None], now: float) -> str:
     return f"{ago(max(0.0, now - min(times)))} ago"
 
 
+def age_alone(checks: Collection[float | None], now: float) -> str:
+    """Return how old an index is, for a client on another machine.
+
+    Name no tree, no process, and no reason, which are for the operator alone.
+    """
+    if None in checks:
+        return "The index has no complete check on record, so it can be incomplete."
+    return f"The index was checked {last_check(checks, now)}."
+
+
 RESTART = "To start it again, run: ish daemon restart"
 
 END_BY_HAND = (
@@ -244,6 +254,29 @@ def is_watched(tree: Path) -> str:
 BEHIND_SECONDS = 120.0
 """How old the last complete check of an index can be before a read names its age."""
 
+HEARD_SECONDS = 120.0
+"""How long a read repeats what the daemon does now, or a reason of ``_PASSING``.
+
+A daemon that ended or that answers again says nothing by itself. A program that goes
+on reading hears of the daemon again before this time is over.
+"""
+
+_PASSING = {
+    Absence.NONE,
+    Absence.UNANSWERED,
+    Absence.LOST,
+    Absence.UNREACHABLE,
+    Absence.SILENT,
+    Absence.FULL,
+    Absence.STOPPING,
+    Absence.REFUSED,
+}
+"""Why no daemon answered, where the reason can end while nobody tells this program.
+
+Any other reason, such as the option ``never``, holds until somebody changes it. So
+each read gives it, also one of an agent that searches once an hour.
+"""
+
 
 class State(StrEnum):
     """How fresh an index is, the worst one last."""
@@ -340,9 +373,16 @@ def _one_of(
 ) -> Freshness:
     """Return how fresh the index of *tree* is."""
     state = None if heard is None else heard.states.get(tree)
-    if state is not None and checked is not None and heard and checked > heard.at:
+    absent = None if heard is None else heard.absent
+    late = heard is not None and now - heard.at > HEARD_SECONDS
+    if heard is not None and state is not None:
         # A round ended after the daemon said this.
-        state = None
+        ended = checked is not None and checked > heard.at
+        failed = (
+            state.problem is not None and state.problem.kind is not ProblemKind.LOCK
+        )
+        if ended or (not failed and late):
+            state = None
     age = "" if checked is None else ago(max(0.0, now - checked))
     # A first run that somebody stopped, or an ish that records no check.
     partial = f"The index of {tree} can be incomplete. "
@@ -360,14 +400,24 @@ def _one_of(
         if missed is None or checked > missed:
             return Freshness()
     said = f"The index of {tree} was checked {age} ago." if age else partial.strip()
-    if heard is not None and heard.absent is not None:
-        said += f" {not_indexed(heard.absent, tree, log)}"
+    if absent is not None and not (late and _can_pass(absent)):
+        said += f" {not_indexed(absent, tree, log)}"
     elif state is not None and state.behind:
         first = named_trees(state.behind)
         said += f" The ish daemon refreshes {first} first."
     elif state is not None and (interval > 0 or state.phase is not Phase.IDLE):
         said += " The ish daemon checks it now."
     return Freshness(State.BEHIND, said)
+
+
+def _can_pass(absent: NoDaemon) -> bool:
+    """Return whether the reason in *absent* can end with no word to this program.
+
+    An address where nobody listens can get a daemon. Any other obstacle, such as a
+    socket path that is too long, stays until somebody changes it.
+    """
+    obstacle = absent.fields.get("obstacle", "absent")
+    return absent.kind in _PASSING and obstacle == "absent"
 
 
 def _failed(

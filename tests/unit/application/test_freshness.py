@@ -6,6 +6,7 @@ from typing import get_args
 import pytest
 
 from ish.application.freshness import (
+    HEARD_SECONDS,
     REFRESHING,
     Freshness,
     Heard,
@@ -112,14 +113,15 @@ def said_of(
     service: str | None = None,
     interval: float = 30.0,
     missed: float | None = None,
+    later: float = 0.0,
 ) -> tuple[State, str | None]:
-    """Return what a read of ``TREE`` says, after an answer of the daemon at NOW."""
+    """Return what a read of ``TREE`` says, *later* than an answer at NOW."""
     states = {} if state is None else {state.tree: state}
     heard = Heard(NOW, states, absent, service, missed)
     found = freshness_of(
         {TREE: checked},
         heard,
-        now=NOW,
+        now=NOW + later,
         interval=interval,
         log=Path("/log"),
         text_of=text_of,
@@ -186,6 +188,91 @@ class TestTheAgeOfAnIndexThatIsRead:
     def test_a_refresh_that_ended_since_the_answer_is_no_news(self) -> None:
         runs = TreeState(TREE, Phase.REFRESHING, READ, done=1, total=8)
         assert said_of(NOW + 1, runs) == (State.CURRENT, None)
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            TreeState(TREE, Phase.REFRESHING, READ, done=1, total=8),
+            TreeState(TREE, Phase.WAITING, behind=(Path("/a"),)),
+            TreeState(TREE, problem=Problem(ProblemKind.LOCK, {"said": "Busy."})),
+            TreeState(TREE),
+        ],
+        ids=["runs", "waits", "held", "idle"],
+    )
+    def test_what_the_daemon_does_is_news_for_a_short_time(
+        self, state: TreeState
+    ) -> None:
+        """That daemon can be gone, and then no other word of it comes."""
+        checked, last = NOW - 3 * HOUR, HEARD_SECONDS
+        assert said_of(checked, state, later=last)[1] != OLD
+        assert said_of(checked, state, later=last + 1) == (State.BEHIND, OLD)
+
+    @pytest.mark.parametrize("missed", [None, NOW], ids=["read", "refresh"])
+    def test_why_no_daemon_answered_is_news_for_a_short_time(self, missed) -> None:
+        """A daemon that hung can answer again, and nobody tells this program."""
+        absent, last = NoDaemon(Absence.SILENT, {"pid": "42"}), HEARD_SECONDS
+        checked = NOW - 3 * HOUR
+        said = said_of(checked, absent=absent, missed=missed, later=last)[1]
+        assert "(process 42)" in (said or "")
+        found = said_of(checked, absent=absent, missed=missed, later=last + 1)
+        assert found == (State.BEHIND, OLD)
+
+    @pytest.mark.parametrize(
+        "absent",
+        [
+            NoDaemon(Absence.LOST, {"pid": "42"}),
+            NoDaemon(Absence.UNANSWERED, {"seconds": "2"}),
+            NoDaemon(Absence.UNREACHABLE, {"pid": "42"}),
+            NoDaemon(Absence.UNREACHABLE, {"obstacle": "absent", "path": "/s"}),
+            NoDaemon(Absence.FULL),
+            NoDaemon(Absence.STOPPING),
+            NoDaemon(Absence.REFUSED, {"said": "No."}),
+            NoDaemon(Absence.NONE),
+        ],
+        ids=lambda absent: "-".join([absent.kind, *absent.fields]),
+    )
+    def test_a_reason_that_can_end_goes(self, absent: NoDaemon) -> None:
+        checked, later = NOW - 3 * HOUR, HEARD_SECONDS + 1
+        assert said_of(checked, absent=absent)[1] != OLD
+        assert said_of(checked, absent=absent, later=later) == (State.BEHIND, OLD)
+
+    @pytest.mark.parametrize(
+        ("absent", "word"),
+        [
+            (NoDaemon(Absence.NEVER), 'the option daemon is "never"'),
+            (NoDaemon(Absence.UNSTARTED, {"obstacle": "locks", "path": "/d"}), "/d"),
+            (NoDaemon(Absence.BLOCKED, {"obstacle": "denied", "path": "/s"}), "/s"),
+            (NoDaemon(Absence.UNREACHABLE, {"obstacle": "long", "path": "/s"}), "/s"),
+            (NoDaemon(Absence.ELSEWHERE, {"index": "/a", "own": "/b"}), "/a"),
+        ],
+        ids=lambda value: value.kind if isinstance(value, NoDaemon) else "",
+    )
+    def test_a_reason_that_somebody_must_change_stays(
+        self, absent: NoDaemon, word: str
+    ) -> None:
+        """An agent can search once an hour, and its note is all that it reads."""
+        said = said_of(NOW - 3 * HOUR, absent=absent, later=float(HOUR))[1]
+        assert said is not None
+        assert word in said
+
+    def test_a_refresh_that_no_daemon_did_stays_after_its_reason(self) -> None:
+        """The index holds none of the edits that the refresh was for."""
+        absent, later = NoDaemon(Absence.SILENT), HEARD_SECONDS + 1
+        assert said_of(
+            NOW - 5, absent=absent, missed=NOW, later=later, interval=600
+        ) == (
+            State.BEHIND,
+            f"The index of {TREE} was checked 2 min ago.",
+        )
+
+    def test_a_failure_stays_until_a_check_ends(self) -> None:
+        state, said = said_of(
+            NOW - 2 * HOUR, failed(ProblemKind.OTHER), later=float(HOUR)
+        )
+        assert state is State.FAILED
+        assert "It went wrong. This result comes from the index of 3 h ago." in (
+            said or ""
+        )
 
     def test_a_first_refresh_that_runs_says_so_too(self) -> None:
         runs = TreeState(TREE, Phase.REFRESHING, READ, done=1, total=8)

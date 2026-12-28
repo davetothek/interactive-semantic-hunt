@@ -28,7 +28,8 @@ class IndexEntry:
     ish opens it. ``chunking`` is the chunking stamp that its files were read
     under, or empty. ``mark`` tells when to open an index again that this ish
     could not read. It changes once another program repairs the index or builds
-    it again. It stays while a newer ish writes to an index of its own.
+    it again, and with each write to an index that this ish reads. It stays while a
+    newer ish writes to an index of its own.
     """
 
     tree: Path

@@ -1,9 +1,10 @@
 """Test how a session tells the daemon of a read, and what it hears."""
 
-import os
+import sqlite3
 import threading
 import time
 from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -18,11 +19,10 @@ from ish.application.ports.daemon import (
     ProblemKind,
     TreeState,
 )
-from ish.interfaces import heartbeat
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
 from ish.settings import ConfigError, Settings, load_settings
-from tests.aged import age, daemon_of_the_test, indexed, old_tree, write
+from tests.aged import age, daemon_of_the_test, indexed, join_uses, old_tree, write
 from tests.config_files import of_the_user
 from tests.unit.application.fake_source import FakeSource
 
@@ -44,7 +44,7 @@ class TestAUse:
                 ish.search("first")
                 ish.chunks()
                 ish.listing("types")
-                _join_uses()
+                join_uses()
                 assert daemon.watched == [[old_tree]] * uses
 
     def test_a_session_that_tells_nothing_says_nothing(self, old_tree: Path) -> None:
@@ -77,7 +77,7 @@ class TestAUse:
             said = f"The index of {old_tree} was checked 3 h ago."
             assert ish.reach().aged == said
             answers.set()
-            _join_uses()
+            join_uses()
             assert ish.in_the_daemon == {old_tree: TreeState(old_tree)}
             assert ish.reach().aged == f"{said} The ish daemon checks it now."
 
@@ -247,6 +247,38 @@ class TestASourceBesideTheTree:
             assert reach.notice == f"{reach.missing} {said}"
 
 
+class TestAnIndexOfAnOlderIsh:
+    """Another index answers in its place, so the read does not fail."""
+
+    @pytest.fixture()
+    def older(self, old_tree: Path) -> Path:
+        older = indexed(old_tree.parent / "older", "one")
+        index = bootstrap.catalog(Settings()).path_for(older)
+        with closing(sqlite3.connect(index)) as db, db:
+            db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+        return older
+
+    def test_the_daemon_converts_it_with_no_check_due(
+        self, old_tree: Path, older: Path
+    ) -> None:
+        daemon = daemon_of_the_test()
+        with Ish(old_tree.parent) as ish:
+            assert "older ish" in (ish.unread() or "")
+            ish.search("first")
+            join_uses()
+            assert set(daemon.watched[0]) == {old_tree, older}
+            assert daemon.asked == [[older]]
+            assert set(ish.in_the_daemon) == {old_tree, older}
+
+    def test_one_that_failed_keeps_its_wait(self, old_tree: Path, older: Path) -> None:
+        problem = Problem(ProblemKind.OTHER, {"said": "It went wrong."})
+        daemon_of_the_test().says[older] = TreeState(older, problem=problem)
+        with Ish(old_tree.parent) as ish:
+            ish.search("first")
+            join_uses()
+        assert daemon_of_the_test().asked == []
+
+
 class TestARefresh:
     def test_one_that_no_daemon_does_is_named_after_a_fresh_check(
         self, old_tree: Path
@@ -328,42 +360,11 @@ class TestARefresh:
             assert daemon.asked == [[old_tree], [old_tree, root]]
 
 
-class TestTheRefreshOfAServerOfTools:
-    """``ish-mcp`` refreshes in its own process, before its first answer."""
-
-    def test_it_refreshes_once_and_asks_no_daemon(self, old_tree: Path) -> None:
-        write(old_tree, "second")
-        with Ish(old_tree, tells=False) as ish:
-            ish.refresh_first()
-            assert ish.held() == 2
-            write(old_tree, "third")
-            ish.refresh_first()
-            assert ish.held() == 2
-        daemon = daemon_of_the_test()
-        assert daemon.watched == daemon.asked == []
-
-    def test_it_leaves_the_index_to_a_live_server(self, old_tree: Path) -> None:
-        write(old_tree, "second")
-        status = heartbeat.Status(old_tree, os.getpid(), time.time())
-        heartbeat.write(heartbeat.status_for(old_tree), status)
-        with Ish(old_tree, tells=False) as ish:
-            ish.refresh_first()
-            assert ish.held() == 1
-
-
 def test_a_parent_uses_each_index_below_it(old_tree: Path) -> None:
     other = indexed(old_tree.parent / "other", "one")
     with Ish(old_tree.parent) as ish:
         ish.use()
         assert set(ish.in_the_daemon) == {old_tree, other}
-
-
-def _join_uses() -> None:
-    """Wait for each call to the daemon that runs on a thread."""
-    for thread in threading.enumerate():
-        if thread.name == "ish-use":
-            thread.join(LONG)
-            assert not thread.is_alive()
 
 
 def test_the_settings_reach_the_daemon(old_tree: Path) -> None:

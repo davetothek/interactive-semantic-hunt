@@ -14,6 +14,8 @@ from typing import Any, cast
 import pytest
 
 from ish.adapters.authenticator.token import StaticToken
+from ish.application.ports.daemon import Phase, TreeState
+from ish.application.progress import READ
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.transport import (
     MAX_BODY_BYTES,
@@ -22,6 +24,7 @@ from ish.interfaces.mcp.transport import (
 )
 from ish.interfaces.protocol import Server, Tool, Transport
 from ish.settings import Settings
+from tests.aged import daemon_of_the_test
 from tests.config_files import of_the_user
 
 TOKEN = "test-token-EXAMPLE"
@@ -1147,35 +1150,21 @@ class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
         assert "\n  checked  : 3 h ago\n" in status
         assert str(tree.parent) not in status.replace(str(tree), "")
 
-    def test_an_ish_serve_of_the_tree_above_is_not_named(self, tree) -> None:
-        import time
-
-        from ish import bootstrap
-        from ish.interfaces import heartbeat
-
+    def test_the_daemon_and_the_tree_above_are_not_named(self, tree) -> None:
         tools, running = self.serve(tree)
         parent = tree.parent
-        status = heartbeat.Status(
-            tree=parent,
-            pid=4242,
-            updated=time.time(),
-            refreshing="Refreshing 1 of 2: parent, Reading 3 of 9 files",
-            last_finished=100.0,
-            index=bootstrap.index_dir(tools._settings).resolve(),
-            step_tree=parent,
-        )
-        heartbeat.write(heartbeat.status_for(parent), status)
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says[parent] = TreeState(parent, Phase.REFRESHING, READ, 3, 9)
         try:
             shown = call_tool(running, "index_status", {})[1]
             asked = call_tool(running, "refresh_index", {})[1]
         finally:
             running.close()
             tools.close()
-        assert "  kept by  : ish-daemon 4242 for its tree\n" in shown
-        assert (
-            "  refreshing: Refreshing 1 of 2: its tree, Reading 3 of 9 files\n" in shown
-        )
-        assert asked == "Asked ish-daemon to refresh its tree in the background."
+        assert "  refreshing: Reading 3 of 9 files\n" in shown
+        assert asked == "Asked the ish daemon to refresh its tree in the background."
+        assert daemon.asked[-1] == [parent]
 
 
 class TestAnIncludeOutOfTheServedTreeStaysOutOfAReply:

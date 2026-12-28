@@ -83,10 +83,10 @@ list is not in use. `/release` runs it before the release commit.
 `ish-complete` and `ish-daemon` are two more entry points, not interfaces.
 The first finishes a filter word rather than searching. The second keeps
 the indexes of its trees current, two refreshes at a time at most, and answers
-no query. A search, a listing, the picker, a chat, and the window only read an
-index, and then ask the server to refresh it. They start a server when none runs.
-It also writes a status file for each tree, which `ish-mcp` reads: beside a live
-server, `ish-mcp` refreshes nothing itself. `ish watch` and
+no query. A search, a listing, the picker, a chat, the window, and `ish-mcp` only
+read an index, and then ask the server to refresh it. They start a server when none
+runs. It also writes a status file for each tree, which the window, `ish service`,
+and `ish doctor` read. `ish watch` and
 `ish unwatch` choose its trees, `ish daemon status`, `stop`, and `restart`
 act on the one that runs, `ish service`
 runs it as a service of the user, `ish doctor` checks the setup, and
@@ -340,6 +340,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/cli/gui.py` | `ish gui` entry point |
 | Interface | `src/ish/interfaces/mcp/transport.py` | MCP framing: stdio, and HTTP behind a token |
 | Interface | `src/ish/interfaces/mcp/server.py` | MCP tools (`ish-mcp`): this tree, and with `remote` set the server too, by the `source` of a call, and `about`. The idle release of the indexes |
+| Interface | `src/ish/interfaces/mcp/in_memory.py` | `InMemory`, the index of an `ish-mcp` with `no_cache`: the look at the files before a call, and the one refresh on a thread |
 | Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id, and the `chats` tool that lists, pins, unpins, and deletes a kept chat |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
@@ -1790,6 +1791,19 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   an `ish-serve`, 0.01 s in 4 minutes. With a watch that waits for a
   call after a round with no call, 0.55 to 0.77 s, the one round after
   the last call. Hence a watch that follows the calls.
+- A watch in each `ish-mcp` walks a tree that the daemon also walks. With each
+  refresh in the daemon, on 6,000 chunks of 768 dimensions, a stub embedder, median
+  of 5 servers, twice in turn: the first search took 37 and 35 ms against 58 and 46,
+  and a warm one 2.6 and 2.2 ms against 4.0 and 2.2. `index_status` took 4.4 and
+  4.2 ms against 2.0 and 1.4, because it looks for the daemon. After a search the
+  server held 54.9 MB of private memory against 53.8, and 34.5 against 33.8 after the
+  idle release. 120 idle seconds after a search took 20 ms of CPU either way.
+  40 `refresh_index` calls at once over HTTP gave 2 rounds. Hence no watch in
+  `ish-mcp`.
+- A poll of `index_status` waited for a daemon that does not answer: 2,015 ms each
+  beside a stopped one, and 5,018 ms each while a program held its lock. On stdio a
+  search waits for the poll. With the answer kept for a minute, the next poll took
+  3 ms. Hence `QUIET_SECONDS`.
 - One FTS5 expression that joins each word of a query with OR takes a
   time that grows with the square of the words that match many rows. On a
   copy of this repository, 13,352 chunks, one run each: 1,000 characters

@@ -692,12 +692,13 @@ NOTE = "The tree of the server has no index. This answer reads the sources besid
 def partial(served: Served, monkeypatch) -> Served:
     """Make the server answer as for a tree with no index, from the sources beside."""
     from ish.interfaces.mcp import server as server_module
+    from ish.interfaces.python.session import Reach
 
     reading = server_module.IshTools._reading
 
     def beside(self, root):
-        session, _note = reading(self, root)
-        return session, NOTE
+        session, _reach = reading(self, root)
+        return session, Reach(missing=NOTE, beside=True)
 
     monkeypatch.setattr(server_module.IshTools, "_reading", beside)
     return served
@@ -713,6 +714,28 @@ class TestThePartialAnswerOfAServer:
         assert run(["remote", "ask", QUESTION]) == 3
         assert ANSWER in capsys.readouterr().out
         assert NOTE in caplog.text
+
+    def test_the_age_of_an_index_is_no_partial_answer(
+        self, served: Served, monkeypatch, capsys, caplog
+    ) -> None:
+        from ish.application.freshness import Freshness, State
+        from ish.interfaces.mcp import server as server_module
+        from ish.interfaces.python.session import Reach
+
+        reading, aged = (
+            server_module.IshTools._reading,
+            "The index was checked 3 h ago.",
+        )
+        old = Freshness(State.BEHIND, aged)
+        monkeypatch.setattr(
+            server_module.IshTools,
+            "_reading",
+            lambda self, root: (reading(self, root)[0], Reach(freshness=old)),
+        )
+        _model(monkeypatch, FakeModel())
+        assert run(["remote", "ask", QUESTION]) == 0
+        assert ANSWER in capsys.readouterr().out
+        assert aged in caplog.text
 
     def test_ask_of_a_server_that_sends_no_note_shows_none(
         self, served: Served, monkeypatch, capsys, caplog

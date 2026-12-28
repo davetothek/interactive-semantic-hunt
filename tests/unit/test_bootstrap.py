@@ -3982,6 +3982,31 @@ class TestTheStartOfTheDaemon:
         )
         assert done.stdout.split() == []
 
+    def test_an_update_after_the_first_call_moves_no_module_of_the_channel(
+        self,
+    ) -> None:
+        """A program that stays open can call the daemon long after an update."""
+        code = (
+            "import sys\n"
+            "from ish import bootstrap\n"
+            "from ish.application.ports.channel import Unreachable\n"
+            "bootstrap.build_daemon().close()\n"
+            "class Moved:\n"
+            "    def find_spec(self, name, *_given):\n"
+            "        if name.startswith('ish.'):\n"
+            "            raise ModuleNotFoundError(name)\n"
+            "sys.meta_path.insert(0, Moved())\n"
+            "bootstrap.read_daemon()\n"
+            "try:\n"
+            "    bootstrap.build_channel('gone')\n"
+            "except Unreachable:\n"
+            "    print('asked')"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert done.stdout.split() == ["asked"]
+
 
 class TestTheServiceOfTheUser:
     def test_the_service_runs_the_module_of_the_server(self) -> None:

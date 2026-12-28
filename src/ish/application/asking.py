@@ -38,13 +38,13 @@ if TYPE_CHECKING:
 class Fetched:
     """Hold the chunks one search found, and the note of that search.
 
-    *note* is the text of a partial answer that the source sent with the
-    chunks, or None. It belongs to this search alone, so a session keeps
-    no note between calls.
+    *note* and *complete* are those of ``Sources``. They belong to this search
+    alone, so a session keeps no note between calls.
     """
 
     matches: Sequence[Match]
     note: str | None = None
+    complete: bool = False
 
 
 # Return the best chunks of a text, narrowed to the types given, at most
@@ -92,12 +92,12 @@ def ask(
     wide = reranker is not None
     limit = rerank_candidates if wide else ask_chunks
     # The notes of the searches of this call alone.
-    notes: list[str] = []
+    noted: list[Fetched] = []
 
     def narrowed(text: str, kinds: Sequence[str], count: int) -> Sequence[Match]:
         found = fetch(text, kinds or type, count)
         if found.note:
-            notes.append(found.note)
+            noted.append(found)
         return found.matches
 
     # The slot of each chunk that a search of the type kept.
@@ -138,9 +138,10 @@ def ask(
         **options,
     )
     answer = use_case.answer(question)
-    note = notes[-1] if notes else (reading.note if reading else None)
+    note = noted[-1].note if noted else (reading.note if reading else None)
+    complete = bool(noted) and noted[-1].complete
     reasons = offered.reasons_of(answer, pinned)
-    return replace(answer, note=note, reasons=reasons)
+    return replace(answer, note=note, complete=complete, reasons=reasons)
 
 
 class _Offered:

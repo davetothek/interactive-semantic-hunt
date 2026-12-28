@@ -115,8 +115,7 @@ paths:
   shares their parts. `refresh_index()` raises for a tree that is no
   directory, because a refresh of one that is gone would drop each chunk.
   It builds no index and visits no tree without one unless the caller
-  passes `create=True`. Only `ish-daemon`, `Ish.index()`, and the MCP watch
-  of a tree that `refresh_index` named pass it.
+  passes `create=True`. Only `ish-daemon` and `Ish.index()` pass it.
   It visits no tree of `kept`, the trees that `Ish.keepers()` says a
   live server keeps. `build_stores()` takes the same set, and warns only
   of the other trees it reads.

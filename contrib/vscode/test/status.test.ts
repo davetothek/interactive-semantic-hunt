@@ -37,6 +37,19 @@ test("a tree with no index asks for attention", () => {
   }
 });
 
+test("an index that ish cannot read is not a missing index", () => {
+  const leftOut = "An older ish wrote the index of /tree. Refresh it before you read it.";
+  const view = statusView({ chunks: 0, leftOut }, "this machine");
+  assert.equal(view.text, "$(warning) ish · index not read · this machine");
+  assert.ok(view.tooltip.startsWith(`ish: ${leftOut} Click to refresh`));
+  assert.equal(view.level, "warn");
+});
+
+test("a source that answers beside such an index shows its count", () => {
+  const view = statusView({ chunks: 5, leftOut: "Why." }, "this machine");
+  assert.equal(view.text, "$(database) ish · 5 chunks · this machine");
+});
+
 test("a search of the server alone names the server and no count", () => {
   const view = statusView(undefined, "the server");
   assert.equal(view.text, "$(cloud) ish · the server");

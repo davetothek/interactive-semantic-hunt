@@ -9,6 +9,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Changed
 
+- After an update of ish, the status bar says that the index is not read, with the
+  reason in its tip. Before, it said that the tree has no index.
 - The README and the setting `ish.refreshOnSave` say that the ish daemon
   refreshes the index, and that `ish-mcp` asks it to.
 

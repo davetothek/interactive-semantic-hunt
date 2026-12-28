@@ -913,16 +913,15 @@ class TestAnIndexThatIsDamaged:
             assert reply.meta["note"] == (UNREAD_INDEX if over_http else text)
 
     def test_the_tools_of_the_tree_itself_say_so(self, tree, caplog) -> None:
+        """A read sees older tables, and the daemon says that they are damaged."""
         text = damage(tree)
         tools = IshTools(Settings(refresh_seconds=0), tree)
         try:
-            assert json.loads(tools.about({}))["here"]["error"] == text
+            assert json.loads(tools.about({}))["here"]["error"] == too_old(tree)
             assert json.loads(tools.index_exists({})) == {"exists": True, "chunks": 0}
-            tools._watched[tree] = None
             for _round in range(3):
-                tools._refresh_once(tree)
+                bootstrap.refresh_indexes(Settings(), tree)
         finally:
-            tools._watched.clear()
             tools.close()
         assert caplog.text.count(text) == 1
 
@@ -1124,16 +1123,9 @@ class TestTheServerOfTools:
         finally:
             tools.close()
 
-    def test_the_rounds_of_a_watch_warn_once(self, written, caplog) -> None:
-        tools = IshTools(Settings(refresh_seconds=0), written)
-        try:
-            tools._session_for(written)
-            tools._watched[written] = None
-            for _round in range(3):
-                tools._refresh_once(written)
-        finally:
-            tools._watched.clear()
-            tools.close()
+    def test_the_rounds_of_a_server_warn_once(self, written, caplog) -> None:
+        for _round in range(3):
+            bootstrap.refresh_indexes(Settings(), written)
         assert caplog.text.count(too_new(written)) == 1
 
 

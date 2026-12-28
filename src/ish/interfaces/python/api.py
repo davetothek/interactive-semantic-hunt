@@ -54,6 +54,8 @@ from ish.application.freshness import (
     Freshness,
     Heard,
     State,
+    age_alone,
+    converted_now,
     daemon_writes,
     failed_in_the_daemon,
     freshness_of,
@@ -83,11 +85,10 @@ from ish.application.ports.vector_store import (
     StoreTooNew,
     StoreTooOld,
     StoreUnreadable,
-    StoreUnwritable,
 )
 from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.problems import text_of
-from ish.application.progress import FAILED, LEFT, Progress, ProgressCallback
+from ish.application.progress import LEFT, Progress, ProgressCallback
 from ish.application.refresh import (
     NotRefreshed,
     cannot_refresh,
@@ -190,6 +191,27 @@ def model_names(
     if reranker is not None and reranker.model_name not in names:
         names.append(reranker.model_name)
     return tuple(names)
+
+
+class Uses:
+    """When a program last told the daemon of each index.
+
+    The sessions of one program share it, because two of them can read one index.
+    """
+
+    def __init__(self) -> None:
+        self._last: dict[Path, float] = {}
+        self._lock = threading.Lock()
+
+    def take(self, trees: Sequence[Path]) -> list[Path]:
+        """Return each of *trees* with no use in ``USE_SECONDS``, and count one now."""
+        now = time.monotonic()
+        with self._lock:
+            due = [
+                t for t in trees if now - self._last.get(t, -math.inf) >= USE_SECONDS
+            ]
+            self._last.update(dict.fromkeys(due, now))
+        return due
 
 
 class Titles:
@@ -340,6 +362,7 @@ class Ish:
         served: Served | None = None,
         flags: Mapping[str, Any] | None = None,
         tells: bool = True,
+        uses: Uses | None = None,
         **overrides: object,
     ) -> None:
         """Open *path* for searching.
@@ -359,7 +382,7 @@ class Ish:
         an include reads only a file it passes.
 
         With *tells* off, no read tells the daemon of the use. The caller then
-        calls `use()` itself, or refreshes the index itself.
+        calls `use()` itself. A program with several sessions gives them one *uses*.
         """
         self.path = Path(path).expanduser().resolve()
         base = settings if settings is not None else load_settings(start=self.path)
@@ -403,6 +426,7 @@ class Ish:
         # Whether a read tells the daemon, when one last did, and what the
         # daemon last said.
         self._tells = tells
+        self._uses = Uses() if uses is None else uses
         self._told = -math.inf
         self._telling: threading.Thread | None = None
         self._heard: Heard | None = None
@@ -820,6 +844,13 @@ class Ish:
         indexes = bootstrap.catalog(self._given)
         return {file: indexes.mark(file) for file in files}
 
+    def marks(self, trees: Iterable[Path]) -> dict[Path, str | None]:
+        """Return what changes with each write to the stored index of each of *trees*.
+
+        A check of a tree that finds no change writes nothing, so its mark stays.
+        """
+        return self._marks_of(map(bootstrap.catalog(self._given).path_for, trees))
+
     @_one_listing
     def index_stamp(self) -> tuple[frozenset[str], frozenset[tuple[Path, str | None]]]:
         """Return what changes once this ish can read an index that it could not.
@@ -1109,29 +1140,57 @@ class Ish:
 
     def _index_in_daemon(self, report: ProgressCallback, wait: bool) -> None:
         """Let the daemon refresh each index, and start one when none runs."""
-        warn_of_the_daemon(self._given, self._flags, keywords=self._keywords)
-        trees = bootstrap.trees_for_the_daemon(self._given, self.path, self._flags)
-        if self.owner in trees:
-            self._warn_of_unheeded()
-        daemon = self._build_daemon()
-        try:
-            with self._talking(daemon):
-                problems = following.refreshed(
-                    daemon,
-                    trees,
-                    report,
-                    reindex=self._given.reindex,
-                    wait=wait,
-                    held=self._held,
-                    on_wait=lambda said: log.warning("%s Waiting until it ends.", said),
-                )
-        except NoDaemon as exc:
-            log_file = bootstrap.daemon_log_file()
-            raise NotRefreshed(not_indexed(exc, self.path, log_file)) from exc
+        trees = self._trees_to_index()
+        with self._indexing() as daemon:
+            problems = following.refreshed(
+                daemon,
+                trees,
+                report,
+                reindex=self._given.reindex,
+                wait=wait,
+                held=self._held,
+                on_wait=lambda said: log.warning("%s Waiting until it ends.", said),
+            )
         if daemon.old_service is not None:
             log.warning("%s", old_service(daemon.old_service, version()))
         errors = {t: self._error_in_daemon(t, p) for t, p in problems.items()}
         self._report([tree for tree in trees if tree not in problems], errors)
+
+    def _trees_to_index(self) -> list[Path]:
+        """Return the trees that the daemon refreshes for ``index()``.
+
+        Name each option of this program that the daemon does not read.
+        """
+        warn_of_the_daemon(self._given, self._flags, keywords=self._keywords)
+        trees = bootstrap.trees_for_the_daemon(self._given, self.path, self._flags)
+        if self.owner in trees:
+            self._warn_of_unheeded()
+        return trees
+
+    @contextmanager
+    def _indexing(self) -> Iterator[Daemon]:
+        """Give the daemon to index with. Raise ``NotRefreshed`` when none answers."""
+        daemon = self._build_daemon()
+        try:
+            with self._talking(daemon):
+                yield daemon
+        except NoDaemon as exc:
+            log_file = bootstrap.daemon_log_file()
+            raise NotRefreshed(not_indexed(exc, self.path, log_file)) from exc
+
+    def ask_index(self) -> list[Path]:
+        """Ask the daemon for the work of ``index()``, and wait for none of it.
+
+        Return the trees that it refreshes. Raise ``NotRefreshed`` when it
+        refreshes none, also when no daemon can start.
+        """
+        trees = self._trees_to_index()
+        if not trees:
+            raise NotRefreshed(bootstrap.not_a_source(self.path))
+        with self._indexing() as daemon:
+            states = daemon.index(trees, wait=False)
+        self._heard = Heard(time.time(), {state.tree: state for state in states})
+        return trees
 
     def _error_in_daemon(self, tree: Path, problem: Problem) -> Exception:
         """Return the error of *problem*, which kept the index of *tree* as it is."""
@@ -1239,7 +1298,7 @@ class Ish:
             self._failed = self._left = None
             return held
         self._failed = self._left = None
-        trees = self._trees_in_use()
+        trees = self.trees_in_use()
         if trees:
             self._told, asked = time.monotonic(), time.time()
             daemon = self._daemon_of_a_read()
@@ -1282,23 +1341,33 @@ class Ish:
         """Return what the daemon said last of each index, empty with no answer."""
         return {} if self._heard is None else self._heard.states
 
-    def _start_use(self, *, now: bool = False) -> threading.Thread | None:
+    def _start_use(
+        self, *, now: bool = False, uses: Uses | None = None
+    ) -> threading.Thread | None:
         """Send the call of ``use()`` on a thread, and return the thread.
 
-        Return None when no index of this path is stored, and when the option
-        ``daemon`` has a wrong word.
+        With *uses*, name only the indexes that these say are due. Return None for
+        no index to name, and when the option ``daemon`` has a wrong word.
         """
         self._told = time.monotonic()
-        trees = [] if self._given.no_cache else self._trees_in_use()
+        trees = self.trees_in_use()
+        if uses is not None:
+            trees = uses.take(trees)
         daemon = self._daemon_of_a_read() if trees else None
         if daemon is None:
             return None
+        older = _trees_of([e for e in self._unread if isinstance(e, StoreTooOld)])
 
         def watch(note: StateCallback) -> None:
             if now:
                 states = daemon.index(trees, create=False, wait=False)
             else:
                 states = daemon.watch(trees)
+                # The search left these out, also while no check of them is due. One
+                # whose last round failed keeps its wait.
+                old = [s.tree for s in states if s.tree in older and not s.problem]
+                if old:
+                    states += daemon.index(old, create=False, wait=False)
             for state in states:
                 note(state)
 
@@ -1310,10 +1379,13 @@ class Ish:
         thread.start()
         return thread
 
-    def _used(self) -> None:
-        """Tell the daemon of a read, on a thread, at most once a minute."""
+    def used(self) -> None:
+        """Tell the daemon of a read, on a thread, at most once a minute.
+
+        A search and a listing call it. Call it for a read that goes past the index.
+        """
         if self._tells and time.monotonic() - self._told >= USE_SECONDS:
-            self._telling = self._start_use()
+            self._telling = self._start_use(uses=self._uses)
 
     def _hear(self, daemon: Daemon, call: Callable[[StateCallback], None]) -> None:
         """Keep what the daemon says during *call*, or why it does not answer."""
@@ -1334,12 +1406,14 @@ class Ish:
                 self._no_answer(exc)
 
     @_one_listing
-    def _trees_in_use(self) -> list[Path]:
+    def trees_in_use(self) -> list[Path]:
         """Return the tree of each stored index that a read of this path takes.
 
         A folder inside an indexed tree means that tree. The sources beside the
-        path are among them.
+        path are among them. An index in memory is not stored, so give none for it.
         """
+        if self._given.no_cache:
+            return []
         own = [self.owner] if self.index_exists(self.owner) else []
         read = stored.text_trees(
             self._entries(),
@@ -1375,23 +1449,30 @@ class Ish:
         The state is that of the tree. The text can be about a source beside it,
         because a read gives the chunks of each. It is unknown for an index in
         memory, when no index is stored, and for a session that told no daemon of
-        its reads and must not.
+        its reads and must not. A client over HTTP reads the age alone: no tree, no
+        process, and no reason.
         """
         if self._given.no_cache or (not self._tells and self._told == -math.inf):
             return None
-        found = self._checks_of(self._trees_in_use())
+        found = self._checks_of(self.trees_in_use())
         if not found:
             return None
-        own = self.checks()
-        return freshness_of(
+        own, now, heard = self.checks(), time.time(), self._heard
+        if self._served is not None and heard is not None:
+            # The service of an older ish is for the operator, and is no age.
+            heard = replace(heard, service=None)
+        fresh = freshness_of(
             own,
-            self._heard,
+            heard,
             beside={tree: at for tree, at in found.items() if tree not in own},
-            now=time.time(),
+            now=now,
             interval=self.settings.refresh_seconds,
             log=bootstrap.daemon_log_file(),
             text_of=text_of,
         )
+        if self._served is None or fresh.text is None:
+            return fresh
+        return replace(fresh, text=age_alone(found.values(), now))
 
     @property
     def refresh_waits(self) -> bool:
@@ -1406,57 +1487,21 @@ class Ish:
             for state in states
         )
 
-    def refresh_first(self) -> None:
-        """Refresh the index that holds this path in this process, once.
+    def convert(self, old: StoreTooOld, seconds: float | None = None) -> str | None:
+        """Ask the daemon for the tables that *old* misses, and return what to say.
 
-        Only ``ish-mcp`` calls it, before an answer. It refreshes the indexes
-        itself and asks no daemon. Refresh nothing when an ``ish-daemon`` keeps
-        the index. After a refresh that failed, or that another program kept out,
-        try again at the next call.
+        A read converts nothing. When the last refresh in the daemon failed, give
+        its reason, and ask for no other one. Return None when no daemon answers in
+        *seconds*.
         """
-        if self._indexed or self._given.no_cache:
-            return
-        if (
-            not self._on_a_server
-            and self.index_exists(self.owner)
-            and self.kept_by() is None
-        ):
-            left = bootstrap.refresh_index(
-                self._given, self.owner, None, lambda _step: None
-            )
-            self._failed = self._left = None
-            if left is not None:
-                why = " ".join(left.left.values())
-                self._failed = why if left.stage == FAILED else None
-                self._left = why if left.stage == LEFT else None
-                return
-        self._indexed = True
-
-    def has_older_tables(self) -> bool:
-        """Return True when the open search leaves out the index of this path.
-
-        Its tables are those of an older ish, and another index answers beside
-        it. With no other index, the read raises ``StoreTooOld``.
-        """
-        return any(
-            isinstance(exc, StoreTooOld) and self.owner in exc.reasons
-            for exc in self._unread
-        )
-
-    def convert(self) -> None:
-        """Give the index that holds this path the tables of this ish.
-
-        Only ``ish-mcp`` calls it, before it counts or lists. Read no file of the
-        tree, and embed nothing. Leave an index that this process may not write
-        as it is.
-        """
-        with suppress(StoreUnwritable):
-            bootstrap.build_search(
-                self.settings,
-                self.path,
-                identity=self.identity,
-                files=self._index_files,
-            ).close()
+        self.use(seconds)
+        for state in self.in_the_daemon.values():
+            if state.problem is not None:
+                return text_of(state.problem)
+        if not self.in_the_daemon:
+            return None
+        self.use(seconds, now=True)
+        return converted_now(", ".join(map(str, old.reasons)))
 
     def _retire(self, search: Search) -> None:
         """Take *search* out of use, so the next call opens the indexes again."""
@@ -1726,6 +1771,11 @@ class Ish:
         """
         self._use_case.warm()
 
+    @property
+    def filled(self) -> bool:
+        """Return True once a refresh filled the index in memory to its end."""
+        return self._indexed
+
     def _fill(self) -> None:
         """Fill an index in memory once, before the first question.
 
@@ -1794,7 +1844,7 @@ class Ish:
             keep=keep,
             hybrid=hybrid,
         )
-        self._used()
+        self.used()
         return list(found)
 
     def ask(
@@ -2313,7 +2363,7 @@ class Ish:
         )
         self._fill()
         chunks = self._use_case.all_chunks(keep)
-        self._used()
+        self.used()
         return chunks
 
     def scan(
@@ -2441,7 +2491,7 @@ class Ish:
         }
 
     def entries(self, kind: str) -> list[dict[str, object]]:
-        """Return each source, label, or type the index holds, and fill no index."""
+        """Return each source, label, or type the index holds, and start no refresh."""
         return self._counted(kind)
 
     def listing(
@@ -2471,7 +2521,10 @@ class Ish:
     def _counted(
         self, kind: str, query: str = "", *, fill: bool = False, **narrowing: Any
     ) -> list[dict[str, object]]:
-        """Return what ``listing()`` does. Fill an index in memory only with *fill*."""
+        """Return what ``listing()`` does.
+
+        Only with *fill*, fill an index in memory, and tell the daemon of the use.
+        """
         if kind not in LISTINGS:
             raise ValueError(
                 f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
@@ -2488,7 +2541,8 @@ class Ish:
         if fill:
             self._fill()
         chunks = self._use_case.all_chunks(keep)
-        self._used()
+        if fill:
+            self.used()
         if kind == "sources":
             entries = self._sources_listed(chunks)
         elif kind == "labels":

@@ -313,8 +313,8 @@ class TestTheClients:
                 ish.index()
         return main, beside
 
-    def test_an_ish_mcp_of_a_worktree_leaves_it_to_a_daemon_that_reaches_it(
-        self, worktree: tuple[Path, Path], monkeypatch
+    def test_an_ish_mcp_of_a_worktree_counts_what_a_daemon_wrote(
+        self, worktree: tuple[Path, Path]
     ) -> None:
         main, beside = worktree
         kept = KeptPaths(main)
@@ -323,9 +323,7 @@ class TestTheClients:
         kept.refresh()
         tools = IshTools(Settings(), beside)
         try:
-            assert f"kept by  : ish-daemon {os.getpid()} for {main}" in (
-                tools.index_status({})
-            )
+            assert "chunks   : 2\n" in tools.index_status({})
             with Ish(beside) as ish:
                 assert ish.kept_by() is not None
                 assert ish.held() == 2
@@ -365,7 +363,7 @@ class TestTheClients:
             lock.unlink()
             # A directory opens for no writer, also for root.
             lock.mkdir()
-            # The count of chunks stays, so only the status shows the change.
+            # The count of chunks stays, so only the mark of the index changes.
             (changed / "a.py").unlink()
             (changed / "a.md").write_text("# First\n\nText.\n")
             assert not kept.refresh()
