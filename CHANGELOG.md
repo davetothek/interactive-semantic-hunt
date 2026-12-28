@@ -10,8 +10,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- `Tab` completes a filter word after a line break or a tab, as it does after a space.
-  Before, a filter word at the start of a new line of a question did not complete.
+- The `complete_filter` tool completes a filter word after a line break or a tab, as it
+  does after a space. The Chat view of VS Code uses it for a question of several lines.
 
 ## 0.30.1 - 2026-12-28
 

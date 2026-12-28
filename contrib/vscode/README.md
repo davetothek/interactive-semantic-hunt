@@ -123,9 +123,9 @@ active. The keys that edit the text are
 [those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim):
 motions, text objects such as `ciw`, counts, `y` and `p`, and `.`.
 A shortcut with Ctrl, Alt, or Cmd keeps its meaning, apart from
-`Ctrl+D` and `Ctrl+U`. A character that Option types on macOS, such as
-`[` on a Nordic keyboard, is a key like the others. The other keys act on
-the view:
+`Ctrl+D` and `Ctrl+U`, and `Ctrl+G` in the Chat view. A character that
+Option types on macOS, such as `[` on a Nordic keyboard, is a key like the
+others. The other keys act on the view:
 
 | key | the Search view | the Chat view |
 |---|---|---|
@@ -277,10 +277,11 @@ view, less in a short view. The text and the cursor stay. The size stays
 until you change it, as long as the window is open.
 
 `Ctrl+G` works while the cursor is in the question field, and VS Code does
-not get the key there. Outside the field, the key keeps its meaning in VS
-Code, such as `Go to Line`. You cannot give `Ctrl+G` in the field another
-meaning. To use one more key, bind `ish.largeQuestion` in
-`Preferences: Open Keyboard Shortcuts`.
+not get the key there. In the normal mode of Vim, the key also works after
+a click on an empty place of the view. In every other place, the key keeps
+its meaning in VS Code, such as `Go to Line`. You cannot give `Ctrl+G` in
+the field another meaning. To use one more key, bind `ish.largeQuestion`
+in `Preferences: Open Keyboard Shortcuts`.
 
 Each citation of a reply is a numbered chip. Point at a chip, or move
 the focus to it, and a card shows the name of the source, its file and
