@@ -13,6 +13,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `search_code`, `ask`, and `chat` give the `lines` of a page, a slide, a section, or a
   block of cells beside its place, as `sources` does. An editor client opens such a
   source of a server by them.
+- In the Chat view of the window, a second click on a source of the list closes it.
 
 ## 0.30.0 - 2026-12-28
 
