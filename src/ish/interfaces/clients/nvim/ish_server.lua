@@ -298,7 +298,7 @@ local function new(argv, paths)
     end)
   end
 
-  --- Ask the server to bring the index up to date, and return at once.
+  --- Ask the ish daemon, through the server, for a refresh. Return at once.
   --- Searching keeps working while it runs, and answers improve as it goes.
   function server.refresh(path, callback)
     server.call('refresh_index', located({}, path), callback or function() end)

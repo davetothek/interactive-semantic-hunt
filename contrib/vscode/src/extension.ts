@@ -617,7 +617,7 @@ async function search(
   };
   // Look for changes now, once, rather than on every keystroke. The
   // search runs against whatever is already stored and improves as the
-  // refresh lands. Only this tree is refreshed: a server keeps its own.
+  // refresh lands. Only this tree is refreshed: a remote server has its own daemon.
   if (local !== undefined) {
     status.start(local, root);
   } else {
@@ -1324,9 +1324,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("ish.complete", () => {
       void active?.complete();
     }),
-    // The editor is the one place that knows a file was saved, so tell
-    // the server then, rather than have it find out on its next poll,
-    // up to `refresh_seconds` later. Only a tree chosen to search here
+    // The editor is the one place that knows a file was saved, so ask
+    // for a refresh then. The next round of the ish daemon comes up to
+    // `refresh_seconds` later. Only a tree chosen to search here
     // is refreshed, so a save never starts an index nobody asked for.
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (!settings().refreshOnSave || document.uri.scheme !== "file") {

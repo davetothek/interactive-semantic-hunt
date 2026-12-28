@@ -912,6 +912,18 @@ def build_daemon_lock() -> "DaemonLock":
     return DaemonLock(data_dir() / DAEMON_LOCK)
 
 
+def closed_to_a_daemon() -> Path | None:
+    """Return the directory that no daemon of this user can write in, or None.
+
+    A daemon makes its lock and its record in the data directory. Make nothing.
+    """
+    directory = data_dir().absolute()
+    # A drive of Windows that is not there has no parent but itself.
+    while not os.path.exists(directory) and directory != directory.parent:
+        directory = directory.parent
+    return None if os.access(directory, os.W_OK | os.X_OK) else directory
+
+
 def daemon_log_file() -> Path:
     """Return the log file of a daemon that ish starts. It can be missing."""
     return state_dir() / DAEMON_LOG
@@ -1068,6 +1080,16 @@ def build_starter(settings: Settings) -> "DaemonStarter":
         free,
         allowed=settings.daemon != "never",
     )
+
+
+def kept_from_the_daemon(environ: Mapping[str, str]) -> list[str]:
+    """Return each variable with an address that a daemon of a program does not get.
+
+    Its value holds a user, a password, a query, or a fragment.
+    """
+    from ish.adapters.starter._environment import kept_back
+
+    return kept_back(environ)
 
 
 # The program that keeps the indexes current.

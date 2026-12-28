@@ -10,12 +10,17 @@ starts a sentence with one of these words calls ``sentence()``.
 import re
 from collections.abc import Mapping
 from enum import StrEnum
+from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlparse
 
 from ish.application import named_servers
-from ish.application.freshness import Freshness, State
+from ish.application.freshness import Freshness, State, last_check
 from ish.application.ports.daemon import Phase, TreeState
+from ish.application.problems import text_of
+from ish.application.progress import Progress
+from ish.application.stored import named_trees
+from ish.interfaces import processes
 from ish.settings import Settings
 
 
@@ -113,6 +118,42 @@ def state_in_daemon(state: TreeState) -> Index:
     if state.problem is not None:
         return Index.FAILED
     return Index.WAITING if state.checked is None else Index.UP_TO_DATE
+
+
+def words_of_freshness(state: State) -> Index:
+    """Return what to call an index whose freshness is *state*."""
+    return _IN_WORDS[state]
+
+
+def index_line(state: TreeState, words: Index, now: float) -> str:
+    """Return one index as a line: its state, its last check, and its problem.
+
+    *words* name the state, because only the caller knows whether a daemon runs.
+    """
+    said = index_words(words)
+    if state.phase is Phase.REFRESHING and state.stage is not None:
+        step = str(Progress(state.stage, state.done, state.total, state.reused))
+        said += f" ({step})" if step else ""
+    if state.behind:
+        ahead = [Path(processes.shown(tree)) for tree in state.behind]
+        said += f" for {named_trees(ahead)}"
+    line = f"{processes.shown(state.tree)}  {said}, "
+    line += f"last check {last_check([state.checked], now)}"
+    if state.problem is not None:
+        line += f". The last refresh failed: {text_of(state.problem)}"
+    return line
+
+
+_STARTERS = {
+    "service": "the service of the user",
+    "person": "a person",
+    "host": "another program",
+}
+
+
+def starter_words(started_by: str) -> str:
+    """Return who started the daemon, from ``DaemonState.started_by``."""
+    return _STARTERS.get(started_by, started_by)
 
 
 # The user part of an address, with its password: ``user:secret@``.

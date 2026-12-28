@@ -89,3 +89,8 @@ def passed_on(environ: Mapping[str, str]) -> dict[str, str]:
         # An address that shows as it is holds no user, no query, and no fragment.
         or (name in ADDRESSES and shown_url(value) == value)
     }
+
+
+def kept_back(environ: Mapping[str, str]) -> list[str]:
+    """Return each name of ``ADDRESSES`` whose value holds more than an address."""
+    return sorted((ADDRESSES & environ.keys()) - passed_on(environ).keys())

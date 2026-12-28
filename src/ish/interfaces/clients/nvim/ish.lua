@@ -1202,7 +1202,8 @@ _internal.run_ish = run_ish
 function M._pick(server, choice, opts)
   -- Look for changes now, once, rather than on every keystroke. The
   -- search runs against whatever is already stored and improves as the
-  -- refresh lands. Only this tree is refreshed: the server keeps its own.
+  -- refresh lands. Only this tree is refreshed: a remote server has its
+  -- own daemon.
   if choice.use_local and server.ensure() then
     server.refresh(opts.cwd)
     watch(server, opts.cwd)
@@ -1324,9 +1325,9 @@ function M.search_here(opts)
   return M.search(opts)
 end
 
--- Tell the server about a save, rather than have it find out on its
--- next poll, up to `refresh_seconds` later. The editor is the one place
--- that knows. Only a tree somebody has searched has a server, so a save
+-- Ask for a refresh after a save. The next round of the ish daemon comes
+-- up to `refresh_seconds` later, and the editor is the one place that
+-- knows of the save. Only a tree somebody has searched has a server, so a save
 -- before the first search starts nothing. Wait a moment for the next
 -- save, because a formatter writes a file twice within one.
 local SAVE_DEBOUNCE_MS = 1000
