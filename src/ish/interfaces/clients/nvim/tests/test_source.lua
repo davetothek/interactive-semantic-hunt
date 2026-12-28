@@ -2442,8 +2442,28 @@ check('a no that the person just gave adds no notice', refused_build, {})
 large()
 decide(nil)
 check('a kept no says how to build the index', refused_build, { 'ish: this tree has no index. :Ish index builds one.' })
+refused_build = {}
+large(nil, { source = 'remote' })
+decide(nil)
+vim.g.ish_source = 'remote'
+large()
+decide(nil)
+check('a kept no adds no notice when the question goes to the server alone', refused_build, {})
+large(nil, { source = 'local' })
+decide(nil)
+check('the source of the call wins over the one of the session', #refused_build, 1)
+vim.g.ish_source = nil
 server.build_answers['/tree'] = nil
 vim.notify = kept.notify
+
+choices = 0
+large('first')
+local first = decide
+large('second')
+check('a second press while the source is chosen starts no second question', choices, 1)
+first({ use_local = true, use_remote = false })
+check('two presses open one float', { #floats(), vim.api.nvim_buf_get_lines(0, 0, -1, false) }, { 1, { 'first' } })
+keys('q')
 large('kept words')
 decide({ use_local = false, use_remote = true })
 check('the float opens once the source is chosen', { #floats(), vim.api.nvim_buf_get_lines(0, 0, -1, false) },
@@ -2584,6 +2604,28 @@ local function sent_from_file(typed)
 end
 check('an empty send leaves the cursor of the file in place', sent_from_file(''), { { 1, 6 }, { 'float' }, {} })
 check('a send leaves the cursor of the file in place', sent_from_file('why'), { { 1, 6 }, { 'float' }, { 'why' } })
+
+-- ctrl+o runs one key of the normal mode, and then the insert mode returns.
+for _, case in ipairs({ { 'q', {} }, { '<Esc>', {} }, { '<CR>', { 'why' } }, { '<C-s>', { 'why' } } }) do
+  local key, sent = unpack(case)
+  in_child([[
+    vim.api.nvim_set_current_win(file)
+    vim.cmd('silent! only')
+    sent = {}
+    vim.api.nvim_win_set_cursor(file, { 1, 6 })
+  ]])
+  press('<F5>')
+  await('return vim.api.nvim_get_mode().mode == "i"')
+  press('why<C-o>')
+  await('return vim.api.nvim_get_mode().mode == "niI"')
+  -- In the insert mode, the letter would become text.
+  press(key .. 'l')
+  await('return #vim.api.nvim_list_wins() == ' .. 1 + #sent)
+  check(('ctrl+o and %s leave the insert mode and keep the file'):format(key), in_child([[
+    return { vim.api.nvim_get_mode().mode, vim.api.nvim_buf_get_lines(text, 0, -1, false),
+      vim.api.nvim_win_get_cursor(file), sent }
+  ]]), { 'n', { 'alpha beta gamma' }, { 1, #sent == 0 and 7 or 6 }, sent })
+end
 
 -- A longer mapping of the user must not hold a key of the float back.
 for _, case in ipairs({ { 'n', 'q', 0 }, { 'n', '<Esc>', 0 }, { 'n', '<CR>', 1 }, { 'n', '<C-s>', 1 }, { 'i', '<C-s>', 1 } }) do

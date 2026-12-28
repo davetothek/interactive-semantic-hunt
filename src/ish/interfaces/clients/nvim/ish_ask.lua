@@ -188,6 +188,11 @@ local function compose(text, send)
   vim.bo[buffer].filetype = 'markdown'
 
   local function close()
+    -- After ctrl+o, Neovim goes back to the insert mode when the mapping
+    -- ends. That mode would then start in the file behind.
+    if vim.fn.mode(1):find('^ni') then
+      vim.cmd.stopinsert()
+    end
     if vim.api.nvim_win_is_valid(window) then
       vim.api.nvim_win_close(window, true)
     end
@@ -238,15 +243,23 @@ local function ask_at(choice, question, opts)
   end)
 end
 
+-- Whether a large question waits for the choice of its source.
+local choosing = false
+
 -- Choose where to ask, then open the window of a large question. The choice
 -- can end with no source, and a question typed before it would be lost.
 local function ask_large(text, opts)
-  local decided = false
+  -- A second press of the key would put a second window on top of the first.
+  if choosing then
+    return
+  end
+  choosing = true
   local server = require('utils.ish_server')
-  -- A no stands for the session, so a later key gets no question.
-  local refused = server.build_answers[opts.cwd] == false
+  -- A no stands for the session, so a later key gets no question. An index
+  -- does not help a question that goes to the server alone.
+  local refused = server.build_answers[opts.cwd] == false and (opts.source or vim.g.ish_source) ~= 'remote'
   server.choose(opts.cwd, opts.source, function(choice)
-    decided = true
+    choosing = false
     if not choice then
       if refused then
         vim.notify('ish: this tree has no index. :Ish index builds one.', vim.log.levels.WARN)
@@ -259,7 +272,7 @@ local function ask_large(text, opts)
   end)
   -- The first choice of a session starts a process, and a key that shows
   -- nothing looks dead.
-  if not decided then
+  if choosing then
     vim.api.nvim_echo({ { 'ish: looking for an index of this tree.' } }, false, {})
   end
 end

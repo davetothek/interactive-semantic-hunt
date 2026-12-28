@@ -256,10 +256,10 @@ require('utils.ish_ask').ask('how is the watchdog configured',
 `:Ish ask!` opens a floating window for a question of several lines. Words
 after it start the text. For a mapping, call
 `require('utils.ish_ask').ask(nil, { large = true })`. The window takes 60 %
-of the width and 40 % of the height of the editor. It holds a Markdown
-buffer, starts in the insert mode, and wraps long lines. The rules of Vim
-hold in it, so `Enter` in the insert mode gives a new line. The keys work in
-that buffer only:
+of the width and 40 % of the height of the editor. In a narrow terminal it
+is at least as wide as its footer. It holds a Markdown buffer, starts in the
+insert mode, and wraps long lines. The rules of Vim hold in it, so `Enter` in
+the insert mode gives a new line. The keys work in that buffer only:
 
 | key | what it does |
 |---|---|

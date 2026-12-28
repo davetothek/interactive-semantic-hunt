@@ -25,8 +25,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- In Neovim, the offer to ask the server appeared above the text "Waiting for
-  the answer". The closest sources of this tree now show before the offer.
+- In Neovim, the answer window still showed "Waiting for the answer" when the
+  client offered to ask the server. It now shows the closest sources of this
+  tree before the offer.
 
 ## 0.30.1 - 2026-12-28
 
