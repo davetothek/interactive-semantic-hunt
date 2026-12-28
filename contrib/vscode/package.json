@@ -237,7 +237,7 @@
         "ish.preview": {
           "type": "boolean",
           "default": true,
-          "description": "Show the highlighted chunk in the editor while the picker is open."
+          "description": "Show the highlighted result in the editor, from the Search view and from the picker. When this is off, a click in the Search view opens the result."
         },
         "ish.refreshOnSave": {
           "type": "boolean",
@@ -411,7 +411,7 @@
     "build": "tsc -p ./ && node scripts/assets.js",
     "vscode:prepublish": "npm run build",
     "watch": "node scripts/assets.js && tsc -watch -p ./",
-    "test": "node --test \"out/test/**/*.test.js\"",
+    "test": "node --test --test-timeout=60000 \"out/test/**/*.test.js\"",
     "check": "npm run build && npm test",
     "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
   },

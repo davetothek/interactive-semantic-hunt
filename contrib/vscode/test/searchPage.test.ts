@@ -352,6 +352,23 @@ test("a click previews and keeps the focus in the query, a double click opens", 
   assert.equal(page.sent.at(-1)?.index, 1);
 });
 
+test("with the preview off, a click opens the result, and a double click opens it once", () => {
+  const page = started();
+  page.state({ clickOpens: true });
+  const row = element();
+  row.dataset = { index: "1" };
+  const target = { closest: () => row };
+  const before = page.sent.length;
+  // A browser sends both clicks of a double click before the double click.
+  page.get("list").listeners.get("click")?.({ target, detail: 1 });
+  page.get("list").listeners.get("click")?.({ target, detail: 2 });
+  page.get("list").listeners.get("dblclick")?.({ target, detail: 2 });
+  assert.deepEqual(page.sent.slice(before), [{ type: "open", how: "here", index: 1, version: 4 }]);
+  // The arrows still only move the highlight.
+  page.press("ArrowDown");
+  assert.equal(page.sent.at(-1)?.type, "preview");
+});
+
 test("the facets and the switch report a click", () => {
   const page = started();
   const click = (id: string, dataset: Record<string, string>) => {

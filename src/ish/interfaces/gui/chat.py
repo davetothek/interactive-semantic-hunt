@@ -330,6 +330,15 @@ QUOTE_CLICK = """() => {
   emit(window.ishQuote || "");
 }"""
 
+# Keep a click on the text or a button of an open source from its card,
+# which closes on a click. Quasar makes a click of the card from each
+# Enter and Space that a key ends inside it.
+INSIDE_SCRIPT = """(event) => {
+  if (event.type === "click" || event.key === "Enter" || event.key === " ") {
+    event.stopPropagation();
+  }
+}"""
+
 # Mark the chips of one answer that cite the selected source.
 MARK_SCRIPT = """
 (() => {
@@ -2071,11 +2080,30 @@ class ChatView:
         self.panel_turn, self.selected = number, index
         self._show_sources()
         listed = shown.sources[index]
+        self._mark_chips(shown, listed.line.number if listed.cited else 0)
+
+    def _mark_chips(self, shown: Shown, number: int) -> None:
+        """Mark the chips of *shown* that cite source *number*, or none for 0."""
         self.messages.client.run_javascript(
-            MARK_SCRIPT.replace("ID", str(shown.reply.id)).replace(
-                "N", str(listed.line.number if listed.cited else 0)
-            )
+            MARK_SCRIPT.replace("ID", str(shown.reply.id)).replace("N", str(number))
         )
+
+    def _click_source(self, number: int, index: int) -> None:
+        """Open the source of a card, or close it when it is open.
+
+        A click on an open source whose read failed reads it again.
+        """
+        shown = self._turn(number)
+        if shown is None or (self.panel_turn, self.selected) != (number, index):
+            self.select_source(number, index)
+            return
+        failed = self._kept_texts.get(shown.sources[index].key)
+        if failed is not None and failed.retry:
+            self.select_source(number, index)
+            return
+        self.selected = None
+        self._show_sources()
+        self._mark_chips(shown, 0)
 
     def _show_sources(self) -> None:
         """List the sources of the turn the panel shows: cited, then read."""
@@ -2115,7 +2143,7 @@ class ChatView:
         """Add the card of one source. The selected card shows its text."""
         on = shown.number == self.panel_turn and index == self.selected
         with (
-            ui.item(on_click=lambda: self.select_source(shown.number, index))
+            ui.item(on_click=lambda: self._click_source(shown.number, index))
             .props("clickable")
             .classes("ish-source-card" + (" ish-selected" if on else ""))
             .mark("source") as card,
@@ -2133,8 +2161,12 @@ class ChatView:
                 ui.label(listed.line.kind).classes("ish-muted text-xs shrink-0")
             ui.label(listed.place).classes("ish-source-path ish-line")
             if on:
-                self._open_card(listed, shown)
+                with ui.column().classes("w-full gap-1 min-w-0") as inside:
+                    self._open_card(listed, shown)
+                for event in ("click", "keyup"):
+                    inside.on(event, js_handler=INSIDE_SCRIPT)
         card._props["aria-label"] = listed.tip
+        card._props["aria-expanded"] = "true" if on else "false"
         if on:
             # Keep the selected source in view in the panel.
             reveal(card)
@@ -2205,8 +2237,6 @@ class ChatView:
             .classes(f"w-full ish-source-code {CODE_PANE}")
             .mark("source-preview")
         )
-        # A click on the button reaches the card too, which selects the
-        # source it holds already, and so changes nothing.
         with ui.row().classes("items-center no-wrap gap-2"):
             ui.button("Read file", icon="article", on_click=read_it).props(
                 "outline no-caps dense"

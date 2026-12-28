@@ -8,8 +8,8 @@ import pytest
 
 from ish import bootstrap
 from ish.application.ports.service_manager import ServiceError, ServiceState
+from ish.interfaces import daemon_control, launcher
 from ish.interfaces import install as installs
-from ish.interfaces import launcher
 from ish.interfaces.install import (
     CLIENTS,
     Claude,
@@ -666,6 +666,46 @@ class TestService:
             "Installed. The service starts now, and at each login."
         ]
         assert manager.calls == [("install", "/usr/bin")]
+
+    def test_the_service_takes_over_from_a_daemon_that_runs(self, monkeypatch) -> None:
+        """The new service found the daemon of the window, and ended at once."""
+        manager = Manager()
+
+        def asked() -> bool:
+            manager.calls.append(("other daemon?",))
+            return True
+
+        monkeypatch.setattr(daemon_control, "other_daemon_runs", asked)
+
+        def restart(say) -> None:
+            manager.calls.append(("restart",))
+            say("Stopped the ish daemon.")
+
+        monkeypatch.setattr(daemon_control, "restart_daemon", restart)
+        assert Service(manager, {"PATH": "/usr/bin"}).install() == [
+            "Installed. The service starts now, and at each login.",
+            "Stopped the ish daemon.",
+        ]
+        # Ask before the install, which starts a daemon of its own. The restart starts
+        # the daemon through the service, so it comes after the install.
+        assert manager.calls == [
+            ("other daemon?",),
+            ("install", "/usr/bin"),
+            ("restart",),
+        ]
+
+    def test_a_daemon_that_does_not_end_leaves_the_service_installed(
+        self, monkeypatch
+    ) -> None:
+        def restart(_say) -> None:
+            raise daemon_control.CannotStop("An ish daemon still runs.")
+
+        monkeypatch.setattr(daemon_control, "other_daemon_runs", lambda: True)
+        monkeypatch.setattr(daemon_control, "restart_daemon", restart)
+        installed, failed = Service(Manager(), {}).install()
+        assert installed.startswith("Installed.")
+        assert "An ish daemon still runs." in failed
+        assert failed.endswith("To try again, run: ish daemon restart")
 
     def test_a_refusal_of_the_system_says_why(self) -> None:
         target = Service(Manager(fail="systemctl failed"), {})

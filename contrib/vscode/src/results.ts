@@ -14,6 +14,11 @@ export interface Result {
   endLine?: number;
   /** Where a result without lines sits, as the server gives it: `page 3`, `slide 2`. */
   place?: string;
+  /**
+   * The lines that name a result without lines to the server. They are no
+   * lines of its file. A server of ish 0.30.0 or older sends none.
+   */
+  lines?: [number, number];
   kind: string;
   symbol: string;
   /** One line that says what the chunk holds. Only an entry of `_meta` has it. */
@@ -91,6 +96,26 @@ export function placeOf(location: Record<string, unknown>): string | undefined {
   }
 }
 
+/** Where a source sits, as the lines that `open_source` finds it by. */
+export type Where = Pick<Result, "startLine" | "endLine" | "lines">;
+
+/**
+ * The lines of *entry*, a result or a source of an answer: its own, or
+ * those beside a place that has none.
+ */
+export function whereOf(entry: Record<string, unknown>): Where {
+  const location = entry.location as Record<string, unknown> | null | undefined;
+  if (location?.kind === "lines") {
+    return typeof location.start === "number" && typeof location.end === "number"
+      ? { startLine: location.start, endLine: location.end }
+      : {};
+  }
+  const lines = entry.lines;
+  return Array.isArray(lines) && typeof lines[0] === "number" && typeof lines[1] === "number"
+    ? { lines: [lines[0], lines[1]] }
+    : {};
+}
+
 /**
  * Read one entry of `_meta.entries`, or return undefined for an entry
  * that is not a result. A result of lines has its lines. A page, a
@@ -116,13 +141,12 @@ export function parseEntry(entry: unknown): Result | undefined {
     path: read.path,
     kind: read.kind,
     symbol: read.symbol,
+    ...whereOf(read),
   };
   if (location.kind === "lines") {
-    if (typeof location.start !== "number" || typeof location.end !== "number") {
+    if (result.startLine === undefined) {
       return undefined;
     }
-    result.startLine = location.start;
-    result.endLine = location.end;
   } else {
     const place = placeOf(location);
     if (place === undefined) {

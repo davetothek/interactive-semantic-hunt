@@ -7,6 +7,16 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Fixed
+
+- A result of the server previews and opens the file that the server holds, in the
+  Search view and in the picker. Before, the extension looked for its path in the
+  open folder, so nothing opened when the folder was not the tree of the server.
+- A source of the server in the Chat view opens as its whole file, at the line of the
+  source, as a result of a search does. Before, it opened a copy of its lines alone.
+- With `ish.preview` off, a click on a result of the Search view opens the file.
+  Before, the click did nothing, and only a double click or `Enter` opened it.
+
 ## 0.11.0 - 2026-12-28
 
 ### Changed

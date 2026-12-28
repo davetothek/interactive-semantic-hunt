@@ -116,6 +116,10 @@ test("an entry with a page, a slide, a section, or cells gives the place, and no
 });
 
 test("an entry with no place to show, or that is no entry, is not a result", () => {
+  const page = { ...ENTRY, location: { kind: "page", start: 3, end: 3 } };
+  assert.deepEqual(parseEntry({ ...page, lines: [40, 52] })?.lines, [40, 52]);
+  assert.equal(parseEntry(page)?.lines, undefined);
+  assert.equal(parseEntry({ ...page, lines: [40] })?.lines, undefined);
   assert.equal(parseEntry({ ...ENTRY, location: { kind: "page" } }), undefined);
   assert.equal(parseEntry({ ...ENTRY, location: { kind: "unit", start: 1 } }), undefined);
   assert.equal(parseEntry({ ...ENTRY, location: { kind: "lines", start: 1 } }), undefined);

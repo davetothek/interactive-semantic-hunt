@@ -91,9 +91,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   ask `opening()` of the session on the thread of their lists, show
   `OPENING`, and launch from the loop. A document of such a tree
   opens as the text of its chunk. The `copy` of a reply of `ish remote
-  mcp` holds the chunk alone, because an editor client opens it at its
-  first line, and a reply writes a copy of each source before a person
-  opens one. A front end calls the two functions, and decides nothing
+  mcp` holds the chunk alone, because a reply writes a copy of each source
+  before a person opens one. An editor client opens a source of a server
+  through `open_source`, never through that copy. In the VS Code extension,
+  `opening.ts` alone shows a source, for the picker, the Search view, and the
+  Chat view. A front end calls the two functions, and decides nothing
   again. The link adapters give a document its place, or the marker
   `#document` when it has none, never `L` and lines. The Neovim client
   reads the fragment of a file or an http or https link alike: `L` and
@@ -372,6 +374,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the `ServiceManager` of `bootstrap.build_service_manager()`. It runs the package
   `interfaces/daemon/`, which keeps `watch_trees`. No step needs the rights of an
   administrator.
+- An install of the service ends a daemon that another program started, through
+  `restart_daemon()`. The service that finds one ends at once with success, and
+  systemd then starts it no more before the next login.
 - `ish watch`, `ish unwatch`, and the window change `watch_trees` through
   the `WatchList` of `bootstrap.build_watch_list()` alone. It refuses a
   change while a variable or a named config file sets the option. No change

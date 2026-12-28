@@ -514,6 +514,8 @@ ${PAGE_KEYS_SCRIPT}
   // The first row of each file, and whether the query field has the keys of Vim.
   let files = [];
   let vim = false;
+  // Whether a click opens a result, because the preview is off.
+  let clickOpens = false;
   const inNormal = () => vim && document.body.dataset.ishMode === "normal";
   // Draw the cursor of the normal mode again, after the page wrote the query.
   function redraw() {
@@ -689,10 +691,17 @@ ${PAGE_KEYS_SCRIPT}
     if (row === null) { return; }
     select(Number(row.dataset.index));
     query.focus();
-    vscode.postMessage({ type: "preview", index: selected, version });
+    // The second click of a double click opens nothing more.
+    if (clickOpens && event.detail > 1) { return; }
+    // With no preview, a click that only moved the highlight would show nothing.
+    vscode.postMessage(
+      clickOpens
+        ? { type: "open", how: "here", index: selected, version }
+        : { type: "preview", index: selected, version },
+    );
   });
   list.addEventListener("dblclick", (event) => {
-    if (event.target.closest("[data-index]") !== null) { open("here"); }
+    if (!clickOpens && event.target.closest("[data-index]") !== null) { open("here"); }
   });
   options.addEventListener("mousedown", (event) => {
     const row = event.target.closest("[data-candidate]");
@@ -749,6 +758,7 @@ ${PAGE_KEYS_SCRIPT}
     order = data.order;
     files = data.files ?? [];
     selected = data.selected;
+    clickOpens = data.clickOpens === true;
     document.body.classList.toggle("remote", data.server === true);
     byId("switch").innerHTML = data.switch;
     const focused = document.activeElement && document.activeElement.dataset

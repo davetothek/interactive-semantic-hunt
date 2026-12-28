@@ -971,21 +971,10 @@ class IshTools:
         session, reach = self._reading(root)
         found = session.sources(query, limit, **narrowing_of(arguments))
 
-        def described(chunk: Chunk) -> dict[str, Any]:
-            entry: dict[str, Any] = {
-                "path": str(display_path(chunk.path, root, session.files)),
-                "name": session.files.name_of(chunk.path),
-                "type": session.kind_of(chunk),
-                "location": chunk.location.to_dict(),
-                "kind": chunk.kind,
-                "symbol": chunk.symbol,
-                "language": chunk.language,
-                "url": session.link(chunk),
-            }
-            # The lines tell the chunks of a file apart. A slide or a sheet
-            # has none of its own, so send them beside its place.
-            if chunk.place is not None:
-                entry["lines"] = [chunk.start_line, chunk.end_line]
+        def sent(chunk: Chunk) -> dict[str, Any]:
+            entry = described(chunk, session.link, session.kind_of, root, session.files)
+            # The client builds the chunk again, so give its symbol as it is.
+            entry |= {"symbol": chunk.symbol, "language": chunk.language}
             return credited(entry, session.credit_of(chunk.path))
 
         return json.dumps(
@@ -994,15 +983,14 @@ class IshTools:
                     # A note can also give the age of the index alone.
                     "complete": reach.gaps is None,
                     "sources": [
-                        described(entry.chunk)
-                        | {"score": entry.score, "text": entry.text}
+                        sent(entry.chunk) | {"score": entry.score, "text": entry.text}
                         for entry in found.chunks
                     ],
                     "terms": [
                         {
                             "term": term.short,
                             "meaning": term.meaning,
-                            "source": described(term.chunk),
+                            "source": sent(term.chunk),
                         }
                         for term in found.terms
                     ],
@@ -2233,7 +2221,7 @@ def described(
     """Return one source as data: where it is, what it is, and its link.
 
     With *copy*, add ``copy``: a file of this machine that holds the text
-    the server sent, which a client opens in place of the page of the
+    the server sent, which a client reads in place of the page of the
     server. A browser does not hold the token that page asks for.
     """
     entry: dict[str, Any] = {} if number is None else {"n": number}
@@ -2246,6 +2234,10 @@ def described(
         "symbol": symbol_of(chunk),
         "url": link(chunk),
     }
+    # The lines tell the chunks of a file apart. A slide or a sheet has none of
+    # its own, so send them beside its place. A client opens the source by them.
+    if chunk.place is not None:
+        entry["lines"] = [chunk.start_line, chunk.end_line]
     written = copy(chunk) if copy is not None else ""
     if written:
         entry["copy"] = written

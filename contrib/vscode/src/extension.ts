@@ -29,7 +29,7 @@ import {
 import { BuildAnswers, type Choice, choose, chooseQuietly, type Mode } from "./source";
 import { asksAbout, takeCandidate } from "./completion";
 import { candidatesFor, Latest, Pause, searchSides, type SideResults } from "./find";
-import { copyResult, openResult, previewResult } from "./opening";
+import { copyResult, type Listed, type OpenHost, openSource, previewSource } from "./opening";
 import { noteOnce, type Result } from "./results";
 import {
   chatDraft,
@@ -47,6 +47,7 @@ import { EditorMarks } from "./markEditors";
 import { changeSide, dropOldChatSide, sideItems, SideWatch, tellEach } from "./side";
 import { ChatView } from "./chatView";
 import { SearchView } from "./searchView";
+import { ServerSources } from "./serverSource";
 import { IshServer } from "./server";
 import { Keymap, type KeymapSetting } from "./keymap";
 import { find, installer, installLine, INSTALL_GUIDE, type Machine, setupLine } from "./setup";
@@ -228,6 +229,8 @@ class Servers implements vscode.Disposable {
   /** The servers that answer a chat, by the tree and the side they read. */
   private readonly chats = new Map<string, IshServer>();
   private server: IshServer | undefined;
+  /** The process that reads the sources of the server. */
+  private reader: IshServer | undefined;
   /** Whether a server answered, asked once until the servers restart. */
   private serverUp: boolean | undefined;
   /** Where each folder was chosen to search, so a save refreshes only a tree chosen here. */
@@ -339,11 +342,35 @@ class Servers implements vscode.Disposable {
     return server;
   }
 
+  /**
+   * What each view opens a source with. A process of its own reads the
+   * sources of the server, so a slow file holds no search. It starts at
+   * the first one.
+   */
+  readonly opens: OpenHost = { marks: () => marks, copies: new ServerSources((root) => this.sources(root)) };
+
+  private sources(root: string): IshServer {
+    if (this.reader === undefined) {
+      const log = (line: string) => this.output.appendLine(`[source] ${line}`);
+      this.reader = new IshServer({
+        command: settings().askCommand,
+        args: ["remote", "mcp"],
+        cwd: root,
+        paths: false,
+        log,
+        onStopped: log,
+      });
+    }
+    return this.reader;
+  }
+
   /** Stop every server. The next question starts a new one. */
   dispose(): void {
     for (const server of [...this.byRoot.values(), ...this.chats.values()]) {
       server.stop();
     }
+    this.reader?.stop();
+    this.reader = undefined;
     this.byRoot.clear();
     this.chats.clear();
     this.server?.stop();
@@ -470,9 +497,7 @@ const ROW_BUTTONS = [OPEN_TO_SIDE, COPY_PLACE, CHAT_ABOUT];
 
 /**
  * The rows of the results of one side, under a separator for each
- * file. A result of the server opens the file of the same path in this
- * tree, which holds it when the server serves the same repository.
- * *onServer* marks the separators of the server, for a list that also
+ * file. *onServer* marks the separators of the server, for a list that also
  * holds this tree. *remote* marks each row as a result of the server.
  */
 function toItems(results: readonly Result[], onServer: boolean, remote: boolean): Item[] {
@@ -679,6 +704,7 @@ async function search(
     }
     pick.busy = false;
     pick.title = pickerTitle(tree, sideShown, { count: found.count, ms: Date.now() - began });
+    answered = query;
     pick.items = [...offered, ...found.items];
   };
 
@@ -712,20 +738,25 @@ async function search(
   // before, so a stale preview never lands on top of a newer one.
   const previewed = new Latest();
   let shown = false;
+  // The query whose results the list shows.
+  let answered = "";
+  const listedOf = (item: Item | undefined, source: Result): Listed => ({
+    root,
+    source,
+    onServer: item?.remote === true,
+    query: answered,
+  });
   pick.onDidChangeActive((active) => {
     const result = active[0]?.result;
     if (!wanted.preview || result === undefined) {
       return;
     }
     const current = previewed.next();
-    void previewResult(root, result).then(
-      () => {
-        if (current()) {
-          shown = true;
-        }
-      },
-      () => undefined,
-    );
+    void previewSource(listedOf(active[0], result), servers.opens, current, true).then((visible) => {
+      if (visible && current()) {
+        shown = true;
+      }
+    });
   });
 
   let accepted = false;
@@ -742,7 +773,8 @@ async function search(
   const openToSide = (result: Item | undefined): void => {
     const chosen = result?.result;
     if (chosen !== undefined) {
-      leave(() => openResult(root, chosen, marks, vscode.ViewColumn.Beside, result?.remote === true));
+      const listed = listedOf(result, chosen);
+      leave(() => openSource(listed, servers.opens, vscode.ViewColumn.Beside));
     }
   };
 
@@ -774,7 +806,7 @@ async function search(
     }
     accepted = true;
     pick.hide();
-    void openResult(root, chosen.result, marks, vscode.ViewColumn.Active, chosen.remote === true);
+    void openSource(listedOf(chosen, chosen.result), servers.opens);
   });
 
   pick.onDidHide(() => {
@@ -1058,7 +1090,7 @@ export function activate(context: vscode.ExtensionContext): void {
         return undefined;
       }
     },
-    mark: (editor, start, end, local) => marks?.show(editor, start, end, local),
+    ...servers.opens,
     commands: (root, local) => servers.chat(root, local).chatCommands(root),
     call: (root, local, tool, args) =>
       servers.chat(root, local).callToolReply(tool, local ? { ...args, path: root } : args),
@@ -1212,7 +1244,7 @@ export function activate(context: vscode.ExtensionContext): void {
       find(vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp"), machine()) !==
         undefined && servers.remoteUp(root),
     setSide: (mode) => setSide(mode),
-    marks: () => marks,
+    ...servers.opens,
     ask: (query) => askAbout(query),
     refresh: (root) => {
       if (installed()) {
@@ -1273,6 +1305,9 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       if (event.affectsConfiguration("ish.keymap")) {
         keymap.check();
+      }
+      if (event.affectsConfiguration("ish.preview")) {
+        searchView.previewChanged();
       }
     }),
     vscode.window.onDidChangeActiveTextEditor(() => {

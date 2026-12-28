@@ -273,10 +273,12 @@ Both editor clients choose where a search and a question go. Set it with
 With both, the picker lists this tree first and the server after, and marks
 each line of the server: `[server]` in Neovim, and `· server` at the end of
 the separator of each file in VS Code. Two indexes score on two scales, so the lists stay apart. In
-Neovim, a line of the server opens [the source that the server
-holds](#a-result-of-a-server-in-neovim). In VS Code, it opens the file of
-the same path in this tree, which holds it when the server serves the same
-repository. A question goes to this tree first, and when its documents do
+both, a line of the server opens the source that the server holds, from a private
+copy, whole or as the text of its result, as
+[a result of a server in Neovim](#a-result-of-a-server-in-neovim) does. In
+both, a source that arrives after you went to another file opens nothing. In
+VS Code the copy is an ordinary file, and a change of it does not reach the
+server. A question goes to this tree first, and when its documents do
 not cover it, the client offers to ask the server.
 
 The client asks `index_exists` whether this tree has an index, which
@@ -321,7 +323,7 @@ secondary side bar holds a chat about the tree, with follow-up
 questions and the sources of each reply, through the `chat` tool of the
 server. Each citation is a chip with a card of its source, and a click
 opens the file with the lines of the source marked. A source of a server
-opens as a copy of the lines of the source alone, not of its whole file.
+opens from a private copy, as a result of a search does.
 Under each reply,
 the view names the steps of the answer, its time, model, and cost, and
 the sources, the cited ones first. The text box completes the commands

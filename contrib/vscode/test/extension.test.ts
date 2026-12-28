@@ -1,0 +1,219 @@
+// Run the whole extension, from the command of the picker to the editor,
+// with a stand-in for VS Code and one for `ish remote mcp`.
+
+import "./vscode_stub";
+import { strict as assert } from "node:assert";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import * as fake from "./fake_vscode";
+
+type Listener = (event: never) => unknown;
+
+/** A quick pick with the parts that the picker uses and the Chat view does not. */
+class Picker extends fake.FakeQuickPick<Record<string, unknown>> {
+  value = "";
+  activeItems: Array<Record<string, unknown>> = [];
+  private readonly typed: Array<(value: string) => void> = [];
+  private readonly moved: Array<(items: unknown[]) => void> = [];
+
+  onDidChangeValue(listener: (value: string) => void): void {
+    this.typed.push(listener);
+  }
+
+  onDidChangeActive(listener: (items: unknown[]) => void): void {
+    this.moved.push(listener);
+  }
+
+  type(value: string): void {
+    this.value = value;
+    this.typed.forEach((listener) => listener(value));
+  }
+
+  highlight(item: Record<string, unknown>): void {
+    this.activeItems = [item];
+    this.moved.forEach((listener) => listener([item]));
+  }
+}
+
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ish-extension-"));
+const log = path.join(folder, "calls.log");
+const program = path.join(folder, "ish");
+const values: Record<string, unknown> = { source: "remote", askCommand: program, command: program, debounceMs: 0 };
+const commands = new Map<string, (...args: unknown[]) => unknown>();
+const configured: Listener[] = [];
+const views = new Map<string, { resolveWebviewView(view: unknown): void }>();
+const context = {
+  subscriptions: [] as Array<{ dispose(): unknown }>,
+  workspaceState: { get: (_key: string, other: unknown) => other, update: async () => undefined },
+};
+const pickers: Picker[] = [];
+const nothing = () => ({ dispose: () => undefined });
+
+/** Give the stand-in what the extension asks of VS Code when it starts. */
+function dress(): void {
+  const module = fake as unknown as Record<string, unknown>;
+  module.workspace = {
+    workspaceFolders: [{ uri: { fsPath: folder, scheme: "file" }, name: "tree" }],
+    getWorkspaceFolder: () => undefined,
+    getConfiguration: () => ({ get: (key: string, other: unknown) => values[key] ?? other, update: async () => undefined }),
+    registerTextDocumentContentProvider: nothing,
+    onDidSaveTextDocument: nothing,
+    onDidCloseTextDocument: nothing,
+    onDidChangeTextDocument: nothing,
+    onDidChangeConfiguration: (listener: Listener) => (configured.push(listener), nothing()),
+  };
+  module.StatusBarAlignment = { Left: 1, Right: 2 };
+  module.ConfigurationTarget = { Global: 1, Workspace: 2 };
+  Object.assign(fake.OverviewRulerLane, { Center: 2 });
+  Object.assign(fake.commands, {
+    registerCommand: (name: string, run: () => unknown) => (commands.set(name, run), nothing()),
+  });
+  Object.assign(fake.window, {
+    state: { focused: false },
+    visibleTextEditors: [],
+    createOutputChannel: () => ({ appendLine: () => undefined, dispose: () => undefined }),
+    createStatusBarItem: () => ({ show: () => undefined, hide: () => undefined, dispose: () => undefined }),
+    onDidChangeWindowState: nothing,
+    onDidChangeVisibleTextEditors: nothing,
+    onDidChangeActiveTextEditor: nothing,
+    registerWebviewViewProvider: (id: string, view: never) => (views.set(id, view), nothing()),
+    createQuickPick: () => {
+      const made = new Picker();
+      pickers.push(made);
+      return made;
+    },
+  });
+}
+
+/** Wait until *ready* gives a value. Fail after ten seconds. */
+async function until<T>(what: string, ready: () => T | undefined | false): Promise<T> {
+  for (const end = Date.now() + 10_000; Date.now() < end; ) {
+    const found = ready();
+    if (found !== undefined && found !== false) {
+      return found;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return assert.fail(`no ${what}`);
+}
+
+/** Each call of *name* that reached a server, with the process that took it. */
+function calls(name: string): Array<{ pid: number; args: Record<string, unknown> }> {
+  const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n") : [];
+  return lines.filter((line) => line !== "").map((line) => JSON.parse(line)).filter((call) => call.name === name);
+}
+
+/** Open the picker, search for *query*, and return it with its results. */
+async function searched(query: string): Promise<{ picker: Picker; far: Record<string, unknown>; slow: Record<string, unknown> }> {
+  const count = pickers.length;
+  commands.get("ish.search")?.();
+  const picker = await until("picker", () => pickers.length > count && pickers.at(-1));
+  await until("shown picker", () => picker.shown);
+  picker.type(query);
+  const rows = await until("results", () => {
+    const found = picker.items.filter((item) => item.result !== undefined);
+    return found.length === 2 && found;
+  });
+  return { picker, far: rows[0], slow: rows[1] };
+}
+
+/** Each file that an editor showed. */
+function opened(): string[] {
+  return fake.documents.map(({ uri }) => (uri as { fsPath: string }).fsPath);
+}
+
+before(() => {
+  process.env.FAKE_REMOTE_LOG = log;
+  const server = path.join(__dirname, "fake_remote.js");
+  fs.writeFileSync(program, `#!/bin/sh\nexec "${process.execPath}" "${server}"\n`, { mode: 0o755 });
+  dress();
+  (require("../src/extension") as { activate(given: unknown): void }).activate(context);
+});
+
+beforeEach(() => {
+  fake.documents.length = 0;
+  fs.rmSync(log, { force: true });
+  fs.rmSync(`${log}.go`, { force: true });
+  delete values.preview;
+});
+
+after(() => {
+  context.subscriptions.forEach((item) => item.dispose());
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+
+test("the picker previews and opens a result of the server that the folder does not hold", async () => {
+  const { picker, far } = await searched("reset cause");
+  picker.highlight(far);
+  await until("preview", () => fake.documents.length === 1);
+  const [preview] = fake.documents as Array<{ uri: unknown; options: Record<string, unknown> }>;
+  assert.deepEqual(opened(), ["/run/ish/src/far.py"]);
+  assert.equal(preview.options.preserveFocus, true);
+  picker.accept(far);
+  await until("open", () => fake.documents.length === 2);
+  assert.deepEqual(opened(), ["/run/ish/src/far.py", "/run/ish/src/far.py"]);
+  const asked = { file: "src/far.py", line: 12, last: 14, symbol: "reset", query: "reset cause" };
+  assert.deepEqual(calls("open_source").map(({ args }) => args), [asked, asked]);
+  // A slow file must not hold a search, so another process reads it.
+  assert.notEqual(calls("open_source")[0].pid, calls("search_code")[0].pid);
+});
+
+test("a preview that arrives after the picker closed shows nothing", async () => {
+  const { picker, slow } = await searched("slow");
+  picker.highlight(slow);
+  await until("question", () => calls("open_source").length === 1);
+  picker.hide();
+  fs.writeFileSync(`${log}.go`, "");
+  // The next open goes through the same process, so the late copy came first.
+  const next = await searched("slow");
+  next.picker.accept(next.far);
+  await until("open", () => fake.documents.length > 0);
+  assert.deepEqual(opened(), ["/run/ish/src/far.py"]);
+});
+
+test("the Search view hears that the preview is off", async () => {
+  const posted: Array<Record<string, unknown>> = [];
+  let send: (message: Record<string, unknown>) => void = () => undefined;
+  views.get("ish.search")?.resolveWebviewView({
+    visible: true,
+    webview: {
+      options: {},
+      html: "",
+      postMessage: async (message: Record<string, unknown>) => posted.push(message),
+      onDidReceiveMessage: (listener: typeof send) => (send = listener),
+    },
+    onDidDispose: nothing,
+    onDidChangeVisibility: nothing,
+  });
+  send({ type: "ready" });
+  assert.equal(posted.at(-1)?.clickOpens, false);
+  values.preview = false;
+  const changed = { affectsConfiguration: (key: string) => key === "ish.preview" };
+  configured.forEach((listener) => listener(changed as never));
+  assert.equal(posted.at(-1)?.clickOpens, true);
+});
+
+test("the end of the extension stops the process that reads the sources", async () => {
+  const { picker, far } = await searched("reset");
+  picker.accept(far);
+  await until("open", () => fake.documents.length === 1);
+  const { pid } = calls("open_source")[0];
+  context.subscriptions.forEach((item) => item.dispose());
+  const runs = (): boolean => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  try {
+    await until("end of the process", () => !runs());
+  } finally {
+    if (runs()) {
+      // A process that stays would hold this run open for ever.
+      process.kill(pid, "SIGKILL");
+    }
+  }
+});

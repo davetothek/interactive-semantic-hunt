@@ -182,11 +182,11 @@ class RemoteTools:
     def _copy(self, chunk: Chunk) -> str:
         """Write the text the server sent of *chunk* to a private copy. Return its path.
 
-        This server runs on the machine of the person, so a client opens
+        This server runs on the machine of the person, so a client can read
         the copy as a file. Return nothing when the server sent no text.
-        The copy holds the chunk alone, not its whole file: a client opens
-        the copy at its first line, and a reply writes a copy of each
-        source before a person opens one.
+        The copy holds the chunk alone, not its whole file, because a reply
+        writes a copy of each source before a person opens one. A client
+        that opens a source calls ``open_source`` for the whole file.
         """
         found = self._remote.part(chunk)
         return "" if found.file is None else str(found.file)

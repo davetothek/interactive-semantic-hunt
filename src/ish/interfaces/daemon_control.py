@@ -177,6 +177,16 @@ def daemon_runs() -> bool:
         return any(process.role is processes.Role.DAEMON for process in found)
 
 
+def other_daemon_runs() -> bool:
+    """Return whether an ish daemon runs that the service did not start."""
+    if not daemon_runs():
+        return False
+    with contextlib.suppress(Unreachable):
+        record = bootstrap.read_daemon()
+        return record is None or record.started_by != SERVICE
+    return True
+
+
 def stop_daemon(say: Say) -> None:
     """End the daemon that runs, and give *say* each line for the person.
 

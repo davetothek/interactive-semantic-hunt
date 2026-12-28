@@ -44,7 +44,6 @@ import {
   sideWord,
   slashCommands,
   sourcesOf,
-  targetOf,
   titleOf,
   type Turn,
   turnNote,
@@ -57,9 +56,10 @@ import { nextSideName } from "./side";
 import type { ChatCommand, Completion, ToolReply } from "./server";
 import type { Mode } from "./source";
 import type { KeymapName } from "./keymap";
+import { type OpenHost, openSource } from "./opening";
 
 /** What the view asks of the extension. */
-export interface ChatHost {
+export interface ChatHost extends OpenHost {
   /** The tree a new chat is about, or undefined when no folder is open. */
   root(): string | undefined;
   /** Told when the folder that the view reads may have changed. */
@@ -96,8 +96,6 @@ export interface ChatHost {
    * side *local* names. Resolve undefined when the server gives no answer.
    */
   complete(root: string, local: boolean, text: string): Promise<Completion | undefined>;
-  /** Mark lines *start* to *end*, 1-based, of the document of *editor*, as one mark of the window. */
-  mark(editor: vscode.TextEditor, start: number, end: number, local: boolean): void;
   /** The filters the workspace keeps. */
   filters(): Filters;
   keepFilters(filters: Filters): Thenable<void>;
@@ -1190,7 +1188,7 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   /**
    * Open a source of turn *index*: cited source *n*, or entry *at* of
-   * every source. Open it where `targetOf` says, and mark its lines.
+   * every source, as each result of a search opens.
    */
   private async open(index: number, n?: number, at?: number): Promise<void> {
     const chat = this.book.current;
@@ -1203,33 +1201,17 @@ export class ChatView implements vscode.WebviewViewProvider {
     if (cited === undefined) {
       return;
     }
-    const target = targetOf(cited, chat.local, (relative) => path.resolve(chat.root, relative));
-    if (target.kind === "none") {
-      void vscode.window.showInformationMessage(`ish: ${target.reason}`);
-      return;
-    }
-    const uri = vscode.Uri.file(target.file);
-    try {
-      if (target.line === undefined) {
-        // A copy of a server holds the source alone, and a source with no
-        // lines, such as a slide, opens as the system opens it.
-        await vscode.commands.executeCommand("vscode.open", uri, {
-          preview: false,
-          viewColumn: vscode.ViewColumn.One,
-        });
-        return;
-      }
-      const range = new vscode.Range(target.line - 1, 0, (target.end ?? target.line) - 1, 0);
-      const editor = await vscode.window.showTextDocument(uri, {
-        selection: new vscode.Range(range.start, range.start),
-        preview: false,
-        viewColumn: vscode.ViewColumn.One,
-      });
-      editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
-      this.host.mark(editor, target.line, target.end ?? target.line, chat.local);
-    } catch (error) {
-      void vscode.window.showWarningMessage(`ish: cannot open ${cited.path}: ${reason(error)}`);
-    }
+    const { path, symbol, line, end, lines } = cited;
+    await openSource(
+      {
+        root: chat.root,
+        source: { path, symbol, startLine: line, endLine: end, lines },
+        onServer: !chat.local,
+        query: turn.searched[0] ?? turn.question,
+      },
+      this.host,
+      vscode.ViewColumn.One,
+    );
   }
 }
 

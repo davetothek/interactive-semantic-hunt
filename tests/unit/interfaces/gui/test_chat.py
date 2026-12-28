@@ -357,6 +357,64 @@ class TestChips:
 
         simulate(session, test, tmp_path)
 
+    def test_a_second_click_on_a_source_of_the_list_closes_it(
+        self, tmp_path: Path
+    ) -> None:
+        """An open source stayed open, so its text hid the rest of the list."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        scripts: list[str] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.messages.client.run_javascript = (  # type: ignore[method-assign]
+                lambda code, **_kw: scripts.append(code)
+            )
+
+            def card() -> Any:
+                return user.find(marker="source").elements.pop()
+
+            assert card()._props["aria-expanded"] == "false"
+            user.find(marker="source").click()
+            await user.should_see(marker="source-preview")
+            assert card()._props["aria-expanded"] == "true"
+            user.find(marker="source").click()
+            await user.should_not_see(marker="source-preview")
+            assert card()._props["aria-expanded"] == "false"
+            # The chip in the answer loses its mark too, and `o` opens nothing.
+            assert 'data-ish-n="0"' in scripts[-1]
+            assert view._open_selected is None
+            user.find(marker="source").click()
+            await user.should_see(marker="source-preview")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_click_inside_an_open_source_does_not_reach_its_card(
+        self, tmp_path: Path
+    ) -> None:
+        """A click on Read file, or on the text to select it, closed the source."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "what resets?")
+            user.find(marker="source").click()
+            await user.should_see(marker="source-preview")
+            for marker in ("source-preview", "read-source", "open-source"):
+                inside = user.find(marker=marker).elements.pop()
+                stops: set[str] = set()
+                while "source" not in inside._markers:
+                    stops |= {
+                        listener.type
+                        for listener in inside._event_listeners.values()
+                        if listener.js_handler == chat.INSIDE_SCRIPT
+                    }
+                    inside = inside.parent_slot.parent
+                assert stops == {"click", "keyup"}
+
+        simulate(session, test, tmp_path)
+
     def test_a_token_the_view_did_not_make_does_nothing(self, tmp_path: Path) -> None:
         """A chip that a reply wrote itself must not fire an action of the view."""
         session = FakeSession()
@@ -1002,6 +1060,35 @@ class TestTheSourcesOfAKeptChatReadInTheBackground:
                 view.select_source(view.turns[1].number, 0)
             await self._until(lambda: len(order) == 3)
             await user.should_see("The server did not answer: y", marker="kept-gone")
+
+        simulate(session, test, tmp_path)
+
+    def test_a_click_on_an_open_source_that_failed_reads_it_again(
+        self, tmp_path: Path
+    ) -> None:
+        """It keeps the card open, and the next click after a read closes it."""
+        session = FakeSession()
+        down = Reread(None, "The server did not answer: x", down=True)
+        order = self._recorded(session, again=down)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            with user:
+                view.resume(self._chat())
+            await self._until(lambda: len(view._kept_texts) == 1)
+            turn = view.turns[1]
+            with user:
+                view.select_source(turn.number, 0)
+            await self._until(lambda: len(order) == 2 and len(view._kept_texts) == 1)
+            with user:
+                view._click_source(turn.number, 0)
+            await self._until(lambda: len(order) == 3 and len(view._kept_texts) == 1)
+            assert view.selected == 0
+            key = turn.sources[0].key
+            view._kept_texts[key] = replace(view._kept_texts[key], retry=False)
+            with user:
+                view._click_source(turn.number, 0)
+            assert view.selected is None
 
         simulate(session, test, tmp_path)
 

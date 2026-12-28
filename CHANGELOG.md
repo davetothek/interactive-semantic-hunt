@@ -8,6 +8,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- `search_code`, `ask`, and `chat` give the `lines` of a page, a slide, a section, or a
+  block of cells beside its place, as `sources` does. An editor client opens such a
+  source of a server by them.
+- In the Chat view of the window, a second click on a source of the list closes it.
+- `ish install service`, and the switch of the window, end the `ish daemon` that a
+  program or a person started, and the service takes over. Before, the new service
+  ended at once and said nothing, and it started at the next login.
+
 ## 0.30.0 - 2026-12-28
 
 ### Update from 0.29.0
