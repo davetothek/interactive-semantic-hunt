@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.30.0 - 2026-12-28
+
 ### Update from 0.29.0
 
 1. Run `ish uninstall service` before the update when `ish service` is installed. The
