@@ -1001,3 +1001,45 @@ test("the view reads the folder of the workspace before a chat, and says when it
   view.update();
   assert.equal(moves, 1);
 });
+
+test("the size of the field stays over a question and a new page, until a person changes it", async () => {
+  const host = new Host();
+  const view = new ChatView(host);
+  // The command can run before the view is drawn.
+  view.toggleLarge();
+  const posted: Array<Record<string, unknown>> = [];
+  let send: (message: Record<string, unknown>) => void = () => undefined;
+  const webviewView = {
+    description: undefined as string | undefined,
+    webview: {
+      options: {},
+      html: "",
+      postMessage: async (message: Record<string, unknown>) => {
+        posted.push(message);
+        return true;
+      },
+      onDidReceiveMessage: (handler: (message: Record<string, unknown>) => void) => {
+        send = handler;
+      },
+    },
+    onDidDispose: () => undefined,
+  };
+  const sizes = () => posted.filter((message) => message.type === "large").map((message) => message.large);
+  view.resolveWebviewView(webviewView as never);
+  assert.deepEqual(sizes(), []);
+  send({ type: "ready" });
+  assert.deepEqual(sizes(), [true]);
+  host.answers.push(turnReply("done"));
+  send({ type: "ask", text: "why?" });
+  await settle();
+  view.newChat();
+  assert.deepEqual(sizes(), [true]);
+  // A page that is built again takes the size.
+  view.resolveWebviewView(webviewView as never);
+  send({ type: "ready" });
+  assert.deepEqual(sizes(), [true, true]);
+  // The button of the page and the command change the same size, once each.
+  send({ type: "large" });
+  view.toggleLarge();
+  assert.deepEqual(sizes(), [true, true, false, true]);
+});

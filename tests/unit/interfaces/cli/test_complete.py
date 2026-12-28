@@ -43,6 +43,21 @@ class TestKeys:
     def test_only_the_last_word_is_touched(self, project: Path) -> None:
         assert grow("state machine ty", project) == "state machine type:"
 
+    @pytest.mark.parametrize("space", ["\n", "\t", "\n\n", "\u00a0", " \n "])
+    def test_any_white_space_starts_a_word_and_stays(
+        self, project: Path, space: str
+    ) -> None:
+        """A question of a chat can have more than one line."""
+        assert grow(f"why{space}ty", project) == f"why{space}type:"
+        assert grow(f"why{space}type:d", project) == f"why{space}type:doc "
+        assert grow(f"why{space}exposure", project) == f"why{space}exposure"
+
+    @pytest.mark.parametrize("text", ["", " ", "why ", "why\n"])
+    def test_a_text_that_ends_a_word_is_left_alone(
+        self, project: Path, text: str
+    ) -> None:
+        assert grow(text, project) == text
+
     def test_every_key_is_offered(self) -> None:
         assert set(KEYS) == {"lang:", "type:", "label:", "under:"}
 
@@ -197,6 +212,10 @@ class TestCandidates:
             "doc",
             "test",
         ]
+
+    def test_a_word_at_the_start_of_a_line_has_its_choices(self, project: Path) -> None:
+        assert candidates("why\ntype:co", Settings(), project) == ["code", "config"]
+        assert candidates("why\n", Settings(), project) == list(KEYS)
 
     def test_keys_are_named_too(self, project: Path) -> None:
         assert candidates("", Settings(), project) == list(KEYS)

@@ -60,6 +60,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A chat that you delete while an answer for it is on its way stays deleted.
 - In a low window, the list of the commands of the Chat view no longer pushes the
   question field under the status line. The list shrinks, and scrolls.
+- The `complete_filter` tool completes a filter word after a line break or a tab, as it
+  does after a space. The Chat view of VS Code uses it for a question of several lines.
 
 ## 0.30.1 - 2026-12-28
 

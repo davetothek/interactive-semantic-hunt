@@ -766,10 +766,17 @@ export function slashCommands(
   );
 }
 
+/** What the key and the button of the size of the question field do. */
+const LARGE_HELP = "make the question field large, or small again";
+
+/** The title of the button of the size. The page takes the key itself. */
+const LARGE_TITLE = `${LARGE_HELP.charAt(0).toUpperCase()}${LARGE_HELP.slice(1)} (ctrl+g)`;
+
 /** Every key of the view, as F1 lists them. */
 export const CHAT_KEYS: ReadonlyArray<[string, string]> = [
   ["Enter", "ask the question, or stop the answer"],
   ["Shift+Enter", "start a new line"],
+  ["ctrl+g", LARGE_HELP],
   ["/", "list the commands"],
   ["Tab", "finish a command or a filter word"],
   ["↑ ↓", "choose in a list"],
@@ -779,7 +786,7 @@ export const CHAT_KEYS: ReadonlyArray<[string, string]> = [
 
 /** The keys of each mode of the keymap `vim`, for the key bar. */
 export const CHAT_VIM_BAR: { insert: Hints; normal: Hints } = {
-  insert: [["esc", "normal"], ["↵", "ask"], ["/", "commands"]],
+  insert: [["esc", "normal"], ["↵", "ask"], ["/", "commands"], ["ctrl+g", "large"]],
   normal: [["i a", "insert"], ["w b", "word"], ["cw", "change"], ["dd", "clear"], ["↵", "ask"]],
 };
 
@@ -932,6 +939,9 @@ const ICON_LOADING =
   '<svg class="icon spin" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5"/></svg>';
 export const ICON_SEND =
   '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>';
+const ICON_LARGE =
+  '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">' +
+  '<path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4"/></svg>';
 export const ICON_STOP =
   '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" class="solid"/></svg>';
 
@@ -1307,6 +1317,12 @@ export function page(nonce: string): string {
     color: var(--ish-on); background: var(--ish-accent); }
   #send:hover { filter: brightness(1.1); }
   #send:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  #large { width: 30px; height: 30px; flex: none; display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--ish-edge); border-radius: 7px; cursor: pointer;
+    color: var(--vscode-descriptionForeground); background: transparent; }
+  #large:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #large:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  #large[aria-pressed="true"] { color: var(--ish-accent); border-color: var(--ish-accent); }
   #keys { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 4px 0; font-size: 12px;
     color: var(--vscode-descriptionForeground); }
   #keys b { font-family: var(--vscode-editor-font-family); color: var(--ish-accent); margin-right: 5px; }
@@ -1314,6 +1330,15 @@ export function page(nonce: string): string {
   body.ish-vim #mode { padding: 0 4px 4px; }
   body.ish-vim .vim-bar { padding: 8px 4px 0; }
   body.ish-vim #help { max-height: 70vh; overflow-y: auto; }
+  /* The large field and the turns share the height that the small field leaves.
+     Each starts at its small size and only grows, so the large field never
+     overflows a view that holds the small one. The field gets about 40 % of a
+     view of usual height. */
+  body.ish-large #turns { flex: 4 1 0; }
+  body.ish-large #bottom { flex: 3 0 auto; display: flex; flex-direction: column; }
+  body.ish-large #ask { flex: 1 0 auto; }
+  body.ish-large #question { align-self: stretch; }
+  body.ish-large :is(#slash, #help) { box-sizing: border-box; max-height: 30vh; overflow-y: auto; }
 </style>
 </head>
 <body>
@@ -1332,9 +1357,10 @@ export function page(nonce: string): string {
   <form id="ask">
     <span class="prompt" aria-hidden="true">❯</span>
     <textarea id="question" rows="2" placeholder="Ask about this tree, or type / for a command" aria-label="Question"></textarea>
+    <button id="large" type="button" title="${LARGE_TITLE}" aria-label="${LARGE_TITLE}" aria-pressed="false">${ICON_LARGE}</button>
     <button id="send" type="submit" title="Ask" aria-label="Ask">${ICON_SEND}</button>
   </form>
-  <div id="keys"><span><b>↵</b>ask</span><span><b>/</b>commands</span><span><b>tab</b>complete</span><span><b>f1</b>keys</span></div>
+  <div id="keys"><span><b>↵</b>ask</span><span><b>/</b>commands</span><span><b>tab</b>complete</span><span><b>ctrl+g</b>large</span><span><b>f1</b>keys</span></div>
   ${vimBars(CHAT_VIM_BAR.insert, CHAT_VIM_BAR.normal)}
 </div>
 <script nonce="${nonce}">
@@ -1358,6 +1384,7 @@ ${PAGE_KEYS_SCRIPT}
   const hover = document.getElementById("hover");
   const question = document.getElementById("question");
   const send = document.getElementById("send");
+  const large = document.getElementById("large");
   const slash = document.getElementById("slash");
   const help = document.getElementById("help");
   let helping = false;
@@ -1384,6 +1411,13 @@ ${PAGE_KEYS_SCRIPT}
     if (vim) { ishField.refresh(question); }
   }
 
+  // Show *html* in the list over the box, with its chosen row in view. A
+  // large field leaves the list less room, so the list scrolls.
+  function drawList(html) {
+    slash.innerHTML = html;
+    slash.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  }
+
   // The text before the cursor, which is what a filter word ends.
   function before() {
     // The block cursor of the normal mode stands on the last character.
@@ -1396,11 +1430,11 @@ ${PAGE_KEYS_SCRIPT}
     if (matches.length > 0) {
       offered = null;
       selected = Math.min(selected, matches.length - 1);
-      slash.innerHTML = slashHtml(matches, selected);
+      drawList(slashHtml(matches, selected));
       slash.hidden = false;
     } else if (offered !== null) {
       selected = Math.min(selected, offered.candidates.length - 1);
-      slash.innerHTML = candidateHtml(offered.candidates, selected);
+      drawList(candidateHtml(offered.candidates, selected));
       slash.hidden = false;
     } else {
       selected = 0;
@@ -1449,6 +1483,11 @@ ${PAGE_KEYS_SCRIPT}
     event.preventDefault();
     submit();
   });
+  // The extension holds the size, and answers with a message of type large.
+  large.addEventListener("click", () => {
+    vscode.postMessage({ type: "large" });
+    question.focus();
+  });
   question.addEventListener("input", () => { offered = null; selected = 0; showSlash(); });
   function onKey(event) {
     // F1 stops here, so VS Code does not open its command palette.
@@ -1456,6 +1495,18 @@ ${PAGE_KEYS_SCRIPT}
       event.preventDefault();
       event.stopPropagation();
       showHelp(!helping);
+      return;
+    }
+    // ctrl+g stops here too, so VS Code does not open Go to Line. The context
+    // \`focusedView\` does not name this view while its page has the focus, so
+    // no keybinding can take the key for this view alone.
+    if (
+      event.key.toLowerCase() === "g" && event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.metaKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      vscode.postMessage({ type: "large" });
       return;
     }
     // The rules get a composed key too, because a dead key can be a motion.
@@ -1473,7 +1524,7 @@ ${PAGE_KEYS_SCRIPT}
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : offered.candidates.length - 1;
         selected = (selected + step) % offered.candidates.length;
-        slash.innerHTML = candidateHtml(offered.candidates, selected);
+        drawList(candidateHtml(offered.candidates, selected));
         return;
       }
       if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
@@ -1506,7 +1557,7 @@ ${PAGE_KEYS_SCRIPT}
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : matches.length - 1;
         selected = (selected + step) % matches.length;
-        slash.innerHTML = slashHtml(matches, selected);
+        drawList(slashHtml(matches, selected));
         return;
       }
       const whole = question.value.trim() === matches[selected].cmd;
@@ -1737,10 +1788,26 @@ ${PAGE_KEYS_SCRIPT}
       vscode.postMessage({ type: target.dataset.action });
     }
   });
+  // Whether the turns show their end, so that they keep to it as they change.
+  function atEnd() {
+    return turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+  }
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (data.type === "focus") {
       question.focus();
+      return;
+    }
+    if (data.type === "large") {
+      const follow = atEnd();
+      document.body.classList.toggle("ish-large", data.large);
+      if (follow) { turns.scrollTop = turns.scrollHeight; }
+      large.setAttribute("aria-pressed", String(data.large));
+      // A box does not scroll to its cursor when its size changes. A focus does.
+      if (document.activeElement === question) {
+        question.blur();
+        question.focus();
+      }
       return;
     }
     if (data.type === "keymap") {
@@ -1790,7 +1857,7 @@ ${PAGE_KEYS_SCRIPT}
       return;
     }
     if (data.type !== "turns") { return; }
-    const follow = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+    const follow = atEnd();
     list.innerHTML = data.html;
     markOpened();
     hover.hidden = true;

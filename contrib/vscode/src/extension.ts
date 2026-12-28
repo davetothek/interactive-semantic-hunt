@@ -1150,6 +1150,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return openChat(!shown);
     }),
     vscode.commands.registerCommand("ish.newChat", () => chatView.newChat()),
+    vscode.commands.registerCommand("ish.largeQuestion", () => chatView.toggleLarge()),
     vscode.commands.registerCommand("ish.chatHistory", () => chatView.history()),
     vscode.commands.registerCommand("ish.chatFilters", () => chatView.chooseFilters()),
     vscode.commands.registerCommand("ish.chatSide", () => chooseSide()),
