@@ -339,6 +339,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with a traceback.
 - The Settings view and the other places that write an option no longer put a new
   file in place of a link to a config file that ish cannot look at.
+- `ish doctor` no longer says that a watched folder is gone, and to run `ish unwatch`,
+  when the folder only does not open.
 
 ## 0.29.0 - 2026-12-26
 
