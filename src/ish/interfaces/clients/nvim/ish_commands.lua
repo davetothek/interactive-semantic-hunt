@@ -286,6 +286,28 @@ function M.names()
   end, M.subcommands)
 end
 
+-- Return the names of the subcommands that take `!`.
+local function with_bang()
+  return vim.tbl_map(function(sub)
+    return sub.name
+  end, vim.tbl_filter(function(sub)
+    return sub.bang
+  end, M.subcommands))
+end
+
+-- Return each word that can start the command: a name, and after it the form
+-- with `!` where the subcommand takes one.
+local function first_words()
+  local words = {}
+  for _, sub in ipairs(M.subcommands) do
+    table.insert(words, sub.name)
+    if sub.bang then
+      table.insert(words, sub.name .. '!')
+    end
+  end
+  return words
+end
+
 --- Return the line that names the subcommands.
 function M.usage()
   return 'Use: Ish [' .. table.concat(M.names(), '|') .. ']'
@@ -307,7 +329,7 @@ function M.run(opts)
     return fail(('"%s" is no subcommand. %s'):format(plain(name), M.usage()))
   end
   if bang == '!' and not sub.bang then
-    return fail(('"%s" takes no !. Only ask! does.'):format(sub.name))
+    return fail(('"%s" takes no !. Use it with: %s.'):format(sub.name, table.concat(with_bang(), ', ')))
   end
   if sub.bare and rest ~= '' then
     return fail(('"%s" takes no word. Use: Ish %s'):format(sub.name, sub.name))
@@ -329,7 +351,8 @@ function M.complete(lead, line, position)
     table.insert(words, '')
   end
   if #words == 1 then
-    return starting(M.names(), lead)
+    -- With nothing typed, the list is the subcommands alone.
+    return starting(lead == '' and M.names() or first_words(), lead)
   end
   local sub = #words == 2 and find(words[1])
   if sub and sub.complete then

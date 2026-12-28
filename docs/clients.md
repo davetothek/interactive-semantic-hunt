@@ -39,7 +39,8 @@ list with an empty query.
 A first word that is no subcommand is an error that names the subcommands.
 `:Ish search words` is the way to search for words. The command line
 completes the subcommands, the three sides after `side`, and the languages
-and types after `lang` and `type`.
+and types after `lang` and `type`. Once you start to type `ask`, it also
+offers `ask!`.
 
 `:'<,'>Ish search`, `:'<,'>Ish here`, and `:'<,'>Ish ask` take the selected
 text as the query or the question when no words follow. `:'<,'>Ish ask!`
@@ -266,7 +267,10 @@ that buffer only:
 | `Enter` | send the question, in the normal mode |
 | `q`, `Esc` | close the window and ask nothing, in the normal mode |
 
-An empty question asks nothing. `ctrl+g` keeps the meaning that Neovim gives
+The client chooses this tree or the server before the window opens. With no
+index and no server it first asks whether to build an index, and after a no
+the window does not open. So a question that you write always has a place to
+go. An empty question asks nothing. `ctrl+g` keeps the meaning that Neovim gives
 it.
 
 In the answer, `gf` opens the source the cursor points at in the window
@@ -307,7 +311,9 @@ Neovim asks each question of yes or no on the line of `vim.ui.input`. Type
 `y` or `yes` for a yes, in capitals or small letters, and press `Enter`.
 `n`, `no`, `Esc`, and any other text are a no. An empty `Enter` takes the
 answer that the prompt writes with a capital: `[Y]es, [N]o` asks the server,
-and `[y]es, [N]o` builds no index.
+and `[y]es, [N]o` builds no index. Before the question about an index, a
+notice says what a build costs. The built-in message area shows it until you
+press a key. An answer that you type there counts.
 
 The client asks `index_exists` whether this tree has an index, which
 starts none. With no index and no server, or with `local` and no index,

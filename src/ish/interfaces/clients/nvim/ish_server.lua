@@ -469,10 +469,22 @@ M.build_answers = {}
 --- the answer. The person types a whole word, so no letter of it reaches the
 --- buffer as a command. An empty Enter gives *default*. Esc and any other
 --- text are a no. The answer can come after this call returns.
+---
+--- An input UI can show the prompt in one short line, so *question* is one
+--- line. A longer *explanation* is a notice before it. The built-in message
+--- area shows a notice of several lines until a key, and a letter typed there
+--- is the first one of the answer.
 --- @param question string
 --- @param default boolean
 --- @param after fun(yes: boolean)
-function M.confirm(question, default, after)
+--- @param explanation string|nil
+function M.confirm(question, default, after, explanation)
+  -- The person judges by what the windows hold now, and the built-in input
+  -- draws none of them. A redraw clears the messages, so it comes first.
+  vim.cmd.redraw()
+  if explanation then
+    vim.notify(explanation)
+  end
   local answers = default and '[Y]es, [N]o' or '[y]es, [N]o'
   vim.ui.input({ prompt = ('%s %s: '):format(question, answers) }, function(typed)
     local word = typed and vim.trim(typed):lower()
@@ -486,13 +498,15 @@ end
 --- Ask before an index is built, because a large tree takes hours.
 --- @param after fun(build: boolean)
 local function agree_to_build(cwd, after)
+  -- The last part of the path keeps the question short. The root has none.
+  local name = vim.fs.basename((cwd:gsub('(.)/+$', '%1')))
   M.confirm(
+    ('Build an index of %s?'):format(name ~= '' and name or cwd),
+    false,
+    after,
     ('ish has no index of %s.\n'
       .. 'It embeds about one chunk a second, so a large tree takes hours.\n'
-      .. 'ish asks once for each tree until Neovim starts again.\n'
-      .. 'Build one now?'):format(cwd),
-    false,
-    after
+      .. 'ish asks once for each tree until Neovim starts again.'):format(cwd)
   )
 end
 M._agree_to_build = agree_to_build

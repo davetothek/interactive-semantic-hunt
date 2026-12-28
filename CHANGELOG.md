@@ -12,13 +12,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - In Neovim, `:Ish ask!` opens a floating window for a question of several
   lines. `require('utils.ish_ask').ask(nil, { large = true })` does the same
-  from a mapping. `ctrl+s` sends the question.
+  from a mapping. `ctrl+s` sends the question. The client chooses this tree or
+  the server before the window opens, so no written question is lost.
 
 ### Changed
 
 - Neovim asks its questions of yes or no as `[Y]es, [N]o`. A typed `y` or
   `yes`, in capitals or small letters, is a yes. Before, the dialog ended at
-  the first letter, and the other letters of `yes` ran as commands.
+  the first letter, and the other letters of `yes` ran as commands. The
+  question about an index is one short line, after a notice of what a build
+  costs.
+
+### Fixed
+
+- In Neovim, the offer to ask the server appeared above the text "Waiting for
+  the answer". The closest sources of this tree now show before the offer.
 
 ## 0.30.1 - 2026-12-28
 

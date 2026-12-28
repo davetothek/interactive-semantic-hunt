@@ -2232,10 +2232,23 @@ local function agrees(typed)
 end
 check('an empty Enter builds no index', agrees(''), false)
 check('a yes builds the index', agrees('YES'), true)
-check('the question names the tree and ends with the two answers', {
-  prompts[1]:find('no index of /tree', 1, true) ~= nil,
-  vim.endswith(prompts[1], 'Build one now? [y]es, [N]o: '),
-}, { true, true })
+check('the question is one short line that names the tree', prompts, { 'Build an index of tree? [y]es, [N]o: ' })
+local function build_prompt(cwd)
+  prompts = {}
+  fresh_server._agree_to_build(cwd, function() end)
+  return prompts[1]
+end
+check('a slash at the end of the tree changes nothing', build_prompt('/a/tree/'), 'Build an index of tree? [y]es, [N]o: ')
+check('the root of the disk has a name', build_prompt('/'), 'Build an index of /? [y]es, [N]o: ')
+
+vim.cmd('messages clear')
+agrees('')
+check('the messages keep the whole explanation', vim.fn.execute('messages'):find(
+  'ish has no index of /tree.\nIt embeds about one chunk a second, so a large tree takes hours.\n'
+    .. 'ish asks once for each tree until Neovim starts again.', 1, true) ~= nil, true)
+vim.cmd('messages clear')
+fresh_server.confirm('Go on?', true, function() end)
+check('a question with no explanation adds no message', vim.trim(vim.fn.execute('messages')), '')
 
 -- The answer can come later, and the search waits for it.
 local later
@@ -2322,13 +2335,26 @@ check('the float takes 60 % of the width and 40 % of the height', { config.width
 check('the float is in the center', { config.relative, config.col, config.row }, { 'editor', 19, 11 })
 check('the float has a rounded border', config.border[1], '╭')
 check('the float has a title', label(config.title), ' Ask ish ')
-check('the footer names the keys', label(config.footer), ' ctrl+s, normal Enter: send | q, Esc: close ')
+check('the footer names the keys', label(config.footer), ' q, Esc: close | normal Enter, ctrl+s: send ')
 check('the footer fits a terminal of 80 columns', vim.fn.strdisplaywidth(label(config.footer)) <= 48, true)
 check('the float holds Markdown that wraps', {
   vim.bo.filetype, vim.wo.wrap, vim.api.nvim_buf_get_lines(0, 0, -1, false),
 }, { 'markdown', true, { '' } })
 check('ctrl+g keeps its meaning in the float', vim.fn.maparg('<C-g>', 'n'), '')
 vim.api.nvim_win_close(float, true)
+
+-- Neovim cuts the start of a footer that is too long.
+vim.o.columns = 60
+large()
+check('the float is wide enough for its footer in a narrow terminal',
+  vim.api.nvim_win_get_width(0), vim.api.nvim_strwidth(label(config.footer)))
+vim.api.nvim_win_close(0, true)
+vim.o.columns = 30
+large()
+check('the float stays inside a terminal that is narrower than its footer', vim.api.nvim_win_get_width(0), 28)
+vim.api.nvim_win_close(0, true)
+vim.o.columns = 100
+
 -- The key after the send records the mode that the person is in then.
 local mode_after
 vim.keymap.set({ 'n', 'i' }, '<F6>', function() mode_after = vim.api.nvim_get_mode().mode end)
@@ -2371,7 +2397,68 @@ written(' and more<C-s>', 'some words')
 check('a text given starts the float, with the cursor at its end', ran[1] and ran[1][4], 'some words and more')
 large('one\ntwo')
 check('a text of two lines fills two lines', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'one', 'two' })
-keys('<Esc>q')
+keys('q')
+
+-- The lines of a new file wrap in any window, so start from one that does not.
+vim.cmd('silent! only')
+vim.wo.wrap, vim.wo.linebreak = false, false
+ask_module.ask(nil, { cwd = '/tree', large = true })
+check('the float wraps at a word, whatever the window behind does', { vim.wo.wrap, vim.wo.linebreak }, { true, true })
+keys('q')
+check('the window behind keeps its options', { vim.wo.wrap, vim.wo.linebreak }, { false, false })
+vim.wo.wrap = true
+
+written(' and more<C-s>', 'one\ntwo')
+check('typing goes on after the last line of a text', ran[1] and ran[1][4], 'one\ntwo and more')
+
+-- The person can visit another window while the float is open.
+large()
+vim.cmd('silent! stopinsert')
+local asked_in = vim.api.nvim_get_current_win()
+vim.api.nvim_set_current_win(origin)
+vim.cmd('split | split')
+local windows = vim.api.nvim_tabpage_list_wins(0)
+vim.api.nvim_set_current_win(windows[3] == origin and windows[1] or windows[3])
+vim.api.nvim_set_current_win(asked_in)
+keys('q')
+check('the close goes back to the window that the question came from', vim.api.nvim_get_current_win(), origin)
+
+-- The source is chosen before the person types, so no question is lost.
+local decide, choices = nil, 0
+server.choose = function(_, _, cb) decide, choices = cb, choices + 1 end
+large('kept words')
+check('no float opens before the source is chosen', floats(), {})
+decide(nil)
+check('with no source no float opens', { floats(), ran }, { {}, {} })
+local refused_build = {}
+vim.notify = function(message) table.insert(refused_build, message) end
+large()
+decide(nil)
+check('a source that fails for another reason adds no notice', refused_build, {})
+large()
+server.build_answers['/tree'] = false
+decide(nil)
+check('a no that the person just gave adds no notice', refused_build, {})
+large()
+decide(nil)
+check('a kept no says how to build the index', refused_build, { 'ish: this tree has no index. :Ish index builds one.' })
+server.build_answers['/tree'] = nil
+vim.notify = kept.notify
+large('kept words')
+decide({ use_local = false, use_remote = true })
+check('the float opens once the source is chosen', { #floats(), vim.api.nvim_buf_get_lines(0, 0, -1, false) },
+  { 1, { 'kept words' } })
+choices = 0
+keys('<C-s>')
+check('the question goes to the chosen source, with no second choice', { ran, choices },
+  { { { 'ish', 'remote', 'ask', '--', 'kept words' } }, 0 })
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = false }) end
+
+local reused = { large = true }
+vim.cmd('silent! only')
+ask_module.ask(nil, reused)
+keys('q')
+check('the options of a mapping name no tree after a call', reused, { large = true })
 
 local shared = { cwd = '/tree', large = true }
 vim.cmd('silent! only')
@@ -2404,13 +2491,168 @@ for _, line in ipairs({ 'search! words', 'index!', 'side! local' }) do
 end
 pcall(commands.run, { args = 'serach!', range = 0 })
 check('a bang that means nothing is refused', refused, {
-  'ish: "search" takes no !. Only ask! does.',
-  'ish: "index" takes no !. Only ask! does.',
-  'ish: "side" takes no !. Only ask! does.',
+  'ish: "search" takes no !. Use it with: ask.',
+  'ish: "index" takes no !. Use it with: ask.',
+  'ish: "side" takes no !. Use it with: ask.',
   'ish: "serach!" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]',
 })
+check('a started word also completes to its form with !', {
+  commands.complete('a', 'Ish a', 5), commands.complete('ask', 'Ish ask', 7), commands.complete('ask!', 'Ish ask!', 8),
+}, { { 'ask', 'ask!' }, { 'ask', 'ask!' }, { 'ask!' } })
+-- The field of the table decides, for any subcommand.
+local side = vim.tbl_filter(function(sub) return sub.name == 'side' end, commands.subcommands)[1]
+side.bang = true
+refused = {}
+commands.run({ args = 'index!', range = 0 })
+check('the refusal names each subcommand that takes !', refused, { 'ish: "index" takes no !. Use it with: ask, side.' })
+check('the completion offers each form with !', commands.complete('si', 'Ish si', 6), { 'side', 'side!' })
+side.bang = nil
 ask_module.ask = keep_question
 vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
+-- What only the main loop and a screen show. A second Neovim, with a screen,
+-- gets the keys that a person types.
+;(function()
+local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '--headless', '--embed' }, { rpc = true })
+vim.rpcrequest(child, 'nvim_ui_attach', 80, 24, vim.empty_dict())
+local function in_child(code, ...)
+  return vim.rpcrequest(child, 'nvim_exec_lua', code, { ... })
+end
+local function press(typed)
+  vim.rpcrequest(child, 'nvim_input', typed)
+end
+-- Wait until *code* gives true, and return whether it did.
+local function await(code)
+  return (vim.wait(3000, function() return in_child(code) == true end, 10))
+end
+in_child([[
+  local folder = ...
+  for _, name in ipairs({ 'ish_server', 'ish_ask' }) do
+    package.preload['utils.' .. name] = function() return dofile(folder .. '/' .. name .. '.lua') end
+  end
+  ask, server = require('utils.ish_ask'), require('utils.ish_server')
+  -- Whether the screen shows *text* now.
+  function shows(text)
+    for row = 1, vim.o.lines do
+      local cells = {}
+      for column = 1, vim.o.columns do
+        table.insert(cells, vim.fn.screenstring(row, column))
+      end
+      if table.concat(cells):find(text, 1, true) then
+        return true
+      end
+    end
+    return false
+  end
+  vim.fn.executable = function() return 1 end
+  file, text, sent, left = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf(), {}, {}
+  vim.bo.bufhidden = 'hide'
+  vim.system = function(argv, _, done)
+    table.insert(sent, argv[4])
+    finish = done
+  end
+  choice = { use_local = true, use_remote = false }
+  held = nil
+  server.choose = function(_, _, cb)
+    if hold then
+      held = cb
+    else
+      vim.schedule(function() cb(choice) end)
+    end
+  end
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'alpha beta gamma' })
+  vim.api.nvim_win_set_cursor(file, { 1, 6 })
+  vim.api.nvim_create_autocmd('InsertLeave', {
+    callback = function() table.insert(left, vim.api.nvim_get_current_win() == file and 'file' or 'float') end,
+  })
+  vim.keymap.set('n', '<F5>', function() ask.ask(nil, { cwd = '/tree', large = true }) end)
+  vim.keymap.set('n', '<F8>', function()
+    server._agree_to_build('/some/tree', function(build) answered = build end)
+  end)
+]], here)
+
+-- The insert mode ends in the float, so the file behind does not notice.
+local function sent_from_file(typed)
+  in_child('sent, left = {}, {}')
+  press('<F5>')
+  await('return vim.api.nvim_get_mode().mode == "i"')
+  press(typed .. '<C-s>')
+  await('return #left > 0')
+  return in_child('return { vim.api.nvim_win_get_cursor(file), left, sent }')
+end
+check('an empty send leaves the cursor of the file in place', sent_from_file(''), { { 1, 6 }, { 'float' }, {} })
+check('a send leaves the cursor of the file in place', sent_from_file('why'), { { 1, 6 }, { 'float' }, { 'why' } })
+
+-- A longer mapping of the user must not hold a key of the float back.
+for _, case in ipairs({ { 'n', 'q', 0 }, { 'n', '<Esc>', 0 }, { 'n', '<CR>', 1 }, { 'n', '<C-s>', 1 }, { 'i', '<C-s>', 1 } }) do
+  local mode, key, sent = unpack(case)
+  in_child([[
+    local mode, longer = ...
+    vim.cmd('silent! only')
+    sent, left, vim.o.timeoutlen = {}, {}, 60000
+    vim.keymap.set(mode, longer, '<Nop>')
+    require('utils.ish_ask').ask('why', { cwd = '/tree', large = true })
+  ]], mode, key .. '<F7>')
+  await('return vim.api.nvim_get_mode().mode == "i"')
+  if mode == 'n' then
+    in_child('vim.cmd.stopinsert()')
+    await('return vim.api.nvim_get_mode().mode == "n"')
+  end
+  press(key)
+  -- A key that waits for more keys blocks, and any other call ends the wait.
+  vim.wait(100)
+  local waits = vim.rpcrequest(child, 'nvim_get_mode').blocking
+  if waits then
+    press('x')
+  end
+  local closed = await('return #vim.api.nvim_list_wins() == ' .. 1 + sent)
+  check(('%s in mode %s waits for no longer mapping'):format(key, mode), { waits, closed, in_child('return #sent') }, { false, true, sent })
+  in_child('vim.keymap.del(...)', mode, key .. '<F7>')
+end
+
+-- A key that waits for the choice of the source says so.
+in_child("vim.cmd('silent! only'); hold = true")
+press('<F5>')
+check('a key that waits for the choice says so', await('return shows("ish: looking for an index of this tree.")'), true)
+in_child('held(choice)')
+check('the window of the question takes the notice away', {
+  await('return shows("Ask ish")'), await('return not shows("ish: looking")'),
+}, { true, true })
+press('<C-c>')
+press('q')
+await('return #vim.api.nvim_list_wins() == 1')
+in_child('hold = false')
+
+-- The question before an index is built, with the built-in input.
+-- Only `nvim_get_mode` answers while the notice waits for a key.
+local function notice_waits()
+  return (vim.wait(3000, function() return vim.rpcrequest(child, 'nvim_get_mode').blocking end, 10))
+end
+press('<F8>')
+check('the explanation stays until a key', notice_waits(), true)
+press('<CR>')
+check('the question follows the explanation', await('return shows("Build an index of tree? [y]es, [N]o:")'), true)
+press('<CR>')
+check('an empty Enter after the explanation builds nothing', await('return answered == false'), true)
+press('<F8>')
+notice_waits()
+press('yes<CR>')
+check('a word typed at the explanation is the whole answer', {
+  await('return answered == true'), in_child('return vim.api.nvim_buf_get_lines(text, 0, -1, false)'),
+}, { true, { 'alpha beta gamma' } })
+
+-- The offer of the server comes with the closest sources on the screen.
+in_child("choice = { use_local = true, use_remote = true }")
+in_child("ask.ask('why', { cwd = '/tree' })")
+await('return finish ~= nil')
+in_child("finish({ code = 2, stdout = 'The closest source.', stderr = '' })")
+check('the offer of the server leaves the answer on the screen', {
+  await('return shows("Ask the server? [Y]es, [N]o:")'), await('return shows("The closest source.")'),
+}, { true, true })
+press('<Esc>')
+vim.fn.jobstop(child)
 end)()
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
