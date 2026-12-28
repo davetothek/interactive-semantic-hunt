@@ -4,10 +4,10 @@ import pytest
 from rich.color import Color
 from rich.style import Style
 from textual.filter import dim_color
-from textual.theme import Theme
+from textual.theme import BUILTIN_THEMES, Theme
 
 from ish.interfaces.palettes import READABLE, contrast
-from ish.interfaces.tui.theme import THEMES, readable
+from ish.interfaces.tui.theme import THEMES, number_colors, readable
 
 
 def cursor_of(theme: Theme) -> Style:
@@ -106,3 +106,32 @@ class TestTheRule:
     def test_a_part_with_no_color_takes_the_foreground_of_the_row(self) -> None:
         drawn = readable(Style(), Style(color="#000000"))
         assert hex_of(drawn.color) == "#000000"
+
+
+# Each theme that names its colors, and not those of the terminal.
+MEASURED = [
+    theme
+    for theme in (*THEMES, *BUILTIN_THEMES.values())
+    if not theme.name.startswith("ansi-")
+]
+
+
+class TestTheNumbersOfThePreview:
+    """The number of a hit was 1.5:1 on the ground of textual-light."""
+
+    @pytest.mark.parametrize("theme", MEASURED, ids=lambda theme: theme.name)
+    def test_each_number_reads_on_the_ground_of_the_theme(self, theme: Theme) -> None:
+        variables = theme.to_color_system().generate() | theme.variables
+        ground, text = (variables[k].lower() for k in ("background", "foreground"))
+        shown = number_colors(variables)
+        assert contrast(shown["line-number-hit"], ground) >= READABLE
+        assert contrast(shown["line-number"], ground) >= READABLE
+        assert contrast(shown["line-number"], ground) <= contrast(text, ground)
+
+    def test_a_theme_of_the_terminal_keeps_its_names(self) -> None:
+        theme = BUILTIN_THEMES["ansi-dark"]
+        variables = theme.to_color_system().generate() | theme.variables
+        assert number_colors(variables) == {
+            "line-number": variables["text-disabled"],
+            "line-number-hit": variables["accent"],
+        }

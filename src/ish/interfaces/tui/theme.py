@@ -23,7 +23,7 @@ from textual.strip import Strip
 from textual.theme import Theme
 from textual.widgets import OptionList
 
-from ish.interfaces.palettes import INK, PAPER, Palette, keeps
+from ish.interfaces.palettes import INK, PAPER, Palette, keeps, muted, raised
 from ish.settings import set_above_the_user
 
 # The Pygments themes the preview reads the source in. A Textual theme
@@ -174,6 +174,24 @@ def syntax_theme(app: App) -> str | SyntaxTheme:
     if own is not None:
         return PygmentsSyntaxTheme(own[0].syntax)
     return DARK_SYNTAX if app.current_theme.dark else LIGHT_SYNTAX
+
+
+def number_colors(variables: Mapping[str, str]) -> dict[str, str]:
+    """Return the variables of the line numbers of the preview, from those of a theme.
+
+    ``line-number`` stands back from the text, and ``line-number-hit`` is the
+    accent, moved until it reads on the background. The colors of the terminal
+    have no value to measure, so they stay as the theme names them.
+    """
+    ground, text, accent = (
+        variables[name] for name in ("background", "foreground", "accent")
+    )
+    if not (ground.startswith("#") and text.startswith("#")):
+        return {"line-number": variables["text-disabled"], "line-number-hit": accent}
+    return {
+        "line-number": muted(text.lower(), ground.lower()),
+        "line-number-hit": raised(accent.lower(), ground.lower()),
+    }
 
 
 class ThemeKeeper:
