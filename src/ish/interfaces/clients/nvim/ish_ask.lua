@@ -176,10 +176,11 @@ function M.ask(question, opts)
     answer(question, command(question, opts), function(code)
       -- The tree here does not cover it. The server may, so offer it.
       if code == NOT_COVERED and choice.use_remote then
-        local asked = vim.fn.confirm('This tree does not cover it. Ask the server?', '&Ask\n&No', 1)
-        if asked == 1 then
-          answer(question, remote_command(question, opts))
-        end
+        require('utils.ish_server').confirm('This tree does not cover it. Ask the server?', true, function(yes)
+          if yes then
+            answer(question, remote_command(question, opts))
+          end
+        end)
       end
     end)
   end)

@@ -37,7 +37,7 @@ local function setup(has, up, agree)
     remote_asked = remote_asked + 1
     cb(up)
   end
-  server._agree_to_build = function() asked_to_build = asked_to_build + 1; return agree end
+  server._agree_to_build = function(_, after) asked_to_build = asked_to_build + 1; after(agree) end
 end
 local function choose(mode)
   local got = 'not called'
@@ -2170,6 +2170,119 @@ check('clear of the module takes the mark away', (function()
   ish.clear()
   return #marks(own)
 end)(), 0)
+
+
+-- ---------------------------------------------------------------------
+-- The questions with two answers.
+-- Each part below is a function of its own, because Lua limits the locals of one chunk.
+;(function()
+local real_input = vim.ui.input
+local prompts, reply = {}, nil
+vim.ui.input = function(opts, on_confirm)
+  table.insert(prompts, opts.prompt)
+  on_confirm(reply)
+end
+local function answered(typed, default)
+  reply = typed
+  local got = 'not called'
+  server.confirm('Go on?', default, function(yes) got = yes end)
+  return got
+end
+for _, typed in ipairs({ 'y', 'Y', 'yes', 'Yes', 'YES', ' yes ', '' }) do
+  check(('"%s" is a yes'):format(typed), answered(typed, true), true)
+end
+for _, typed in ipairs({ 'n', 'N', 'no', 'No', 'NO', 'nope', 'es', 'yess' }) do
+  check(('"%s" is a no'):format(typed), answered(typed, true), false)
+end
+check('Esc is a no', answered(nil, true), false)
+check('an empty Enter takes a default of no', answered('', false), false)
+check('a yes wins over a default of no', answered('Yes', false), true)
+prompts = {}
+answered('y', true)
+answered('y', false)
+check('the prompt shows the default', prompts, { 'Go on? [Y]es, [N]o: ', 'Go on? [y]es, [N]o: ' })
+
+-- The built-in input takes a whole word, so no letter of it runs as a
+-- command in the buffer.
+vim.ui.input = real_input
+vim.cmd('enew!')
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'one two' })
+local function typed_answer(keys)
+  vim.api.nvim_feedkeys(vim.keycode(keys), 't', false)
+  local got
+  server.confirm('Go on?', true, function(yes) got = yes end)
+  return got
+end
+check('the built-in input reads the whole word', typed_answer('yes<CR>'), true)
+check('the built-in input reads Esc as no', typed_answer('<Esc>'), false)
+check('the built-in input reads an empty Enter as the default', typed_answer('<CR>'), true)
+check('the buffer keeps its text', vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'one two' })
+
+-- The question before an index is built. An empty Enter builds nothing.
+local fresh_server = dofile(here .. '/ish_server.lua')
+vim.ui.input = function(opts, on_confirm)
+  table.insert(prompts, opts.prompt)
+  on_confirm(reply)
+end
+local function agrees(typed)
+  reply, prompts = typed, {}
+  local got
+  fresh_server._agree_to_build('/tree', function(yes) got = yes end)
+  return got
+end
+check('an empty Enter builds no index', agrees(''), false)
+check('a yes builds the index', agrees('YES'), true)
+check('the question names the tree and ends with the two answers', {
+  prompts[1]:find('no index of /tree', 1, true) ~= nil,
+  vim.endswith(prompts[1], 'Build one now? [y]es, [N]o: '),
+}, { true, true })
+
+-- The answer can come later, and the search waits for it.
+local later
+fresh_server._agree_to_build = function(_, after) later = after end
+fresh_server.local_server.exists = function(_, cb) cb(false) end
+local waited = 'not called'
+fresh_server.choose('/later', 'local', function(choice) waited = choice end)
+check('no choice before the answer', waited, 'not called')
+later(true)
+check('the choice comes with the answer', waited, { use_local = true, use_remote = false })
+fresh_server.choose('/named', 'local', function(choice) waited = choice end)
+fresh_server.build_answers['/named'] = true
+later(false)
+check('an index built by name while the question waits stands', waited, { use_local = true, use_remote = false })
+
+-- The server is offered after an answer that the tree does not cover.
+local kept = { system = vim.system, schedule = vim.schedule, executable = vim.fn.executable,
+  choose = server.choose, notify = vim.notify }
+vim.schedule = function(fn) fn() end
+vim.fn.executable = function() return 1 end
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = true }) end
+local ran, result = {}, { code = 2, stdout = '# no', stderr = '' }
+vim.system = function(argv, _, cb)
+  table.insert(ran, argv)
+  cb(result)
+end
+local waiting_reply
+vim.ui.input = function(opts, on_confirm)
+  table.insert(prompts, opts.prompt)
+  waiting_reply = on_confirm
+end
+local function offered(typed)
+  ran, prompts = {}, {}
+  ask_module.ask('why', { cwd = '/tree' })
+  local before = #ran
+  waiting_reply(typed)
+  vim.cmd('silent! only')
+  return { before, #ran, ran[2] and ran[2][2] }
+end
+check('a typed yes asks the server, after the answer comes', offered('yes'), { 1, 2, 'remote' })
+check('the offer of the server', prompts, { 'This tree does not cover it. Ask the server? [Y]es, [N]o: ' })
+check('an empty Enter asks the server', offered(''), { 1, 2, 'remote' })
+check('a no asks no server', offered('no'), { 1, 1 })
+check('Esc asks no server', offered(nil), { 1, 1 })
+vim.ui.input = real_input
+
+end)()
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end

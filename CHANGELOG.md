@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Neovim asks its questions of yes or no as `[Y]es, [N]o`. A typed `y` or
+  `yes`, in capitals or small letters, is a yes. Before, the dialog ended at
+  the first letter, and the other letters of `yes` ran as commands.
+
 ## 0.30.1 - 2026-12-28
 
 ### Fixed

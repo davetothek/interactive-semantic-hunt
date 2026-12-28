@@ -281,11 +281,17 @@ VS Code the copy is an ordinary file, and a change of it does not reach the
 server. A question goes to this tree first, and when its documents do
 not cover it, the client offers to ask the server.
 
+Neovim asks each question of yes or no on the line of `vim.ui.input`. Type
+`y` or `yes` for a yes, in capitals or small letters, and press `Enter`.
+`n`, `no`, `Esc`, and any other text are a no. An empty `Enter` takes the
+answer that the prompt writes with a capital: `[Y]es, [N]o` asks the server,
+and `[y]es, [N]o` builds no index.
+
 The client asks `index_exists` whether this tree has an index, which
 starts none. With no index and no server, or with `local` and no index,
 the client asks once before it builds one, because a large tree takes
 hours to embed. It keeps the answer for each tree until the editor starts
-again, and asks once whether a server answers. To build an index after a "Not now", run
+again, and asks once whether a server answers. To build an index after a no, run
 `:Ish index` in Neovim, `ish: Refresh the index` in
 VS Code, or `ish index` in a shell. A save refreshes only a tree that is searched here.
 
