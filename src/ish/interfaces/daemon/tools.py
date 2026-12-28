@@ -179,11 +179,11 @@ class ControlTools:
         trees = _trees(given)
         self._replied.clear()
         # The clock of Windows can stand still for 16 ms, and a round can end in that
-        # time. So a round that ends at this moment counts too.
+        # time. So a round that ends at this moment counts too, unless the board
+        # knows its end already.
         before = math.nextafter(self._wall(), -math.inf)
-        for tree in trees:
-            self._checked.setdefault(tree, before)
-        self._listener.follow(trees)
+        for state in self._listener.follow(trees):
+            self._checked.setdefault(state.tree, max(before, state.checked or before))
         self._keeping.use(trees)
         states = self._keeping.states(trees)
         for state in states:

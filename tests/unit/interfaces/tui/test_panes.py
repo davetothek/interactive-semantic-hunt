@@ -454,8 +454,11 @@ class TestAClickOnASource:
 
     @pytest.mark.parametrize("size", [(80, 40), (140, 40)])
     def test_a_double_click_opens_it(
-        self, tmp_path: Path, size: tuple[int, int]
+        self, tmp_path: Path, monkeypatch, size: tuple[int, int]
     ) -> None:
+        # Textual counts two clicks as one double click only when they come within
+        # 0.5 s of the real clock. A slow machine needs more time.
+        monkeypatch.setattr(ChatApp, "CLICK_CHAIN_TIME_THRESHOLD", 60.0)
         session = Sources(4)
         path = tmp_path / "boot.md"
         path.write_text("one\ntwo\nthree\nfour\nfive\n")

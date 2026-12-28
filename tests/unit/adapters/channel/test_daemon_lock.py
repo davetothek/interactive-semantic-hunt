@@ -27,6 +27,10 @@ sys.stdin.readline()
 """
 
 
+SOON = 60
+"""How long a test waits for a lock that must come free."""
+
+
 @pytest.fixture()
 def path(tmp_path) -> Path:
     return tmp_path / "data" / "daemon.lock"
@@ -73,9 +77,11 @@ def test_a_second_daemon_gets_no_lock(path, holder) -> None:
     assert lock.taken()
     holder.kill()
     holder.wait()
-    assert not lock.taken()
-    assert lock.take()
+    # The Python of a virtual environment on Windows is a launcher. The process below
+    # it holds the lock, and ends a moment after the launcher.
+    assert lock.take(SOON)
     lock.free()
+    assert not lock.taken()
 
 
 def test_the_holder_keeps_the_lock_until_it_frees_it(path) -> None:

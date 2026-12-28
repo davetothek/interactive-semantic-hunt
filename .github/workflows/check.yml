@@ -86,7 +86,7 @@ jobs:
       # Only Windows has a named pipe and ``taskkill``, so these steps are
       # apart. A hang ends at the limit of its step.
       - name: Start, ask, and stop the daemon of Windows
-        if: matrix.os == 'windows-latest'
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
         run: >-
           uv run --python 3.12 pytest --no-cov -v
           tests/unit/adapters/starter
