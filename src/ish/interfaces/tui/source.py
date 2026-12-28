@@ -402,14 +402,13 @@ class Source(Visual):
 
         The number of a line is no part of it, and -1 is the end of the row. The
         ``…`` of a line stands for the rest of that line, so a selection that
-        holds it holds the rest. The spaces that hang past the edge belong to the
-        end of the row. A wrapped line in a view with no cell for the text hides
-        all of it, so *x* counts its characters.
+        holds it holds the rest. A row that wraps has no ``…``, so *x* counts its
+        characters, also the spaces that hang past the edge. A document in a view
+        with no cell for the text hides all of a line, and *x* counts there too.
         """
         start, end = self._span(row, width)
         at = x - self._margin
-        hidden = self.wrap and not self._room(width)
-        seen = end if hidden else self._seen(row, width)
+        seen = end - start if self.wrap else self._seen(row, width)
         return end if x < 0 or at >= seen else start + max(0, at)
 
     def _place(self, offset: Offset, width: int) -> tuple[int, int]:
@@ -616,7 +615,9 @@ class SourcePane(Static):
         shown = self.content
         if not isinstance(shown, Source):
             return super().get_selection(selection)
-        return shown.text_of(self._in_view(selection), self.size.width), "\n"
+        # A pane that hides has no width before its selection is fitted to it.
+        inside = self._in_view(selection, self.fitted)
+        return shown.text_of(inside, self.fitted.x), "\n"
 
     def update(self, content: VisualType = "", *, layout: bool = True) -> None:
         """Show *content*. A selection stays on its text, or ends with that text."""
@@ -630,7 +631,7 @@ class SourcePane(Static):
             )
             kept = {k: v for k, v in self.screen.selections.items() if k is not self}
             if rows is not None:
-                start, end = self._in_view(selection)
+                start, end = self._in_view(selection, self.fitted)
                 kept[self] = Selection(
                     None if start is None else start - (0, rows),
                     None if end is None else end - (0, rows),

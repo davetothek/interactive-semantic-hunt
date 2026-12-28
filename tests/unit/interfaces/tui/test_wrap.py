@@ -1,8 +1,7 @@
 """Test how a long line of a document wraps in the preview of the picker and the chat.
 
-A document can hold a paragraph on one line. The preview cut it with ``…``,
-so nobody could read the rest. A row of the screen is then no line of the
-file, so these tests count rows: the numbers, the marks, the view, and the
+A document can hold a paragraph on one line. A row of the screen is then no
+line of the file, so these tests count rows: the numbers, the marks, the view, and the
 selection.
 """
 
@@ -344,6 +343,24 @@ class TestTheTextOfASelection:
         assert shown.text_of(kept, new) == text
         assert shown.text_of(shown.refit(kept, new, old), old) == text
 
+    @pytest.mark.parametrize(
+        ("line", "ends", "new", "text"),
+        [
+            ("Turn the lathe off and wait", (0, 14), 17, "Turn the lathe"),
+            ("Turn\toff", (4, 11), 8, "\toff"),
+        ],
+    )
+    def test_the_space_at_a_wrap_stays_as_it_was_selected(
+        self, line: str, ends: tuple[int, int], new: int, text: str
+    ) -> None:
+        shown = document(f"{line}\n")
+        margin = 3
+        selection = between((ends[0] + margin, 0), (ends[1] + margin, 0))
+        assert shown.text_of(selection, 40) == text
+        kept = shown.refit(selection, 40, new)
+        assert shown.text_of(kept, new) == text
+        assert shown.text_of(shown.refit(kept, new, 40), 40) == text
+
     def test_an_end_with_no_place_keeps_none(self) -> None:
         start = Selection(Offset(3, 3), None)
         assert document().refit(start, 24, 80) == Selection(Offset(22, 2), None)
@@ -603,6 +620,22 @@ class TestTheWindows:
                 assert window.app.screen.get_selected_text() == taken
 
         asyncio.run(body())
+
+    @pytest.mark.parametrize("name", ["lathe.md", "lathe.py"])
+    def test_a_copy_of_a_hidden_preview_gives_the_selected_text(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        async def run() -> None:
+            async with picker(page(tmp_path, name=name)) as window:
+                taken = await window.drag((7, 2), (8, 4))
+                assert taken
+                for _press in range(2):
+                    await window.pilot.press("alt+p")
+                    assert window.app.screen.get_selected_text() == taken
+                    await window.pilot.pause()
+                    assert window.app.screen.get_selected_text() == taken
+
+        asyncio.run(run())
 
     @pytest.mark.parametrize("name", ["lathe.md", "lathe.py"])
     def test_a_selection_past_the_pane_stays_on_its_text(
