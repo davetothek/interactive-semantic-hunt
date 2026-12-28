@@ -769,7 +769,7 @@ export function slashCommands(
 /** What the key and the button of the size of the question field do. */
 const LARGE_HELP = "make the question field large, or small again";
 
-/** The title of the button of the size. `package.json` binds the key to the view. */
+/** The title of the button of the size. The page takes the key itself. */
 const LARGE_TITLE = `${LARGE_HELP.charAt(0).toUpperCase()}${LARGE_HELP.slice(1)} (ctrl+g)`;
 
 /** Every key of the view, as F1 lists them. */
@@ -1330,13 +1330,15 @@ export function page(nonce: string): string {
   body.ish-vim #mode { padding: 0 4px 4px; }
   body.ish-vim .vim-bar { padding: 8px 4px 0; }
   body.ish-vim #help { max-height: 70vh; overflow-y: auto; }
-  /* The large field takes 40 % of the height of the view. The turns keep a part
-     of the view, so the field gives up height first, down to its small size. */
-  body.ish-large #turns { min-height: 30vh; }
-  body.ish-large #bottom { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  body.ish-large #ask { flex: 0 1 40vh; }
+  /* The large field and the turns share the height that the small field leaves.
+     Each starts at its small size and only grows, so the large field never
+     overflows a view that holds the small one. The field gets about 40 % of a
+     view of usual height. */
+  body.ish-large #turns { flex: 4 1 0; }
+  body.ish-large #bottom { flex: 3 0 auto; display: flex; flex-direction: column; }
+  body.ish-large #ask { flex: 1 0 auto; }
   body.ish-large #question { align-self: stretch; }
-  body.ish-large :is(#slash, #help) { max-height: 30vh; overflow-y: auto; }
+  body.ish-large :is(#slash, #help) { box-sizing: border-box; max-height: 30vh; overflow-y: auto; }
 </style>
 </head>
 <body>
@@ -1493,6 +1495,18 @@ ${PAGE_KEYS_SCRIPT}
       event.preventDefault();
       event.stopPropagation();
       showHelp(!helping);
+      return;
+    }
+    // ctrl+g stops here too, so VS Code does not open Go to Line. The context
+    // \`focusedView\` does not name this view while its page has the focus, so
+    // no keybinding can take the key for this view alone.
+    if (
+      event.key.toLowerCase() === "g" && event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.metaKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      vscode.postMessage({ type: "large" });
       return;
     }
     // The rules get a composed key too, because a dead key can be a motion.
@@ -1774,6 +1788,10 @@ ${PAGE_KEYS_SCRIPT}
       vscode.postMessage({ type: target.dataset.action });
     }
   });
+  // Whether the turns show their end, so that they keep to it as they change.
+  function atEnd() {
+    return turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+  }
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (data.type === "focus") {
@@ -1781,7 +1799,9 @@ ${PAGE_KEYS_SCRIPT}
       return;
     }
     if (data.type === "large") {
+      const follow = atEnd();
       document.body.classList.toggle("ish-large", data.large);
+      if (follow) { turns.scrollTop = turns.scrollHeight; }
       large.setAttribute("aria-pressed", String(data.large));
       // A box does not scroll to its cursor when its size changes. A focus does.
       if (document.activeElement === question) {
@@ -1837,7 +1857,7 @@ ${PAGE_KEYS_SCRIPT}
       return;
     }
     if (data.type !== "turns") { return; }
-    const follow = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+    const follow = atEnd();
     list.innerHTML = data.html;
     markOpened();
     hover.hidden = true;

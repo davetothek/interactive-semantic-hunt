@@ -289,10 +289,23 @@ test("the button beside Send asks for the other size, and keeps the cursor in th
   assert.equal(page.question.focused, true);
 });
 
-test("the page leaves ctrl+g to the command of VS Code, so one press changes the size once", () => {
+test("ctrl+g in the box asks for the other size once, and VS Code does not get the key", () => {
   const page = started();
-  const event = page.press("g", { ctrlKey: true });
-  assert.equal(event.defaultPrevented, false);
+  page.type("why");
+  let stopped = 0;
+  const stopPropagation = () => void stopped++;
+  const event = page.press("g", { ctrlKey: true, stopPropagation });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(stopped, 1);
+  assert.deepEqual(page.sent, [{ type: "ready" }, { type: "large" }]);
+  assert.equal(page.question.value, "why");
+});
+
+test("g alone, and ctrl+g with one more modifier, change no size", () => {
+  const page = started();
+  for (const extra of [{}, { ctrlKey: true, shiftKey: true }, { ctrlKey: true, altKey: true }, { ctrlKey: true, metaKey: true }]) {
+    assert.equal(page.press("g", extra).defaultPrevented, false);
+  }
   assert.deepEqual(page.sent, [{ type: "ready" }]);
 });
 
@@ -317,11 +330,14 @@ test("a list scrolls to its chosen row, which a large field leaves less room for
   assert.equal(scrolled, 2);
 });
 
-test("the large field takes 40 % of the height, and the answer keeps a part", () => {
+test("the large field and the answer share only the height that the small field leaves", () => {
   const html = page("n");
-  assert.match(html, /body\.ish-large #ask \{ flex: 0 1 40vh; \}/);
-  assert.match(html, /body\.ish-large #turns \{ min-height: 30vh; \}/);
-  assert.match(html, /body\.ish-large :is\(#slash, #help\) \{ max-height: 30vh; overflow-y: auto; \}/);
+  // Neither the field nor the part around it starts from more than its small
+  // size, so a large field never overflows a view that holds the small one.
+  assert.match(html, /body\.ish-large #turns \{ flex: 4 1 0; \}/);
+  assert.match(html, /body\.ish-large #bottom \{ flex: 3 0 auto; display: flex; flex-direction: column; \}/);
+  assert.match(html, /body\.ish-large #ask \{ flex: 1 0 auto; \}/);
+  assert.match(html, /body\.ish-large :is\(#slash, #help\) \{ box-sizing: border-box; max-height: 30vh; overflow-y: auto; \}/);
 });
 
 test("F1, the key bar, and the button name ctrl+g", () => {
@@ -341,4 +357,20 @@ test("a change of size brings the cursor of a box with the focus back into view"
   page.doc.activeElement = page.question;
   page.reply({ type: "large", large: false });
   assert.deepEqual(calls, ["blur", "focus"]);
+});
+
+test("a change of size follows an answer that shows its end, and leaves another one alone", () => {
+  const page = started();
+  const turns = Object.assign(page.element("turns"), { scrollHeight: 1700, clientHeight: 420, scrollTop: 1280 });
+  // The large field takes height from the answer, so the end moves out of view.
+  const toggle = page.doc.body.classList.toggle;
+  page.doc.body.classList.toggle = (name, on) => {
+    toggle(name, on);
+    turns.clientHeight = on ? 160 : 420;
+  };
+  page.reply({ type: "large", large: true });
+  assert.equal(turns.scrollTop, 1700);
+  turns.scrollTop = 300;
+  page.reply({ type: "large", large: false });
+  assert.equal(turns.scrollTop, 300);
 });

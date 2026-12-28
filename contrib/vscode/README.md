@@ -272,11 +272,14 @@ this machine, teal for the server. The keys show below the field, and
 
 `Enter` asks the question, and `Shift+Enter` starts a new line. `Ctrl+G`,
 also on a Mac, or the button beside Send, makes the question field large,
-and small again. The large field takes about 40 % of the
-height of the view, less in a short view. The text and the cursor stay.
-The size stays until you change it, as long as the window is open. The
-key works while the Chat view has the focus. There it takes the place of
-`Go to Line`. To use another key, bind `ish.largeQuestion` in
+and small again. The large field takes about 40 % of the height of the
+view, less in a short view. The text and the cursor stay. The size stays
+until you change it, as long as the window is open.
+
+`Ctrl+G` works while the cursor is in the question field, and VS Code does
+not get the key there. Outside the field, the key keeps its meaning in VS
+Code, such as `Go to Line`. You cannot give `Ctrl+G` in the field another
+meaning. To use one more key, bind `ish.largeQuestion` in
 `Preferences: Open Keyboard Shortcuts`.
 
 Each citation of a reply is a numbered chip. Point at a chip, or move

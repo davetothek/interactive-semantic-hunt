@@ -185,13 +185,11 @@ test("a command that shows the chat puts the cursor in its box", () => {
   assert.match(source, /await showChat\(show\);\s+if \(show\) \{\s+chatView\.focus\(\);/);
 });
 
-test("ctrl+g changes the size of the question field, only while the Chat view has the focus", () => {
+test("the page of the chat alone takes ctrl+g, and a command changes the size too", () => {
+  // A binding beside the key of the page would change the size twice.
   const bindings = manifest.contributes.keybindings.filter(
-    (binding: { command: string }) => binding.command === "ish.largeQuestion",
+    (binding: { command: string; key: string }) => binding.command === "ish.largeQuestion" || binding.key === "ctrl+g",
   );
-  assert.deepEqual(
-    bindings.map((b: { key: string; when: string }) => [b.key, b.when]),
-    [["ctrl+g", "focusedView == ish.chat"]],
-  );
+  assert.deepEqual(bindings, []);
   assert.match(source, /registerCommand\("ish\.largeQuestion", \(\) => chatView\.toggleLarge\(\)\)/);
 });

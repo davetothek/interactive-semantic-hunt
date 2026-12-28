@@ -527,13 +527,15 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
   });
 }
 
-test("the Chat view: in the normal mode, ctrl+g reaches the command of VS Code", () => {
+test("the Chat view: ctrl+g changes the size in the normal mode too, and keeps the mode", () => {
   const view = chat();
   view.keymap("vim");
   view.type("one two");
   view.press("Escape");
   const event = view.press("g", { ctrlKey: true });
-  assert.equal(event.defaultPrevented, false);
-  assert.equal(event.stopped, false);
+  assert.ok(event.defaultPrevented && event.stopped);
+  assert.deepEqual(view.sent.at(-1), { type: "large" });
+  assert.equal(view.sent.filter((message) => message.type === "large").length, 1);
   assert.equal(view.field.value, "one two");
+  assert.equal(view.body.dataset.ishMode, "normal");
 });

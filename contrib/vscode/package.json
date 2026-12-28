@@ -209,11 +209,6 @@
         "command": "ish.askQuery",
         "key": "alt+enter",
         "when": "inQuickOpen && ish.pickerOpen"
-      },
-      {
-        "command": "ish.largeQuestion",
-        "key": "ctrl+g",
-        "when": "focusedView == ish.chat"
       }
     ],
     "configuration": {
