@@ -6,6 +6,7 @@ from pygments.styles import get_all_styles, get_style_by_name
 from pygments.token import Comment, Keyword, Name, Token
 
 from ish.interfaces.palettes import (
+    PAPER,
     READABLE,
     VISIBLE,
     code_colors,
@@ -102,6 +103,26 @@ class TestCodeColors:
             "ffff00",
             "ff0000",
         )
+
+    def test_a_color_in_words_stays_as_it_is(self) -> None:
+        class Worded(Style):
+            background_color = "#fff"
+            styles = {
+                Token: "var(--text)",
+                Keyword: "var(--key)",
+                Comment: "#eee bg:var(--soft)",
+            }
+
+        colors = code_colors(Worded)
+        fitted = colors.style.style_for_token
+        assert colors.text == PAPER.text
+        assert fitted(Keyword)["color"] == "var(--key)"
+        assert fitted(Comment)["color"] == "eeeeee"
+        assert fitted(Comment)["bgcolor"] == "var(--soft)"
+
+    def test_the_text_that_the_caller_names_stands_in_for_none(self) -> None:
+        colors = code_colors(get_style_by_name("tango"), text="#4c4f69")
+        assert colors.text == "#4c4f69"
 
     def test_a_style_with_no_text_color_gets_one(self) -> None:
         colors = code_colors(get_style_by_name("default"))

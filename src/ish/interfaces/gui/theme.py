@@ -31,6 +31,7 @@ from ish.interfaces.palettes import (
     Palette,
     code_colors,
     contrast,
+    measured,
     raised,
     readable,
 )
@@ -466,7 +467,11 @@ def code_css(style: str) -> str:
     """
     body = "." + ".".join([style_class(style)] * 3)
     selector = f"{body} .{CODE_CLASS}"
-    colors = code_colors(get_style_by_name(style))
+    chosen = get_style_by_name(style)
+    if not measured(chosen.background_color):
+        # A style of a plugin can name its background in words. Draw it as it is.
+        return _code_rules(chosen, selector)
+    colors = code_colors(chosen)
     ground = colors.style.background_color
     rules = [
         _code_rules(colors.style, selector),
@@ -542,7 +547,8 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
     # preview is a panel, and a block in an answer has the color of the page.
     syntax = palette.syntax
     style = get_style_by_name(syntax) if isinstance(syntax, str) else syntax
-    fitted = code_colors(style, palette.panel, palette.background).style
+    grounds = (palette.panel, palette.background)
+    fitted = code_colors(style, *grounds, text=palette.text).style
     code = _code_rules(fitted, f"{selector} .{CODE_CLASS}")
     pane = f"{selector} .{CODE_CLASS} {{ background: transparent; }}"
     return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}\n{pane}"

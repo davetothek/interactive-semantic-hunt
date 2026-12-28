@@ -14,6 +14,7 @@ This module imports the standard library and Pygments alone, so either
 front end can read it without the other.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -40,6 +41,9 @@ VISIBLE = 3.0
 
 # How far ``raised()`` moves a color in one step, in hundredths of the way.
 _STEP = 5
+
+# A color as Pygments keeps it, with a ``#`` or with none.
+_HEX = re.compile(r"#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 
 # How far a line number is from the text color to the ground, in hundredths.
 _MUTED = 45
@@ -253,18 +257,28 @@ class CodeColors:
     number: str
 
 
-def code_colors(style: type[Style], *grounds: str) -> CodeColors:
+def measured(color: str) -> bool:
+    """Return True when *color* names its red, green, and blue in hex digits.
+
+    A style may also name a color of CSS or of a terminal, which has no value here.
+    """
+    return _HEX.fullmatch(color) is not None
+
+
+def code_colors(style: type[Style], *grounds: str, text: str = "") -> CodeColors:
     """Return the colors of *style* as they read on each of *grounds*.
 
     With no ground, take the background of *style* itself. A token with a
     background of its own reads on that one. A style that names no color for a
-    text gets the one of Paper or of Ink. A line number is the text color, muted,
-    because some styles name one that is stronger than their text.
+    text gets *text*, or the one of Paper or of Ink. A color that ``measured()``
+    does not know stays as it is, and each ground must be one that it knows.
+    A line number is the text color, muted, because some styles name one that
+    is stronger than their text.
     """
     grounds = grounds or (_full(style.background_color),)
     named = style.style_for_token(Token)["color"]
-    own = max((PAPER.text, INK.text), key=lambda text: contrast(text, grounds[0]))
-    text = raised(_full(named) if named else own, *grounds)
+    own = text or max((PAPER.text, INK.text), key=lambda c: contrast(c, grounds[0]))
+    text = raised(_full(named) if measured(named or "") else own, *grounds)
     fitted = {token: _fitted(look, grounds) for token, look in style}
     fitted[Token] = f"noinherit {text}"
     shown = type(style.__name__, (Style,), {"styles": fitted})
@@ -275,18 +289,27 @@ def code_colors(style: type[Style], *grounds: str) -> CodeColors:
 def _fitted(look: Mapping[str, Any], grounds: tuple[str, ...]) -> str:
     """Return *look*, how a style draws a token, with a color that reads."""
     words = ["noinherit", *(k for k in ("bold", "italic", "underline") if look[k])]
+    known = True
     if look["bgcolor"]:
+        known = measured(look["bgcolor"])
         grounds = (_full(look["bgcolor"]),)
         words.append(f"bg:{grounds[0]}")
     if look["border"]:
         words.append(f"border:{_full(look['border'])}")
     if look["color"]:
-        words.append(raised(_full(look["color"]), *grounds, need=VISIBLE))
+        color = _full(look["color"])
+        known = known and measured(color)
+        words.append(raised(color, *grounds, need=VISIBLE) if known else color)
     return " ".join(words)
 
 
 def _full(color: str) -> str:
-    """Return *color* of Pygments, such as ``fff`` or ``#FFF``, as ``#rrggbb``."""
+    """Return *color* of Pygments, such as ``fff`` or ``#FFF``, as ``#rrggbb``.
+
+    A color that ``measured()`` does not know stays as it is.
+    """
+    if not measured(color):
+        return color
     digits = color.lstrip("#").lower()
     return "#" + ("".join(d * 2 for d in digits) if len(digits) == 3 else digits)
 
