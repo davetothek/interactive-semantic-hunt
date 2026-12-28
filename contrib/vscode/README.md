@@ -14,11 +14,10 @@ command line of the same package, or `ish remote ask` for a server.
 [client guide](https://davetothek.github.io/interactive-semantic-hunt/clients/#this-tree-a-server-or-both)
 says.
 
-When `ish-daemon` keeps the workspace folder current, or a folder above
-it, the `ish-mcp` this extension starts refreshes nothing itself and
-reads the index the daemon fills, so several windows, Neovim, and the
-command line share one current index. Nothing in the extension changes
-for that.
+The ish daemon, one process for each user, writes the indexes. The
+`ish-mcp` that this extension starts reads the stored index and asks the
+daemon for a refresh, so several windows, Neovim, and the command line share
+one current index. `ish doctor` says whether a daemon runs, and what it did last.
 
 ## Setup
 
@@ -351,9 +350,9 @@ new one, and the view says so.
 | `ish: Refresh the index` | build the index of this folder, or bring it up to date, and show the progress |
 | `ish: Restart the server` | stop every `ish-mcp` this window started |
 
-Saving a file tells the server to refresh the index of a folder that is
-searched here, so an edit is searchable moments after the save rather
-than on the server's next poll. A folder searched on the server alone,
+After a save, the extension asks for a refresh of the index of a folder that
+is searched here. The ish daemon does the refresh, so an edit is searchable
+moments after the save, and not only after the next round of the daemon. A folder searched on the server alone,
 or one whose index you chose not to build, gets no refresh. `ish.refreshOnSave`
 turns it off.
 

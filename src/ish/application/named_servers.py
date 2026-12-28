@@ -11,7 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ish.domain.address import words_of
+from ish.domain.address import quoted_entry
 
 OPTION = "remotes"
 SEPARATOR = "="
@@ -42,17 +42,17 @@ def parse_servers(entries: Sequence[str]) -> tuple[NamedServer, ...]:
     Raise ``ValueError`` that names the option for an entry with no usable
     name, a URL that is not http or https, and two entries with one name or
     one URL.
-    The error shows no password of a URL.
+    The error shows no password.
     """
     parsed: list[NamedServer] = []
-    for entry in entries:
+    for number, entry in enumerate(entries, start=1):
         name, _separator, url = (part.strip() for part in entry.partition(SEPARATOR))
         if not _NAME.fullmatch(name) or name in RESERVED:
             raise ValueError(
-                f"The {OPTION!r} option has an entry with no usable name: "
-                f"{words_of(entry)!r}. Write it as 'NAME{SEPARATOR}URL'. A name "
-                f"holds letters, digits, '_', '.', and '-', and is none of "
-                f"{', '.join(sorted(RESERVED))}."
+                f"The {OPTION!r} option has an entry with no usable name, "
+                f"number {number}{quoted_entry(entry)}. "
+                f"Write it as 'NAME{SEPARATOR}URL'. A name holds letters, digits, "
+                f"'_', '.', and '-', and is none of {', '.join(sorted(RESERVED))}."
             )
         if not url.startswith(("http://", "https://")):
             raise ValueError(

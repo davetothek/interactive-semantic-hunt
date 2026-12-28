@@ -37,6 +37,13 @@ class TestTheEntries:
             named_servers.parse_servers(["my lab=https://me:hidden@lab.invalid/mcp"])
         assert "hidden" not in str(refused.value)
 
+    @pytest.mark.parametrize("entry", ["me:hidden@lab.invalid", "hidden!", "a hidden"])
+    def test_a_refusal_quotes_no_entry_without_a_url(self, entry: str) -> None:
+        """The report of the doctor showed the password of such an entry."""
+        with pytest.raises(ValueError, match="no usable name, number 2. ") as refused:
+            named_servers.parse_servers([f"lab={LAB}", entry])
+        assert "hidden" not in str(refused.value)
+
     def test_no_name_is_a_command_or_a_source_of_a_tool(self) -> None:
         """A name stands where the command and the source stand."""
         from ish.interfaces.cli.remote import COMMANDS

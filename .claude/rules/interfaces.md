@@ -350,9 +350,19 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 - `ish doctor` and the Health card of the GUI render one report, the
   checks of `src/ish/interfaces/doctor.py`. A check reads a state and
-  changes nothing: no index run, no model pull, no question to a model.
-- `src/ish/interfaces/processes.py` alone lists the `ish-mcp` processes
-  of the user. A listing never fails. A platform it cannot read gives
+  changes nothing: no start of a daemon, no index run, no model pull, no
+  question to a model.
+- Each check has an end in time, through `within()`. So has the read of the
+  settings before them, which looks at each tree with an index. Each path of
+  `watch_trees` is read on a thread of its own, because its disk can be away.
+- The report asks the daemon once, through `ask_daemon()`. The text of a
+  daemon that does not answer comes from `application/freshness.py`, and the
+  line of an index from `index_line()` of `vocabulary.py`.
+- The check of the environment never shows the value of a variable. `unheeded()` and
+  `unheeded_by_the_daemon()` of `settings.py` decide which options do not count.
+- `src/ish/interfaces/processes.py` alone lists the processes of ish that
+  stay: each `ish-mcp`, the daemon, and its indexer. Only an `ish-mcp` can be
+  an orphan. A listing never fails. A platform it cannot read gives
   None, and the report says so. `daemon_has()` of the same module alone says
   whether a pid is an ish daemon of the user. When it cannot tell, it says no.
 

@@ -189,8 +189,8 @@ The usual cause is a file that root or another user owns. Give it to your user
 with `chown`. `ish-daemon` warns once, tries again after 30 s and then less often,
 and records no finished refresh for that round, so `ish doctor` shows the time of the last
 complete one. A client of a live daemon leaves the refresh to it and sees no
-error. The log of the daemon names the index, and `ish doctor` says that the
-last round did not refresh each index.
+error. The log of the daemon names the index, and `ish doctor` says why its last
+refresh failed.
 
 ## Two releases of ish and one index
 
@@ -219,7 +219,7 @@ converts it then too.
 An `ish-daemon` that leaves an index says so in its status, before it refreshes
 its first tree. Each client reads what is stored and says why the daemon leaves
 the index.
-`ish doctor` names the daemon and its reason. Update the ish of that daemon, and
+`ish doctor` names the index and the reason. Update the ish of that daemon, and
 start it again.
 
 To give the files of an index to the older ish all the same, run
@@ -345,8 +345,7 @@ Each index is refreshed on the `refresh_seconds` of its own tree. With 0, it is
 refreshed as the daemon starts and when a client asks: the picker, a chat, the
 window, `ish index`, or `--refresh`. A search and a listing ask for no refresh then,
 so they can miss your last edits. The last refresh
-that `ish service` and `ish doctor` show is the one of the index that waits
-longest.
+that `ish service` shows is the one of the index that waits longest.
 
 The daemon builds no new index below a path by itself, and none for a new worktree.
 To add one, run `ish index` there. The daemon builds it, and keeps it with the others:

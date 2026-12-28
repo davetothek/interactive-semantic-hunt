@@ -1,4 +1,4 @@
-"""Test the listing of the ish-mcp processes of the user.
+"""Test the listing of the processes of ish that stay.
 
 The tests build a fake ``/proc``, so they never read the processes of
 the machine that runs them.
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from ish.interfaces import processes
-from ish.interfaces.processes import McpProcess
+from ish.interfaces.processes import IshProcess, Role
 
 TICK = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
@@ -46,9 +46,9 @@ def _process(
 
 def _listed(
     proc: Path, uid: int | None = None, runs=lambda pid: False
-) -> list[McpProcess]:
+) -> list[IshProcess]:
     """List the servers under the fake *proc*, and ask no real process."""
-    found = processes.mcp_processes(
+    found = processes.ish_processes(
         proc, "linux", os.getuid() if uid is None else uid, runs=runs
     )
     assert found is not None
@@ -170,7 +170,7 @@ class TestProc:
             started=400,
         )
         [found] = _listed(proc)
-        assert found == McpProcess(
+        assert found == IshProcess(
             pid=200,
             host="claude",
             host_pid=120,
@@ -271,10 +271,51 @@ class TestProc:
         assert not processes._runs(2**22 + 1)
 
     def test_a_proc_that_cannot_be_read_lists_none(self, tmp_path: Path) -> None:
-        assert processes.mcp_processes(tmp_path / "nothing", "linux") == []
+        assert processes.ish_processes(tmp_path / "nothing", "linux") == []
 
     def test_this_machine_lists_without_a_failure(self) -> None:
-        assert isinstance(processes.mcp_processes(), list | None)
+        assert isinstance(processes.ish_processes(), list | None)
+
+
+class TestTheDaemonInTheListing:
+    """Verify what a daemon and its child are called.
+
+    The system adopts each daemon that a program starts, so the rule of a server
+    with no host would name it as one to end.
+    """
+
+    DAEMON = ("/v/bin/python3", "-P", "-m", "ish.interfaces.daemon", "--detached")
+    INDEXER = ("/v/bin/python3", "-P", "-m", "ish.interfaces.indexer")
+
+    def test_linux(self, proc: Path) -> None:
+        _process(proc, 300, "python3", 1, self.DAEMON)
+        _process(proc, 301, "python3", 300, self.INDEXER)
+        _process(proc, 302, "ish-mcp", 1, ("/v/bin/ish-mcp",))
+        listed = {found.pid: found for found in _listed(proc)}
+        assert {pid: (one.role, one.orphan) for pid, one in listed.items()} == {
+            300: (Role.DAEMON, False),
+            301: (Role.INDEXER, False),
+            302: (Role.MCP, True),
+        }
+        assert listed[301].host_pid == 300
+
+    def test_a_child_whose_daemon_ended_is_no_orphan(self, proc: Path) -> None:
+        """It reads the end of its input, and ends itself."""
+        _process(proc, 301, "python3", 1, self.INDEXER)
+        [found] = _listed(proc)
+        assert not found.orphan
+
+    def test_macos(self) -> None:
+        listing = (
+            f" 300 1 512 01:00 0:01.00 {' '.join(self.DAEMON)}\n"
+            f" 301 300 512 01:00 0:01.00 {' '.join(self.INDEXER)}\n"
+        )
+        found = processes.ish_processes(platform="darwin", ps=lambda: listing)
+        assert found is not None
+        assert [(one.role, one.orphan, one.host_pid) for one in found] == [
+            (Role.DAEMON, False, 1),
+            (Role.INDEXER, False, 300),
+        ]
 
 
 class TestPs:
@@ -292,14 +333,14 @@ class TestPs:
         "  not a line\n"
     )
 
-    def _listed(self) -> list[McpProcess]:
-        found = processes.mcp_processes(platform="darwin", ps=lambda: self.LISTING)
+    def _listed(self) -> list[IshProcess]:
+        found = processes.ish_processes(platform="darwin", ps=lambda: self.LISTING)
         assert found is not None
         return found
 
     def test_a_server_names_its_host_past_the_wrapper(self) -> None:
         found = self._listed()[0]
-        assert found == McpProcess(
+        assert found == IshProcess(
             pid=200,
             host="Claude",
             host_pid=120,
@@ -327,11 +368,11 @@ class TestPs:
     def test_a_long_line_of_wrappers_stops(self) -> None:
         listing = "".join(f"{pid} {pid + 1} 1 1:00 0:00 sh\n" for pid in range(10, 14))
         listing += "300 10 1 1:00 0:00 /v/bin/ish-mcp\n"
-        [found] = processes.mcp_processes(platform="darwin", ps=lambda: listing)
+        [found] = processes.ish_processes(platform="darwin", ps=lambda: listing)
         assert (found.host_pid, found.host) == (14, "sh")
 
     def test_a_parent_of_pid_0_is_no_host(self) -> None:
-        [found] = processes.mcp_processes(
+        [found] = processes.ish_processes(
             platform="darwin", ps=lambda: "300 0 1 1:00 0:00 /v/bin/ish-mcp\n"
         )
         assert (found.host_pid, found.host) == (0, "")
@@ -353,7 +394,7 @@ class TestPs:
             raise OSError("no ps")
 
         monkeypatch.setattr(subprocess, "run", refuse)
-        assert processes.mcp_processes(platform="darwin") == []
+        assert processes.ish_processes(platform="darwin") == []
 
     def test_ps_gives_its_output(self, monkeypatch) -> None:
         seen: list[list[str]] = []
@@ -363,10 +404,10 @@ class TestPs:
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
         monkeypatch.setattr(subprocess, "run", ran)
-        assert processes.mcp_processes(platform="darwin") == []
+        assert processes.ish_processes(platform="darwin") == []
         assert seen[0][0] == "ps"
 
 
 class TestOtherPlatforms:
     def test_windows_lists_nothing(self) -> None:
-        assert processes.mcp_processes(platform="win32") is None
+        assert processes.ish_processes(platform="win32") is None

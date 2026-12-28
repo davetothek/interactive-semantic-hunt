@@ -2,7 +2,7 @@
 
 import pytest
 
-from ish.adapters.starter._environment import passed_on
+from ish.adapters.starter._environment import kept_back, passed_on
 from ish.settings import CONFIG_ENV_VAR, LDAP_PASSWORD_ENV_VAR, MCP_TOKEN_ENV_VAR
 
 
@@ -60,3 +60,14 @@ def test_an_address_passes_only_with_no_secret(name: str) -> None:
         "http://proxy.example/?key=hunter2",
     ):
         assert passed_on({name: secret}) == {}
+
+
+def test_each_address_that_is_kept_back_is_named_with_no_value() -> None:
+    environ = {
+        "https_proxy": "http://bob:hunter2@proxy.example",
+        "HTTP_PROXY": "http://proxy.example/?key=hunter2",
+        "OLLAMA_HOST": "gpu.example:11434",
+        "API_KEY": "hunter2",
+    }
+    assert kept_back(environ) == ["HTTP_PROXY", "https_proxy"]
+    assert kept_back({}) == []

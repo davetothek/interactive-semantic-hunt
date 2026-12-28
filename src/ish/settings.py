@@ -23,7 +23,7 @@ import logging
 import os
 import re
 import tomllib
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
@@ -2419,8 +2419,92 @@ def _unheeded(settings: Settings, decided: Settings) -> list[str]:
     ]
 
 
-# The options already named in a warning of ``warn_of_unheeded()``.
+type Unheeded = tuple[str, str, str]
+"""An option with no effect: its name, what sets it and where, and what to do."""
+
+
+def unheeded(
+    settings: Settings,
+    decided: Settings,
+    tree: Path,
+    overrides: Mapping[str, Any] | None = None,
+    *,
+    among: Collection[str] | None = None,
+    keywords: Collection[str] = (),
+    start: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Iterator[Unheeded]:
+    """Give each option of *settings* that does not change the stored index of *tree*.
+
+    *decided* is what ``index_settings()`` made of *settings*.
+    *overrides* are the options of the command line, and *keywords* the
+    names that a caller gave to ``Ish``. *start* is the folder that
+    *settings* were loaded for, when it lies inside *tree*. Name the
+    keyword, the flag, the variable, the named config file, or the config
+    file of the folder that set the option, and the file to use in its
+    place. For a folder that sets ``git`` to false, name ``unignore``, which
+    adds that folder alone. With *among*, give only the options that it holds.
+    Give no option that has the same value in the files, or that a caller set
+    in a ``Settings`` object.
+    Never show a value, because it can hold a password.
+    """
+    environ = environ if environ is not None else os.environ
+    for name in _unheeded(settings, decided):
+        if among is not None and name not in among:
+            continue
+        folder = start or tree
+        source = f"The keyword {name}" if name in keywords else None
+        source = source or _source_over_the_files(name, overrides or {}, environ)
+        below = None if source else _source_below(name, tree, folder)
+        if source is None and below is None:
+            continue
+        cure = f"Set {name} in {_file_for(name, tree)}."
+        if below is not None and name == "git" and not settings.git:
+            # With git = false in the file of the tree, every file that git
+            # ignores in the tree joins the index.
+            cure = f"If git ignores {folder}, "
+            cure += f"{to_unignore(tree, folder, decided.include)}."
+        yield name, f"{source or below} does not change a stored index.", cure
+
+
+OF_THE_PROGRAM = ("ollama_host", "ollama_pull")
+"""The options that an index run reads, and that are no rule of the index."""
+
+
+def unheeded_by_the_daemon(
+    settings: Settings,
+    overrides: Mapping[str, Any] | None = None,
+    *,
+    keywords: Collection[str] = (),
+    environ: Mapping[str, str] | None = None,
+) -> Iterator[Unheeded]:
+    """Give each of ``OF_THE_PROGRAM`` that does not reach the ish daemon.
+
+    The daemon reads the config file of the user, and never a line or a variable
+    of another program. The rest is as for ``unheeded()``.
+    """
+    environ = environ if environ is not None else os.environ
+    decided = load_settings(environ={}, projects=False)
+    for name in OF_THE_PROGRAM:
+        if getattr(settings, name) == getattr(decided, name):
+            continue
+        source = f"The keyword {name}" if name in keywords else None
+        source = source or _source_over_the_files(name, overrides or {}, environ)
+        if source is not None:
+            cure = f"Set {name} in {user_config_path()}, or refresh with "
+            cure += "ish index --here."
+            yield name, f"{source} does not reach the ish daemon.", cure
+
+
+# The options that a person already read about in this process.
 _UNHEEDED: set[str] = set()
+
+
+def note_unheeded(found: Iterable[Unheeded]) -> list[Unheeded]:
+    """Return those of *found* that nobody named in this process, and note each."""
+    new = [one for one in found if one[0] not in _UNHEEDED]
+    _UNHEEDED.update(name for name, _said, _cure in new)
+    return new
 
 
 def warn_of_unheeded(
@@ -2434,42 +2518,18 @@ def warn_of_unheeded(
     start: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> None:
-    """Say which options of *settings* do not change the stored index of *tree*.
-
-    *decided* is what ``index_settings()`` made of *settings*.
-    *overrides* are the options of the command line, and *keywords* the
-    names that a caller gave to ``Ish``. *start* is the folder that
-    *settings* were loaded for, when it lies inside *tree*. Name the
-    keyword, the flag, the variable, the named config file, or the config
-    file of the folder that set the option, and the file to use in its
-    place. For a folder that sets ``git`` to false, name ``unignore``, which
-    adds that folder alone. Name each option once in a process, and with
-    *among* only those that it holds. Say nothing of an option that has the
-    same value in the files, or that a caller set in a ``Settings`` object.
-    Never show a value, because it can hold a password.
-    """
-    environ = environ if environ is not None else os.environ
-    for name in _unheeded(settings, decided):
-        if name in _UNHEEDED or (among is not None and name not in among):
-            continue
-        folder = start or tree
-        source = f"The keyword {name}" if name in keywords else None
-        source = source or _source_over_the_files(name, overrides or {}, environ)
-        below = None if source else _source_below(name, tree, folder)
-        if source is None and below is None:
-            continue
-        _UNHEEDED.add(name)
-        cure = f"Set {name} in {_file_for(name, tree)}"
-        if below is not None and name == "git" and not settings.git:
-            # With git = false in the file of the tree, every file that git
-            # ignores in the tree joins the index.
-            cure = f"If git ignores {folder}, "
-            cure += to_unignore(tree, folder, decided.include)
-        log.warning("%s does not change a stored index. %s.", source or below, cure)
-
-
-OF_THE_PROGRAM = ("ollama_host", "ollama_pull")
-"""The options that an index run reads, and that are no rule of the index."""
+    """Warn of what ``unheeded()`` gives, of each option once in a process."""
+    found = unheeded(
+        settings,
+        decided,
+        tree,
+        overrides,
+        among=among,
+        keywords=keywords,
+        start=start,
+        environ=environ,
+    )
+    _warn_of(found)
 
 
 def warn_of_the_daemon(
@@ -2479,27 +2539,15 @@ def warn_of_the_daemon(
     keywords: Collection[str] = (),
     environ: Mapping[str, str] | None = None,
 ) -> None:
-    """Say which of ``OF_THE_PROGRAM`` do not reach the ish daemon.
+    """Warn of what ``unheeded_by_the_daemon()`` gives, once in a process."""
+    _warn_of(
+        unheeded_by_the_daemon(settings, overrides, keywords=keywords, environ=environ)
+    )
 
-    The daemon reads the config file of the user, and never a line or a variable
-    of another program. The rest is as for ``warn_of_unheeded()``.
-    """
-    environ = environ if environ is not None else os.environ
-    decided = load_settings(environ={}, projects=False)
-    for name in OF_THE_PROGRAM:
-        if name in _UNHEEDED or getattr(settings, name) == getattr(decided, name):
-            continue
-        source = f"The keyword {name}" if name in keywords else None
-        source = source or _source_over_the_files(name, overrides, environ)
-        if source is not None:
-            _UNHEEDED.add(name)
-            log.warning(
-                "%s does not reach the ish daemon. Set %s in %s, or refresh with "
-                "ish index --here.",
-                source,
-                name,
-                user_config_path(),
-            )
+
+def _warn_of(found: Iterable[Unheeded]) -> None:
+    for _name, said, cure in note_unheeded(found):
+        log.warning("%s %s", said, cure)
 
 
 def to_unignore(tree: Path, folder: Path, include: Sequence[str]) -> str:

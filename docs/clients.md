@@ -136,9 +136,10 @@ in, so nvim draws one over the last screen row — the statusline itself.
 The picker never blocks the editor: results are written as they arrive, so
 typing stays smooth however long a search takes.
 
-Saving a buffer asks for a refresh, once a search has started the server, so an
-edit is searchable moments after the save. The `ish daemon` would otherwise find
-it in its next round, up to `refresh_seconds` later.
+After a save, the client asks for a refresh of the tree, once a search has
+started the server. The ish daemon does the refresh, so an edit is searchable
+moments after the save. The next round of the daemon would find it too, up to
+`refresh_seconds` later.
 
 #### A result of a server in Neovim
 
@@ -309,7 +310,8 @@ The status bar shows the index and the side, such as `ish · 12,431
 chunks · this machine`, or `ish · embedding 312 of 488 chunks` while
 the index refreshes, or `ish · server not answering` when a call to the
 server fails. A click on it refreshes the index, restarts the servers, or
-chooses the side. The rows read the `entries` of the reply of `search_code`, which
+chooses the side. A save asks for a refresh of the index too, and the ish daemon
+does each refresh. The rows read the `entries` of the reply of `search_code`, which
 an `ish-mcp` newer than 0.20.0 sends. `ish: Ask a question` runs `ish ask` and opens the
 answer as a Markdown document beside the editor. ish keeps the answer
 as a chat of one question, which counts against the limit of kept
@@ -586,7 +588,7 @@ the memory back. The process and its tools stay. The next call opens the
 indexes again. Set `mcp_idle_seconds = 0` to keep them open. A poll of
 `index_status` keeps the idle time, so a status bar that polls does not
 keep a server awake.
-`ish doctor` lists the servers that run.
+`ish doctor` lists the servers that run, and the ish daemon.
 
 Each directory that a call names as `path` keeps its index open after the
 call. The server keeps 16 of them, on stdio and over HTTP, and closes the

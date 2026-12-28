@@ -20,7 +20,14 @@ from ish.adapters import file_source
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import refresh as refresh_module
 from ish.application.division import IndexLeft
-from ish.application.ports.daemon import Problem, ProblemKind, TreeState
+from ish.application.ports.daemon import (
+    Absence,
+    DaemonState,
+    NoDaemon,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
 from ish.application.ports.vector_store import (
     StoreTooNew,
     StoreTooOld,
@@ -531,12 +538,18 @@ class TestAServerThatLeavesTheIndex:
         assert capsys.readouterr().err.count(told_of(divided)) == 1
         assert main(["index", str(divided)]) == 1
 
-    def test_the_doctor_names_the_reason_and_the_restart(self, divided, older) -> None:
-        status = older.status()
-        (check,) = doctor.check_servers(lambda: [status], lambda: status.updated)
+    def test_the_doctor_names_the_reason_and_the_restart(
+        self, divided, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("ISH_WATCH_TREES", str(divided))
+        problem = Problem(ProblemKind.LEFT, {"said": told_of(divided)})
+        said = (TreeState(divided, problem=problem),)
+        here = Path("/ish")
+        state = DaemonState("1", 7, here, 0.0, "person", here, None, said)
+        (check,) = doctor.check_trees(doctor.Asked(state), Settings())
         assert check.level == doctor.WARN
         assert told_of(divided) in check.detail
-        assert check.fix is not None and "start it again" in check.fix
+        assert check.fix is not None and "ish daemon restart" in check.fix
 
 
 class TestAnIndexThatNeedsAPackage:
@@ -1124,16 +1137,10 @@ class TestTheDoctor:
             "Index", doctor.FAIL, too_new(written), "Run: ish update"
         )
 
-    def test_the_server_check_goes_on(self, written, tree) -> None:
-        live = heartbeat.Status(
-            tree=written,
-            pid=7,
-            updated=1000.0,
-            repository=None,
-            checkout=None,
-            refresh_seconds=30.0,
-            last_finished=990.0,
+    def test_the_check_of_a_watched_tree_goes_on(self, written, monkeypatch) -> None:
+        monkeypatch.setenv("ISH_WATCH_TREES", str(written))
+        absent = NoDaemon(Absence.NONE)
+        (check,) = doctor.check_trees(doctor.Asked(absent=absent), Settings())
+        assert check == doctor.Check(
+            "Tree", doctor.FAIL, too_new(written), "Run: ish update"
         )
-        (check,) = doctor.check_servers(lambda: [live], lambda: 1000.0)
-        assert check.level == doctor.FAIL
-        assert check.detail == f"ish-daemon 7: {written}. {too_new(written)}"

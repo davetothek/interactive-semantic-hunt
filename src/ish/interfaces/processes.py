@@ -1,9 +1,10 @@
-"""List the ``ish-mcp`` processes of the user, and know an ish daemon by its pid.
+"""List the processes of ish that stay, and know an ish daemon by its pid.
 
 ``ish doctor`` shows the list. ``ish daemon stop`` asks for the daemon.
 
 Each MCP host starts an ``ish-mcp`` of its own, and keeps it while the
-host runs. A machine can hold several for days. Linux reads ``/proc``,
+host runs. A machine can hold several for days. One ish daemon works for
+all of them, and its indexer is a child of it. Linux reads ``/proc``,
 and names the tree each server reads, its working directory. macOS asks
 ``ps``, which gives no working directory. Windows lists no process.
 A process that cannot be read is left out, and a listing never fails.
@@ -14,6 +15,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from ish import programs
@@ -35,9 +37,18 @@ HOST_DEPTH = 4
 UNKNOWN = "unknown"
 
 
+class Role(StrEnum):
+    """What a process of ish is."""
+
+    MCP = "ish-mcp"
+    DAEMON = "ish daemon"
+    INDEXER = "indexer"
+    """The child of a daemon, which reads the trees and writes the indexes."""
+
+
 @dataclass(frozen=True, slots=True)
-class McpProcess:
-    """One ``ish-mcp``: its pid, its host, and what it costs.
+class IshProcess:
+    """One process of ish that stays: its pid, its host, and what it costs.
 
     *host* is the command name of the process that started it, past the
     wrappers, and *host_pid* its pid. *age* and *cpu* are seconds, and
@@ -46,6 +57,9 @@ class McpProcess:
     is True for a server over HTTP, which a service starts and no host
     keeps. A host that runs and that this user cannot read is
     ``UNKNOWN``, and no orphan.
+
+    No host keeps a daemon, and an indexer ends with its daemon. So neither is an
+    orphan.
     """
 
     pid: int
@@ -56,11 +70,12 @@ class McpProcess:
     cpu: float | None
     tree: Path | None
     http: bool = False
+    role: Role = Role.MCP
 
     @property
     def orphan(self) -> bool:
         """Return True when the host is gone, and the system adopted the server."""
-        if self.http:
+        if self.http or self.role is not Role.MCP:
             return False
         return self.host_pid <= 1 or self.host in ADOPTERS or not self.host
 
@@ -89,6 +104,15 @@ def is_daemon(argv: Sequence[str]) -> bool:
         return True
     flags = all(word.startswith("-") for word in command[2:])
     return command[:2] == ["ish", "daemon"] and flags
+
+
+def role_of(argv: Sequence[str]) -> Role | None:
+    """Return what *argv* runs, or None when it is no process of ish that stays."""
+    if is_mcp(argv):
+        return Role.MCP
+    if is_daemon(argv):
+        return Role.DAEMON
+    return Role.INDEXER if _command(argv)[:1] == ["ish.interfaces.indexer"] else None
 
 
 def _command(argv: Sequence[str]) -> list[str]:
@@ -135,14 +159,14 @@ def daemon_has(
     return False
 
 
-def mcp_processes(
+def ish_processes(
     proc: Path = Path("/proc"),
     platform: str = sys.platform,
     uid: int | None = None,
     ps: Callable[[], str] | None = None,
     runs: Callable[[int], bool] | None = None,
-) -> list[McpProcess] | None:
-    """Return each ``ish-mcp`` of the user, or None where the platform lists none.
+) -> list[IshProcess] | None:
+    """Return each process of ish that stays, or None where the platform lists none.
 
     *uid* is the user, this one by default. *ps* returns the output of
     ``ps`` on macOS. *runs* says whether a pid runs, for a host that
@@ -155,8 +179,8 @@ def mcp_processes(
     return None
 
 
-def _from_proc(proc: Path, uid: int, runs: Callable[[int], bool]) -> list[McpProcess]:
-    """Read each ``ish-mcp`` of *uid* under *proc*."""
+def _from_proc(proc: Path, uid: int, runs: Callable[[int], bool]) -> list[IshProcess]:
+    """Read each process of ish of *uid* under *proc*."""
     try:
         uptime = float((proc / "uptime").read_text().split()[0])
         entries = [p for p in proc.iterdir() if p.name.isdigit()]
@@ -170,12 +194,13 @@ def _from_proc(proc: Path, uid: int, runs: Callable[[int], bool]) -> list[McpPro
             if entry.stat().st_uid != uid:
                 continue
             argv = _argv(entry)
-            if not is_mcp(argv):
+            role = role_of(argv)
+            if role is None:
                 continue
             stat = _stat(entry)
             host_pid, host = _host(proc, int(stat[1]), runs)
             found.append(
-                McpProcess(
+                IshProcess(
                     pid=int(entry.name),
                     host=host,
                     host_pid=host_pid,
@@ -184,6 +209,7 @@ def _from_proc(proc: Path, uid: int, runs: Callable[[int], bool]) -> list[McpPro
                     cpu=(int(stat[11]) + int(stat[12])) / tick,
                     tree=_cwd(entry),
                     http="--http" in argv,
+                    role=role,
                 )
             )
         except (OSError, ValueError, IndexError):
@@ -278,8 +304,8 @@ def _ps() -> str:
     return done.stdout
 
 
-def _from_ps(listing: str) -> list[McpProcess]:
-    """Read each ``ish-mcp`` in *listing*, the output of ``ps``.
+def _from_ps(listing: str) -> list[IshProcess]:
+    """Read each process of ish in *listing*, the output of ``ps``.
 
     ``ps`` gives the command line as one text, so an argument with a
     space reads as two. It gives no working directory.
@@ -298,11 +324,12 @@ def _from_ps(listing: str) -> list[McpProcess]:
         parsed.append((pid, parent, rss, age, cpu, argv))
     found = []
     for pid, parent, rss, age, cpu, argv in parsed:
-        if not is_mcp(argv):
+        role = role_of(argv)
+        if role is None:
             continue
         host_pid, host = _host_in(rows, parent)
         found.append(
-            McpProcess(
+            IshProcess(
                 pid=pid,
                 host=host,
                 host_pid=host_pid,
@@ -311,6 +338,7 @@ def _from_ps(listing: str) -> list[McpProcess]:
                 cpu=cpu,
                 tree=None,
                 http="--http" in argv,
+                role=role,
             )
         )
     return found

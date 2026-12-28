@@ -7,6 +7,11 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Changed
+
+- The README and the setting `ish.refreshOnSave` say that the ish daemon
+  refreshes the index, and that `ish-mcp` asks it to.
+
 ## 0.10.0 - 2026-12-26
 
 ### Added
