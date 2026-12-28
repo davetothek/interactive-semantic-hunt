@@ -2000,14 +2000,14 @@ class ChatView:
 
         A person who went back to that chat sees its turns as the store
         held them before the answer. Show them again with the answer,
-        unless a later question waits there.
+        unless a later question waits in the chat in view.
         """
         await self.show_chats()
         kept = self.open_chat()
         if (
             kept is not None
             and kept.id == conversation.chat.id
-            and self._asking is conversation
+            and self._asking is not self.conversation
         ):
             self.resume(kept)
 

@@ -2231,6 +2231,37 @@ class TestAReplyThatEndsAfterItsChatLeft:
 
         simulate(session, test, tmp_path)
 
+    def test_it_shows_in_its_own_chat_after_a_question_in_another_chat(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+            other = asyncio.create_task(sent(window, "in the other chat"))
+            await user.should_see("in the other chat", marker="asked")
+            with user:
+                [kept] = store.chats()
+                view.open_kept(kept)
+            assert [t.question for t in view.turns] == ["first?"]
+            go.set()
+            await asyncio.gather(late, other)
+            assert [t.question for t in view.turns] == ["first?", "slow question"]
+            # The other chat keeps its own answer.
+            assert sorted([t.question for t in c.turns] for c in store.chats()) == [
+                ["first?", "slow question"],
+                ["in the other chat"],
+            ]
+
+        simulate(session, test, tmp_path)
+
     def test_it_replaces_no_question_that_waits_in_its_own_chat(
         self, tmp_path: Path
     ) -> None:
