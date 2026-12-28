@@ -526,3 +526,14 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
     assert.equal(view.field.value, "find the cap");
   });
 }
+
+test("the Chat view: in the normal mode, ctrl+g reaches the command of VS Code", () => {
+  const view = chat();
+  view.keymap("vim");
+  view.type("one two");
+  view.press("Escape");
+  const event = view.press("g", { ctrlKey: true });
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(event.stopped, false);
+  assert.equal(view.field.value, "one two");
+});

@@ -95,6 +95,11 @@
         "icon": "$(add)"
       },
       {
+        "command": "ish.largeQuestion",
+        "title": "Make the question field large, or small again",
+        "category": "ish"
+      },
+      {
         "command": "ish.chatHistory",
         "title": "Chats of this window",
         "category": "ish",
@@ -204,6 +209,11 @@
         "command": "ish.askQuery",
         "key": "alt+enter",
         "when": "inQuickOpen && ish.pickerOpen"
+      },
+      {
+        "command": "ish.largeQuestion",
+        "key": "ctrl+g",
+        "when": "focusedView == ish.chat"
       }
     ],
     "configuration": {

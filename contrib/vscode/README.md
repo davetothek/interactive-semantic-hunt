@@ -270,6 +270,15 @@ the source you opened last take the accent of that side: orange for
 this machine, teal for the server. The keys show below the field, and
 `F1` lists them all.
 
+`Enter` asks the question, and `Shift+Enter` starts a new line. `Ctrl+G`,
+also on a Mac, or the button beside Send, makes the question field large,
+and small again. The large field takes about 40 % of the
+height of the view, less in a short view. The text and the cursor stay.
+The size stays until you change it, as long as the window is open. The
+key works while the Chat view has the focus. There it takes the place of
+`Go to Line`. To use another key, bind `ish.largeQuestion` in
+`Preferences: Open Keyboard Shortcuts`.
+
 Each citation of a reply is a numbered chip. Point at a chip, or move
 the focus to it, and a card shows the name of the source, its file and
 line, the start of its text, and Open. A click on a chip, or on Open,
@@ -346,6 +355,7 @@ new one, and the view says so.
 | `ish: Open the chat` | show the Chat view |
 | `ish: Show or hide the chat` | take the Chat view out of the side bar, tab and all, or put it back |
 | `ish: New chat` | leave the chat of the view, and start a new one |
+| `ish: Make the question field large, or small again` | change the size of the question field of the Chat view |
 | `ish: Chats of this window` | show an earlier chat again |
 | `ish: Narrow the chat by type and label` | choose the filters of each question |
 | `ish: Choose where a search and a chat read` | choose the side of Search and Chat |

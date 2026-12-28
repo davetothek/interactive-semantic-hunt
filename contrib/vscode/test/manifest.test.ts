@@ -184,3 +184,14 @@ test("a command that shows the chat puts the cursor in its box", () => {
   assert.match(source, /registerCommand\("ish\.chat", \(\) => openChat\(true\)\)/);
   assert.match(source, /await showChat\(show\);\s+if \(show\) \{\s+chatView\.focus\(\);/);
 });
+
+test("ctrl+g changes the size of the question field, only while the Chat view has the focus", () => {
+  const bindings = manifest.contributes.keybindings.filter(
+    (binding: { command: string }) => binding.command === "ish.largeQuestion",
+  );
+  assert.deepEqual(
+    bindings.map((b: { key: string; when: string }) => [b.key, b.when]),
+    [["ctrl+g", "focusedView == ish.chat"]],
+  );
+  assert.match(source, /registerCommand\("ish\.largeQuestion", \(\) => chatView\.toggleLarge\(\)\)/);
+});

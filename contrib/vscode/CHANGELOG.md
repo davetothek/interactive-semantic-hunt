@@ -7,6 +7,13 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- The question field of the Chat view has two sizes. `Ctrl+G`, the button beside
+  Send, or `ish: Make the question field large, or small again` changes the size.
+  The large field takes about 40 % of the height of the view. The text and the
+  cursor stay, and the size stays as long as the window is open.
+
 ### Fixed
 
 - A result of the server previews and opens the file that the server holds, in the
