@@ -26,7 +26,8 @@ from queue import Empty, SimpleQueue
 from ish import bootstrap, programs
 from ish.application.attempts import Attempts, tell_nobody
 from ish.application.ports import indexer as lines
-from ish.application.ports.embedder import Embedder
+from ish.application.ports.embedder import Embedder, ModelUnavailable
+from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.indexer import (
     Attempt,
     Indexer,
@@ -110,14 +111,23 @@ class InProcess:
         checkouts: bool = False,
         stops: Stops = never,
     ) -> Plan | None:
-        """Return what a refresh of *path* means, or None when it is no directory."""
+        """Return what a refresh of *path* means, or None when nothing is there.
+
+        A path of the watch list, which has *checkouts*, must be a directory.
+        """
         settings = settings_of(path)
+        there = path.is_dir() or (path.is_file() and not checkouts)
         # The directory of a source comes with its first index.
-        if not path.is_dir() and path not in bootstrap.source_roots(settings):
+        if not there and path not in bootstrap.source_roots(settings):
             return None
         resolved = path.resolve()
         trees, identities = bootstrap.plan_refresh(
-            settings, resolved, checkouts=checkouts, create=create
+            settings,
+            resolved,
+            checkouts=checkouts,
+            create=create,
+            # A program that wants the indexes below names each of them.
+            whole=not checkouts,
         )
         catalog = bootstrap.catalog(settings)
         return Plan(
@@ -139,7 +149,11 @@ class InProcess:
     def refresh(
         self, job: Job, on_step: ProgressCallback, stops: Stops = never
     ) -> None:
-        """Refresh one index, and keep its model warm when *job* asks."""
+        """Refresh one index, and keep its model warm when *job* asks.
+
+        Another index of the path can have a model that works. So warm the model
+        of the path also when this index cannot use its own model or its server.
+        """
 
         def note(step: Progress) -> None:
             if stops():
@@ -150,16 +164,21 @@ class InProcess:
             on_step(step)
 
         tree = job.owner.tree
-        left_out = bootstrap.refresh_index(
-            settings_of(tree),
-            tree,
-            job.owner.identity,
-            note,
-            create=job.create,
-            on_change=self._change,
-            reindex=job.reindex,
-            attempts=Attempts(job.leave, self._tell if job.names else tell_nobody),
-        )
+        try:
+            left_out = bootstrap.refresh_index(
+                settings_of(tree),
+                tree,
+                job.owner.identity,
+                note,
+                create=job.create,
+                on_change=self._change,
+                reindex=job.reindex,
+                attempts=Attempts(job.leave, self._tell if job.names else tell_nobody),
+            )
+        except (ModelUnavailable, FileSourceError):
+            if job.warm is not None:
+                self._warm(job.warm)
+            raise
         if left_out is not None:
             on_step(left_out)
         if job.warm is not None:
@@ -181,14 +200,15 @@ class InProcess:
         Take the settings of the session of the tree, as a client does. An
         index above the tree that appears can bring another model. Report a
         failure at INFO and leave it. The next query meets the same failure
-        and names it to the person waiting.
+        and names it to the person waiting. Nobody waits for this one, so it
+        holds back no index run.
         """
         from ish.interfaces.python.api import Ish
 
         try:
             decided = Ish(tree, settings=settings_of(tree)).settings
             if self._embedder is None or decided != self._warmed:
-                self._embedder = bootstrap.build_embedder(decided)
+                self._embedder = bootstrap.build_embedder(decided, for_a_person=False)
                 self._warmed = decided
             self._embedder.embed_query(WARM_QUERY)
         except Exception as exc:  # noqa: BLE001 - a query reports it

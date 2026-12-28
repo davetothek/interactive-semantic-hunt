@@ -72,6 +72,9 @@ def isolated_config(tmp_path_factory, monkeypatch):
     for key in list(os.environ):
         if key.startswith("ISH_"):
             monkeypatch.delenv(key, raising=False)
+    # A child process of a test has none of the fakes below, and would start
+    # a daemon that outlives the test.
+    monkeypatch.setenv("ISH_DAEMON", "never")
     # Each of these warnings shows once in a process. A test must not
     # depend on what an earlier test made ish say.
     from ish import settings
@@ -128,17 +131,24 @@ def build_daemon(monkeypatch):
     """Let no test talk to a daemon that runs. Give each one a ``LocalDaemon``.
 
     A test calls ``bootstrap.build_daemon()`` for the one that its program gets.
-    A test of the real one takes that function, which this fixture returns. It
+    A test of the real one takes that function, which this fixture gives. It
     starts no daemon either, unless the test also takes ``build_starter``.
     """
     from ish import bootstrap
     from tests.local_daemon import LocalDaemon
 
     real, local = bootstrap.build_daemon, LocalDaemon()
-    monkeypatch.setattr(
-        bootstrap, "build_daemon", lambda settings=None, *, starter=None: local
-    )
-    return real
+
+    def build(settings=None, *, starter=None) -> LocalDaemon:
+        local.settings = settings or local.settings
+        return local
+
+    monkeypatch.setattr(bootstrap, "build_daemon", build)
+    yield real
+    # A refresh goes on after its caller left. End it before the fakes go.
+    for thread in local.threads:
+        thread.join(5)
+    assert not any(thread.is_alive() for thread in local.threads)
 
 
 @pytest.fixture(autouse=True)

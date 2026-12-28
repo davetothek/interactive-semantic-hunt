@@ -61,7 +61,8 @@ class Refresher:
 
         Call it before the session closes. A step comes after each batch
         of vectors and each few files, so the refresh ends within one
-        request to the embedder.
+        request to the embedder. The daemon gives a step at least each 5 s,
+        and its refresh goes on.
         """
         self._stop.set()
 

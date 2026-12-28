@@ -128,7 +128,7 @@ class TestEachProgramCapsTheThreads:
         events: list[str] = []
         monkeypatch.setattr(main, "cap_blas_threads", lambda: events.append("cap"))
         monkeypatch.setattr(
-            Ish, "refresh_all", lambda self, *a, **k: events.append("refresh")
+            Ish, "index", lambda self, *a, **k: events.append("refresh")
         )
         main.main(["--refresh", "query", str(tmp_path), "--no-cache"])
         assert events[:2] == ["cap", "refresh"]

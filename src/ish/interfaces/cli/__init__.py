@@ -60,15 +60,16 @@ def stoppable(program: Callable[[], int]) -> int:
     Ctrl-C stops the program with ``STOPPED`` and one line on stderr, in
     place of a traceback. What the program stopped keeps what it stored:
     an index run keeps each file it wrote, and SQLite rolls back the
-    transaction that was open.
+    transaction that was open. A program can give the interrupt a text of
+    its own.
     """
     try:
         return program()
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as stop:
         if sys.stderr.isatty():
             # Clear a busy line, so the message starts a line of its own.
             sys.stderr.write("\r\033[2K")
-        sys.stderr.write("ish: stopped\n")
+        sys.stderr.write(f"ish: {str(stop) or 'stopped'}\n")
         return STOPPED
 
 

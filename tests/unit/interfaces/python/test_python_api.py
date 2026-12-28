@@ -143,20 +143,20 @@ class TestReading:
             assert ish.chunks(lang=["md"]) == ish.chunks(lang=["markdown"])
 
 
-class TestRefreshAll:
-    def test_visits_the_tree_and_lets_go_of_the_index(
+class TestIndex:
+    def test_reads_what_the_refresh_wrote(
         self, project: Path, offline, monkeypatch
     ) -> None:
-        """A refresh may change which indexes a search should read."""
+        """The session holds the index open while the daemon writes it."""
         monkeypatch.setenv("XDG_DATA_HOME", str(project / ".data"))
         ish = Ish(project, settings=Settings(git=False))
         ish.index()
         assert ish._search is not None
 
-        said: list[Progress] = []
-        assert ish.refresh_all(said.append) == [project.resolve()]
-        assert ish._search is None
-        assert said and said[0].tree == project.resolve()
+        (project / "late.py").write_text("def late():\n    pass\n")
+        held, said = ish.held(), []
+        assert ish.index(said.append) == held + 1
+        assert said and all(isinstance(step, Progress) for step in said)
 
 
 class TestWhoKeepsTheTrees:
@@ -234,29 +234,18 @@ class TestWhoKeepsTheTrees:
                 ish.search("a")
         assert str(parent / "b") in caplog.text
 
-    def test_refresh_all_nudges_a_kept_tree_and_refreshes_the_other(
+    def test_index_refreshes_each_tree_and_waits_for_each(
         self, parent: Path, caplog
     ) -> None:
-        """ish --refresh walked and embedded a tree beside its server."""
+        """The count of a kept tree was the one from before its refresh."""
         self._keep(parent / "a")
-        with Ish(parent, settings=Settings(git=False)) as ish:
-            with caplog.at_level("WARNING"):
-                assert ish.refresh_all() == [parent / "b"]
-        assert heartbeat.nudge_for(parent / "a").exists()
-        assert not heartbeat.nudge_for(parent / "b").exists()
-        assert f"keeps {parent / 'a'} current. Asked it to refresh." in caplog.text
-
-    def test_refresh_all_of_a_kept_tree_builds_nothing(self, parent: Path) -> None:
-        self._keep(parent / "a")
-        with Ish(parent / "a", settings=Settings(git=False)) as ish:
-            assert ish.refresh_all() == []
-        assert heartbeat.nudge_for(parent / "a").exists()
-
-    def test_index_of_a_kept_tree_nudges_its_server(self, parent: Path) -> None:
-        self._keep(parent / "a")
-        with Ish(parent / "a", settings=Settings(git=False)) as ish:
-            assert ish.index() > 0
-        assert heartbeat.nudge_for(parent / "a").exists()
+        for name in ("a", "b"):
+            (parent / name / "late.py").write_text("def late():\n    pass\n")
+        settings = Settings(git=False, refresh=True)
+        with Ish(parent, settings=settings) as ish, caplog.at_level("WARNING"):
+            assert ish.index() == 4
+        assert not heartbeat.nudge_for(parent / "a").exists()
+        assert caplog.text == ""
 
     def test_a_read_of_a_kept_tree_nudges_nothing(self, parent: Path) -> None:
         self._keep(parent / "a")
@@ -565,11 +554,13 @@ class TestKeptByAServer:
         heartbeat.write(heartbeat.status_for(project), status)
         return status
 
-    def test_index_reads_what_the_server_wrote(
+    def test_a_refresh_reads_what_the_server_wrote(
         self, project: Path, offline, monkeypatch, caplog
     ) -> None:
         from ish.application.search import Search
 
+        with self._stored(project) as ish:
+            held = ish.index()
         self._keep(project)
         walked: list[Path] = []
         monkeypatch.setattr(
@@ -578,10 +569,10 @@ class TestKeptByAServer:
             lambda self, root, on_progress=None: walked.append(root) or 0,
         )
         with self._stored(project) as ish, caplog.at_level("INFO", logger="ish"):
-            assert ish.index() == 0
+            assert ish.refresh() == held > 0
             assert ish._indexed is True
             assert ish.kept_by() is not None
-            ish.index()
+            ish.refresh()
         assert walked == []
         assert caplog.text.count("ish-daemon keeps") == 1
 
@@ -664,7 +655,7 @@ class TestAnIndexInMemoryBesideAServer:
             assert ish.index() > 0
         assert not heartbeat.nudge_for(kept).exists()
 
-    def test_refresh_all_brings_it_up_to_date_and_stores_nothing(
+    def test_index_brings_it_up_to_date_and_stores_nothing(
         self, kept: Path, tmp_path: Path, monkeypatch
     ) -> None:
         """A stored index below the tree is no part of the index in memory."""
@@ -684,8 +675,7 @@ class TestAnIndexInMemoryBesideAServer:
         with _ish(kept) as ish:
             held = ish.index()
             (kept / "late.py").write_text("def late():\n    pass\n")
-            assert ish.refresh_all() == [kept]
-            assert ish.held() == held + 1
+            assert ish.index() == ish.held() == held + 1
         assert sorted(data.rglob("*")) == files
         assert not heartbeat.nudge_for(kept).exists()
 
@@ -1487,7 +1477,7 @@ class TestFoldersOfTrees:
         monkeypatch.setattr(bootstrap, "repository_identity", refused)
         with Ish(world.base / "hwe", settings=world.settings) as ish:
             assert ish.identity == (None, None)
-            assert ish.index() == ish.held()
+            assert ish.refresh() == ish.held()
 
     def test_a_scan_of_a_folder_reads_the_indexes(self, world) -> None:
         with Ish(world.base / "sys", settings=world.settings) as ish:
@@ -1802,10 +1792,13 @@ class TestATreeOnAServer:
     def test_a_session_in_the_tree_asks_no_server(self, world) -> None:
         listed = world.source.listed
         with Ish(world.root / "docs", settings=world.settings) as ish:
-            assert ish.index() == ish.held()
+            assert ish.refresh() == ish.held()
             found = {c.path.name for c, _score in ish.search("watchdog")}
         assert world.source.listed == listed
         assert found == {"spec.py", "guide.md"}
+        with Ish(world.root / "docs", settings=world.settings) as ish:
+            ish.index()
+        assert world.source.listed == listed + 1
 
     def test_a_scan_of_the_tree_reads_the_index_and_asks_no_server(self, world) -> None:
         listed = world.source.listed
@@ -1995,17 +1988,9 @@ class TestAReadBuildsNoIndex:
         assert ish.index() > 0
         assert ish.search("configure")
 
-    def test_refresh_all_builds_it(self, ish: Ish, monkeypatch) -> None:
-        seen: list[tuple[Path, bool]] = []
-        monkeypatch.setattr(
-            bootstrap,
-            "refresh_indexes",
-            lambda settings, path, on_progress=None, overrides=None, **named: (
-                seen.append((path, named["create"])) or [path]
-            ),
-        )
-        assert ish.refresh_all() == [ish.path]
-        assert seen == [(ish.path, True)]
+    def test_index_in_this_process_builds_it(self, ish: Ish) -> None:
+        assert ish.index(here=True) > 0
+        assert ish.no_index() is None
 
     def test_a_refresh_brings_a_stored_index_up_to_date(self, ish: Ish) -> None:
         ish.index()
@@ -2061,13 +2046,12 @@ class TestAReadBuildsNoIndex:
             status = heartbeat.Status(tree=keeper, pid=7, updated=time.time())
             monkeypatch.setattr(Ish, "kept_by", lambda self, found=status: found)
             said = ish.no_index() or ""
-            assert f"ish-daemon keeps {keeper} and builds no index" in said
-            assert f"run ish index {ish.path}, and start" in said
+            assert said == no_index(ish.path)
         # The daemon builds the first index of another checkout now.
         checkout = project.parent.parent / "checkout"
         status = heartbeat.Status(tree=checkout, pid=7, updated=time.time())
         monkeypatch.setattr(Ish, "kept_by", lambda self: status)
-        assert ish.no_index() == no_index(ish.path, keeper=checkout)
+        assert ish.no_index() == no_index(ish.path)
 
 
 class TestATreeBesideAnIndexedPlace:

@@ -193,7 +193,7 @@ class TestAnIncludeOutOfTheTreeStaysAsWritten:
         for name in ("a", "b"):
             write(tree / f"{name}.adoc", f"= {name}\n\ninclude::../outside/x.adoc[]\n")
         with Ish(tree, settings=Settings(git=False)) as ish:
-            ish.index()
+            ish.index(here=True)
         warned = [r for r in caplog.records if "lead out" in r.getMessage()]
         assert len(warned) == 1
         assert warned[0].getMessage().startswith("1 included path(s)")
@@ -296,7 +296,8 @@ class TestAChangeOfTheSourcesReadsTheIncludesAgain:
         parsed.clear()
         place = f"shared={tree.parent / 'outside'}"
         self._refresh(tree, place)
-        assert parsed == ["out.adoc"]
+        # The new place is a tree of its own, with one file.
+        assert parsed == ["out.adoc", "x.adoc"]
         assert MARK in "".join(embedder.seen)
 
     def test_a_place_that_goes_reads_the_including_file_alone(
@@ -315,7 +316,9 @@ class TestAChangeOfTheSourcesReadsTheIncludesAgain:
     ) -> None:
         places = [f"shared={tree.parent / 'outside'}"] if admitted else []
         self._refresh(tree, *places)
-        assert sorted(parsed) == ["in.adoc", "out.adoc", "part.adoc"]
+        of_the_place = ["x.adoc"] if admitted else []
+        own = ["in.adoc", "out.adoc", "part.adoc"]
+        assert sorted(parsed) == [*own, *of_the_place]
         parsed.clear()
         self._refresh(tree, *places)
         assert parsed == []

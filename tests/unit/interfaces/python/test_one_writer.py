@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -344,7 +345,7 @@ class TestARefreshOfAReadDoesNotWait:
 
 
 class TestAnExplicitRefreshWaits:
-    @pytest.mark.parametrize("line", [["index"], ["--refresh"]])
+    @pytest.mark.parametrize("line", [["index", "--here"], ["--refresh", "--here"]])
     def test_it_says_so_and_then_refreshes(self, tree, paused, capsys, line) -> None:
         other = paused()
         waiter = Waiter(lambda: main([*line, str(tree)]))
@@ -360,7 +361,7 @@ class TestAnExplicitRefreshWaits:
         paused()
         line = "import sys; from ish.interfaces.cli import run; sys.exit(run())"
         process = subprocess.Popen(
-            [sys.executable, "-c", line, "index", str(tree)],
+            [sys.executable, "-c", line, "index", "--here", str(tree)],
             stderr=subprocess.PIPE,
             text=True,
             cwd=ROOT,
@@ -380,9 +381,8 @@ class TestAnIndexThatGoesBeforeItsWriter:
     """
 
     @pytest.mark.parametrize("again", [False, True], ids=["gone", "built again"])
-    @pytest.mark.parametrize("act", [Ish.index, Ish.refresh_all])
     def test_a_waiting_index_opens_the_one_in_its_place(
-        self, tree, tmp_path, act, again
+        self, tree, tmp_path, again
     ) -> None:
         index = index_of(tree)
         catalog = bootstrap.catalog(Settings())
@@ -392,7 +392,7 @@ class TestAnIndexThatGoesBeforeItsWriter:
 
         def run() -> None:
             with Ish(tree) as ish:
-                act(ish)
+                ish.index(here=True)
 
         # This test holds the lock, as the forget that came first does.
         with writing(index, tree):
@@ -426,7 +426,7 @@ class TestAnIndexThatGoesBeforeItsWriter:
 
         monkeypatch.setattr(bootstrap, "build_search", swapped)
         with Ish(tree) as ish:
-            assert ish.index() == 2
+            assert ish.refresh() == 2
         assert len(opened) == 2
         assert without_vector(index) == []
 
@@ -444,14 +444,14 @@ class TestAnIndexThatGoesBeforeItsWriter:
         for name, chunks in (("third", 3), ("fourth", 4)):
             write(tree, name)
             with Ish(tree) as ish:
-                assert ish.index() == chunks
+                assert ish.index(here=True) == chunks
         warned = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert ["another inode" in r.getMessage() for r in warned] == [True]
         # An index that is gone is still an index to build again.
         catalog = bootstrap.catalog(Settings())
         [entry] = catalog.entries()
         with writing(entry.path, tree):
-            waiter = Waiter(lambda: Ish(tree).index())
+            waiter = Waiter(lambda: Ish(tree).index(here=True))
             assert waiter.waits
             catalog.forget(entry)
         assert waiter.end() == 4
@@ -487,7 +487,9 @@ class TestALockFileThatDoesNotOpen:
         return path
 
     @pytest.mark.parametrize(
-        "act", [Ish.sweep, Ish.forget, Ish.forget_own, Ish.index, Ish.refresh_all]
+        "act",
+        [Ish.sweep, Ish.forget, Ish.forget_own, partial(Ish.index, here=True)],
+        ids=["sweep", "forget", "forget_own", "index"],
     )
     def test_a_writer_stops_and_names_it(self, tree, shut, act) -> None:
         with Ish(tree) as ish, pytest.raises(LockFailed) as said:
@@ -712,7 +714,7 @@ def test_an_index_in_memory_waits_for_nobody(tree) -> None:
     """No other program reaches it, so the lock of the stored index says nothing."""
     settings = Settings(no_cache=True)
     with writing(index_of(tree), tree):
-        for act in (Ish.index, Ish.refresh, Ish.refresh_all):
+        for act in (Ish.index, Ish.refresh):
             with Ish(tree, settings=settings) as ish:
                 soon(lambda act=act, ish=ish: act(ish))
                 assert ish.held() == 2

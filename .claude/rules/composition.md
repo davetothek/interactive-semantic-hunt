@@ -53,8 +53,10 @@ paths:
   program does with a daemon of another release. Change the rule there, with a row
   in its table of tests.
 - Two autouse fixtures keep the tests off the machine. Each test gets the
-  `LocalDaemon` of `tests/` and a starter that fails the test. Only the tests of
-  `adapters/starter/` take the real starter and let it start a daemon.
+  `LocalDaemon` of `tests/` and a starter that fails the test. A child process of
+  a test has none of these, so `isolated_config` sets `ISH_DAEMON=never` for it.
+  Only the tests of `adapters/starter/` and `test_index_by_daemon.py` of
+  `tests/integration/` take the real starter and let it start a daemon.
 - `daemon_command()` alone makes the command line of the daemon.
   `build_service_manager()` gives it to the manager, and `build_starter()` to
   the detached start. That start takes the Python with a console and hides the
@@ -114,15 +116,17 @@ paths:
   shares their parts. `refresh_index()` raises for a tree that is no
   directory, because a refresh of one that is gone would drop each chunk.
   It builds no index and visits no tree without one unless the caller
-  passes `create=True`. Only `ish-daemon`, `--refresh`,
-  `Ish.refresh_all()`, and the MCP watch of a tree that `refresh_index`
-  named pass it.
+  passes `create=True`. Only `ish-daemon`, `Ish.index()`, and the MCP watch
+  of a tree that `refresh_index` named pass it.
   It visits no tree of `kept`, the trees that `Ish.keepers()` says a
   live server keeps. `build_stores()` takes the same set, and warns only
   of the other trees it reads.
 
 - `build_indexer()` makes the command line of a child that refreshes for
   `ish-daemon`. So the adapter that starts it names no interface.
+- `trees_for_the_daemon()` gives the trees that a program names in an `index` call.
+  They are those of `refresh_indexes()`. With `federate` off, both take `whole`, so
+  the index that a search of the path reads is one of them.
 
 ## settings.py
 

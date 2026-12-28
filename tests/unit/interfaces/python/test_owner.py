@@ -141,7 +141,7 @@ class TestAFolderInsideAnIndexedTree:
             with Ish(path) as ish:
                 assert ish.index() == 2
                 ish.search("kick")
-                assert ish.refresh_all() == [tree]
+                assert ish.index(here=True) == 2
         assert _generation(tree) == before
         assert _databases() == stored
         assert {kind for kind, _model in calls} == {"query"}
@@ -196,7 +196,7 @@ class TestAFolderInsideAnIndexedTree:
         for path in (tree / "sub", tree, tree / "sub"):
             with Ish(path) as ish:
                 ish.index()
-                assert ish.refresh_all()[-1] == tree / "sub"
+                assert ish.index(here=True) == ish.held()
         assert [_generation(path) for path in (tree / "sub", tree)] == before
         calls.clear()
         with Ish(tree / "sub") as ish:
@@ -424,14 +424,14 @@ class TestAFolderWithIndexesBelowIt:
                 ish.index()
         return tree / "sub"
 
-    def test_the_index_command_says_that_it_refreshed_nothing(
+    def test_the_index_command_refreshes_the_indexes_below(
         self, folder: Path, capsys
     ) -> None:
+        (folder / "deep" / "late.py").write_text("def late():\n    pass\n")
         assert main(["index", str(folder)]) == 0
-        assert capsys.readouterr().err.splitlines()[-1] == (
-            f"{folder} has no index of its own, so ish index refreshed nothing. A "
-            "search of it reads the 1 index below it, with 1 chunk. To refresh what "
-            f"it reads, run: ish --refresh {folder}"
+        assert capsys.readouterr().err == (
+            f"{folder} has no index of its own. A search of it reads the 1 index "
+            "below it, with 2 chunks.\n"
         )
 
     def test_only_such_a_folder_reads_indexes_below(
@@ -561,7 +561,7 @@ class TestAServerOfAnotherWorktree:
 
 
 class TestAnOwnerThatGoes:
-    def test_the_index_run_builds_the_index_of_the_folder(
+    def test_the_index_run_builds_the_index_of_the_tree_again(
         self, tree: Path, monkeypatch
     ) -> None:
         """Another program can forget the index after the session chose it."""
@@ -579,8 +579,8 @@ class TestAnOwnerThatGoes:
         with Ish(tree / "sub") as ish:
             assert ish.owner == tree
             monkeypatch.setattr(bootstrap, "build_search", build)
-            assert ish.index() == 1
-            assert ish.owner == tree / "sub"
+            assert ish.index() == 2
+            assert ish.owner == tree
         assert gone
 
 
@@ -785,7 +785,7 @@ class TestASourceWithAModelOfItsOwn:
 
         assert _load_settings(root).model == "of-the-specs"
         with _open_session(root) as session:
-            assert session.refresh_all() == [root]
+            assert session.index() == 1
             assert [c.symbol for c, _ in session.search("watchdog")] == ["watchdog"]
         assert calls == [("text", "of-the-specs"), ("query", "of-the-specs")]
 
@@ -853,8 +853,7 @@ class TestTheDirectoryOfASourceThatNobodyNames:
 
     def test_a_refresh_says_why_it_leaves_it(self, root: Path, caplog) -> None:
         with Ish(root) as ish:
-            assert ish.refresh_all() == []
-            assert ish.held() == 1
+            assert ish.index() == ish.held() == 1
         assert "that your config file does not name" in caplog.text
 
 

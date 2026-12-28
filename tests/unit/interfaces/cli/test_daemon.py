@@ -505,6 +505,7 @@ class TestRestart:
         self, held, local, build_starter, monkeypatch, capsys, text: str
     ) -> None:
         monkeypatch.setattr(bootstrap, "build_starter", build_starter)
+        monkeypatch.delenv("ISH_DAEMON")
         held()
         user_config_path().parent.mkdir(parents=True, exist_ok=True)
         user_config_path().write_text(text)

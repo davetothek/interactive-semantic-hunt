@@ -90,7 +90,10 @@ _DESCRIPTION = {
     PICK: "Open the interactive picker, and print the chunk it selects.",
     INDEX: (
         "Build the index of a tree, or bring it up to date, and say how many\n"
-        "chunks it holds. A search does this as well, before it answers."
+        "chunks it holds. Each index below the tree and each of the sources get\n"
+        "the same refresh. The ish daemon does the work, and ish starts one when\n"
+        "none runs. Ctrl+c ends the wait, and the daemon goes on. The config\n"
+        "files decide what a stored index holds, and no option of the line does."
     ),
     CHAT: (
         "Chat about the files of a tree. Each reply answers from the chunks a\n"

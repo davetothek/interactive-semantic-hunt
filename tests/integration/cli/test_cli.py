@@ -142,7 +142,7 @@ class TestCLIEdgeCases:
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", Boom)
         (tmp_path / "app.py").write_text("pass\n")
 
-        exit_code = main(["index", str(tmp_path), "--embedder", "ollama"])
+        exit_code = main(["index", "--here", str(tmp_path), "--embedder", "ollama"])
         assert exit_code == 1
         captured = capsys.readouterr()
         assert "Failed to connect to Ollama" in captured.err
@@ -836,7 +836,7 @@ class TestRefreshFromTheCommandLine:
             return original(settings, root, on_progress, overrides, **named)
 
         monkeypatch.setattr(bootstrap, "refresh_indexes", watched)
-        assert main(["one", str(tmp_path), "--refresh", "--no-git"]) == 0
+        assert main(["one", str(tmp_path), "--refresh", "--here", "--no-git"]) == 0
         assert visited == [tmp_path.resolve()]
 
     def test_without_the_flag_nothing_is_refreshed(self, tmp_path, monkeypatch) -> None:

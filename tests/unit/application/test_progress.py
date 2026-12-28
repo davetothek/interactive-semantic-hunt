@@ -6,6 +6,7 @@ from ish.application.progress import (
     DISCOVER,
     EMBED,
     FAILED,
+    QUEUED,
     READ,
     READY,
     REFRESH,
@@ -22,6 +23,10 @@ class TestRendering:
 
     def test_wait(self) -> None:
         assert str(Progress(WAIT)) == "Waiting for another ish program"
+
+    def test_queued(self) -> None:
+        """No other program is there, so the line must not name one."""
+        assert str(Progress(QUEUED)) == "Waiting for the ish daemon"
 
     def test_failed(self) -> None:
         assert str(Progress(FAILED)) == "Cannot refresh the index"

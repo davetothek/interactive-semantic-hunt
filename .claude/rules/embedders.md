@@ -48,4 +48,6 @@ with task prefixes. The `add-embedder` skill walks through it.
   the vectors are the same bit for bit at any size.
 - A query leaves the marker in `_turn.py` before it is sent, and an index run
   waits between requests while the marker is fresh. A query never waits for
-  the marker. A backend that embeds in its own process needs neither.
+  the marker. A backend that embeds in its own process needs neither. The
+  query that keeps a model loaded after a refresh leaves no marker, because
+  nobody waits for it. `build_embedder(for_a_person=False)` gives its embedder.

@@ -24,7 +24,7 @@ import re
 import threading
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import replace
 from functools import partial, wraps
 from pathlib import Path
@@ -32,7 +32,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
-from ish.application import asking, stored
+from ish.application import asking, following, stored
 from ish.application.answer import (
     Answer,
     AnswerBlock,
@@ -48,11 +48,19 @@ from ish.application.files import (
     readable,
 )
 from ish.application.filters import Filters, parse_query
-from ish.application.freshness import no_index
+from ish.application.freshness import (
+    daemon_writes,
+    failed_in_the_daemon,
+    is_watched,
+    no_index,
+    not_indexed,
+    old_service,
+)
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
 from ish.application.named_sources import parse_texts
 from ish.application.ports.chunk_source import Sources
+from ish.application.ports.daemon import NoDaemon, Problem, ProblemKind
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
@@ -64,8 +72,14 @@ from ish.application.ports.vector_store import (
     StoreUnreadable,
 )
 from ish.application.preview import Reader, Whole, load_text, read_whole
-from ish.application.progress import ProgressCallback
-from ish.application.refresh import note_left_out, note_not_ours
+from ish.application.problems import text_of
+from ish.application.progress import LEFT, Progress, ProgressCallback
+from ish.application.refresh import (
+    NotRefreshed,
+    cannot_refresh,
+    note_left_out,
+    note_not_ours,
+)
 from ish.application.search import Search, again_when_replaced
 from ish.application.sources import read_sources
 from ish.domain.address import shown_url
@@ -73,6 +87,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode, lines_of, split_lines
 from ish.interfaces import completion, heartbeat
+from ish.interfaces.installed import version
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import (
     ConfigError,
@@ -81,6 +96,7 @@ from ish.settings import (
     index_settings,
     load_settings,
     to_unignore,
+    warn_of_the_daemon,
     warn_of_unheeded,
 )
 
@@ -288,8 +304,8 @@ class Ish:
     never refreshes on its way. When `ish-daemon` keeps the tree current,
     `refresh()` reads what it wrote and refreshes nothing.
 
-    Only `index()` and `refresh_all()` build an index. Every other
-    method reads, and writes no file for a tree with no index.
+    Only `index()` builds an index. Every other method reads, and writes
+    no file for a tree with no index.
 
     The config files of the ``owner`` decide what a stored index holds,
     and a flag, a variable, or a keyword does not. The session says so once
@@ -316,7 +332,7 @@ class Ish:
 
         *flags* are the options of a command line, which *settings* hold
         already. They tell which flag set an option that changes nothing,
-        and ``refresh_all()`` gives them to each tree that it visits.
+        and a refresh in this process gives them to each tree that it visits.
 
         *served* is the gate of a server over HTTP. With it, every chunk,
         path, and count the session gives comes from a path it passes, and
@@ -339,8 +355,6 @@ class Ish:
         self._compared: set[Path] = set()
         self._served = served
         self._search: Search | None = None
-        # Whether the search may build the index of this tree.
-        self._creates = False
         self._opened_with: Settings | None = None
         # The stamp of the catalog when the search was built: the name
         # and the inode of each index file. A file that appears, goes,
@@ -649,20 +663,15 @@ class Ish:
     @property
     def _use_case(self) -> Search:
         """Return the use case that reads, building it on first use."""
-        return self._opened(create=False)
+        return self._opened()
 
-    def _opened(self, *, create: bool, to_write: bool = False) -> Search:
+    def _opened(self, *, to_write: bool = False) -> Search:
         """Return the use case, building it on first use.
 
         Build it again when ``_outdated()`` says that the indexes changed
         since. The search reads the indexes the catalog held when it was
         built, and a server that outlives a refresh of a new source must
         read it.
-        Build it again also when *create* asks for the index of this
-        tree, the search was built to read alone, and no index of the
-        tree is stored. A read opens every index that is stored, so only
-        a missing one needs the build, and one that this ish cannot read. The
-        build then raises ``StoreUnreadable`` in place of a silent read.
         With *to_write*, open the indexes again also when this process could
         not write the index at the last open, because it can have the right by
         now.
@@ -670,14 +679,6 @@ class Ish:
         self._compared.clear()
         with self._building:
             self._notice_new_indexes()
-            if (
-                self._search is not None
-                and create
-                and not self._creates
-                and not self._given.no_cache
-                and (not self.stored() or self._unread)
-            ):
-                self._drop(self._search)
             embedder = None
             if to_write and self._search is not None and self._search.unwritable:
                 # Each question can come here, and a backend can load its model
@@ -703,7 +704,6 @@ class Ish:
                     identity=self.identity,
                     kept=self.keepers().kept,
                     files=self.files if in_memory else self._index_files,
-                    create=create,
                     entries=entries,
                     embedder=embedder,
                     served=self._served,
@@ -716,13 +716,10 @@ class Ish:
                 if entries is not None:
                     indexes = bootstrap.catalog(self._given)
                     self._unread_marks |= dict.fromkeys(indexes.unnamed(entries))
-                self._creates = create
                 self._opened_with = self.settings
                 with self._listing_trees:
                     self._text_trees = None
-                # A search that may create the index of this tree makes
-                # its file.
-                self._stamp = self._catalog_stamp() if create else stamp
+                self._stamp = stamp
             return self._search
 
     def _notice_new_indexes(self) -> None:
@@ -749,40 +746,6 @@ class Ish:
         )
 
     @contextmanager
-    def _writer(self, create: bool) -> Iterator[tuple[Search, Path]]:
-        """Give the search that refreshes the index, and the folder that it reads.
-
-        With *create*, a person asked for the index, so read the whole tree of
-        the owner. On the way to a question, read this path alone. The config
-        files and the repository of the owner decide both, so a file gives the
-        same chunks. Raise ``StoreReplaced`` when the index of the owner went
-        since the session decided on it.
-        """
-        with self._building:
-            self._notice_new_indexes()
-        if not create or self.owner == self.path:
-            search = self._opened(create=create, to_write=True)
-            try:
-                yield search, self.path
-            except (StoreReplaced, StoreUnreadable):
-                self._retire(search)
-                raise
-            return
-        self._warn_of_unheeded()
-        whole = bootstrap.build_search(
-            replace(self.settings, federate=False),
-            self.owner,
-            files=self._index_files,
-            entries=self._entries(),
-        )
-        try:
-            if not whole.writes:
-                raise StoreReplaced(f"The index of {self.owner} is gone.")
-            yield whole, self.owner
-        finally:
-            whole.close()
-
-    @contextmanager
     def _listing_shared(self) -> Iterator[None]:
         """Share one listing of the catalog across the decisions of one call.
 
@@ -806,7 +769,7 @@ class Ish:
 
         Outside a call, list the catalog each time. Inside one, keep the
         listing only while the stamp of the catalog holds. An index that
-        appears in the call, such as the one ``index()`` creates, then
+        appears in the call, such as one that another program builds, then
         gets a new listing, and no decision misses it.
         """
         indexes = bootstrap.catalog(self._given)
@@ -907,7 +870,7 @@ class Ish:
         stored. A parent of several trees is kept when a server keeps
         each of them, though no server keeps the parent itself. Every
         caller that decides who refreshes asks here: the warning of a
-        search, ``index()``, ``refresh_all()``, and each front end.
+        search, ``refresh()``, and each front end.
         """
         federate = self._given.federate and not self._given.no_cache
         entries = [] if self._given.no_cache else self._entries()
@@ -954,9 +917,34 @@ class Ish:
 
         Return the files removed, by tree. Raise ``LookupError`` when no
         index describes a tree there. The vectors stay: see ``sweep()``.
-        Wait for another program that writes one of the indexes.
+        Wait for another program that writes one of the indexes. Raise
+        ``StoreBusy``, and remove nothing, for the index of a path that the
+        daemon always keeps current, because it builds the index again.
         """
-        return stored.forget_index(bootstrap.catalog(self._given), self.path)
+        catalog = bootstrap.catalog(self._given)
+        gone = [e.tree for e in catalog.entries() if e.tree.is_relative_to(self.path)]
+        self._end_use(gone, below=True)
+        return stored.forget_index(catalog, self.path)
+
+    def _end_use(self, trees: Sequence[Path], *, below: bool = False) -> None:
+        """Let the daemon use none of *trees*, whose indexes go now.
+
+        Raise ``StoreBusy`` when one of them is the index of a path of
+        ``watch_trees``. With *below*, no index below this path stays, so the
+        list must name no path there.
+        """
+        if not trees:
+            return
+        entries = self._entries()
+        for path in bootstrap.build_watch_list().trees():
+            tree = path.resolve()
+            own = any(entry.tree == tree for entry in entries)
+            above = None if own else stored.covering(entries, tree)
+            goes = (tree if above is None else above.tree) in trees
+            if goes or tree == self.path or (below and self.path in tree.parents):
+                raise StoreBusy(is_watched(path))
+        with suppress(NoDaemon), closing(bootstrap.build_daemon(self._given)) as daemon:
+            daemon.unwatch(trees)
 
     def has_own_index(self) -> bool:
         """Return True when a stored index describes this tree itself.
@@ -1002,11 +990,12 @@ class Ish:
         Close the searches first, so no store stays open on the files
         that go. Return the files removed, by tree. Raise
         ``LookupError`` when no index describes the tree itself. The
-        vectors stay: see ``sweep()``. Raise ``StoreBusy`` when another
-        program writes the index. A window asks, and a person there can
-        end no wait.
+        vectors stay: see ``sweep()``. Raise ``StoreBusy`` as ``forget()``
+        does, and when another program writes the index. A window asks, and a
+        person there can end no wait.
         """
         self.release()
+        self._end_use([self.path] if self.has_own_index() else [])
         return stored.forget_own_index(bootstrap.catalog(self._given), self.path)
 
     def sweep(self) -> int:
@@ -1024,22 +1013,149 @@ class Ish:
         )
 
     def index(
-        self, on_progress: ProgressCallback | None = None, *, wait: bool = True
+        self,
+        on_progress: ProgressCallback | None = None,
+        *,
+        here: bool = False,
+        wait: bool = True,
     ) -> int:
-        """Build or refresh this tree's index. Return the chunks it holds.
+        """Build or refresh the index of this tree. Return the chunks it holds.
 
-        Report progress through *on_progress*, since a first index of a
-        large tree runs for minutes. Leave the work to `ish-daemon` when
-        one keeps the tree current: ask it to refresh now, and read what
-        it wrote. Read a tree on a server as it is stored: only
-        ``refresh_all()`` and `ish-daemon` ask a server.
+        The daemon does the work, and this call starts one when none runs. A
+        search of a parent reads the indexes below it and the sources beside
+        it, so refresh each of these too. A path inside an indexed tree means
+        the whole index of that tree. With ``federate`` off, a search reads no
+        index below this tree, so build the one of this tree beside those. Report
+        progress through *on_progress*, since a first index of a large tree runs
+        for minutes.
 
-        Wait for another program that refreshes the index. Without *wait*,
-        read what is stored then, as ``refresh()`` does, and ``passed_by``
-        says so. A window asks that way, because a person there can end no
-        wait of this call.
+        With *here*, or with the option of that name, do the work in this
+        process. ish refuses that while a daemon answers that writes the same
+        indexes. An index in memory is always the work of this process.
+
+        Warn of each other index that stays as it is. Raise the reason of the
+        index that holds this path: ``NotRefreshed``, also when no daemon can
+        start, or ``IndexLeft`` and ``StoreUnreadable`` for one that this ish
+        must not write. Raise it too when nothing got a refresh.
+
+        Wait for a program beside the daemon that writes the index. Without
+        *wait*, read what is stored then, and ``passed_by`` says so. A window
+        asks that way, because a person there can end no wait of this call.
         """
-        return self._brought_up_to_date(on_progress, create=True, wait=wait)
+        if self._given.no_cache:
+            return self.refresh(on_progress)
+        report = on_progress or (lambda _step: None)
+        self._failed = self._left = None
+        try:
+            if here or self._given.here:
+                self._index_here(report)
+            else:
+                self._index_in_daemon(report, wait)
+        except StoreUnreadable:
+            # An open search can hold the tables that a newer ish replaced.
+            if (search := self._search) is not None:
+                self._retire(search)
+            raise
+        except StoreBusy:
+            if wait:
+                raise
+            self._passed_by = True
+        else:
+            self._indexed, self._passed_by = True, False
+        return self.held()
+
+    def _index_here(self, report: ProgressCallback) -> None:
+        """Refresh each index in this process, unless a daemon writes them."""
+        with suppress(NoDaemon), closing(bootstrap.build_daemon(self._given)) as daemon:
+            daemon.status([])
+            raise NotRefreshed(daemon_writes(self.path))
+        errors: dict[Path, Exception] = {}
+
+        def note(step: Progress) -> None:
+            for why in step.left.values():
+                assert step.tree is not None
+                errors[step.tree] = self._error_of(
+                    step.tree, why, left=step.stage == LEFT, said=True
+                )
+            report(step)
+
+        flags = self._flags | ({"reindex": True} if self._given.reindex else {})
+        done = bootstrap.refresh_indexes(
+            self._given,
+            self.path,
+            note,
+            flags,
+            create=True,
+            whole=not self._given.federate,
+            wait=True,
+        )
+        self._report(done, errors)
+
+    def _index_in_daemon(self, report: ProgressCallback, wait: bool) -> None:
+        """Let the daemon refresh each index, and start one when none runs."""
+        warn_of_the_daemon(self._given, self._flags, keywords=self._keywords)
+        trees = bootstrap.trees_for_the_daemon(self._given, self.path, self._flags)
+        if self.owner in trees:
+            self._warn_of_unheeded()
+        starter = bootstrap.build_starter(self._given)
+        daemon = bootstrap.build_daemon(self._given, starter=starter)
+        try:
+            problems = following.refreshed(
+                daemon,
+                trees,
+                report,
+                reindex=self._given.reindex,
+                wait=wait,
+                held=self._passed_by,
+                on_wait=lambda said: log.warning("%s Waiting until it ends.", said),
+            )
+        except NoDaemon as exc:
+            log_file = bootstrap.daemon_log_file()
+            raise NotRefreshed(not_indexed(exc, self.path, log_file)) from exc
+        finally:
+            daemon.close()
+        if daemon.old_service is not None:
+            log.warning("%s", old_service(daemon.old_service, version()))
+        errors = {t: self._error_in_daemon(t, p) for t, p in problems.items()}
+        self._report([tree for tree in trees if tree not in problems], errors)
+
+    def _error_in_daemon(self, tree: Path, problem: Problem) -> Exception:
+        """Return the error of *problem*, which kept the index of *tree* as it is."""
+        why, kind = text_of(problem), problem.kind
+        if kind is ProblemKind.LOCK:
+            return StoreBusy(why)
+        if kind in (ProblemKind.EMBEDDER, ProblemKind.SOURCE):
+            why = failed_in_the_daemon(why)
+        return self._error_of(tree, why, left=kind is ProblemKind.LEFT)
+
+    def _error_of(
+        self, tree: Path, why: str, *, left: bool, said: bool = False
+    ) -> Exception:
+        """Return the error of a refresh that kept the index of *tree* as it is.
+
+        *why* is the text of the error that the refresh met. An index that a newer
+        ish wrote raises the same error here as a read of it.
+        """
+        if left:
+            newer = StoreTooNew(tree)
+            return newer if str(newer) == why else IndexLeft(why, tree)
+        return NotRefreshed(cannot_refresh(tree, self._index_files, why), said=said)
+
+    def _report(self, done: Sequence[Path], errors: Mapping[Path, Exception]) -> None:
+        """Raise the error of the index that holds this path, and warn of the others.
+
+        Raise the first one too when no index got a refresh, *done*.
+        """
+        raised = errors.get(self.owner)
+        if raised is None and not done:
+            raised = next(iter(errors.values()), None)
+        for tree in done:
+            note_left_out(tree, None)
+        for tree, exc in errors.items():
+            if exc is not raised and not getattr(exc, "said", False):
+                note_left_out(tree, str(exc))
+        if raised is not None:
+            raise raised
 
     def refresh(self, on_progress: ProgressCallback | None = None) -> int:
         """Refresh the stored index of this tree, and build none.
@@ -1050,15 +1166,15 @@ class Ish:
         when another program refreshes the index now, and wait for nothing.
         ``passed_by`` then says that the session still owes a refresh.
         """
-        return self._brought_up_to_date(on_progress, create=False, wait=False)
+        return self._brought_up_to_date(on_progress)
 
     def take_as_current(self) -> None:
         """Read the stored indexes as they are, because a refresh just ended.
 
-        ``refresh_all()`` of another session of the same line refreshed
-        them, so a second walk of the tree would find nothing. ``refresh()``
-        then changes nothing, and ``index()`` still writes. An index in
-        memory is not stored, so this session still fills it.
+        ``index()`` of another session of the same line refreshed them, so a
+        second walk of the tree would find nothing. ``refresh()`` then changes
+        nothing, and ``index()`` still writes. An index in memory is not
+        stored, so this session still fills it.
         """
         self._current = not self._given.no_cache
 
@@ -1073,42 +1189,34 @@ class Ish:
         return self._passed_by
 
     @_one_listing
-    def _brought_up_to_date(
-        self, on_progress: ProgressCallback | None, *, create: bool, wait: bool
-    ) -> int:
-        """Bring the index up to date, and build it only when *create* asks.
+    def _brought_up_to_date(self, on_progress: ProgressCallback | None) -> int:
+        """Bring the stored index up to date, and build none.
 
-        Decide again from the start when the index goes while this waits
-        for it. A build then makes a new one, and a read makes none.
+        Decide again from the start when the index goes meanwhile.
         """
-        return again_when_replaced(
-            partial(self._one_refresh, on_progress, create=create, wait=wait)
-        )
+        return again_when_replaced(partial(self._one_refresh, on_progress))
 
-    def _one_refresh(
-        self, on_progress: ProgressCallback | None, *, create: bool, wait: bool
-    ) -> int:
+    def _one_refresh(self, on_progress: ProgressCallback | None) -> int:
         """Open the index, refresh it, and return the chunks it holds.
 
-        With *wait*, wait for another program that refreshes the index.
-        Otherwise read what is stored, and ``passed_by`` says that a refresh
-        is owed. A question of a session
+        While another program refreshes the index, read what is stored, and
+        ``passed_by`` says that a refresh is owed. A question of a session
         that nobody refreshes on a thread tries again. Say once who is
         not waited for, however often the session looks.
         """
         on_a_server = self._on_a_server
         kept = None if on_a_server else self.kept_by()
-        if create and self._of_no_source:
-            log.warning("%s", bootstrap.not_a_source(self.path))
-        if on_a_server or (self._current and not create):
+        if on_a_server or self._current:
             held = self.held()
-        elif not create and self.no_index() is not None:
+        elif self.no_index() is not None:
             held = 0
         elif kept is None:
+            search = self._opened(to_write=True)
             try:
-                with self._writer(create) as (search, folder):
-                    held = search.build_index(folder, on_progress, wait=wait)
-                    wrote = search.writes
+                held = search.build_index(self.path, on_progress)
+            except (StoreReplaced, StoreUnreadable):
+                self._retire(search)
+                raise
             except StoreBusy as exc:
                 if not self._passed_by:
                     log.info("%s", exc)
@@ -1116,25 +1224,18 @@ class Ish:
                 self._failed = self._left = None
                 return self.held()
             except LockFailed as exc:
-                if create:
-                    raise
                 note_left_out(self.owner, str(exc))
                 self._passed_by = False
                 self._failed, self._left = str(exc), None
                 return self.held()
             except IndexLeft as exc:
-                if create:
-                    raise
                 note_not_ours(exc)
                 self._passed_by = False
                 self._failed, self._left = None, str(exc)
                 return self.held()
-            if wrote:
+            if search.writes:
                 note_left_out(self.owner, None)
         else:
-            if create:
-                heartbeat.nudge(kept.tree)
-                log.info("Asked ish-daemon %d to refresh %s.", kept.pid, kept.tree)
             if not self._indexed:
                 log.info(
                     "ish-daemon keeps %s current. Reading what it wrote.", kept.tree
@@ -1198,8 +1299,7 @@ class Ish:
         above it. An indexed source beside the tree is not an index of
         the tree, so a search that reads only such a source still gets
         the text. A run that keeps no index on disk always has one.
-        Name the ``ish-daemon`` that keeps the tree, because ``ish index``
-        leaves the tree to it.
+        Say when an ``ish-daemon`` builds the index now.
         """
         if self._has_index():
             return None
@@ -1211,7 +1311,7 @@ class Ish:
         # below that path or in another checkout.
         holds = server.tree == self.path or server.tree in self.path.parents
         building = holds and not stored.below(self._entries(), server.tree)
-        return no_index(self.path, building=building, keeper=server.tree)
+        return no_index(self.path, building=building)
 
     @_one_listing
     def checks(self) -> dict[Path, float | None]:
@@ -1244,8 +1344,7 @@ class Ish:
         """Return the trees whose indexes a search reads in place of one of this tree.
 
         It is empty for a tree with an index of its own, and for one that an
-        index above it holds. ``index()`` refreshes none of these trees, and
-        ``refresh_all()`` refreshes each.
+        index above it holds. ``index()`` refreshes each of them.
         """
         if self._given.no_cache or not self._given.federate or self.has_own_index():
             return []
@@ -1320,7 +1419,7 @@ class Ish:
 
         Raise ``StoreUnreadable`` when no other index answers.
         """
-        self._opened(create=False)
+        self._opened()
         return _text_of(self._unread_now())
 
     def _own_among(self, unread: Sequence[StoreUnreadable]) -> bool:
@@ -1417,41 +1516,6 @@ class Ish:
         owed = self._passed_by or not self._indexed
         if owed and not self._behind:
             self.refresh()
-
-    def refresh_all(self, on_progress: ProgressCallback | None = None) -> list[Path]:
-        """Bring every index at or below this tree up to date, and return the trees.
-
-        A search of a parent reads the indexes beneath it and writes to
-        none, so refreshing means visiting each tree in turn. Ask each
-        ``ish-daemon`` that keeps a tree to refresh it, and visit only
-        the trees that no server keeps. Each tree reads the *flags* of this
-        session over its own config, but for those that decide what an
-        index holds.
-        Wait for another program that refreshes one of the trees.
-
-        An index in memory reads this tree alone. Bring that index up to
-        date in place, and visit no stored index.
-        """
-        keepers = self.keepers()
-        if keepers.in_memory:
-            self.refresh(on_progress)
-            return [self.path]
-        self.close()
-        for status in keepers.nudge():
-            log.warning(
-                "ish-daemon %d keeps %s current. Asked it to refresh.",
-                status.pid,
-                status.tree,
-            )
-        return bootstrap.refresh_indexes(
-            self._given,
-            self.path,
-            on_progress,
-            self._flags,
-            create=True,
-            kept=keepers.kept,
-            wait=True,
-        )
 
     # ------------------------------------------------------------------
     # Reading

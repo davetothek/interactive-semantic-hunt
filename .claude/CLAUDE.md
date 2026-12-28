@@ -173,7 +173,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
 | Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. `owner()`: the tree whose index holds a path. The tree that the includes of a text stay in, and the trees whose config reads it, by the index that holds the chunk, the outer one first. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
-| Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each |
+| Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each. `NotRefreshed`, the error of an index that stays as it is |
+| Application | `src/ish/application/following.py` | `refreshed()`: ask the daemon for a refresh, and give its states as steps of `Progress` |
 | Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round |
 | Application | `src/ish/application/keeping.py` | `Keeping`: the loop of `ish daemon`. It reads the watch list again, starts the plan or the round that comes next on a free `Indexer`, notes how each one ended, and posts what happens to the `Board`. Any thread can note a use of a tree, or ask for a round and wait for its `Request` |
 | Application | `src/ish/application/ending.py` | `Ending`: when `ish daemon` ends by itself, and why: no use, failures alone, or a change on the disk |
@@ -1228,7 +1229,8 @@ something broke. This is that record, so a rule is never argued from taste.
 - `refresh_indexes()` reads the configuration beside each tree again, and
   only *overrides* survive it, so a `cache_dir` set on the settings it is
   given is lost and the run writes to the default index. A test run that
-  meant to fill a copy refreshed the index a resident server kept.
+  meant to fill a copy refreshed the index a resident server kept. Hence
+  `cache_dir` from the given settings in `_open_to_refresh()`.
 - `claude -p` run inside a tree loaded the auto memory of that tree with
   `--setting-sources ""`, and on 2.1.296 also with
   `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`:
@@ -1642,6 +1644,20 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   as code until `type_patterns` let a repository say what its paths hold.
 - Reading only the nearest config file made a `git = false` for one tree
   drop the `type_patterns` the repository above had set.
+- A client that found a server beside its tree nudged it, and gave the count from
+  before the refresh. With the refresh in the daemon and its progress in the
+  client, `ish index` waits for it, and one process writes the index. Hence
+  `following.refreshed()`. The cost, on a copy of `src/ish`, 4,592 chunks and no
+  change, a stub embedder, median of 5: 243 ms against 206 ms in the process of
+  the command, and 572 ms when it starts the daemon first. Python compiles a
+  source with no bytecode on each run, so compile both sides before such a
+  measurement. A base copy with no bytecode took 363 ms.
+- After a refresh, the child embeds a short query that keeps the model loaded.
+  That query left the marker of a person, so each next index waited 2 s before it
+  embedded. One new file in each of 5 indexes, a stub embedder, median of 5: `ish
+  index` of their parent took 9.12 s, and takes 1.47 s with no marker. In the
+  process of the command it takes 0.28 s, because the daemon starts a new child
+  after each index that changed. Hence `for_a_person` of `build_embedder()`.
 - One socket server for every client of that monorepo serialized them. A
   refresh asked for by one client embedded 696 chunks inside the server,
   342 s in all, while the picker polled `index_status` every second at

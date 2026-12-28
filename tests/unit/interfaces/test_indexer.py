@@ -18,14 +18,20 @@ from typing import Any
 import pytest
 
 from ish import bootstrap
+from ish.adapters.embedder import ollama
+from ish.adapters.embedder._turn import Turn
 from ish.adapters.vector_store.sqlite._lock import writing
 from ish.application.ports import indexer as lines
+from ish.application.ports.embedder import ModelUnavailable
+from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.indexer import Attempt, Indexer, IndexerStopped, Job, Owner
 from ish.application.progress import EMBED, FAILED, HELD, READ, Progress
+from ish.application.search import WARM_QUERY
 from ish.domain.stamp import FileStamp
 from ish.interfaces import indexer
 from ish.interfaces.indexer import InProcess
 from ish.interfaces.python.api import Ish
+from ish.runtime import runtime_dir
 from ish.settings import Settings, load_settings, user_config_path
 from tests.unit.interfaces.daemon.stub import StubEmbedder
 
@@ -308,7 +314,7 @@ class TestAFailure:
     def test_a_config_that_breaks_before_the_model_loads_says_why(
         self, tree: Path, monkeypatch, caplog
     ) -> None:
-        def broken(_settings) -> None:
+        def broken(_settings, **_named) -> None:
             raise indexer.ConfigError("The file is no TOML.")
 
         made = InProcess()
@@ -447,8 +453,36 @@ class TestInProcess:
         assert [(owner.tree, owner.checked) for owner in found.owners] == [(tree, None)]
 
     def test_a_path_that_is_no_directory_has_no_plan(self, tree: Path) -> None:
-        assert InProcess().plan(tree / "a.py", create=True) is None
+        assert InProcess().plan(tree / "a.py", create=True, checkouts=True) is None
         assert InProcess().plan(tree / "gone", create=True) is None
+
+    def test_a_file_that_a_program_names_is_a_tree(self, tree: Path) -> None:
+        """``ish index FILE`` builds an index, and a path of the list is a folder."""
+        path, made = tree / "a.py", InProcess()
+        found = made.plan(path, create=True)
+        assert found is not None
+        assert [owner.tree for owner in found.owners] == [path]
+        made.refresh(Job(*found.owners, create=True), lambda _step: None)
+        with Ish(path) as ish:
+            assert ish.held() == 1
+
+    @pytest.mark.parametrize(
+        ("asks", "whole"),
+        [
+            ({"create": True}, True),
+            ({"create": True, "checkouts": True}, False),
+            ({}, False),
+        ],
+        ids=["index", "list", "use"],
+    )
+    def test_a_folder_that_a_program_names_gets_an_index_of_its_own(
+        self, tree: Path, asks: dict[str, bool], whole: bool
+    ) -> None:
+        """A path of the list keeps the index below it, and gets none."""
+        InProcess().refresh(Job(Owner(tree), create=True), lambda _step: None)
+        found = InProcess().plan(tree.parent, **asks)
+        assert found is not None
+        assert (tree.parent in {owner.tree for owner in found.owners}) is whole
 
     def test_a_tree_that_went_after_its_plan_keeps_its_chunks(self, tree: Path) -> None:
         """The refresh read it as a tree with no file."""
@@ -506,6 +540,47 @@ class TestInProcess:
         assert warm is not None
         made.refresh(job, lambda _step: None)
         assert made._embedder is warm
+
+    @pytest.mark.parametrize("error", [ModelUnavailable, FileSourceError])
+    def test_an_index_that_fails_does_not_stop_the_warm_model_of_its_path(
+        self, tree: Path, monkeypatch, error: type[Exception]
+    ) -> None:
+        """The next index of the path has a model that works, and gets no warm job."""
+
+        def fails(*_given, **_named) -> None:
+            raise error("no answer")
+
+        monkeypatch.setattr(bootstrap, "refresh_index", fails)
+        warmed: list[Path] = []
+        made = InProcess()
+        monkeypatch.setattr(made, "_warm", warmed.append)
+        with pytest.raises(error):
+            made.refresh(Job(Owner(tree)), lambda _step: None)
+        assert warmed == []
+        with pytest.raises(error):
+            made.refresh(Job(Owner(tree), warm=tree), lambda _step: None)
+        assert warmed == [tree]
+
+    def test_a_model_that_stays_loaded_holds_back_no_index_run(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        """Each next ``ish index`` waited 2 s for a person who was not there."""
+        asked: list[str] = []
+
+        def post(_host, _path, payload, **_named):
+            asked.extend(payload["input"])
+            return {"embeddings": [[1.0, 2.0] for _text in payload["input"]]}
+
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", ollama.OllamaEmbedder)
+        monkeypatch.setattr(ollama, "post", post)
+        job = Job(Owner(tree), create=True, warm=tree)
+        InProcess().refresh(job, lambda _step: None)
+        assert [WARM_QUERY in text for text in asked] == [False, True]
+        turn = Turn.shared(runtime_dir())
+        assert not turn.held()
+        # A query that a person waits for does hold it back.
+        bootstrap.build_embedder(Settings()).embed_query("where")
+        assert turn.held()
 
     def test_the_real_indexer_starts_nothing_before_a_request(
         self, build_indexer

@@ -1092,9 +1092,10 @@ stored index, set the option in
 | `--context-tokens N` | How many tokens the model reads of each chunk (default 2048) |
 | `--model NAME` | Override the backend model |
 | `--ollama-pull`, `--no-ollama-pull` | Pull the embedding model when the Ollama daemon does not have it (default: on) |
-| `--refresh` | Bring every stored index at or below the path, and each of the trees, up to date first |
+| `--refresh` | Do the work of `ish index` first. When the index stays as it is, warn and go on with what is stored. A line that only lists files then exits with 1. With no daemon, stop |
+| `--here` | With `ish index` and `--refresh`, refresh in this process, and not in the [ish daemon](indexing.md#who-does-the-work). ish refuses it while a daemon answers that writes the same indexes |
 | `--reindex` | Read every file again. A search finds the stored index until then. It also takes an index whose files a newer ish divided |
-| `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay |
+| `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay. ish refuses it for a path of `ish watch` |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |
 | `--no-cache` | Index in memory only, leaving nothing on disk |
 | `--tui-theme NAME` | Theme for the picker and the chat: `ish-paper`, `ish-ink`, or a theme of Textual (default: `ansi-light` or `ansi-dark`, after the terminal) |

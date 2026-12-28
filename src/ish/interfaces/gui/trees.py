@@ -36,6 +36,7 @@ from ish.application.progress import (
     DISCOVER,
     EMBED,
     HELD,
+    QUEUED,
     READ,
     READY,
     WAIT,
@@ -85,6 +86,7 @@ ON_THE_SERVER = "On the server"
 DOING = {
     WAIT: "Waiting",
     HELD: "Waiting",
+    QUEUED: "Waiting",
     DISCOVER: "Looking for files",
     READ: "Reading",
     EMBED: "Embedding",

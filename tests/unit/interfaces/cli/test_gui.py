@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from ish import bootstrap
 from ish.interfaces import launcher
 from ish.interfaces.cli import STOPPED, gui
 
@@ -176,6 +177,22 @@ class TestPort:
         line = [str(tmp_path), "--port", str(port)]
         assert gui.main(line, ask_first=never, interactive=lambda: True) == 0
         assert (shown[0]["port"], shown[0]["native"]) == (port, False)
+
+    def test_it_makes_its_first_daemon_client_before_the_window_shows(
+        self, tmp_path: Path, shown, monkeypatch
+    ) -> None:
+        """An update of the disk then changes no version that the window asks for."""
+        made: list[int] = []
+        build = bootstrap.build_daemon
+
+        def built(*given, **named):
+            made.append(len(FakeIsh.opened))
+            return build(*given, **named)
+
+        monkeypatch.setattr(bootstrap, "build_daemon", built)
+        assert gui.main([str(tmp_path), "--browser"]) == 0
+        assert made == [0]
+        assert len(shown) == 1
 
     def test_a_desktop_window_takes_no_port(
         self, tmp_path: Path, shown, monkeypatch, capsys

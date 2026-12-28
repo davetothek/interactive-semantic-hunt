@@ -22,25 +22,16 @@ def no_index(
     *,
     on_a_server: bool = False,
     building: bool = False,
-    keeper: Path | None = None,
 ) -> str:
     """Return what a read of *tree* says when no index of it is stored.
 
     Every interface shows this text, so a search, a listing, and a check
     name the same command. Only a refresh reads a tree *on_a_server*.
     With *building*, an ``ish-daemon`` builds the index now, so the text
-    asks for no second build. *keeper* is a path that a daemon keeps, and that
-    reaches *tree*, but the daemon builds no index of *tree*. ``ish index``
-    leaves the tree to it all the same.
+    asks for no second build.
     """
     if building:
         return f"{tree} has no index yet. ish-daemon is building it."
-    if keeper is not None:
-        return (
-            f"{tree} has no index yet. ish-daemon keeps {keeper} and builds no index "
-            f"for another folder. Stop the daemon, run ish index {tree}, and start the "
-            "daemon again."
-        )
     command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
     return f"{tree} has no index yet. Run {command} to make one."
 
@@ -215,3 +206,32 @@ def no_daemon(absent: NoDaemon) -> str:
     if "seconds" in fields:
         parts["silence"] = f"it gave no answer in {fields['seconds']} s"
     return _ABSENCES[absent.kind].format_map({**fields, **parts})
+
+
+def not_indexed(absent: NoDaemon, tree: Path, log: Path) -> str:
+    """Return why no daemon refreshes the index of *tree*, and what to do.
+
+    *log* is the log file of a daemon that ish starts.
+    """
+    why = no_daemon(absent).removesuffix(".")
+    if absent.kind is Absence.LOST:
+        why += f". The log of a daemon that ish starts is {log}"
+    return f"{why}. To index in this process, run: ish index --here {tree}"
+
+
+def failed_in_the_daemon(why: str) -> str:
+    """Return *why* a refresh failed where the environment can be the cause."""
+    return (
+        f"{why.rstrip('.')}. The ish daemon keeps the environment that it started "
+        "with. To try again from this terminal, run: ish daemon restart"
+    )
+
+
+def daemon_writes(tree: Path) -> str:
+    """Return why a program must not refresh *tree* itself while a daemon answers."""
+    return f"The ish daemon writes the indexes. Run: ish index {tree}"
+
+
+def is_watched(tree: Path) -> str:
+    """Return why the index of *tree*, a path of ``watch_trees``, must stay."""
+    return f"ish watches {tree}. Run: ish unwatch {tree}"

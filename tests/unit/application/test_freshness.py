@@ -13,6 +13,7 @@ from ish.application.freshness import (
     newer_division,
     no_daemon,
     no_index,
+    not_indexed,
     not_kept,
     not_refreshed,
     old_service,
@@ -218,3 +219,26 @@ class TestNoDaemonThatAnswers:
             for kind in get_args(Obstacle)
         }
         assert len(texts) == len(get_args(Obstacle))
+
+
+class TestAnIndexThatNoDaemonRefreshes:
+    @pytest.mark.parametrize(
+        ("absent", "why"),
+        [
+            (NoDaemon(Absence.STOPPING), "The ish daemon ends now"),
+            (
+                NoDaemon(Absence.NEVER),
+                'No ish daemon runs, and the option daemon is "never", so ish starts '
+                "none. To start one in this terminal, run: ish daemon",
+            ),
+            (
+                NoDaemon(Absence.LOST, {"pid": "7"}),
+                "The ish daemon (process 7) closed the connection with no answer. The "
+                f"log of a daemon that ish starts is {TREE / 'log'}",
+            ),
+        ],
+        ids=["stops", "never", "lost"],
+    )
+    def test_the_text_names_the_other_way(self, absent: NoDaemon, why: str) -> None:
+        said = f"{why}. To index in this process, run: ish index --here {TREE}"
+        assert not_indexed(absent, TREE, TREE / "log") == said

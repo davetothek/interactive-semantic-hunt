@@ -1519,7 +1519,7 @@ class Settings:
         metadata=_opt(
             MAINTENANCE,
             "Bring every stored index at or below the path, and each of the trees, "
-            "up to date first.",
+            "up to date first, as ish index does.",
             tree=False,
             action="store_true",
         ),
@@ -1533,12 +1533,22 @@ class Settings:
             action="store_true",
         ),
     )
+    here: bool = field(
+        default=False,
+        metadata=_opt(
+            MAINTENANCE,
+            "Refresh in this process, and not in the ish daemon. ish refuses it "
+            "while a daemon answers that writes the same indexes.",
+            tree=False,
+            action="store_true",
+        ),
+    )
     forget: bool = field(
         default=False,
         metadata=_opt(
             MAINTENANCE,
             "Remove the stored index of every tree at or under the path, and "
-            "stop. The vectors stay.",
+            "stop. The vectors stay. ish refuses a path that ish watch lists.",
             tree=False,
             action="store_true",
         ),
@@ -2456,6 +2466,40 @@ def warn_of_unheeded(
             cure = f"If git ignores {folder}, "
             cure += to_unignore(tree, folder, decided.include)
         log.warning("%s does not change a stored index. %s.", source or below, cure)
+
+
+OF_THE_PROGRAM = ("ollama_host", "ollama_pull")
+"""The options that an index run reads, and that are no rule of the index."""
+
+
+def warn_of_the_daemon(
+    settings: Settings,
+    overrides: Mapping[str, Any],
+    *,
+    keywords: Collection[str] = (),
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    """Say which of ``OF_THE_PROGRAM`` do not reach the ish daemon.
+
+    The daemon reads the config file of the user, and never a line or a variable
+    of another program. The rest is as for ``warn_of_unheeded()``.
+    """
+    environ = environ if environ is not None else os.environ
+    decided = load_settings(environ={}, projects=False)
+    for name in OF_THE_PROGRAM:
+        if name in _UNHEEDED or getattr(settings, name) == getattr(decided, name):
+            continue
+        source = f"The keyword {name}" if name in keywords else None
+        source = source or _source_over_the_files(name, overrides, environ)
+        if source is not None:
+            _UNHEEDED.add(name)
+            log.warning(
+                "%s does not reach the ish daemon. Set %s in %s, or refresh with "
+                "ish index --here.",
+                source,
+                name,
+                user_config_path(),
+            )
 
 
 def to_unignore(tree: Path, folder: Path, include: Sequence[str]) -> str:

@@ -13,7 +13,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,7 @@ from ish.application.board import Board
 from ish.application.keeping import Keeping
 from ish.application.ports import daemon as messages
 from ish.application.ports.channel import ChannelClosed, DaemonRecord
-from ish.application.ports.daemon import DaemonState, StopReason, TreeState
+from ish.application.ports.daemon import DaemonState, Phase, StopReason, TreeState
 from ish.application.problems import problem_of, text_of
 from ish.interfaces.daemon._threads import on_a_thread
 from ish.interfaces.protocol import Arguments, Reply, Server, Tool
@@ -203,7 +203,11 @@ class ControlTools:
         return {}
 
     def _index(self, given: Arguments) -> Message:
-        """Ask for a round of each tree, and send its steps until each one ended."""
+        """Ask for a round of each tree, and send its steps until each one ended.
+
+        The first message comes at once, so the program knows that the daemon has
+        the call. A tree waits while no plan and no round of it began.
+        """
         trees = _trees(given)
         create = _flag(given, "create", True)
         reindex = _flag(given, "reindex", False)
@@ -214,10 +218,11 @@ class ControlTools:
             request = self._keeping.refresh(trees, create=create, reindex=reindex)
             if not waits:
                 return _states(self._keeping.states(trees))
+            states: list[TreeState] = []
             while waiting := request.waiting:
-                states = listener.take(PROGRESS_SECONDS)
-                for state in states or self._keeping.states(waiting[:1]):
+                for state in states or map(_waits, self._keeping.states(waiting[:1])):
                     self._send(_progress(state, token))
+                states = listener.take(PROGRESS_SECONDS)
         return _states(request.ends())
 
     def _status(self, given: Arguments) -> Message:
@@ -274,6 +279,13 @@ class ControlTools:
             self._problems[tree] = problem
             said = line["problem"]
             self._send(notification(messages.PROBLEM, tree=str(tree), **said))
+
+
+def _waits(state: TreeState) -> TreeState:
+    """Return *state* of a tree whose round did not end. It is never idle."""
+    if state.phase is Phase.IDLE:
+        return replace(state, phase=Phase.WAITING)
+    return state
 
 
 def _progress(state: TreeState, token: object) -> Message:

@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from ish import programs
+from ish import bootstrap, programs
 from ish.interfaces.cli import stoppable
 from ish.interfaces.gui.address import refusal
 from ish.interfaces.log import resolve_color, setup_logging
@@ -225,6 +225,9 @@ def main(
         log.error("Cannot use port %d: %s. Give another --port.", args.port, reason)
         return 1
     cap_blas_threads()
+    # The first call keeps the version of this program, before an update changes it
+    # on the disk. Refresh then asks for a daemon of the version that runs here.
+    bootstrap.build_daemon().close()
     with Ish(tree) as session:
         app.run(session, config_path=user_config_path(), native=native, port=args.port)
     return 0

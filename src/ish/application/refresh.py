@@ -30,6 +30,7 @@ from ish.application.progress import (
 )
 from ish.application.search import Search, again_when_replaced
 from ish.application.stored import covered_by, covering, indexes_for, named_trees
+from ish.domain.address import words_of
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +60,17 @@ class Misconfigured(ValueError):
     """
 
 
+class NotRefreshed(Exception):
+    """Raise when the index that a person asked for did not get its refresh.
+
+    The text says why. *said* tells that a warning has the reason already.
+    """
+
+    def __init__(self, why: str, *, said: bool = False) -> None:
+        super().__init__(why)
+        self.said = said
+
+
 def note_left_out(tree: Path, why: str | None) -> None:
     """Keep *why* a refresh leaves *tree* out, or None when nothing stops it.
 
@@ -82,7 +94,7 @@ def note_not_ours(exc: IndexLeft | StoreUnreadable) -> None:
         note_left_out(tree, why)
 
 
-def told(exc: StoreUnreadable) -> bool:
+def told(exc: IndexLeft | StoreUnreadable) -> bool:
     """Return True when a warning named each index of *exc* before."""
     return all(_LEFT_OUT.get(tree) == why for tree, why in exc.reasons.items())
 
@@ -96,6 +108,7 @@ def plan(
     *,
     checkouts: bool,
     create: bool,
+    whole: bool = False,
     unnamed: Callable[[Path], bool] = lambda _tree: False,
 ) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
     """Return the trees a refresh of *resolved* visits, and what each index records.
@@ -121,7 +134,8 @@ def plan(
     of *resolved* when nothing below it is stored, also when another
     checkout is, or when *resolved* has a config file of its own: such a
     tree is a tree, not a folder of indexes. With no index above it, it
-    gets an index of its own beside those below it.
+    gets an index of its own beside those below it. With *whole* too, add the
+    owner in each case. A search that reads no index below needs that one.
 
     *unnamed* tells the tree of a source that the user file does not name.
     Take such a tree as not stored, so it does not count as an index below
@@ -157,7 +171,9 @@ def plan(
         return above.tree
 
     owner = owner_of(resolved, lambda: identity)
-    if create and (not below or (resolved not in local and has_own_config(resolved))):
+    if create and (
+        whole or not below or (resolved not in local and has_own_config(resolved))
+    ):
         local = sorted({owner, *local})
     elif not below and owner != resolved:
         # An index of another checkout is no index of this folder.
@@ -216,7 +232,7 @@ def refresh_trees(
             partial(open_search, tree, identities.get(tree)),
             report,
             wait=wait,
-            alone=len(trees) == 1,
+            raises=(ModelUnavailable,) if len(trees) == 1 else (),
         )
         if left_out is None:
             refreshed.append(tree)
@@ -232,21 +248,22 @@ def refresh_tree(
     on_progress: ProgressCallback,
     *,
     wait: bool = False,
-    alone: bool = False,
+    raises: tuple[type[Exception], ...] = (),
 ) -> Progress | None:
     """Bring the index of *tree* up to date, on the terms of ``refresh_trees()``.
 
     Return None, or the step that says why the index stays as it is. The
-    caller reports that step. Raise the error of a missing model only for a
-    tree *alone*.
+    caller reports that step. Raise the error of a missing model or of a server
+    only when it is one of *raises*, for a caller with no other tree that waits.
     """
     if tree in files.places and not tree.is_dir():
-        log.warning("Cannot refresh %s: it is not a directory.", tree)
-        return Progress(FAILED)
+        why = "it is not a directory."
+        log.warning("%s", cannot_refresh(tree, files, why))
+        return _failed(tree, why)
     log.info("Refreshing the index for %s", tree)
     on_progress(Progress(REFRESH))
     return again_when_replaced(
-        partial(_visited, tree, files, open_search, on_progress, wait, alone)
+        partial(_visited, tree, files, open_search, on_progress, wait, raises)
     )
 
 
@@ -260,32 +277,37 @@ def _visited(
     open_search: Callable[[], Search],
     on_progress: ProgressCallback,
     wait: bool,
-    alone: bool,
+    raises: tuple[type[Exception], ...],
 ) -> Progress | None:
     """Refresh the index of *tree*, and leave it out with no model or no lock.
 
     Return None, or the step that says why the index stays as it is. Raise
-    the error of its model for a tree *alone*, because no other tree waits.
-    With *wait*, raise the error of a lock.
+    each error of *raises*. With *wait*, raise the error of a lock.
     """
     try:
-        return _refreshed(tree, files, open_search, on_progress, wait)
+        return _refreshed(tree, files, open_search, on_progress, wait, raises)
     except ModelUnavailable as exc:
-        if alone:
+        if isinstance(exc, raises):
             raise
-        note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
-        return Progress(FAILED)
+        note_left_out(tree, cannot_refresh(tree, files, exc))
+        return _failed(tree, exc)
     except LockFailed as exc:
         # The open raises it too, for an index that this process may not write.
         if wait:
             raise
         note_left_out(tree, str(exc))
-        return Progress(FAILED)
+        return _failed(tree, exc)
 
 
-def _name_of(tree: Path, files: Files) -> str:
-    """Return what a warning calls *tree*: its URL on a server, or its path."""
-    return str(tree) if files.mount_of(tree) is None else files.url_of(tree)
+def cannot_refresh(tree: Path, files: Files, why: object) -> str:
+    """Return the warning about *tree*, by its URL on a server, or its path."""
+    name = tree if files.mount_of(tree) is None else files.url_of(tree)
+    return f"Cannot refresh {name}: {why}"
+
+
+def _failed(tree: Path, why: object) -> Progress:
+    """Return the step of a refresh that failed, with no secret in its reason."""
+    return Progress(FAILED, left={tree: words_of(str(why))})
 
 
 def _refreshed(
@@ -294,39 +316,41 @@ def _refreshed(
     open_search: Callable[[], Search],
     on_progress: ProgressCallback,
     wait: bool,
+    raises: tuple[type[Exception], ...],
 ) -> Progress | None:
     """Open the index of *tree* and refresh it. Return what ``_visited()`` does."""
     on_a_server = files.mount_of(tree) is not None
     try:
         search = open_search()
     except Misconfigured as exc:
-        note_left_out(tree, f"Cannot refresh {_name_of(tree, files)}: {exc}")
-        return Progress(FAILED)
+        note_left_out(tree, cannot_refresh(tree, files, exc))
+        return _failed(tree, exc)
     except StoreUnreadable as exc:
         return _not_ours(exc)
     except StoreBusy as exc:
         if not on_a_server:
             raise
-        log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-        return Progress(FAILED)
+        log.warning("%s", cannot_refresh(tree, files, exc))
+        return _failed(tree, exc)
     try:
         search.build_index(tree, on_progress, wait=wait)
     except StoreBusy as exc:
         log.info("%s", exc)
-        return Progress(HELD)
+        return Progress(HELD, left={tree: str(exc)})
     except (IndexLeft, StoreUnreadable) as exc:
         return _not_ours(exc)
     except OSError as exc:
-        if not on_a_server:
+        if not on_a_server or isinstance(exc, raises):
             raise
-        log.warning("Cannot refresh %s: %s", files.url_of(tree), exc)
-        return Progress(FAILED)
+        log.warning("%s", cannot_refresh(tree, files, exc))
+        return _failed(tree, exc)
     except MemoryError:
         # The error often has no text of its own.
         if not on_a_server:
             raise
-        log.warning("Cannot refresh %s: out of memory", files.url_of(tree))
-        return Progress(FAILED)
+        why = "out of memory"
+        log.warning("%s", cannot_refresh(tree, files, why))
+        return _failed(tree, why)
     finally:
         search.close()
     note_left_out(tree, None)
@@ -340,7 +364,7 @@ def _not_ours(exc: IndexLeft | StoreUnreadable) -> Progress:
     """
     note_not_ours(exc)
     if isinstance(exc, StoreDamaged):
-        return Progress(FAILED)
+        return Progress(FAILED, left=exc.reasons)
     return Progress(LEFT, left=exc.reasons)
 
 

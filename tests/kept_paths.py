@@ -1,6 +1,6 @@
 """The daemon with no loop and no thread, for a test that does each round itself."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from pathlib import Path
 
 from ish import bootstrap
@@ -11,12 +11,7 @@ from ish.interfaces import heartbeat
 from ish.interfaces.daemon._files import StatusFiles
 from ish.interfaces.indexer import InProcess
 from ish.settings import load_settings
-
-
-def at_once(work: Callable[[], None]) -> Callable[[], None]:
-    """Do *work* here, in place of a thread, so nothing is left to wait for."""
-    work()
-    return lambda: None
+from tests.local_daemon import at_once
 
 
 class KeptPaths:

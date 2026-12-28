@@ -54,7 +54,7 @@ from ish.application.ports.indexer import (
 )
 from ish.application.ports.watch_list import WatchList
 from ish.application.problems import problem_of, text_of
-from ish.application.progress import HELD, REFRESH, Progress
+from ish.application.progress import HELD, LEFT, REFRESH, Progress
 from ish.application.refresh import next_look
 from ish.application.slots import Slots, Work
 from ish.application.watching import PARKED_SECONDS, WAITS, Round, Watching
@@ -240,15 +240,24 @@ class Keeping:
         return self._plans
 
     def states(self, trees: Sequence[Path] | None = None) -> list[TreeState]:
-        """Return the state of each of *trees*, or of each index that a plan means.
+        """Return the state of each of *trees*, or of each index with work.
 
-        A plan knows of a check that no round of this program made.
+        That is each one that a plan means or that a request waits for. A plan
+        knows of a check that no round of this program made.
         """
         plans = [*self._plans.values(), *self._used.values()]
         checks = {owner.tree: owner.checked for plan in plans for owner in plan.owners}
+        asked = [tree for request in self._requests for tree in request.waiting]
+        known = list(dict.fromkeys([*checks, *asked])) if trees is None else trees
         return [
-            replace(state, checked=state.checked or checks.get(state.tree))
-            for state in self._board.states(list(checks) if trees is None else trees)
+            replace(
+                state,
+                checked=state.checked or checks.get(state.tree),
+                phase=Phase.WAITING
+                if state.phase is Phase.IDLE and state.tree in asked
+                else state.phase,
+            )
+            for state in self._board.states(known)
         ]
 
     def use(self, trees: Sequence[Path]) -> None:
@@ -903,7 +912,7 @@ class Keeping:
         A newer ish can take an index after the plan, and a person can give one
         back. A client reads the plan to know which index it must refresh itself.
         """
-        found = {} if left is None else left.left
+        found = {} if left is None or left.stage != LEFT else left.left
         plans = dict(self._plans)
         for path, plan in self._plans.items():
             if any(owner.tree == tree for owner in plan.owners):
@@ -920,8 +929,9 @@ def _are_checkouts(one: RepositoryCheckout, other: RepositoryCheckout) -> bool:
 
 
 def _problem_in(left: Progress) -> Problem:
-    """Return why a round left its index as it is. The log says more."""
-    kind = ProblemKind.LOCK if left.stage == HELD else ProblemKind.OTHER
+    """Return why a round left its index as it is."""
+    kinds = {HELD: ProblemKind.LOCK, LEFT: ProblemKind.LEFT}
+    kind = kinds.get(left.stage, ProblemKind.OTHER)
     return _said(" ".join(left.left.values()) or str(left), kind)
 
 

@@ -14,7 +14,14 @@ import hashlib
 import logging
 import os
 import sys
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -545,8 +552,11 @@ def chunking_stamp(settings: Settings) -> str:
     return f"{stamp}:windows" if settings.doc_windows else stamp
 
 
-def build_embedder(settings: Settings) -> Embedder:
+def build_embedder(settings: Settings, *, for_a_person: bool = True) -> Embedder:
     """Construct the selected embedding backend.
+
+    A person waits for its queries, so each one holds back the documents that
+    another process embeds. Give *for_a_person* as False when nobody waits.
 
     A model has to be on the machine already when only a file of a tree
     names it or its backend, so a tree does not choose what ish downloads.
@@ -567,7 +577,7 @@ def build_embedder(settings: Settings) -> Embedder:
             settings.model,
             context_tokens=context_window(settings),
             pull=settings.ollama_pull,
-            runtime=runtime_dir(),
+            runtime=runtime_dir() if for_a_person else None,
             **({"local_only": True} if of_a_tree else {}),
             **({"host": settings.ollama_host} if settings.ollama_host else {}),
         )
@@ -903,6 +913,11 @@ def build_daemon_lock() -> "DaemonLock":
     return DaemonLock(data_dir() / DAEMON_LOCK)
 
 
+def daemon_log_file() -> Path:
+    """Return the log file of a daemon that ish starts. It can be missing."""
+    return state_dir() / DAEMON_LOG
+
+
 def daemon_log() -> "tuple[Path, DaemonLock]":
     """Return the log file of the daemon, and the lock of its one writer.
 
@@ -912,7 +927,7 @@ def daemon_log() -> "tuple[Path, DaemonLock]":
     """
     from ish.adapters.channel._daemon_lock import DaemonLock
 
-    path = state_dir() / DAEMON_LOG
+    path = daemon_log_file()
     if not on_windows():
         from ish.adapters.channel.unix import make_private
 
@@ -1798,6 +1813,7 @@ def refresh_indexes(
     *,
     checkouts: bool = False,
     create: bool = False,
+    whole: bool = False,
     kept: Collection[Path] = (),
     wait: bool = False,
 ) -> list[Path]:
@@ -1806,7 +1822,8 @@ def refresh_indexes(
     Return the trees refreshed, in order. ``application/refresh.py``
     decides which trees a refresh visits and in what order, and which
     trees of *kept* it leaves out. Build an index only with *create*,
-    and visit the other checkouts of the repository with *checkouts*.
+    and with *whole* also the one of *root* beside those below it. Visit
+    the other checkouts of the repository with *checkouts*.
     Wait for another program that refreshes an index only with *wait*.
     Pass by that index otherwise, and report the step ``HELD`` for it.
 
@@ -1832,17 +1849,10 @@ def refresh_indexes(
     from ish.application import refresh
 
     trees, identities = plan_refresh(
-        settings, root, overrides, checkouts=checkouts, create=create
+        settings, root, overrides, checkouts=checkouts, create=create, whole=whole
     )
-    for tree in trees:
-        if tree in kept:
-            # No search opens this tree here, so nothing else says it.
-            try:
-                _settings_of_index(tree, overrides)
-            except refresh.Misconfigured as exc:
-                refresh.note_left_out(tree, str(exc))
-            else:
-                refresh.note_left_out(tree, None)
+    for tree, wrong in _say_unheeded([t for t in trees if t in kept], overrides):
+        refresh.note_left_out(tree, wrong)
     files = build_files(index_settings(settings, None))
 
     def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
@@ -1853,6 +1863,42 @@ def refresh_indexes(
     )
 
 
+def _say_unheeded(
+    trees: Iterable[Path], overrides: Mapping[str, Any] | None
+) -> Iterator[tuple[Path, str | None]]:
+    """Warn of each option of *overrides* that decides none of the indexes of *trees*.
+
+    Do so for a tree that another process refreshes, because no search opens it
+    here. Give each tree with what is wrong in its config file, or None.
+    """
+    from ish.application.refresh import Misconfigured
+
+    for tree in trees:
+        try:
+            _settings_of_index(tree, overrides)
+        except Misconfigured as exc:
+            yield tree, str(exc)
+        else:
+            yield tree, None
+
+
+def trees_for_the_daemon(
+    settings: Settings, root: Path, overrides: Mapping[str, Any] | None = None
+) -> list[Path]:
+    """Return the trees whose indexes the daemon refreshes for *root*.
+
+    They are those of ``refresh_indexes()`` with *create*, and with *whole* when
+    a search reads no index below its path. The daemon reads the config files
+    alone, so warn of each option of *overrides* and of the environment that does
+    not count. The daemon reports a wrong config itself.
+    """
+    whole = not settings.federate
+    trees, _identities = plan_refresh(
+        settings, root, overrides, create=True, whole=whole
+    )
+    return [tree for tree, _wrong in _say_unheeded(trees, overrides)]
+
+
 def plan_refresh(
     settings: Settings,
     root: Path,
@@ -1860,6 +1906,7 @@ def plan_refresh(
     *,
     checkouts: bool = False,
     create: bool = False,
+    whole: bool = False,
 ) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
     """Return the trees that ``refresh_indexes()`` visits, and what each index records.
 
@@ -1886,6 +1933,7 @@ def plan_refresh(
         lambda tree: any(path.is_file() for path in config_names(tree)),
         checkouts=checkouts,
         create=create,
+        whole=whole,
         unnamed=partial(of_no_source, decided, files),
     )
 
@@ -1907,9 +1955,12 @@ def refresh_index(
     *on_change* once the refresh changed the index. *attempts* says which files
     the refresh leaves, and who gets the name of each file. With *reindex*, read
     every file again. The rest is as ``refresh_indexes()`` does it for one tree of
-    several.
+    several. Raise the error of its model or of its server, which says what kind of
+    failure it is.
     """
     from ish.application import refresh
+    from ish.application.ports.embedder import ModelUnavailable
+    from ish.application.ports.file_source import FileSourceError
 
     overrides = {"reindex": True} if reindex else None
 
@@ -1921,6 +1972,7 @@ def refresh_index(
             settings, tree, identity, files, overrides, create, on_change, attempts
         ),
         on_progress,
+        raises=(ModelUnavailable, FileSourceError),
     )
 
 
@@ -1952,17 +2004,19 @@ def _open_to_refresh(
 
     from ish.application.refresh import Misconfigured
 
-    # Each tree writes to its own index, so federation must be off. The
-    # text of the tree goes to the daemon that the queries of *settings* use.
+    # Each tree writes to its own index, so federation must be off. The text of
+    # the tree goes to the Ollama that the queries of *settings* use, and its
+    # index to the directory that they read.
     per_tree = replace(
         _settings_of_index(tree, overrides),
         federate=False,
         refresh=False,
         ollama_host=settings.ollama_host,
+        cache_dir=settings.cache_dir,
     )
     try:
         if files.mount_of(tree) is None:
-            if not tree.is_dir():
+            if not tree.exists():
                 # It holds no file now, so a refresh would drop each chunk.
                 raise ValueError("it is not a directory.")
             return build_search(

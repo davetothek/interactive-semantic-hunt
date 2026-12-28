@@ -6965,6 +6965,39 @@ class TestARefreshBesideAnotherProgram:
         finally:
             session.close()
 
+    @pytest.mark.parametrize("opened", [True, False], ids=["open", "row"])
+    def test_with_no_daemon_it_names_the_command_of_a_terminal(
+        self, tmp_path: Path, pair: tuple[Settings, list[Path]], opened: bool
+    ) -> None:
+        """Refresh and Build go to the daemon, also from the window."""
+        from ish import bootstrap
+        from ish.application.ports.daemon import Absence, NoDaemon
+
+        settings, trees = pair
+        tree = trees[0 if opened else 1]
+        session = Ish(trees[0], settings=settings)
+        local: Any = bootstrap.build_daemon(settings)
+        local.absent = NoDaemon(Absence.NEVER)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", 20.0)
+            with user:
+                await window.trees_view.build_index(tree)
+            assert window.status.text.endswith(
+                f"To index in this process, run: ish index --here {tree}"
+            )
+
+        try:
+            simulate(
+                session,  # type: ignore[arg-type]
+                test,
+                tmp_path,
+                open_session=lambda path: Ish(path, settings=settings),
+            )
+        finally:
+            session.close()
+
     @pytest.mark.parametrize("built", [True, False], ids=["built", "deleted"])
     @pytest.mark.parametrize("seen", [True, False], ids=["read", "start"])
     def test_a_tick_shows_an_index_that_this_ish_can_read_again(
