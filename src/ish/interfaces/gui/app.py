@@ -45,7 +45,7 @@ from ish.interfaces.format import LEXERS, cut_left
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.address import HOST, announce
-from ish.interfaces.gui.chat import PANEL_ACTIONS, ChatView
+from ish.interfaces.gui.chat import LARGE_ICONS, PANEL_ACTIONS, ChatView
 from ish.interfaces.gui.guard import OwnWindowOnly
 from ish.interfaces.gui.home import (
     GONE,
@@ -72,6 +72,7 @@ from ish.interfaces.places import (
 from ish.interfaces.python.session import Session, joined
 from ish.interfaces.results import whole_marks
 from ish.interfaces.vocabulary import (
+    LARGE_KEY,
     Index,
     index_words,
     name_of_server,
@@ -1163,6 +1164,17 @@ class Window:
                 words="trees fresh health daemon watch",
             ),
             *self._panel_actions(),
+            Action(
+                COMMANDS,
+                "Make the question field small"
+                if self.chat_view.large
+                else "Make the question field large",
+                self._toggle_large,
+                LARGE_ICONS[self.chat_view.large],
+                detail=f"Also {LARGE_KEY} in Chat",
+                words="chat input size",
+                focus=True,
+            ),
             # ctrl+n moves the mark in the palette, so its key shows as
             # the key of Chat.
             Action(
@@ -1259,6 +1271,12 @@ class Window:
         """Show Chat, and hide or show its side panel *name*, as its key does."""
         self.tabs.set_value("chat")
         self.chat_view.toggle_panel(name)
+
+    def _toggle_large(self) -> None:
+        """Show Chat, and switch the size of the question, as ``ctrl+g`` does."""
+        self.tabs.set_value("chat")
+        self.chat_view.toggle_large()
+        self.chat_view.question.run_method("focus")
 
     def _new_chat(self) -> None:
         """Show Chat, and start a chat again, as ``ctrl+n`` in Chat does."""

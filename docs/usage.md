@@ -1807,10 +1807,19 @@ After a refresh that failed, the answer says why, and that the index
 can be out of date. Enter sends the question, and Shift+Enter writes a new
 line. The commands of the chat of the terminal work here too: `/retry`,
 `/edit`, `/model`, `/type`, `/label`, `/under`, `/pin`, `/unpin`,
-`/why`, `/fork`, and `/export`. `/type` and `/label` set the Type and
+`/why`, `/fork`, `/export`, and `/new`. `/new` does what `ctrl+n` does: it
+starts a new chat, and keeps the model and the filters. `/type` and `/label` set the Type and
 Label fields below the question, which Search shows as chips. `/why`
 shows its lines in the chat, and `/fork` opens the new chat as a click
 on a kept chat does.
+
+`ctrl+g`, or the button beside Send, makes the question field large, and
+small again. The large field takes about 40 % of the height of the window,
+and less in a low window, so the chat keeps room. The small field grows
+with its text up to the same height, and a longer text scrolls inside the
+field. Enter sends the question in both sizes. A change of size keeps the
+text, the cursor, and the mode of Vim. The size stays until you change it
+or close the window. No config file holds it.
 
 Each citation of an answer is a small chip with its number. Hover, or
 the keyboard focus, shows its source in a tip that stays in the column
@@ -1920,7 +1929,8 @@ window. The palette lists three groups:
   The side the window reads already changes nothing, so a chat goes on.
 - **Commands**: search the server or this machine, refresh this tree,
   add a tree, show the status of each tree, hide or show the kept chats
-  and the sources of Chat, start a new chat, pin or unpin the chat that
+  and the sources of Chat, make the question field large or small, start a
+  new chat, pin or unpin the chat that
   Chat shows, delete it after the dialog asks, and use
   the theme of the system, the dark theme, or the light theme. Each
   command does what its button or key does. On the

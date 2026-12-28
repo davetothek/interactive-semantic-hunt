@@ -18,6 +18,11 @@ model wrote. A chip carries a token that the view made for it, and a
 click acts only on a token the view knows. A link of a reply shows as
 text, so no click leads the window away.
 
+``ctrl+g``, or the button beside Send, makes the question field large, and
+small again. The size stays while the window is open.
+
+``/new`` starts a new chat, as ``ctrl+n`` does.
+
 The commands that steer the chat work as in the chat of the terminal.
 ``/type`` and ``/label`` set the filters of the window, which every view
 shares, and a question takes them as the filters of the chat. So do the
@@ -115,6 +120,8 @@ from ish.interfaces.places import needs_login
 from ish.interfaces.results import lines_of
 from ish.interfaces.vocabulary import (
     BAR_LABELS,
+    LARGE_HELP,
+    LARGE_KEY,
     Shared,
     name_of_server,
     sentence,
@@ -410,6 +417,11 @@ def panel_keys(platform: str = sys.platform) -> tuple[str, str]:
 
 CHATS_KEY, SOURCES_KEY = panel_keys()
 
+# The global event of the key that switches the size of the question.
+LARGE_EVENT = "ish-chat-large"
+# The icon of the button of the size, while the field is small or large.
+LARGE_ICONS = {False: "open_in_full", True: "close_fullscreen"}
+
 # The option that keeps each side panel, the global event of its key,
 # what its button and the palette call it, and the icon of its button
 # while the panel is hidden and while it shows.
@@ -579,6 +591,7 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Enter",), "send the question"),
     (("F1", "?"), BAR_LABELS[Shared.KEYS]),
     (("Shift+Enter",), "a new line in the question"),
+    ((LARGE_KEY,), LARGE_HELP),
     (("/",), "the commands, at the start of the question"),
     (("↓", "↑"), "move in the list of the commands"),
     (("Tab", "Enter"), "take the marked command, or its value"),
@@ -616,7 +629,7 @@ FOCUS_SCRIPT = """
 """
 
 # The commands of the Chat view, and what the list of the commands offers.
-COMMANDS = (*REPLACING, *STEERING, *KEEPING)
+COMMANDS = (*REPLACING, *STEERING, *KEEPING, "/new")
 OFFERED = chat_commands(COMMANDS)
 
 # The most characters of a quote that the question field takes.
@@ -887,6 +900,9 @@ class ChatView:
         self.conversation: Conversation | None = None
         # True while the field holds the last question for /edit.
         self.editing = False
+        # True while the question field is large. It lasts while the window
+        # is open, and no file holds it.
+        self.large = False
         # The elements of the last turn, which /retry and /edit replace,
         # with each failed reply of that turn.
         self._last_shown: list[Any] = []
@@ -964,6 +980,8 @@ class ChatView:
         ui.add_body_html(TIP_SCRIPT.replace("TIP_WIDTH", str(TIP_WIDTH)))
         ui.add_body_html(RESIZE_SCRIPT)
         ui.on(RESIZE_EVENT, self._resized)
+        ui.add_body_html(key_script(LARGE_KEY, LARGE_EVENT, scope=".ish-chat-view"))
+        ui.on(LARGE_EVENT, self._large_key)
         self.keys = ui.keyboard(on_key=self.on_key).mark("chat-keys")
         settings = self.home.session.settings
         for name, option in WIDTH_OPTIONS.items():
@@ -1002,6 +1020,7 @@ class ChatView:
         self.show_panel(SOURCES, settings.gui_chat_sources)
         self._keymaps = settings
         self._show_keymap()
+        self._show_large()
         self._show_head()
         self._show_sources()
         self._draw_chats()
@@ -1185,6 +1204,19 @@ class ChatView:
                     ui.label("Enter to send · Shift+Enter for a new line").classes(
                         "ish-muted text-xs ish-line ish-send-hint"
                     )
+                    with (
+                        ui.button(on_click=self.toggle_large)
+                        .props('flat round dense aria-label="Large question field"')
+                        .classes("shrink-0 ish-large-toggle")
+                        .mark("toggle-large") as self.large_button
+                    ):
+                        ui.tooltip(f"{sentence(LARGE_HELP)} · {LARGE_KEY}").mark(
+                            "toggle-large-tip"
+                        )
+                    # A click leaves the focus, and the cursor, in the field.
+                    self.large_button.on(
+                        "mousedown", js_handler="(e) => e.preventDefault()"
+                    )
                     ui.button(icon="arrow_upward", on_click=self.ask).props(
                         'unelevated round dense aria-label="Send"'
                     ).classes("ish-send shrink-0").mark("send")
@@ -1192,6 +1224,36 @@ class ChatView:
                 with ui.row().classes(f"w-full ish-vim-keys ish-vim-{mode}"):
                     for key, does in keys:
                         ui.html(f"<b>{html.escape(key)}</b> {html.escape(does)}")
+
+    def toggle_large(self) -> None:
+        """Make the question field large, or small again."""
+        self.large = not self.large
+        self._show_large()
+        # A larger field takes room from the chat, so keep its end in view.
+        self.follow()
+
+    def _show_large(self) -> None:
+        """Show the question field in its size, and say it on the button.
+
+        The style sheet sets the height of the large field. A small field
+        grows with its text, up to the same height. The field stays the
+        same element, so its text, its cursor, and its mode stay.
+        """
+        if self.large:
+            self.composer_box.classes(add="ish-large")
+            self.question.props(remove="autogrow")
+        else:
+            self.composer_box.classes(remove="ish-large")
+            self.question.props("autogrow")
+        self.large_button.props(
+            f"icon={LARGE_ICONS[self.large]} aria-pressed={str(self.large).lower()}"
+        )
+
+    def _large_key(self) -> None:
+        """Answer the key of the size, while Chat shows and no dialog is open."""
+        if self.home.tabs.value != "chat" or dialog_open(self.keys.client):
+            return
+        self.toggle_large()
 
     def _build_sources(self) -> None:
         with (
@@ -1699,6 +1761,8 @@ class ChatView:
             await self.steer(word, value)
         elif word in KEEPING:
             await self.keep(word, value)
+        elif word == "/new":
+            self.new_chat()
         elif line.startswith("/"):
             ui.notify(f"{word} is no command. Use {', '.join(COMMANDS)}.")
         else:
@@ -2424,6 +2488,8 @@ class ChatView:
         self._chips = {}
         self.panel_turn, self.selected = None, None
         self._title = ""
+        # No turn is left to edit, so the next line is a new question.
+        self.editing = False
         # A draft stays, and u no longer reaches the chat before.
         if self.vim:
             self._on_field("refresh")

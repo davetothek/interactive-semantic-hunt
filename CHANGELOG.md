@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In the Chat view of the window, `ctrl+g` or a button makes the question field large,
+  about 40 % of the height of the window, and small again. A long text now scrolls
+  inside the field in both sizes.
+- The Chat view of the window offers `/new` in the list of the commands. It starts a
+  new chat, as `ctrl+n` does.
+
+### Fixed
+
+- In the Chat view of the window, a new chat ends a `/edit` that waits. The next
+  question then asks as a new question.
+
 ## 0.30.1 - 2026-12-28
 
 ### Fixed

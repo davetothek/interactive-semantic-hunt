@@ -40,6 +40,7 @@ from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reread
+from ish.interfaces.vocabulary import LARGE_HELP
 from ish.settings import Settings
 from tests.config_files import of_the_user
 from tests.unit.interfaces import copy_rule
@@ -2051,6 +2052,230 @@ def composer_key(user: User, **key: Any) -> None:
 
 def slash_labels(window: app.Window) -> list[str]:
     return [s.label for s in window.chat_view._slash]
+
+
+class TestTheNewCommand:
+    """/new in the field does what its line in the list says, as ctrl+n does."""
+
+    def test_the_list_offers_new_and_enter_runs_it(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.question.set_value("/ne")
+            assert slash_labels(window) == ["/new"]
+            # Enter completes a part of a name, and runs the whole name.
+            composer_key(user, pick=True, enter=True, text="/ne")
+            assert view.question.value == "/new"
+            assert view.turns
+            composer_key(user, pick=True, enter=True, text="/new")
+            for _ in range(100):
+                if not view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert view.turns == []
+            assert view.question.value == ""
+            assert view.conversation is not None
+            assert view.conversation.chat.last is None
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_new_keeps_the_model_and_the_filters(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                await sent(window, "/model haiku")
+                await sent(window, "/type code")
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/new")
+            assert view.turns == []
+            assert view.conversation is not None
+            assert view.conversation.chat.model == "haiku"
+            assert view.conversation.chat.filters.type == ("code",)
+            assert window.types == ["code"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_chat_ends_an_edit(self, tmp_path: Path) -> None:
+        """The next question went to edit(), which has no turn to change."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/edit")
+                view.new_chat()
+            assert not view.editing
+            await sent(window, "what counts?")
+            assert [t.question for t in view.turns] == ["what counts?"]
+
+        simulate(session, test, tmp_path)
+
+
+def large_key(user: User, window: app.Window) -> None:
+    """Send the event that ctrl+g sends from the page."""
+    layout = window.chat_view.keys.client.layout
+    UserInteraction(user, {layout}, None).trigger(chat.LARGE_EVENT)
+
+
+def is_large(window: app.Window) -> bool:
+    """Return True while the question shows large: the box, field, and button."""
+    view = window.chat_view
+    large = "ish-large" in view.composer_box.classes
+    # The field grows with its text only while it is small.
+    assert ("autogrow" in view.question.props) is not large
+    assert view.large_button.props["aria-pressed"] == str(large).lower()
+    return large
+
+
+class TestTheLargeQuestion:
+    """ctrl+g and a button give the question field a second, large size."""
+
+    def test_the_button_and_the_key_switch_and_keep_the_text(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("a draft\nof two lines")
+            assert not is_large(window)
+            button = view.large_button
+            assert button.props["aria-label"] == "Large question field"
+            await user.should_see(chat.LARGE_KEY, marker="toggle-large-tip")
+            user.find(marker="toggle-large").click()
+            assert is_large(window)
+            large_key(user, window)
+            assert not is_large(window)
+            large_key(user, window)
+            assert is_large(window)
+            assert view.question.value == "a draft\nof two lines"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_size_stays_over_a_question_a_new_chat_and_a_new_side(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            large_key(user, window)
+            await sent(window, "what resets?")
+            assert is_large(window)
+            with user:
+                view.new_chat()
+                view.forget(tree=True)
+            assert is_large(window)
+            # It is no setting, so no file holds it.
+            assert not (tmp_path / "config.toml").exists()
+
+        simulate(session, test, tmp_path)
+
+    def test_the_key_does_nothing_outside_chat_or_over_a_dialog(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("search")
+            large_key(user, window)
+            assert not is_large(window)
+            window.tabs.set_value("chat")
+            with user:
+                window.chat_view.show_keys()
+            large_key(user, window)
+            assert not is_large(window)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_page_takes_the_key_before_the_browser(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            # key_script stops the search of the browser on the key.
+            script = home.key_script(
+                chat.LARGE_KEY, chat.LARGE_EVENT, scope=".ish-chat-view"
+            )
+            assert script in window.chat_view.keys.client.body_html
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_new_size_keeps_the_end_of_the_chat_in_view(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            followed: list[bool] = []
+            view.follow = lambda always=False: followed.append(always)  # type: ignore[method-assign]
+            with user:
+                view.toggle_large()
+            # It follows only a person who reads at the end.
+            assert followed == [False]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_click_on_the_button_leaves_the_focus_in_the_field(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            button = window.chat_view.large_button
+            scripts = {
+                each.type: each.js_handler for each in button._event_listeners.values()
+            }
+            assert "preventDefault()" in scripts["mousedown"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_long_text_scrolls_in_the_field_in_both_sizes(self) -> None:
+        sheet = theme.css()
+        both = re.search(
+            r"\.ish-composer-box \.ish-question textarea \{([^}]*)\}", sheet
+        )
+        large = re.search(
+            r"\.ish-composer-box\.ish-large \.ish-question textarea \{([^}]*)\}",
+            sheet,
+        )
+        assert both is not None and large is not None
+        assert "max-height: var(--ish-question-cap)" in both[1]
+        assert "overflow-y: auto" in both[1]
+        assert "height: var(--ish-question-cap) !important" in large[1]
+
+    def test_the_keys_of_chat_name_it(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            press(user, "?")
+            await user.should_see(chat.LARGE_KEY, marker="key-overlay")
+            await user.should_see(LARGE_HELP, marker="key-overlay")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_palette_switches_it_and_focuses_the_question(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            actions = {a.title: a for a in window.palette_actions()}
+            larger = actions["Make the question field large"]
+            assert larger.detail == f"Also {chat.LARGE_KEY} in Chat"
+            focused: list[str] = []
+            window.chat_view.question.run_method = lambda name, *_a: focused.append(
+                name
+            )
+            larger.run()
+            assert window.tabs.value == "chat"
+            assert is_large(window)
+            assert focused == ["focus"]
+            actions = {a.title: a for a in window.palette_actions()}
+            assert "Make the question field small" in actions
+
+        simulate(FakeSession(), test, tmp_path)
 
 
 class TestTheListOfTheCommands:

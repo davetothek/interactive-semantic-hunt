@@ -1201,6 +1201,17 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   font-size: 15px; line-height: 1.5;
 }}
 .ish-composer-filters {{ width: 300px; flex: 0 1 300px; }}
+/* The question has one height at most: about 40 % of the window, and less
+   in a low window, so the chat keeps room. A long text scrolls inside it.
+   The large field has that height with any text. */
+.ish-composer-box {{ --ish-question-cap: max(52px, min(40vh, 100vh - 420px)); }}
+.ish-composer-box .ish-question textarea {{
+  max-height: var(--ish-question-cap); overflow-y: auto !important;
+}}
+.ish-composer-box.ish-large .ish-question textarea {{
+  height: var(--ish-question-cap) !important; resize: none;
+}}
+.ish-composer-box.ish-large .ish-slash {{ max-height: 160px; }}
 .ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
 @media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
 .q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}
