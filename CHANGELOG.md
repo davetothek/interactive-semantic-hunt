@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.30.1 - 2026-12-28
+
 ### Fixed
 
 - `search_code`, `ask`, and `chat` give the `lines` of a page, a slide, a section, or a
