@@ -20,8 +20,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ish doctor` shows the address of the Ollama daemon.
 - `ish watch PATH` adds folders to the list of `ish daemon`, `ish unwatch PATH`
   removes them, and `ish watch` shows each one with what the daemon does with it.
-  A daemon that runs takes a change within 30 seconds. The switch Keep current of the window does the same. Before, a change
-  started the service again, which ended a refresh.
+  A daemon that runs takes a change within 30 seconds. The switch Watch of the window does the same.
+  Before, a change started the service again, which ended a refresh.
 - `ish daemon status` shows the daemon that runs and the state of each index,
   `ish daemon stop` ends it, also when it does not answer, and
   `ish daemon restart` ends it and starts another one in the background, through
@@ -60,11 +60,24 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   chats, and the window say so too. `Ish.reach()` gives the text to a Python program.
   When the index of the tree is current, or the tree has none, they say it of a
   source beside the tree.
+- The Daemon card in Trees of `ish gui` says whether the daemon runs, which version
+  and install, who started it, and its last problem. It starts, stops, and restarts
+  the daemon. The switch Start at login installs the service, or removes it.
 - `ish index --here` and `Ish.index(here=True)` refresh the index in their own
   process. ish refuses that while a daemon answers that writes the same indexes.
 
 ### Changed
 
+- Trees of `ish gui` shows what the daemon says of each tree: the trees before one
+  that waits, the count of a refresh, why a refresh failed, or how old the index
+  is. The Daemon card stands where the Service card stood, and the switch Watch where
+  Keep current stood. Trees lists the trees opened last and the watched trees alone.
+- Delete the index in the window refuses a watched tree and an index that another
+  program writes, with the text of `ish --forget`.
+- The Update button of the window ends the daemon and lets no program start one
+  during the update, as `ish update` does.
+- The window opens another tree while Refresh or Build the index runs. The daemon goes
+  on with the refresh.
 - A search only reads. `ish QUERY`, `ish ask`, `ish list`, the picker, the chats, the
   window, and the questions of `Ish` answer at once from the stored index and write
   nothing to it. Behind the answer, the `ish daemon` refreshes each index that they

@@ -116,13 +116,15 @@ def last_check(checks: Collection[float | None], now: float) -> str:
 
 RESTART = "To start it again, run: ish daemon restart"
 
-END_BY_HAND = "End it where you started it, or run: ish service stop"
+END_BY_HAND = (
+    "End it where you started it. When the service runs it, run: ish uninstall service"
+)
 """The advice for a daemon that ``ish daemon stop`` and ``restart`` cannot end."""
 
 HELD = (
     "A program holds the lock of the ish daemon, and no daemon answers. ish update "
     "holds it until the update ends. When a daemon holds it, end that one where you "
-    "started it, or run: ish service stop"
+    "started it. When the service runs it, run: ish uninstall service"
 )
 """What a program says of a lock whose holder nobody can name."""
 

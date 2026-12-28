@@ -22,6 +22,7 @@ from ish.adapters.starter.detached import DetachedStarter
 from ish.application.ports.daemon import DaemonState
 from ish.application.ports.service_manager import ServiceState
 from ish.application.ports.starter import CannotStart, Starter
+from ish.interfaces import daemon_control as control
 from ish.interfaces.cli import daemon as program
 from ish.settings import Settings
 from tests.unit.interfaces.daemon.talking import SOON
@@ -183,7 +184,7 @@ def real(
     )
     for limit in ("START_SECONDS", "FIND_SECONDS", "HANDSHAKE_SECONDS", "CALL_SECONDS"):
         monkeypatch.setattr(mcp, limit, float(SOON))
-    monkeypatch.setattr(program, "STOP_SECONDS", float(SOON))
+    monkeypatch.setattr(control, "STOP_SECONDS", float(SOON))
 
     def status() -> DaemonState:
         # Each call is a program of its own.
@@ -195,7 +196,7 @@ def real(
     end = time.monotonic() + SOON
     while len(_waits()) > 1 and time.monotonic() < end:
         _waits()[0].join(0.05)
-    program.end_daemon()
+    control.end_daemon()
     for wait in _waits():
         wait.join(SOON)
     assert _waits() == []

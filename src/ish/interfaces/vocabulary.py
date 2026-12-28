@@ -23,8 +23,8 @@ class Index(StrEnum):
     """The state of the index of a tree, with the one text that names it.
 
     ``WAITING`` is an index whose refresh by the daemon comes later.
-    ``UP_TO_DATE`` is an index that a refresh just finished or that a live
-    server keeps. ``INDEXED`` is an index that exists, and that is old. ``LEFT``
+    ``UP_TO_DATE`` is an index that a refresh just finished, or that somebody checked
+    a short time ago. ``INDEXED`` is an index that exists, and that is old. ``LEFT``
     is an index that this ish must not write, and that a search still reads.
     """
 
@@ -98,6 +98,11 @@ _IN_WORDS = {
     State.FAILED: Index.FAILED,
     State.HELD: Index.WAITING,
 }
+
+
+def words_of(state: State) -> str:
+    """Return the text of an index that is *state*, in lower case."""
+    return index_words(_IN_WORDS[state])
 
 
 def state_in_daemon(state: TreeState) -> Index:

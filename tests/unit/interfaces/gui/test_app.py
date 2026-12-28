@@ -13,6 +13,7 @@ import gc
 import inspect
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -38,8 +39,17 @@ from ish.application.categories import by_language
 from ish.application.division import IndexLeft
 from ish.application.files import Files
 from ish.application.filters import Filters, build_result_filter, parse_query
-from ish.application.freshness import no_index
+from ish.application.freshness import Heard, is_watched, no_index
 from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.ports.daemon import (
+    Absence,
+    DaemonState,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.ports.login import LoginError, SignedIn
 from ish.application.ports.service_manager import ServiceError, ServiceState
@@ -53,17 +63,20 @@ from ish.interfaces import (
     clipboard,
     doctor,
     editor,
-    heartbeat,
     launcher,
+    places,
     refresher,
     updates,
 )
+from ish.interfaces import daemon_control as control
 from ish.interfaces import install as installs
 from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.copies import Opening
-from ish.interfaces.gui import app, chat, home, search, source_view, theme
+from ish.interfaces.gui import app, chat, daemon, home, search, source_view, theme
 from ish.interfaces.gui import state as gui_state
+from ish.interfaces.gui import trees as trees_module
+from ish.interfaces.gui.pill import Pill
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
@@ -119,8 +132,6 @@ class FakeSession:
         self.count_fails = False
         # Chunks of indexes below the tree, which a search reads with its own.
         self.below_chunks = 0
-        # The server that keeps this tree, as kept_by() gives it.
-        self.kept: heartbeat.Status | None = None
         # An indexed source beside a tree with no index, which a search reads.
         self._beside = beside
         # What the session says of a folder that the index above leaves out.
@@ -134,8 +145,9 @@ class FakeSession:
         self.looks = 0
         self.asked: list[str] = []
         self.answer: Callable[..., Answer] | None = None
-        # The server that keeps each tree a search reads, as keepers() gives it.
-        self.servers: dict[Path, Any] = {Path("/tree"): None}
+        # When the last complete check of each index of the tree ended. A refresh
+        # moves that of the tree itself. None gives an old one of the tree.
+        self.checked: dict[Path, float | None] | None = None
         self.listing_fails = False
         self.closed = False
         # The lines of each file that a source of a kept chat reads again.
@@ -156,6 +168,9 @@ class FakeSession:
         self.wrote_closed = False
 
     refresh_waits = False
+
+    # What the daemon said last to this session.
+    heard: Heard | None = None
 
     def hang_up(self) -> None:
         """Hold no call of a daemon."""
@@ -179,10 +194,6 @@ class FakeSession:
         if self.count_fails:
             raise OSError("unable to open database file")
         return len(self._chunks) if path == self.path else self.owns.get(path, 0)
-
-    def kept_by(self, *, leaving: bool = False) -> heartbeat.Status | None:
-        leaves = self.kept is not None and self.kept.left and not leaving
-        return None if leaves else self.kept
 
     def forget_own(self) -> dict[Path, list[Path]]:
         if not self.own:
@@ -216,7 +227,13 @@ class FakeSession:
         self.wrote_closed = self.wrote_closed or self.closed
         if self.fail_refresh:
             raise RuntimeError(self.fail_refresh)
+        if self.left is None and self.checked is None:
+            self._was_checked()
         return len(self._chunks)
+
+    def _was_checked(self) -> None:
+        if self.checked is None or self.path in self.checked:
+            self.checked = {**(self.checked or {}), self.path: time.time()}
 
     def warm(self) -> None:
         pass
@@ -262,6 +279,7 @@ class FakeSession:
         if self._fail_index:
             raise RuntimeError(self._fail_index)
         self._stored = True
+        self._was_checked()
         return len(self._chunks)
 
     def status(self) -> dict[str, object]:
@@ -279,8 +297,11 @@ class FakeSession:
             "missing": None,
         }
 
-    def keepers(self) -> heartbeat.Keepers:
-        return heartbeat.Keepers(self.servers)
+    def checks(self) -> dict[Path, float | None]:
+        if not self._stored:
+            return {}
+        old = {self.path: time.time() - 7200}
+        return old if self.checked is None else self.checked
 
     def held(self) -> int:
         return len(self._chunks) + self.below_chunks if self._stored else 0
@@ -499,31 +520,18 @@ def simulate(
     asyncio.run(go())
 
 
-def server(tree: Path = Path("/tree"), **status: Any) -> heartbeat.Status:
-    """Return the status of a live ish-daemon that keeps *tree*."""
-    return heartbeat.Status(tree=tree, pid=1, updated=time.time(), **status)
+def daemon_says(*trees: TreeState, **changes: Any) -> Any:
+    """Let the daemon of the test run, and say *trees* of its indexes."""
+    local: Any = bootstrap.build_daemon()
+    here = Path(sys.prefix)
+    state = DaemonState("1.2.3", 42, here, time.time() - 7200, "host", here, None)
+    local.runs(replace(state, trees=trees, **changes))
+    return local
 
 
-def at_step(tree: Path, step: Progress, **status: Any) -> heartbeat.Status:
-    """Return the status of a live ish-daemon of *tree* at *step* of its refresh."""
-    return server(
-        tree,
-        refreshing=str(step),
-        stage=step.stage,
-        done=step.done,
-        total=step.total,
-        step_tree=step.tree,
-        **status,
-    )
-
-
-def serve(tree: Path, **status: Any) -> heartbeat.Status:
-    """Write the status file of a live ish-daemon of *tree*, as the server does."""
-    written = heartbeat.Status(
-        tree=tree, pid=os.getpid(), updated=time.time(), **status
-    )
-    heartbeat.write(heartbeat.status_for(tree), written)
-    return written
+def at_step(tree: Path, step: Progress, **state: Any) -> TreeState:
+    """Return the state of *tree* while the daemon is at *step* of its refresh."""
+    return TreeState(tree, Phase.REFRESHING, step.stage, step.done, step.total, **state)
 
 
 async def ready(window: app.Window) -> None:
@@ -699,27 +707,11 @@ class TestStartup:
 
     def test_the_trees_view_shows_what_the_index_holds(self, tmp_path: Path) -> None:
         session = FakeSession()
-        session.servers = {Path("/tree"): server()}
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await user.should_see("2 chunks in 2 files", marker="tree")
             await user.should_see("python 2")
-            await user.should_see("ish-daemon keeps this index current.")
-
-        simulate(session, test, tmp_path)
-
-    def test_the_trees_view_counts_the_trees_a_server_keeps(
-        self, tmp_path: Path
-    ) -> None:
-        """The status takes the answer from keepers(), as a refresh does."""
-        session = FakeSession()
-        session.servers = {Path("/tree/a"): server(), Path("/tree/b"): None}
-
-        async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            await user.should_see("ish-daemon keeps 1 of 2 indexes current.")
-            await user.should_not_see("ish-daemon keeps this index current.")
 
         simulate(session, test, tmp_path)
 
@@ -3289,6 +3281,25 @@ class TestSetup:
             FakeSession(), test, tmp_path, install_targets=self.targets(completion)
         )
 
+    def test_the_service_shows_as_the_start_at_login(self, tmp_path: Path) -> None:
+        service = FakeTarget("service")
+
+        async def test(user: User, window: app.Window) -> None:
+            await window.setup_view.show_setup()
+            await user.should_see(marker="setup-install-service")
+            await user.should_see("Start at login")
+            shown = [each.text for each in user.find(ui.label).elements]
+            assert "service" not in shown
+
+        simulate(FakeSession(), test, tmp_path, install_targets=self.targets(service))
+
+    def test_with_no_home_directory_a_path_shows_whole(self, monkeypatch) -> None:
+        def nowhere() -> Path:
+            raise RuntimeError("no home directory")
+
+        monkeypatch.setattr(Path, "home", nowhere)
+        assert home.tilde("The index of /srv/one") == "The index of /srv/one"
+
     def test_a_path_of_the_home_directory_shows_from_the_tilde(
         self, tmp_path: Path
     ) -> None:
@@ -3346,86 +3357,266 @@ class TestSetup:
         assert window.setup_view._targets is installs.targets
 
 
-class TestService:
+class TestDaemonCard:
+    """The card asks the daemon, and its buttons do what the commands do."""
+
     @pytest.fixture()
     def home(self, tmp_path: Path, monkeypatch) -> Path:
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
         monkeypatch.setenv("PATH", "/usr/bin")
         (tmp_path / "fw").mkdir()
         return tmp_path
 
-    async def shown(self, user: User, window: app.Window) -> None:
-        window.tabs.set_value("trees")
-        await window.trees_view.service.show_service()
+    @pytest.fixture()
+    def calls(self, monkeypatch) -> list[str]:
+        """Record each function of ``ish daemon`` that a button calls."""
+        made: list[str] = []
+        for action, (work, doing) in list(daemon.ACTIONS.items()):
 
-    def test_the_state_and_the_buttons_it_allows(self, home: Path) -> None:
-        manager = FakeService()
+            def act(say, action=action) -> None:
+                made.append(action)
+                say(f"Did the {action}.")
+
+            assert work.__module__ == control.__name__
+            monkeypatch.setitem(daemon.ACTIONS, action, (act, doing))
+        return made
+
+    async def shown(self, user: User, window: app.Window) -> daemon.DaemonCard:
+        window.tabs.set_value("trees")
+        card = window.trees_view.daemon
+        with user:
+            await card.ask()
+            await card.show()
+        return card
+
+    def offered(self, card: daemon.DaemonCard) -> set[str]:
+        return {action for action, each in card._buttons.items() if each.visible}
+
+    def test_a_daemon_that_runs_says_which_one(self, home: Path) -> None:
+        daemon_says(started_by="service")
+        bootstrap.build_watch_list().add(home / "fw")
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert card.title.text == "ish daemon is running"
+            assert card.detail.text == (
+                "ish 1.2.3, started 2 h ago by the service of the user · Watches 1 tree"
+            )
+            assert not card.problem.visible
+            assert self.offered(card) == {"stop", "restart"}
+            assert "process 42" in card.about.text
+            assert "ish-level-ok" in card.dot.classes
+
+        simulate(FakeSession(), test, home)
+
+    def test_another_install_and_the_last_problem_show(self, home: Path) -> None:
+        problem = Problem(ProblemKind.DISK, {"said": "no space left"})
+        failed = TreeState(home / "fw", problem=problem)
+        daemon_says(TreeState(home), failed, prefix=home / "other")
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert f"Runs from {home / 'other'}" in card.detail.text
+            assert card.problem.visible
+            assert card.problem.text.startswith("fw: ")
+            assert "no space left" in card.problem.text
+            assert "ish-level-warn" in card.dot.classes
+
+        simulate(FakeSession(), test, home)
+
+    def test_a_service_of_an_older_ish_says_what_to_run(self, home: Path) -> None:
+        daemon_says().old_service = "0.1.0"
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert card.problem.text.startswith("The service starts ish 0.1.0")
+
+        simulate(FakeSession(), test, home)
+
+    def test_with_no_daemon_the_card_offers_a_start(self, home: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert card.title.text == "No ish daemon runs"
+            assert card.detail.text == (
+                "The next search or Refresh starts one · Watches 0 trees"
+            )
+            assert self.offered(card) == {"start"}
+
+        simulate(FakeSession(), test, home)
+
+    @pytest.mark.parametrize(
+        ("kind", "fields", "said"),
+        [
+            (Absence.SILENT, {"pid": 7, "seconds": 5}, "it gave no answer in 5 s"),
+            (Absence.LOST, {"pid": 7}, "closed the connection with no answer"),
+            (Absence.NEWER, {"version": "9.0.0", "this": "1"}, "runs ish 9.0.0"),
+            (Absence.UNLIKE, {"version": "0.1", "this": "1"}, "runs ish 0.1"),
+        ],
+        ids=["silent", "dead", "newer", "older"],
+    )
+    def test_a_daemon_that_the_window_cannot_use_shows_as_such(
+        self, home: Path, kind: Absence, fields: dict[str, Any], said: str
+    ) -> None:
+        local: Any = bootstrap.build_daemon()
+        local.absent = NoDaemon(kind, fields)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            card = await self.shown(user, window)
+            assert card.title.text == "This window cannot use the ish daemon"
+            assert said in card.problem.text
+            assert self.offered(card) == {"stop", "restart"}
+            window.tabs.set_value("search")
+            await window.search_view.search_now("alpha")
+            assert labels(window) == ["alpha"]
+
+        simulate(FakeSession(), test, home)
+
+    def test_a_silent_daemon_holds_no_loop(self, home: Path) -> None:
+        """The call runs on a thread of its own, so Search and the lists go on."""
+        asked, answers = threading.Event(), threading.Event()
+        local: Any = daemon_says()
+
+        def status(trees: Sequence[Path] | None = None) -> DaemonState:
+            asked.set()
+            assert answers.wait(THREAD_SECONDS)
+            raise NoDaemon(Absence.SILENT, {"pid": 7, "seconds": 5})
+
+        local.status = status
+
+        async def test(user: User, window: app.Window) -> None:
+            await until(asked.is_set, "never asked", THREAD_SECONDS)
+            card = window.trees_view.daemon
+            try:
+                await ready(window)
+                await window.search_view.search_now("alpha")
+                assert labels(window) == ["alpha"]
+                await card.show()
+                assert card.title.text == "Asking the ish daemon..."
+            finally:
+                answers.set()
+            await until(lambda: "cannot use" in card.title.text, "no answer", 20.0)
+
+        simulate(FakeSession(), test, home)
+
+    @pytest.mark.parametrize("action", ["start", "stop", "restart"])
+    def test_a_button_calls_the_function_of_its_command(
+        self, home: Path, calls: list[str], action: str
+    ) -> None:
+        if action != "start":
+            daemon_says()
 
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
-            await user.should_see("Not installed", marker="service-state")
-            await user.should_see("No tree yet")
-            # A service with no tree kept the home directory of the user.
-            assert not window.trees_view.service._service_buttons["install"].enabled
+            user.find(marker=f"daemon-{action}").click()
+            await user.should_see(f"Did the {action}.", retries=100)
+            assert calls == [action]
+            if action == "stop":
+                await user.should_see(daemon.STARTS_AGAIN)
+            else:
+                await user.should_not_see(daemon.STARTS_AGAIN, retries=1)
+
+        simulate(FakeSession(), test, home)
+
+    def test_a_second_click_does_nothing_while_the_first_one_works(
+        self, home: Path, monkeypatch
+    ) -> None:
+        daemon_says()
+        begun, ends = threading.Event(), threading.Event()
+        made: list[int] = []
+
+        def stop(say) -> None:
+            made.append(1)
+            begun.set()
+            ends.wait(THREAD_SECONDS)
+
+        monkeypatch.setitem(daemon.ACTIONS, "stop", (stop, "Stopping it..."))
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
             with user:
-                await window.trees_view.service.change_served(add=[str(home / "fw")])
-            enabled = {
-                a: b.enabled
-                for a, b in window.trees_view.service._service_buttons.items()
-            }
-            assert enabled == {
-                "install": True,
-                "uninstall": False,
-                "start": False,
-                "stop": False,
-                "restart": False,
-            }
-            user.find(marker="service-install").click()
-            for _ in range(50):
-                if manager.calls:
-                    break
-                await asyncio.sleep(0.02)
+                first = asyncio.create_task(card.act("stop"))
+                await until(begun.is_set, "never began", THREAD_SECONDS)
+                await card.act("stop")
+                # A tick during the stop keeps what the card does.
+                await card.ask()
+            assert card.title.text == "Stopping it..."
+            assert not any(each.enabled for each in card._buttons.values())
+            ends.set()
+            await first
+            assert made == [1]
+            assert all(each.enabled for each in card._buttons.values())
+
+        simulate(FakeSession(), test, home)
+
+    def test_a_stop_that_fails_says_why(self, home: Path, monkeypatch) -> None:
+        daemon_says()
+
+        def stop(say) -> None:
+            raise control.CannotStop("It still runs.")
+
+        monkeypatch.setitem(daemon.ACTIONS, "stop", (stop, "Stopping it..."))
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            with user:
+                await card.act("stop")
+            await user.should_see("It still runs.")
+            await user.should_not_see(daemon.STARTS_AGAIN, retries=1)
+            assert card.title.text == "ish daemon is running"
+
+        simulate(FakeSession(), test, home)
+
+    def test_the_login_switch_installs_and_removes_the_service(
+        self, home: Path
+    ) -> None:
+        manager = FakeService()
+        bootstrap.build_watch_list().add(home / "fw")
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert (card.login.value, card.login.text) == (False, "Start at login")
+            user.find(marker="daemon-login").click()
+            await user.should_see("Installed. The service starts now", retries=100)
             assert manager.calls == [("install", "/usr/bin")]
-            await window.trees_view.service.show_service()
-            await user.should_see("Installed, running", marker="service-state")
-            assert window.trees_view.service._service_buttons["stop"].enabled
-            state = window.trees_view.service.service_state.classes
-            assert {"ish-pill", "ish-level-ok"} <= set(state)
+            await until(lambda: card._at_login, "never read again")
+            assert card.login.value
+            user.find(marker="daemon-login").click()
+            await user.should_see("Removed the service.", retries=100)
+            assert manager.calls[1:] == [("uninstall",)]
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
-    def test_install_enables_a_disabled_service(self, home: Path) -> None:
+    def test_a_disabled_service_does_not_start_at_login(self, home: Path) -> None:
         """Install stayed off for a disabled unit, which never started at login."""
         manager = FakeService(ServiceState(True, False, True))
+        bootstrap.build_watch_list().add(home / "fw")
 
         async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert not card.login.value
             with user:
-                await window.trees_view.service.change_served(add=[str(home / "fw")])
-            await user.should_see(
-                "Installed, running, does not start at login", marker="service-state"
-            )
-            assert window.trees_view.service._service_buttons["install"].enabled
+                await card.at_login(True)
+            assert manager.calls == [("install", "/usr/bin")]
+            assert card.login.value
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
-    def test_a_stopped_service_offers_start(self, home: Path) -> None:
-        manager = FakeService(ServiceState(True, True, False))
-
-        async def test(user: User, window: app.Window) -> None:
-            await self.shown(user, window)
-            await user.should_see("Installed, stopped", marker="service-state")
-            assert window.trees_view.service._service_buttons["start"].enabled
-
-        simulate(FakeSession(), test, home, service_manager=manager)
-
-    def test_a_step_the_system_refuses_says_why(self, home: Path) -> None:
+    @pytest.mark.parametrize("why", ["tree", "system"])
+    def test_a_refused_install_puts_the_switch_back(self, home: Path, why: str) -> None:
+        """A service with no tree kept the home directory of the user."""
         manager = FakeService(fail="no systemd")
+        said = "Add a folder first"
+        if why == "system":
+            bootstrap.build_watch_list().add(home / "fw")
+            said = "no systemd"
 
         async def test(user: User, window: app.Window) -> None:
-            with user:
-                await window.trees_view.service.service_action("start")
-            await user.should_see("no systemd")
+            card = await self.shown(user, window)
+            user.find(marker="daemon-login").click()
+            await user.should_see(said, retries=100)
+            await until(lambda: not card.login.value, "the switch stayed on")
+            assert manager.calls == []
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
@@ -3435,80 +3626,112 @@ class TestService:
                 raise RuntimeError("no systemctl")
 
         async def test(user: User, window: app.Window) -> None:
-            await self.shown(user, window)
-            await user.should_see("Cannot read the service: no systemctl")
+            card = await self.shown(user, window)
+            assert card.login.text == (
+                "Start at login: cannot read the service: no systemctl"
+            )
+            assert not card.login.enabled
 
         simulate(FakeSession(), test, home, service_manager=Broken())
 
+    def test_a_list_that_cannot_be_read_says_so(self, home: Path, monkeypatch) -> None:
+        def broken() -> list[Path]:
+            raise ConfigError("line 3 is no TOML")
+
+        async def test(user: User, window: app.Window) -> None:
+            monkeypatch.setattr(services, "watched", broken)
+            card = await self.shown(user, window)
+            assert "line 3 is no TOML" in card.login.text
+            assert not card.login.enabled
+
+        simulate(FakeSession(), test, home)
+
+    def test_manage_lists_what_the_daemon_watches(self, home: Path) -> None:
+        watched = home / "fw"
+        behind = TreeState(watched, Phase.WAITING, behind=(home / "one",))
+        daemon_says(behind)
+        for name in ("gone", "other", "fw"):
+            (home / name).mkdir(exist_ok=True)
+            bootstrap.build_watch_list().add(home / name)
+        (home / "gone").rmdir()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            window.tabs.set_value("trees")
+            card = window.trees_view.daemon
+            user.find(marker="daemon-manage").click()
+            await until(lambda: card.dialog.value, "the dialog never opened")
+            await until(lambda: len(card.watched) == 3, "the list was never read")
+            await user.should_see(places.GONE, marker="watched-state")
+            await user.should_see(
+                "No word of the ish daemon about this folder", marker="watched-state"
+            )
+            said = control.index_line(behind, time.time())
+            await user.should_see(said, marker="watched-state")
+
+        simulate(FakeSession(), test, home)
+
     def test_trees_are_added_refreshed_and_removed(self, home: Path) -> None:
-        manager = FakeService(ServiceState(True, True, True))
         session = FakeSession()
         session.path = home / "fw"
-
-        async def test(user: User, window: app.Window) -> None:
-            await self.shown(user, window)
-            with user:
-                await window.trees_view.service.change_served(
-                    add=[str(window.session.path)]
-                )
-            await user.should_see("not kept current", marker="served-state")
-            # The daemon reads the list again by itself.
-            assert manager.calls == []
-            user.find(marker="served-refresh").click()
-            for _ in range(50):
-                if heartbeat.nudge_for(home / "fw").exists():
-                    break
-                await asyncio.sleep(0.02)
-            assert heartbeat.nudge_for(home / "fw").exists()
-            user.find(marker="served-remove").click()
-            for _ in range(50):
-                if not services.watched():
-                    break
-                await asyncio.sleep(0.02)
-            assert services.watched() == []
-
-        simulate(session, test, home, service_manager=manager)
-
-    @pytest.mark.parametrize(
-        ("state", "daemon", "calls"),
-        [
-            (ServiceState(True, True, False), False, [("start",)]),
-            (ServiceState(True, True, False), True, []),
-            (ServiceState(True, True, True), False, []),
-            (ServiceState(False, False, False), False, []),
-        ],
-    )
-    def test_a_new_path_starts_a_stopped_service_alone(
-        self, home: Path, state: ServiceState, daemon: bool, calls: list[tuple]
-    ) -> None:
-        """A service with no path at login ended, and the next path kept it so."""
-        manager = FakeService(state)
+        local = daemon_says()
         lock = bootstrap.build_daemon_lock()
-        assert not daemon or lock.take()
+        assert lock.take()
 
         async def test(user: User, window: app.Window) -> None:
-            with user:
-                await window.trees_view.keep(home / "fw", True)
-                assert manager.calls == calls
-                await window.trees_view.keep(home / "fw", False)
-                await window.trees_view.keep(home / "gone", True)
-            assert services.watched() == []
-            # A path that goes needs no daemon, and neither does one refused.
-            assert manager.calls == calls
+            card = await self.shown(user, window)
+            await user.should_see("No tree yet")
+            user.find(marker="watch-this").click()
+            # The daemon reads the list again by itself.
+            await user.should_see(services.TAKES_IT, retries=100)
+            assert services.watched() == [home / "fw"]
+            assert local.stopped == []
+            await until(lambda: card.watched == [home / "fw"], "never listed")
+            before = session.indexed
+            user.find(marker="watched-refresh").click()
+            await until(lambda: session.indexed > before, "never refreshed")
+            user.find(marker="watched-remove").click()
+            await until(lambda: not services.watched(), "never removed")
 
-        simulate(FakeSession(), test, home, service_manager=manager)
+        simulate(session, test, home)
         lock.free()
 
-    def test_a_stopped_service_that_does_not_start_says_why(self, home: Path) -> None:
-        manager = FakeService(ServiceState(True, True, False), fail="no systemd")
+    @pytest.mark.parametrize("running", [False, True])
+    def test_a_new_path_starts_a_daemon_when_none_runs(
+        self, home: Path, calls: list[str], running: bool
+    ) -> None:
+        lock = bootstrap.build_daemon_lock()
+        assert not running or lock.take()
+        expected = [] if running else ["start"]
 
         async def test(user: User, window: app.Window) -> None:
             with user:
-                await window.trees_view.keep(home / "fw", True)
+                await window.trees_view.watch(home / "fw", True)
+                assert calls == expected
+                await window.trees_view.watch(home / "fw", False)
+                await window.trees_view.watch(home / "gone", True)
+            assert services.watched() == []
+            # A path that goes needs no daemon, and neither does one refused.
+            assert calls == expected
+
+        simulate(FakeSession(), test, home)
+        lock.free()
+
+    def test_a_daemon_that_does_not_start_says_why(
+        self, home: Path, monkeypatch
+    ) -> None:
+        def start(say) -> None:
+            raise NoDaemon(Absence.UNSTARTED, {"said": "no systemd"})
+
+        monkeypatch.setitem(daemon.ACTIONS, "start", (start, "Starting it..."))
+
+        async def test(user: User, window: app.Window) -> None:
+            with user:
+                await window.trees_view.watch(home / "fw", True)
             await user.should_see("no systemd")
             assert services.watched() == [home / "fw"]
 
-        simulate(FakeSession(), test, home, service_manager=manager)
+        simulate(FakeSession(), test, home)
 
     @pytest.mark.parametrize(
         ("folder", "said"), [("fw", services.TAKES_IT), ("gone", "is no folder")]
@@ -3528,46 +3751,33 @@ class TestService:
                 del row
                 gc.collect()
                 with slot:
-                    card = window.trees_view.service
-                    await card.change_served(add=[str(home / folder)])
+                    card = window.trees_view.daemon
+                    await card.change_watched(add=[str(home / folder)])
             await user.should_see(said)
 
         simulate(FakeSession(), test, home)
         lock.free()
 
-    def test_a_typed_folder_is_added_and_a_wrong_one_refused(self, home: Path) -> None:
+    def test_a_typed_folder_is_added_and_a_wrong_one_refused(
+        self, home: Path, calls: list[str]
+    ) -> None:
         async def test(user: User, window: app.Window) -> None:
-            await self.shown(user, window)
-            window.trees_view.service.serve_path.set_value(str(home / "gone"))
+            card = await self.shown(user, window)
+            card.watch_path.set_value(str(home / "gone"))
             with user:
-                await window.trees_view.service._serve_typed()
+                await card._watch_typed()
             await user.should_see("is no folder")
-            window.trees_view.service.serve_path.set_value("  ")
+            card.watch_path.set_value("  ")
             with user:
-                await window.trees_view.service._serve_typed()
-            window.trees_view.service.serve_path.set_value(str(home / "fw"))
+                await card._watch_typed()
+            card.watch_path.set_value(str(home / "fw"))
             with user:
-                await window.trees_view.service._serve_typed()
+                await card._watch_typed()
             assert services.watched() == [home / "fw"]
 
         simulate(FakeSession(), test, home)
 
-    def test_a_server_started_outside_the_service_is_named(
-        self, home: Path, monkeypatch
-    ) -> None:
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-        heartbeat.write(
-            heartbeat.status_for(home / "fw"),
-            heartbeat.Status(tree=home / "fw", pid=7, updated=time.time()),
-        )
-
-        async def test(user: User, window: app.Window) -> None:
-            await self.shown(user, window)
-            await user.should_see("ish-daemon 7, waiting, started outside the service")
-
-        simulate(FakeSession(), test, home)
-
-    def test_the_picker_adds_a_tree(self, home: Path) -> None:
+    def test_the_picker_adds_a_tree(self, home: Path, calls: list[str]) -> None:
         answers = [home / "fw", None]
 
         async def choose(start: Path) -> Path | None:
@@ -3575,14 +3785,11 @@ class TestService:
 
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
-            user.find(marker="serve-browse").click()
-            for _ in range(50):
-                if services.watched():
-                    break
-                await asyncio.sleep(0.02)
+            user.find(marker="watch-browse").click()
+            await until(lambda: bool(services.watched()), "never added")
             assert services.watched() == [home / "fw"]
             with user:
-                await window.trees_view.service._serve_browse()
+                await window.trees_view.daemon._watch_browse()
 
         simulate(FakeSession(), test, home, choose_folder=choose, native=True)
 
@@ -3609,7 +3816,7 @@ class TestService:
     ) -> None:
         monkeypatch.setattr(bootstrap, "build_service_manager", lambda: "the manager")
         window = app.Window(FakeSession(), config_path=tmp_path / "c.toml")
-        assert window.trees_view.service._services == "the manager"
+        assert window.trees_view.daemon._service._manager() == "the manager"
 
 
 class Desk:
@@ -4683,6 +4890,30 @@ class TestUpdate:
 
         simulate(FakeSession(), test, tmp_path, find_update=broken)
 
+    @pytest.mark.parametrize("done", [True, False])
+    def test_what_the_update_says_of_the_daemon_shows(
+        self, tmp_path, monkeypatch, done: bool
+    ) -> None:
+        """The button calls the function of ``ish update``, which ends the daemon."""
+
+        def apply(found, *, say, warn) -> bool:
+            assert found is self.FOUND
+            say("Asked for a start of the ish daemon.")
+            warn("The update goes on with the ish daemon as it is.")
+            return done
+
+        monkeypatch.setattr(updates, "apply", apply)
+
+        async def test(user: User, window: app.Window) -> None:
+            await self.offered(user, window)
+            with user:
+                await window.run_update()
+            await user.should_see("Asked for a start of the ish daemon.")
+            await user.should_see("The update goes on with the ish daemon as it is.")
+            await user.should_see("Updated to ish" if done else "The update failed.")
+
+        simulate(FakeSession(), test, tmp_path, find_update=lambda: self.FOUND)
+
     def test_the_default_asks_the_update_module(self, tmp_path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await window.look_for_update()
@@ -4875,8 +5106,8 @@ class TestRail:
             assert window.toggle.props["aria-label"] == "Theme"
             (more,) = user.find(marker="tree-menu").elements
             assert more.props["aria-label"] == "More for tree"
-            (keep,) = user.find(marker="keep").elements
-            assert keep.props["aria-label"] == "Keep tree current"
+            (keep,) = user.find(marker="watch").elements
+            assert keep.props["aria-label"] == "Watch tree"
 
         simulate(FakeSession(), test, tmp_path)
 
@@ -4958,11 +5189,11 @@ class TestSetupFlow:
 class TestFreshPill:
     """The status line shows how fresh the open tree is, and opens Trees."""
 
-    def test_a_kept_tree_is_up_to_date_and_the_pill_opens_trees(
+    def test_a_tree_checked_just_now_is_up_to_date_and_the_pill_opens_trees(
         self, tmp_path: Path
     ) -> None:
         session = FakeSession()
-        session.servers = {Path("/tree"): server(last_finished=time.time() - 120)}
+        session.checked = {Path("/tree"): time.time() - 100}
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
@@ -4994,66 +5225,6 @@ class TestFreshPill:
             await user.should_see("Embedded 1 of 2 chunks...", marker="status")
 
         simulate(FakeSession(), test, tmp_path)
-
-
-class TestServiceCard:
-    """The Service view became a card of Trees, with a dialog for the rest."""
-
-    @pytest.mark.parametrize(
-        ("state", "title", "step"),
-        [
-            (ServiceState(True, True, True), "ish daemon is running", "restart"),
-            (ServiceState(True, True, False), "ish daemon is stopped", "start"),
-            (ServiceState(True, False, True), "ish daemon is running", "install"),
-            (ServiceState(False, False, False), "not installed", "install"),
-        ],
-    )
-    def test_the_card_says_how_the_service_stands(
-        self, tmp_path: Path, state: ServiceState, title: str, step: str
-    ) -> None:
-        manager = FakeService(state)
-
-        async def test(user: User, window: app.Window) -> None:
-            card = window.trees_view.service
-            with user:
-                await card.show_service()
-            await user.should_see(title, marker="service-title")
-            await user.should_see(step.capitalize(), marker="service-next")
-            assert card._next_action == step
-
-        simulate(FakeSession(), test, tmp_path, service_manager=manager)
-
-    def test_the_next_step_runs_and_manage_opens_the_dialog(
-        self, tmp_path: Path
-    ) -> None:
-        manager = FakeService(ServiceState(True, True, True))
-
-        async def test(user: User, window: app.Window) -> None:
-            card = window.trees_view.service
-            with user:
-                await card.show_service()
-            await user.should_see("runs at login", marker="service-detail")
-            user.find(marker="service-next").click()
-            await until(lambda: manager.calls == [("restart",)], "no restart")
-            assert not card.dialog.value
-            user.find(marker="service-manage").click()
-            await until(lambda: card.dialog.value, "the dialog never opened")
-
-        simulate(FakeSession(), test, tmp_path, service_manager=manager)
-
-    def test_a_service_that_cannot_be_read_says_so_in_the_card(
-        self, tmp_path: Path
-    ) -> None:
-        class Broken(FakeService):
-            def state(self) -> ServiceState:
-                raise RuntimeError("no systemctl")
-
-        async def test(user: User, window: app.Window) -> None:
-            with user:
-                await window.trees_view.service.show_service()
-            await user.should_see("The service cannot be read", marker="service-title")
-
-        simulate(FakeSession(), test, tmp_path, service_manager=Broken())
 
 
 class TestHealthCards:
@@ -5096,6 +5267,8 @@ class TestHealthCards:
             await user.should_see("ollama does not answer", marker="embedder-title")
             await user.should_see("Every check passes.", marker="health-detail")
             await user.should_not_see(marker="health-fix")
+            # An empty row takes a gap, and moves All checks from the edge.
+            assert not window.trees_view.health.first_fix.visible
 
         simulate(FakeSession(), test, tmp_path, checks=checks)
 
@@ -5115,7 +5288,7 @@ class TestHealthCards:
 
 
 class TestTreeRows:
-    """Trees lists each tree of this machine, how fresh it is, and who keeps it."""
+    """Trees lists each tree of this machine, how fresh it is, and its Watch."""
 
     @pytest.fixture()
     def trees(self, tmp_path: Path) -> dict[str, Path]:
@@ -5131,10 +5304,8 @@ class TestTreeRows:
                 raise RuntimeError("locked")
             session = FakeSession(stored=tree != trees["empty"])
             session.path = tree
-            session.servers = {tree: None}
-            if tree == trees["embedding"]:
-                step = Progress(EMBED, 312, 488).within(tree, 1, 1)
-                session.servers = {tree: at_step(tree, step)}
+            if any(before.indexed for before in made if before.path == tree):
+                session.checked = {tree: time.time()}
             made.append(session)
             return session
 
@@ -5150,6 +5321,7 @@ class TestTreeRows:
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
         self.saved(tmp_path, trees)
+        daemon_says(at_step(trees["embedding"], Progress(EMBED, 312, 488)))
         made: list[FakeSession] = []
 
         async def test(user: User, window: app.Window) -> None:
@@ -5220,13 +5392,14 @@ class TestTreeRows:
             assert before.label == "Indexed"
             with user:
                 await view.build_index(trees["kept"])
-            assert trees["kept"] in view._refreshed
             after = view._shown(trees["kept"])
             assert after.label == "Up to date"
-            assert "the window refreshes it" not in after.detail
+            assert after.detail == "2 chunks · 0 s ago"
 
+        first = FakeSession()
+        first.owns[trees["kept"]] = 2
         simulate(
-            FakeSession(),
+            first,
             test,
             tmp_path,
             open_session=self.opener(trees, made),
@@ -5242,11 +5415,13 @@ class TestTreeRows:
             view = window.trees_view
             path = window.session.path
             await view.refresh()
-            assert path in view._refreshed
             assert view._shown(path).label == "Up to date"
             session._fail_index = "disk full"
+            problem = Problem(ProblemKind.DISK, {"said": "disk full"})
+            daemon_says(TreeState(path, problem=problem))
             await view.refresh()
-            assert path not in view._refreshed
+            await view.tick()
+            assert view._shown(path).label == "Index failed"
 
         simulate(session, test, tmp_path)
 
@@ -5256,6 +5431,8 @@ class TestTreeRows:
         def newer(tree: Path) -> FakeSession:
             session = FakeSession()
             session.path, session.left = tree, "A newer ish divided the files."
+            problem = Problem(ProblemKind.LEFT, {"said": session.left})
+            daemon_says(TreeState(tree, problem=problem))
             return session
 
         async def test(user: User, window: app.Window) -> None:
@@ -5288,7 +5465,7 @@ class TestTreeRows:
 
         simulate(FakeSession(), test, tmp_path, open_session=broken)
 
-    def test_the_switch_keeps_a_tree_current(
+    def test_the_switch_watches_a_tree(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
         gui_state.save(
@@ -5303,16 +5480,16 @@ class TestTreeRows:
             await until(lambda: bool(made), "the tree was never read")
             await asyncio.sleep(0.05)
             # The open tree comes first, and the other tree after it.
-            switches = sorted(user.find(marker="keep").elements, key=lambda e: e.id)
+            switches = sorted(user.find(marker="watch").elements, key=lambda e: e.id)
             assert [s.value for s in switches] == [False, False]
             with user:
-                await window.trees_view.keep(trees["kept"], True)
+                await window.trees_view.watch(trees["kept"], True)
             assert services.watched() == [trees["kept"]]
-            switches = sorted(user.find(marker="keep").elements, key=lambda e: e.id)
+            switches = sorted(user.find(marker="watch").elements, key=lambda e: e.id)
             assert [s.value for s in switches] == [False, True]
             assert window.settings_view._texts["watch_trees"] == str(trees["kept"])
             with user:
-                await window.trees_view.keep(trees["kept"], False)
+                await window.trees_view.watch(trees["kept"], False)
             assert services.watched() == []
 
         simulate(
@@ -5348,24 +5525,108 @@ class TestTreeRows:
             open_session=self.opener(trees, made),
         )
 
-    def test_a_tick_reads_a_tree_with_its_index_in_memory_once(
+    def test_the_menu_of_a_row_stays_while_the_age_changes(
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
-        """No server keeps such an index, so a live one of the path changes nothing."""
+        """A row drawn again at each tick closed its menu within two seconds."""
         tree = trees["kept"]
-        serve(tree, last_finished=time.time() - 60, refreshing="starting")
         gui_state.save(
             tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
         )
         made: list[FakeSession] = []
 
-        class InMemory(FakeSession):
-            def keepers(self) -> heartbeat.Keepers:
-                return heartbeat.Keepers({tree: None}, in_memory=True)
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(
+                lambda: not window.session.refreshing, "Never ended.", THREAD_SECONDS
+            )
+            view = window.trees_view
+            both = (window.session.path, tree)
+            await view.show_trees()
+            await view.show_tree_status()
+
+            async def tick(age: float, **state: Any) -> None:
+                checked = time.time() - age
+                daemon_says(*(TreeState(t, checked=checked, **state) for t in both))
+                await view.tick()
+
+            def menus() -> list[int]:
+                found = user.find(marker="tree-refresh").elements
+                return sorted(each.id for each in found)
+
+            await tick(3000)
+            opened = menus()
+            assert len(opened) == 2
+            for minutes in (40, 30):
+                await tick(minutes * 60)
+                # The text of each row changes in the same row.
+                await user.should_see(f"{minutes} min ago", retries=1)
+                for each in both:
+                    assert view._details[each].text == home.tilde(
+                        view._shown(each).detail
+                    )
+            assert menus() == opened
+            # A person can watch the tree in a terminal in the same two seconds.
+            view.daemon.watched = [tree]
+            await tick(1200)
+            assert len(set(menus()) - set(opened)) == 1
+            switches = user.find(marker="watch").elements
+            assert sorted(switch.value for switch in switches) == [False, True]
+            opened = menus()
+            # Another label is another row.
+            await tick(5)
+            assert set(menus()).isdisjoint(opened)
+            assert {view._shown(each).label for each in both} == {"Up to date"}
+
+        first = FakeSession()
+        first.checked = {first.path: None}
+        first.owns[tree] = 2
 
         def open_session(path: Path) -> FakeSession:
-            session = InMemory()
-            session.path = path
+            session = self.opener(trees, made)(path)
+            session.checked = {path: None}
+            return session
+
+        simulate(first, test, tmp_path, open_session=open_session)
+
+    def test_a_first_build_that_failed_can_start_again(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        tree = trees["empty"]
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        problem = Problem(ProblemKind.DISK, {"said": "disk full"})
+        made: list[FakeSession] = []
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_trees()
+            # The button says all of a tree with no index.
+            await user.should_see(marker="build-index")
+            assert tree not in view._details
+            daemon_says(TreeState(tree, problem=problem))
+            await view.tick()
+            await user.should_see(marker="fresh-detail", content="disk full")
+            await user.should_see(marker="build-index")
+
+        simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
+
+    def test_an_index_in_memory_shows_no_time(
+        self, tmp_path: Path, trees: dict[str, Path]
+    ) -> None:
+        """The daemon writes no such index, so a tick changes nothing."""
+        tree = trees["kept"]
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
+        )
+        daemon_says(TreeState(tree, Phase.WAITING))
+        made: list[FakeSession] = []
+
+        def open_session(path: Path) -> FakeSession:
+            session = FakeSession()
+            session.path, session.checked = path, {}
             made.append(session)
             return session
 
@@ -5374,12 +5635,11 @@ class TestTreeRows:
             view = window.trees_view
             await view.show_trees()
             opened = len(made)
-            shown = view._fresh[tree]
-            await view.tick()
-            assert view._fresh[tree] == shown
-            assert not shown.moving
-            serve(tree, last_finished=time.time())
-            await view.tick()
+            for checked in (None, time.time()):
+                daemon_says(TreeState(tree, checked=checked))
+                await view.tick()
+                shown = view._shown(tree)
+                assert (shown.label, shown.detail) == ("Up to date", "2 chunks")
             assert len(made) == opened
 
         simulate(FakeSession(), test, tmp_path, open_session=open_session)
@@ -5388,8 +5648,8 @@ class TestTreeRows:
         self, tmp_path: Path, trees: dict[str, Path]
     ) -> None:
         """A tree up to date showed no refresh of its server until Trees opened."""
-        tree = trees["kept"]
-        serve(tree, last_finished=time.time() - 60)
+        tree, old = trees["kept"], time.time() - 7200
+        before = daemon_says(TreeState(tree, checked=old))
         gui_state.save(
             tmp_path / "state" / "gui.json", gui_state.State(trees=[str(tree)])
         )
@@ -5398,7 +5658,7 @@ class TestTreeRows:
         def open_session(path: Path) -> FakeSession:
             session = FakeSession()
             session.path = path
-            session.servers = {path: heartbeat.read(heartbeat.status_for(path))}
+            session.checked = {path: before.state.trees[0].checked}
             made.append(session)
             return session
 
@@ -5406,35 +5666,35 @@ class TestTreeRows:
             await ready(window)
             view = window.trees_view
             await view.show_trees()
-            await user.should_see("Up to date", marker="fresh")
+            assert view._shown(tree).label == "Indexed"
             opened = len(made)
-            # The tick reads the status files, and opens no session.
+            # The tick asks the daemon, and opens no session.
             await view.tick()
             assert len(made) == opened
-            serve(tree, last_finished=time.time() - 60, refreshing="starting")
+            daemon_says(TreeState(tree, Phase.REFRESHING, "refresh", checked=old))
             await view.tick()
             await user.should_see("Refreshing", marker="fresh")
-            step = Progress(EMBED, 3, 9).within(tree, 1, 1)
-            serve(
-                tree,
-                last_finished=time.time() - 60,
-                refreshing=str(step),
-                stage=step.stage,
-                done=step.done,
-                total=step.total,
-                step_tree=tree,
-            )
+            daemon_says(at_step(tree, Progress(EMBED, 3, 9), checked=old))
             await view.tick()
             await user.should_see("Embedding 3 of 9", marker="fresh")
             assert len(made) == opened
-            # A refresh that ends changes what the index holds: read it.
-            serve(tree, last_finished=time.time())
+            # A round that changed no chunk moves the time of the check alone.
+            daemon_says(TreeState(tree, checked=time.time()))
+            await view.tick()
+            assert len(made) == opened
+            assert view._shown(tree).detail == "2 chunks · 0 s ago"
+            # One that changed the index changes what it holds: read it.
+            daemon_says(TreeState(tree, checked=time.time(), chunks_changed=4))
             await view.tick()
             assert len(made) == opened + 1
             await user.should_see("Up to date", marker="fresh")
             await user.should_not_see("Embedding 3 of 9")
+            await view.tick()
+            assert len(made) == opened + 1
 
-        simulate(FakeSession(), test, tmp_path, open_session=open_session)
+        first = FakeSession()
+        first.owns[tree] = 2
+        simulate(first, test, tmp_path, open_session=open_session)
 
     def test_a_folder_that_is_gone_can_be_forgotten(
         self, tmp_path: Path, trees: dict[str, Path]
@@ -5455,7 +5715,7 @@ class TestTreeRows:
             await user.should_not_see(marker="build-index")
             assert len(user.find(marker="tree-refresh").elements) == 1
             # The open tree has its switch, and the gone folder none.
-            assert len(user.find(marker="keep").elements) == 1
+            assert len(user.find(marker="watch").elements) == 1
             assert made == []
             # Each row offers to remove its tree, the open one too.
             assert len(user.find(marker="tree-forget").elements) == 2
@@ -5521,14 +5781,14 @@ class TestTreeRows:
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
 
 
-class TestTheStatusLineFollowsTheServer:
+class TestTheStatusLineFollowsTheDaemon:
     """The pill of the status line moved only when Trees opened again."""
 
     def test_the_pill_follows_a_refresh_while_search_shows(
         self, tmp_path: Path
     ) -> None:
         session = FakeSession()
-        session.servers = {Path("/tree"): server(last_finished=time.time() - 60)}
+        session.checked = {Path("/tree"): time.time() - 60}
         statuses: list[int] = []
         counted = session.status
 
@@ -5541,20 +5801,16 @@ class TestTheStatusLineFollowsTheServer:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             assert window.tabs.value == "search"
-            await until(lambda: bool(statuses), "the status was never read")
+            await until(lambda: len(statuses) == 2, "the status was never read")
             await user.should_see("Up to date", marker="fresh-label")
             read = len(statuses)
-            step = Progress(EMBED, 1, 2).within(Path("/tree"), 1, 1)
-            session.servers = {
-                Path("/tree"): at_step(
-                    Path("/tree"), step, last_finished=time.time() - 60
-                )
-            }
+            daemon_says(at_step(Path("/tree"), Progress(EMBED, 1, 2)))
             await window.trees_view.tick()
             await user.should_see("Embedding 1 of 2", marker="fresh-label")
             assert len(statuses) == read
             # The refresh ends, so the window reads the count again.
-            session.servers = {Path("/tree"): server(last_finished=time.time())}
+            ended = TreeState(Path("/tree"), checked=time.time(), chunks_changed=1)
+            daemon_says(ended)
             await window.trees_view.tick()
             await until(lambda: len(statuses) > read, "the count was never read")
             await user.should_see("Up to date", marker="fresh-label")
@@ -5568,7 +5824,7 @@ class TestTheStatusLineFollowsTheServer:
         session = FakeSession()
         session.path = Path("/tree/sub")
         holder = Path("/tree")
-        session.servers = {holder: server(holder, last_finished=time.time() - 60)}
+        session.checked = {holder: time.time() - 60}
         statuses: list[int] = []
         counted = session.status
 
@@ -5580,17 +5836,14 @@ class TestTheStatusLineFollowsTheServer:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            await until(lambda: bool(statuses), "the status was never read")
+            await until(lambda: len(statuses) == 2, "the status was never read")
             await user.should_see("Up to date", marker="fresh-label")
             read = len(statuses)
-            step = Progress(EMBED, 1, 2).within(holder, 1, 1)
-            session.servers = {
-                holder: at_step(holder, step, last_finished=time.time() - 60)
-            }
+            daemon_says(at_step(holder, Progress(EMBED, 1, 2)))
             await window.trees_view.tick()
             await user.should_see("Refreshing tree", marker="fresh-label")
             assert len(statuses) == read
-            session.servers = {holder: server(holder, last_finished=time.time())}
+            daemon_says(TreeState(holder, checked=time.time(), chunks_changed=1))
             await window.trees_view.tick()
             await until(lambda: len(statuses) > read, "the count was never read")
             await user.should_see("Up to date", marker="fresh-label")
@@ -5711,29 +5964,6 @@ class TestTheWindowRefreshesBehindItsViews:
         finally:
             session.refresh_hold.set()
 
-    @pytest.mark.parametrize("read", [False, True], ids=["first", "again"])
-    def test_a_row_of_an_index_that_a_server_leaves_is_not_kept(
-        self, tmp_path: Path, read: bool
-    ) -> None:
-        """The row said "Up to date" of an index that nothing refreshes."""
-        from ish.interfaces.gui.trees import UNREAD, Read
-
-        other = tmp_path / "other"
-        other.mkdir()
-
-        async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            view = window.trees_view
-            view._listed = [other]
-            if read:
-                view._reads[other] = Read(UNREAD, 2, ((other, other),))
-            serve(other)
-            assert view._read_servers()[1][other][0].kept == {other}
-            serve(other, left={other: "why"})
-            assert view._read_servers()[1][other][0].unkept == [other]
-
-        simulate(FakeSession(), test, tmp_path)
-
     @pytest.mark.parametrize("asked", [False, True], ids=["opened", "refresh"])
     def test_an_index_that_ish_must_not_write_is_no_failure(
         self, tmp_path: Path, asked: bool
@@ -5753,7 +5983,7 @@ class TestTheWindowRefreshesBehindItsViews:
                 with user:
                     await window.trees_view.refresh()
                 assert window.status.text == session.left
-                window.trees_view._show_open(session.keepers())
+                await window.trees_view.tick()
             await user.should_see(marker="fresh-label", content="Left as it is")
             assert "2 chunks" in window.status.text or asked
 
@@ -6219,7 +6449,7 @@ class TestRemoveATree:
             # The tree stays open, and nothing builds the index again.
             assert window.session is session
             assert session.indexed == 0
-            assert not window.trees_view._own[Path("/tree")]
+            assert not window.trees_view._reads[Path("/tree")].own
 
         simulate(session, test, tmp_path)
 
@@ -6247,69 +6477,52 @@ class TestRemoveATree:
 
         simulate(session, test, tmp_path)
 
-    def test_a_server_that_keeps_the_tree_refuses_the_delete(
-        self, tmp_path: Path
+    @pytest.fixture()
+    def indexed(self, tmp_path: Path, monkeypatch) -> Path:
+        """A tree with an index of its own, in the directories of the test."""
+        from tests.paused_refresh import StubEmbedder
+
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: StubEmbedder()
+        )
+        tree = tmp_path / "proj"
+        tree.mkdir()
+        (tree / "a.py").write_text("def alpha():\n    return 1\n")
+        with Ish(tree) as first:
+            first.index()
+        return tree
+
+    @pytest.mark.parametrize("opened", [True, False], ids=["open", "row"])
+    @pytest.mark.parametrize("why", ["watched", "held"])
+    def test_an_index_that_must_stay_refuses_the_delete(
+        self, tmp_path: Path, indexed: Path, why: str, opened: bool
     ) -> None:
-        session = FakeSession()
-        session.kept = server(Path("/tree"))
+        """Delete says what ``ish --forget`` says."""
+        from ish.adapters.vector_store.sqlite import writing
+
+        file = bootstrap.catalog(Settings()).path_for(indexed)
+        held: Any = contextlib.nullcontext()
+        said = is_watched(indexed)
+        if why == "watched":
+            bootstrap.build_watch_list().add(indexed)
+        else:
+            held = writing(file, indexed)
+            said = "Cannot delete the index of proj: "
+        session: Any = Ish(indexed) if opened else FakeSession()
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            with user:
-                await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Stop the daemon first.")
-            await user.should_not_see("Turn off Keep current")
-            assert session.forgotten == 0
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            with user, held:
+                await window.trees_view.delete_index(indexed)
+            await user.should_see(said)
+            assert file.exists()
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
 
-        simulate(session, test, tmp_path)
-
-    def test_a_server_that_leaves_the_index_refuses_the_delete(
-        self, tmp_path: Path
-    ) -> None:
-        """The server builds an index again once the one it leaves is gone."""
-        session = FakeSession()
-        session.kept = replace(server(Path("/tree")), left={Path("/tree"): "why"})
-
-        async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            with user:
-                await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Stop the daemon first.")
-            await user.should_not_see("keeps tree current")
-            assert session.forgotten == 0
-
-        simulate(session, test, tmp_path)
-
-    def test_a_server_that_keeps_a_parent_refuses_the_delete(
-        self, tmp_path: Path
-    ) -> None:
-        session = FakeSession()
-        session.kept = server(Path("/"))
-
-        async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            with user:
-                await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Stop the daemon first.")
-            await user.should_not_see("would build its index again")
-            assert session.forgotten == 0
-
-        simulate(session, test, tmp_path)
-
-    def test_a_tree_that_watch_trees_names_refuses_the_delete(
-        self, tmp_path: Path
-    ) -> None:
-        session = FakeSession()
-
-        async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            window.trees_view.service.served = [Path("/tree")]
-            with user:
-                await window.trees_view.delete_index(Path("/tree"))
-            await user.should_see("Turn off Keep current for it first.")
-            assert session.forgotten == 0
-
-        simulate(session, test, tmp_path)
+        try:
+            simulate(session, test, tmp_path, open_session=Ish)
+        finally:
+            session.close()
 
     def test_a_failed_delete_says_why(self, tmp_path: Path) -> None:
         session = FakeSession(stored=True, own=False)
@@ -6360,7 +6573,7 @@ class TestRemoveATree:
             await ready(window)
             window.tabs.set_value("trees")
             with user:
-                await window.trees_view.keep(other, True)
+                await window.trees_view.watch(other, True)
             assert services.watched() == [other]
             with user:
                 await window.trees_view.remove_tree(other)
@@ -6494,7 +6707,7 @@ class TestRemoveATree:
             real = window.indexer.submit
 
             def submit(running_loop, function, *arguments):
-                if function.__name__ == "kept":
+                if function.__name__ == "forget":
                     asked.set()
                 return real(running_loop, function, *arguments)
 
@@ -6600,7 +6813,7 @@ class TestRemoveATree:
             await ready(window)
             window.tabs.set_value("trees")
             with user:
-                await window.trees_view.keep(other, True)
+                await window.trees_view.watch(other, True)
             assert services.watched() == [other]
             with monkeypatch.context() as patch, user:
                 patch.setattr(bootstrap, "build_watch_list", refuse)
@@ -6612,9 +6825,7 @@ class TestRemoveATree:
 
         simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
 
-    def test_a_daemon_that_runs_keeps_the_row_until_it_reads_the_list(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_daemon_that_runs_takes_no_row_back(self, tmp_path: Path) -> None:
         """The notice asked for a stop of the daemon, which reads the list itself."""
         other = tmp_path / "other"
         other.mkdir()
@@ -6625,40 +6836,19 @@ class TestRemoveATree:
             window.tabs.set_value("trees")
             view = window.trees_view
             assert lock.take()
+            daemon_says(TreeState(other, checked=time.time()))
             with user:
-                await view.keep(other, True)
+                await view.watch(other, True)
             await user.should_see(services.TAKES_IT)
-            serve(other, last_finished=time.time())
             with user:
                 await view.remove_tree(other)
-            await user.should_see("until it reads its list again")
+            await user.should_see("Removed other from the list.")
             assert services.watched() == []
+            await view.show_trees()
+            assert other not in view._listed
 
         simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
         lock.free()
-
-    def test_a_server_from_a_shell_keeps_the_row_in_the_list(
-        self, tmp_path: Path
-    ) -> None:
-        other = tmp_path / "other"
-        other.mkdir()
-        gui_state.save(
-            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(other)])
-        )
-
-        async def test(user: User, window: app.Window) -> None:
-            await ready(window)
-            window.tabs.set_value("trees")
-            serve(other, last_finished=time.time())
-            view = window.trees_view
-            await view.show_trees()
-            with user:
-                await view.remove_tree(other)
-            await user.should_see("stays in the list while ish daemon keeps it")
-            assert str(other) not in window.trees
-            assert other in view._listed
-
-        simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
 
     def test_each_failure_of_a_delete_shows(self, tmp_path: Path) -> None:
         import sqlite3
@@ -6772,6 +6962,8 @@ class TestARefreshBesideAnotherProgram:
             session = FakeSession(**options)
             session.path = path
             session.other = other
+            if any(before.indexed for before in made if before.path == path):
+                session.checked = {path: time.time()}
             made.append(session)
             return session
 
@@ -6853,6 +7045,8 @@ class TestARefreshBesideAnotherProgram:
                 build = asyncio.create_task(view.build_index(tree))
             await self.waits(window, tree)
             (session if opened else made[-1]).left = text
+            problem = Problem(ProblemKind.LEFT, {"said": text})
+            daemon_says(TreeState(tree, problem=problem))
             other.set()
             await build
             await until(
@@ -7097,7 +7291,7 @@ class TestARefreshBesideAnotherProgram:
 
             await shows(f"1 chunks. {text}", label)
             # The menu of the row offers to delete its own index alone.
-            assert view._own[session.path] is session.has_own_index()
+            assert view._reads[session.path].own is session.has_own_index()
             window.search_view.query.value = "alpha"
             await shows(f"1 results. {text}", label)
             # A person can be in a chat about the other index.
@@ -7280,8 +7474,10 @@ class TestARefreshBesideAnotherProgram:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            read = window.trees_view._read_trees([tree])[tree]
-            assert (read.fresh.label, read.fresh.detail, read.own) == (
+            view = window.trees_view
+            view._reads.update(view._read_trees([tree], None))
+            shown = view._shown(tree)
+            assert (shown.label, shown.detail, view._reads[tree].own) == (
                 "Cannot read",
                 str(StoreTooNew(tree)),
                 True,
@@ -7307,7 +7503,6 @@ class TestARefreshBesideAnotherProgram:
         """An index that nobody here could read is no index that ish leaves."""
         from ish import bootstrap
         from ish.adapters.vector_store.sqlite import writing
-        from ish.interfaces.gui.trees import Fresh
 
         settings, trees = pair
         tree = trees[shown == "row"]
@@ -7348,18 +7543,19 @@ class TestARefreshBesideAnotherProgram:
             # The refresh of the window fails, so it says nothing of the index.
             monkeypatch.setattr(session, "refresh", fails)
             said: list[str] = []
-            keep = view._set_fresh
+            show = view._show
 
-            def noted(of: Path, fresh: Fresh) -> None:
-                said.append(fresh.label)
-                keep(of, fresh)
+            def noted(of: Path) -> None:
+                said.append(view._shown(of).label)
+                show(of)
 
-            monkeypatch.setattr(view, "_set_fresh", noted)
+            monkeypatch.setattr(view, "_show", noted)
             with user:
                 await view.show_trees()
             await view.tick()
             await until(lambda: not session.refreshing, "Never ended.", 20.0)
-            await shows("Indexed")
+            # The other program checked the index just now.
+            await shows("Up to date")
             assert "Left as it is" not in said
 
         try:
@@ -7452,7 +7648,7 @@ class TestARefreshBesideAnotherProgram:
             assert sum(s.indexed for s in made) == 1
             assert all(s.closed for s in made)
             assert window.status.text == "Ready"
-            assert row in view._refreshed
+            assert view._shown(row).label == "Up to date"
             assert str(row) in window.trees
 
         opener = self.opener(made, other)
@@ -7485,7 +7681,6 @@ class TestARefreshBesideAnotherProgram:
             other.set()
             assert waiting.indexed == 0
             assert row not in view._indexing
-            assert row not in view._refreshed
             if end == "open_tree":
                 assert "Stopping" not in window.status.text
             else:
@@ -7856,3 +8051,406 @@ class TestTheStatusLineOfAnotherView:
             assert window.status.text == "Reading 3 of 9"
 
         simulate(FakeSession(), test, tmp_path)
+
+
+class TestTheWindowUsesTheDaemon:
+    """The window follows the daemon, and is no reason for a round by itself."""
+
+    @pytest.fixture()
+    def trees(self, tmp_path: Path, monkeypatch) -> list[Path]:
+        """Two indexed trees, in the directories of the test."""
+        from tests.paused_refresh import StubEmbedder
+
+        monkeypatch.setattr(
+            bootstrap, "build_embedder", lambda settings: StubEmbedder()
+        )
+        made = [tmp_path / "one", tmp_path / "two"]
+        for tree in made:
+            tree.mkdir()
+            (tree / "a.py").write_text("def alpha():\n    return 1\n")
+            with Ish(tree) as first:
+                first.index()
+        return made
+
+    @staticmethod
+    def checked(tree: Path, ended: float) -> None:
+        """Record *ended* as the end of the last complete check of *tree*."""
+        from ish.adapters.vector_store.sqlite._checked import write_checked
+
+        write_checked(bootstrap.catalog(Settings()).path_for(tree), ended)
+
+    def test_a_silent_window_causes_no_round(
+        self, tmp_path: Path, trees: list[Path]
+    ) -> None:
+        """The opening is a use, which ends after ten minutes. A tick is none."""
+        from tests.unit.application.test_keeping import Kept
+        from tests.unit.application.test_keeping_calls import indexed
+
+        kept, minutes = Kept(), 11
+        self.checked(trees[0], time.time() - 3 * 3600)
+        kept.indexer.plans[trees[0]] = indexed(trees[0])
+        local = daemon_says()
+        empty, asked = local.state, []
+
+        def status(of: Sequence[Path] | None = None) -> DaemonState:
+            asked.append(of)
+            return replace(empty, trees=tuple(kept.keeping.states()))
+
+        local.status = status
+        session: Any = Ish(trees[0])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            kept.keeping.use([trees[0]])
+            window.tabs.set_value("trees")
+            calls, before = (len(local.watched), len(local.asked)), len(asked)
+            rounds: list[list[Path]] = []
+            ticks = round(minutes * 60 / trees_module.TICK_SECONDS)
+            for _tick in range(ticks):
+                await window.trees_view.tick()
+                rounds.append(kept.after(trees_module.TICK_SECONDS))
+            assert len(asked) - before >= ticks
+            assert (len(local.watched), len(local.asked)) == calls
+            # The use of the opening gives rounds, and none comes after its end.
+            assert any(rounds)
+            assert not any(rounds[-round(60 / trees_module.TICK_SECONDS) :])
+            # The daemon still knows the index, and does nothing for it.
+            (state,) = kept.keeping.states()
+            assert (state.tree, state.phase) == (trees[0], Phase.IDLE)
+            assert window.trees_view._shown(trees[0]).detail == "1 chunks · 3 h ago"
+
+        try:
+            simulate(session, test, tmp_path)
+        finally:
+            session.close()
+
+    def test_a_refresh_that_no_daemon_did_shows_at_a_tick(
+        self, tmp_path: Path, trees: list[Path]
+    ) -> None:
+        """A person ran ``ish index --here``, and the row stayed as it was."""
+        local: Any = bootstrap.build_daemon()
+        local.absent = NoDaemon(Absence.NEVER)
+        for tree in trees:
+            self.checked(tree, time.time() - 3 * 3600)
+        opened: list[Path] = []
+
+        def open_session(tree: Path) -> Any:
+            opened.append(tree)
+            return Ish(tree)
+
+        gui_state.save(
+            tmp_path / "state" / "gui.json",
+            gui_state.State(trees=[str(tree) for tree in trees]),
+        )
+        session: Any = Ish(trees[0])
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            await until(lambda: bool(view._status), "Never read.", THREAD_SECONDS)
+            await view.show_trees()
+            opened.clear()
+
+            async def says(label: str, held: str) -> None:
+                def rows() -> list[Pill]:
+                    return [view._shown(tree) for tree in trees]
+
+                await view.tick()
+                await until(
+                    lambda: all(r.label == label and held in r.detail for r in rows()),
+                    f"{rows()}",
+                    THREAD_SECONDS,
+                )
+
+            await says("Indexed", "1 chunks · 3 h ago")
+            assert opened == []
+            for tree in trees:
+                (tree / "b.py").write_text("def beta():\n    return 2\n")
+                with Ish(tree) as other:
+                    other.index(here=True)
+                # The mark counts whole seconds, and the opening is in this one.
+                self.checked(tree, time.time() + 2)
+            await says("Up to date", "2 chunks")
+            assert opened == [trees[1]]
+            # A tick after that finds nothing new.
+            await says("Up to date", "2 chunks")
+            assert opened == [trees[1]]
+            for tree in trees:
+                with Ish(tree) as other:
+                    other.forget()
+            await says("No index", "")
+
+        try:
+            simulate(session, test, tmp_path, open_session=open_session)
+        finally:
+            session.close()
+
+    def test_an_index_of_a_tree_around_the_open_one_shows_at_a_tick(
+        self, tmp_path: Path, trees: list[Path]
+    ) -> None:
+        """The window offered to build an index that the tree already read."""
+        around, local = trees[0], daemon_says()
+        with Ish(around) as other:
+            other.forget()
+        inside = around / "new"
+        inside.mkdir()
+        (inside / "b.py").write_text("def beta():\n    return 2\n")
+        local.absent = NoDaemon(Absence.NEVER)
+        session: Any = Ish(inside)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
+            await until(lambda: bool(view._status), "Never read.", THREAD_SECONDS)
+
+            async def says(label: str) -> None:
+                await view.tick()
+                await until(
+                    lambda: view._shown(inside).label == label,
+                    f"{view._shown(inside)}",
+                    THREAD_SECONDS,
+                )
+
+            await says("No index")
+            with Ish(around) as other:
+                other.index(here=True)
+            self.checked(around, time.time() + 2)
+            await says("Up to date")
+            with Ish(around) as other:
+                other.forget()
+            await says("No index")
+
+        try:
+            simulate(session, test, tmp_path)
+        finally:
+            session.close()
+
+    def test_a_round_that_changed_nothing_opens_no_session(
+        self, tmp_path: Path, trees: list[Path]
+    ) -> None:
+        """The daemon checks a watched tree every 30 s, and writes the time of it."""
+        one, two = trees
+        opened: list[Path] = []
+
+        def open_session(tree: Path) -> Any:
+            opened.append(tree)
+            return Ish(tree)
+
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(two)])
+        )
+        session: Any = Ish(one)
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            await view.show_trees()
+            opened.clear()
+            later = float(int(time.time()) + 30)
+            self.checked(two, later)
+            daemon_says(TreeState(two, checked=later + 0.5))
+            await view.tick()
+            assert opened == []
+            self.checked(two, later + 30)
+            await view.tick()
+            assert opened == [two]
+
+        try:
+            simulate(session, test, tmp_path, open_session=open_session)
+        finally:
+            session.close()
+
+    def test_the_interval_of_the_daemon_decides_what_is_old(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession(settings=Settings(refresh_seconds=600.0))
+        session.checked = {session.path: time.time() - 300}
+        daemon_says()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.trees_view.show_tree_status()
+            await user.should_see("Up to date", marker="fresh-label")
+
+        simulate(session, test, tmp_path)
+
+    def test_leaving_a_tree_ends_the_following_and_not_the_run(
+        self, tmp_path: Path, trees: list[Path]
+    ) -> None:
+        one, two = trees
+        local = daemon_says()
+        follows, left = threading.Event(), threading.Event()
+        ended: list[object] = []
+
+        def index(of: Sequence[Path], **_options: Any) -> list[TreeState]:
+            follows.set()
+            assert left.wait(THREAD_SECONDS), "The window still follows."
+            raise NoDaemon(Absence.CLOSED)
+
+        local.index, local.close = index, left.set
+        local.says[one] = TreeState(one, Phase.REFRESHING, EMBED, 1, 2)
+        local.runs()
+        local.unwatch = ended.append
+        session: Any = Ish(one)
+
+        async def test(user: User, window: app.Window) -> None:
+            await until(follows.is_set, "Never followed.", THREAD_SECONDS)
+            await ready(window)
+            with user:
+                await asyncio.wait_for(window.open_tree(two), THREAD_SECONDS)
+            assert left.is_set()
+            assert window.session.path == two
+            # Another program can use the index, so nothing ends its round.
+            assert (ended, local.stopped) == ([], [])
+
+        try:
+            simulate(session, test, tmp_path, open_session=Ish)
+        finally:
+            left.set()
+            session.close()
+
+    @pytest.mark.parametrize("opened", [True, False], ids=["open", "row"])
+    @pytest.mark.parametrize(
+        "end",
+        [None, NoDaemon(Absence.CLOSED), StoreBusy(Path("/tree"))],
+        ids=["done", "closed", "busy"],
+    )
+    def test_a_refresh_that_runs_holds_no_other_tree(
+        self, tmp_path: Path, end: Exception | None, opened: bool
+    ) -> None:
+        """A run takes hours, and the window opened no other tree meanwhile."""
+        row, other = tmp_path / "row", tmp_path / "other"
+        row.mkdir()
+        other.mkdir()
+        runs, left = threading.Event(), threading.Event()
+        ended: list[bool] = []
+
+        class Follows(FakeSession):
+            def index(self, on_progress=None, **_options: Any) -> int:
+                runs.set()
+                # An error here goes to the window, so keep what the wait gave.
+                ended.append(left.wait(THREAD_SECONDS))
+                if end is not None:
+                    raise end
+                return 2
+
+            def hang_up(self) -> None:
+                if runs.is_set():
+                    left.set()
+
+        first = Follows() if opened else FakeSession()
+
+        def open_session(path: Path) -> FakeSession:
+            session = Follows() if path == row else FakeSession()
+            session.path = path
+            return session
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not first.refreshing, "Never ended.", THREAD_SECONDS)
+            view = window.trees_view
+            tree = first.path if opened else row
+            window.forget_tree(tree)
+            with user:
+                run = asyncio.create_task(view.build_index(tree))
+                await until(runs.is_set, "Never ran.", THREAD_SECONDS)
+                # A second click starts no second run.
+                await asyncio.wait_for(view.build_index(tree), THREAD_SECONDS)
+                assert window.status.text == trees_module.REFRESHING_NOW
+                await asyncio.wait_for(window.open_tree(other), THREAD_SECONDS)
+                assert window.session.path == other
+                # A row that the window does not leave goes on.
+                assert left.is_set() is opened
+                await view.stop_refresh(tree)
+                await asyncio.wait_for(run, THREAD_SECONDS)
+            assert ended == [True], "The window still followed at the end."
+            assert "Error" not in window.status.text
+            assert tree not in view._indexing
+            # A tree that nobody follows comes back to no list.
+            assert str(tree) not in window.trees
+
+        try:
+            simulate(first, test, tmp_path, open_session=open_session)
+        finally:
+            left.set()
+
+    @pytest.mark.parametrize("leaves", [False, True], ids=["stays", "leaves"])
+    def test_the_reason_of_a_refresh_shows_after_a_search_that_ends_late(
+        self, tmp_path: Path, leaves: bool
+    ) -> None:
+        """A slow search wrote its failure over the reason of the Refresh."""
+        first, other = FakeSession(), FakeSession()
+        first.left, other.path = "A newer ish divided the files.", tmp_path
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not first.refreshing, "Never ended.", THREAD_SECONDS)
+            view = window.trees_view
+            asks = view.daemon.ask
+
+            async def ask() -> None:
+                view.daemon.ask = asks  # type: ignore[method-assign]
+                await asks()
+                if leaves:
+                    await window.open_tree(tmp_path)
+                window.show_found("The search failed.")
+
+            view.daemon.ask = ask  # type: ignore[method-assign]
+            with user:
+                await view.refresh()
+            said = "The search failed." if leaves else first.left
+            assert window.status.text == said
+
+        simulate(first, test, tmp_path, open_session=lambda _path: other)
+
+    def test_a_read_of_a_tree_that_the_window_left_shows_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        reads, go_on = threading.Event(), threading.Event()
+        go_on.set()
+
+        class Slow(FakeSession):
+            def has_own_index(self) -> bool:
+                reads.set()
+                assert go_on.wait(THREAD_SECONDS)
+                return super().has_own_index()
+
+        first, other = Slow(), FakeSession()
+        other.path = tmp_path
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await until(lambda: not first.refreshing, "Never ended.", THREAD_SECONDS)
+            view = window.trees_view
+            await view.show_tree_status()
+            shown = view._reads[first.path]
+            reads.clear()
+            go_on.clear()
+            with user:
+                read = asyncio.create_task(view.show_tree_status())
+                await until(reads.is_set, "Never read.", THREAD_SECONDS)
+                window.session = other
+                go_on.set()
+                await asyncio.wait_for(read, THREAD_SECONDS)
+            assert view._reads[first.path] is shown
+            assert other.path not in view._reads
+            window.session = first
+
+        try:
+            simulate(first, test, tmp_path)
+        finally:
+            go_on.set()
+
+    def test_no_text_of_the_window_names_an_old_command(self) -> None:
+        folder = Path(app.__file__).parent
+        texts = {
+            (path.name, node.value)
+            for path in folder.glob("*.py")
+            for node in ast.walk(ast.parse(path.read_text("utf-8")))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        }
+        old = re.compile(r"ish[ -]serve\b|ish service|Keep current")
+        assert not [each for each in texts if old.search(each[1])]

@@ -1500,37 +1500,52 @@ The rail on the left holds three places:
   the window that asks. See [Chat in the window](#chat-in-the-window).
 - **Trees** shows what ish keeps searchable on this machine, and how
   fresh it is. Three cards sit at the top:
-  - **Service** says whether the service that keeps trees current runs,
-    and offers the next step: Install, Start, or Restart. Manage
-    installs, starts, stops, and removes it, and adds or removes a tree.
-    See [Run it as a service](indexing.md#run-it-as-a-service).
+  - **Daemon** says whether the ish daemon runs, its version, its age, and
+    who started it. It names the install when that is another one than the
+    install of the window, and the last problem of an index. Start, Stop,
+    and Restart do what `ish daemon` does. A stop is no switch: the next
+    search or Refresh starts the daemon again. Start at login installs the
+    [service](indexing.md#run-it-as-a-service), or removes it. Manage lists
+    the trees that ish watches, and adds or removes one.
   - **Embedder** says whether the embedding backend answers. Change
     opens the setup, where the Search step chooses the model.
   - **Health** counts what the checks of `ish doctor` found to fix, and
     offers the fix of the worst finding. All checks lists every check.
 
   Below the cards, each tree of this machine has a row: the trees opened
-  last, the trees that `watch_trees` names, and the trees a running
-  `ish daemon` keeps. A pill says how fresh the index is: up to date, a
-  refresh with its bar, no index with Build the index, left as it is, cannot
-  read, or a folder that is gone. ish leaves an index as it is when [a
+  last, and the trees that `watch_trees` names. A pill says how fresh the
+  index is, from what the ish daemon says of it:
+
+  - Up to date, with the age of the last check.
+  - Waiting, with the trees that the daemon refreshes first.
+  - A refresh, with its count and a bar.
+  - Index failed, with the reason. After a first build that failed, the row
+    still offers Build the index.
+  - Indexed, for an index that nobody checked for a while. The text gives its
+    age. The Daemon card says why no daemon refreshes it.
+  - No index, with Build the index.
+  - Left as it is, Cannot read, or Folder is gone.
+
+  ish leaves an index as it is when [a
   newer ish](indexing.md#two-releases-of-ish-and-one-index) divided its
   files. ish cannot read an index whose tables a newer ish wrote, or
   whose tables it cannot change because the file is damaged. The pill says
   so also when a search still answers from a source. The window looks
-  again when that file changes. The pill follows a refresh of a server
-  while any view shows. The switch Keep current adds the tree to
-  `watch_trees`, or removes it. A daemon that runs reads the list again within
-  30 seconds. When no daemon runs, a tree
-  that you add starts an installed service that is stopped. A row of a tree
+  again when that file changes. The window asks the daemon every two seconds. It
+  then also finds a refresh by another program, such as `ish index --here`.
+  A window that is open and does nothing causes no refresh.
+
+  The switch Watch adds the tree to `watch_trees`, or removes it, as `ish
+  watch` does. A daemon that runs reads the list again within 30 seconds. When
+  no daemon runs, a tree that you add starts one. A row of a tree
   that is not open shows an Open button. The menu of a row opens the tree, refreshes
   its index, or removes the tree from the list. The tree that is open
   stays in the
   list, marked open, until another tree opens. A tree with an index of
   its own also offers Delete the index. It asks first, and names the tree
   and the chunks of that index. It removes the index of that tree alone,
-  never an index below it. It refuses while `ish daemon` keeps the tree,
-  because the daemon would build the index again. The window remembers a
+  never an index below it. It refuses while ish watches the tree, and while
+  another program writes the index, as `ish --forget` does. The window remembers a
   tree only when it has an index of its own, or when you open or build it
   in the window. A folder that only holds indexed trees, such as a home
   directory, shows while it is open and is not remembered. Add a tree
@@ -1544,7 +1559,7 @@ comments of the file. The options of the window come first. Run the
 setup again opens the setup.
 
 The setup shows on its own, with no rail. It takes the steps of `ish
-setup`, then lists what `ish install` sets up: the service, a launcher,
+setup`, then lists what `ish install` sets up: the start at login, a launcher,
 the completion of the shell, the Neovim client, the VS Code extension,
 and the Claude Code plugin. Install, update, or remove each one there.
 See [set up what works beside ish](#set-up-what-works-beside-ish). Done
@@ -1908,8 +1923,7 @@ window. The palette lists three groups:
   and the sources of Chat, start a new chat, pin or unpin the chat that
   Chat shows, delete it after the dialog asks, and use
   the theme of the system, the dark theme, or the light theme. Each
-  command does what its button or key does. Refresh nudges the `ish
-  serve` that keeps the tree, as the Refresh of Trees does. On the
+  command does what its button or key does. On the
   server, the command reads the status of the server again, because the
   index of a server is the server's to refresh. New chat shows Chat, as
   `ctrl+n` in Chat does.
@@ -2075,7 +2089,8 @@ installed it. A wrong tool would break the install. `ish update
 the window runs the same command, and only when you click it. Nothing
 updates by itself.
 
-A window that runs keeps the old version until it starts again. `ish update` ends
+A window that runs keeps the old version until it starts again. `ish update` and the
+Update button do the same with the daemon. An update ends
 the `ish daemon` that runs, and lets no program start one until the update ends.
 Then it starts the service when one is installed. Without a service, it starts a
 daemon in the background when one ran before. It does so also when the update fails
@@ -2090,7 +2105,7 @@ again. When the tool was replacing files at that moment, the install can be brok
 and then no daemon starts. Install ish again in that case. After SIGKILL, the
 daemon can stay stopped. When a service is installed, run `ish service start` then.
 
-After any other update, such as with the Update button or with `uv tool upgrade`, a
+After any other update, such as with `uv tool upgrade`, a
 daemon that runs ends within about 30 seconds, and says so. A service on Linux and
 macOS then starts the new version. In a terminal and on Windows,
 [start it again](indexing.md#when-the-daemon-ends-by-itself).

@@ -1,212 +1,262 @@
-"""Test how fresh the Trees view says an index is, and which trees it lists.
+"""Test the pill of a tree, which trees the Trees view lists, and the health count.
 
-The inputs come from ``Progress`` and from the status file that the
-heartbeat writes and reads, as a server and an index run give them.
+The state of each index is what the daemon says of it, and the times come from the
+catalog, as a read of the tree gives them.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from ish.application.progress import DISCOVER, EMBED, READ, Progress
-from ish.interfaces import doctor, heartbeat
-from ish.interfaces.gui import health, trees
+from ish import bootstrap
+from ish.application.freshness import Heard, freshness_of
+from ish.application.ports.daemon import (
+    Absence,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
+from ish.application.problems import text_of
+from ish.application.progress import DISCOVER, EMBED, QUEUED, READ, Progress
+from ish.interfaces import doctor, places
+from ish.interfaces.gui import health, pill
+from ish.interfaces.gui.pill import Pill, Read
 
 NOW = 1_000_000.0
 TREE = Path("/tree")
+HOUR = 3600.0
 
 
-def written(tmp_path: Path, **status) -> heartbeat.Status:
-    """Return a status as a server writes it and a client reads it back."""
-    path = tmp_path / "x.status"
-    status.setdefault("tree", TREE)
-    heartbeat.write(path, heartbeat.Status(pid=1, updated=NOW, **status))
-    back = heartbeat.read(path)
-    assert back is not None
-    return back
+def said(*states: TreeState, **changes) -> Heard:
+    return Heard(NOW, {state.tree: state for state in states}, **changes)
 
 
-def refreshing(tmp_path: Path, step: Progress) -> heartbeat.Status:
-    """Return the status of a server at *step* of its refresh of TREE."""
-    return written(
-        tmp_path,
-        refreshing=str(step),
-        stage=step.stage,
-        done=step.done,
-        total=step.total,
-        step_tree=step.tree,
-    )
+def read(checked: float | None = NOW - 60, **changes) -> Read:
+    """Return a read of TREE whose index holds 5 chunks, checked at *checked*."""
+    return replace(Read(5, {TREE: checked}, own=True), **changes)
 
 
-def kept(status: heartbeat.Status | None) -> heartbeat.Keepers:
-    return heartbeat.Keepers({TREE: status})
+def shown(found: Read, heard: Heard | None, tree: Path = TREE) -> Pill:
+    return pill.pill_of(tree, found, heard, now=NOW, interval=30.0)
+
+
+def decided(found: Read, heard: Heard | None) -> str | None:
+    """Return the text that every other interface shows of the same index."""
+    return freshness_of(
+        found.checks,
+        heard,
+        now=NOW,
+        interval=30.0,
+        log=bootstrap.daemon_log_file(),
+        text_of=text_of,
+    ).text
 
 
 class TestFromProgress:
     def test_an_embedding_step_counts_its_chunks(self) -> None:
-        fresh = trees.from_progress(Progress(EMBED, 312, 488))
+        fresh = pill.from_progress(Progress(EMBED, 312, 488))
         assert fresh.label == "Embedding 312 of 488"
         assert fresh.share == 312 / 488
-        assert fresh.moving
         assert fresh.level == doctor.WARN
 
     def test_a_reading_step_counts_its_files(self) -> None:
-        fresh = trees.from_progress(Progress(READ, 1234, 5000))
+        fresh = pill.from_progress(Progress(READ, 1234, 5000))
         assert (fresh.label, fresh.done, fresh.total) == (
             "Reading 1,234 of 5,000",
             1234,
             5000,
         )
 
-    def test_a_step_that_counts_nothing_moves_with_no_bar(self) -> None:
-        fresh = trees.from_progress(Progress(DISCOVER))
+    def test_a_step_that_counts_nothing_has_no_bar(self) -> None:
+        fresh = pill.from_progress(Progress(DISCOVER))
         assert fresh.label == "Looking for files"
         assert fresh.share is None
-        assert fresh.moving
+
+    def test_a_request_that_waits_says_so(self) -> None:
+        assert pill.from_progress(Progress(QUEUED)).label == "Waiting"
 
 
-class TestServing:
-    def test_a_server_refreshing_this_tree_gives_its_count(
-        self, tmp_path: Path
-    ) -> None:
-        status = refreshing(tmp_path, Progress(EMBED, 1, 2).within(TREE, 1, 1))
-        fresh = trees.freshness(TREE, 5, kept(status), NOW)
-        assert (fresh.label, fresh.share) == ("Embedding 1 of 2", 0.5)
+class TestPill:
+    """Each state shows the one decision, and a text that has one place."""
 
-    def test_a_server_that_starts_moves_with_no_count(self, tmp_path: Path) -> None:
-        status = written(tmp_path, refreshing="starting")
-        fresh = trees.freshness(TREE, 5, kept(status), NOW)
-        assert (fresh.label, fresh.share, fresh.moving) == ("Refreshing", None, True)
-
-    def test_a_server_reading_another_tree_first_shows_no_count(
-        self, tmp_path: Path
-    ) -> None:
-        other = Path("/other")
-        step = Progress(EMBED, 1, 2).within(other, 1, 2)
-        status = refreshing(tmp_path, step)
-        fresh = trees.freshness(TREE, 5, kept(status), NOW)
-        assert (fresh.label, fresh.share, fresh.detail) == (
-            "Refreshing other",
-            None,
-            str(step),
+    def test_a_current_tree_names_its_last_check(self) -> None:
+        fresh = shown(read(NOW - 100, chunks=12431), said(TreeState(TREE)))
+        assert (fresh.level, fresh.label, fresh.detail) == (
+            doctor.OK,
+            "Up to date",
+            "12,431 chunks · 2 min ago",
         )
 
-    def test_a_folder_in_an_index_that_embeds_moves_with_it(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("known", [NOW - 9 * HOUR, None], ids=["old", "none"])
+    def test_a_round_that_ended_since_the_read_counts(
+        self, known: float | None
     ) -> None:
-        """Probe SUB: a folder inside an indexed tree said Up to date."""
-        status = refreshing(tmp_path, Progress(EMBED, 3, 9).within(TREE, 1, 1))
-        fresh = trees.freshness(TREE / "sub", 5, kept(status), NOW)
-        assert (fresh.label, fresh.share, fresh.moving) == (
-            "Refreshing tree",
-            None,
-            True,
+        fresh = shown(read(known), said(TreeState(TREE, checked=NOW - 5)))
+        assert (fresh.label, fresh.detail) == ("Up to date", "5 chunks · 5 s ago")
+
+    def test_a_waiting_tree_names_the_trees_before_it(self) -> None:
+        found = read(NOW - 2 * HOUR)
+        state = TreeState(TREE, Phase.WAITING, behind=(Path("/one"), Path("/two")))
+        fresh = shown(found, said(state))
+        assert (fresh.level, fresh.label) == (doctor.WARN, "Waiting")
+        assert fresh.detail == decided(found, said(state))
+        assert "/one, /two first" in fresh.detail
+
+    def test_a_refreshing_tree_shows_a_bar_and_the_count(self) -> None:
+        state = TreeState(TREE, Phase.REFRESHING, EMBED, 1, 2)
+        fresh = shown(read(NOW - 2 * HOUR), said(state))
+        assert (fresh.level, fresh.label, fresh.share) == (
+            doctor.WARN,
+            "Embedding 1 of 2",
+            0.5,
         )
 
-    def test_a_parent_of_indexes_moves_while_one_of_them_embeds(
-        self, tmp_path: Path
-    ) -> None:
-        """Probe PARENT: /tree said Up to date while /tree/a embedded."""
-        child = TREE / "a"
-        busy = refreshing(tmp_path, Progress(EMBED, 3, 9).within(child, 1, 1))
-        idle = written(tmp_path, tree=TREE / "b", last_finished=NOW - 60)
-        keepers = heartbeat.Keepers({child: busy, TREE / "b": idle})
-        fresh = trees.freshness(TREE, 5, keepers, NOW)
-        assert (fresh.label, fresh.share) == ("Refreshing a", None)
-        assert trees.moving(TREE, keepers)
-        calm = heartbeat.Keepers({child: idle, TREE / "b": idle})
-        assert trees.freshness(TREE, 5, calm, NOW).label == "Up to date"
-        assert not trees.moving(TREE, calm)
+    def test_a_refresh_that_counts_nothing_yet_has_no_bar(self) -> None:
+        state = TreeState(TREE, Phase.REFRESHING, DISCOVER)
+        fresh = shown(read(NOW - 2 * HOUR), said(state))
+        assert (fresh.label, fresh.share) == ("Refreshing", None)
 
-    def test_an_older_server_with_no_numbers_shows_its_text(
-        self, tmp_path: Path
+    def test_a_round_that_only_checks_a_current_tree_moves_nothing(self) -> None:
+        """A watched tree gets a round every 30 s, and most change nothing."""
+        fresh = shown(read(), said(TreeState(TREE, Phase.REFRESHING, DISCOVER)))
+        assert fresh.label == "Up to date"
+
+    @pytest.mark.parametrize(
+        ("tree", "index"),
+        [(TREE / "sub", TREE), (TREE, TREE / "a")],
+        ids=["inside", "above"],
+    )
+    def test_a_refresh_of_another_index_that_the_tree_reads_names_it(
+        self, tree: Path, index: Path
     ) -> None:
-        status = written(tmp_path, refreshing="Embedded 3 of 9 chunks")
-        fresh = trees.freshness(TREE, 5, kept(status), NOW)
-        assert (fresh.label, fresh.detail, fresh.share) == (
-            "Refreshing",
-            "Embedded 3 of 9 chunks",
-            None,
+        """A folder inside an index that embeds said Up to date."""
+        found = Read(5, {index: NOW - 60, TREE / "b": NOW - 60})
+        busy = TreeState(index, Phase.REFRESHING, EMBED, 3, 9)
+        fresh = shown(found, said(busy, TreeState(TREE / "b")), tree)
+        assert (fresh.label, fresh.share) == (f"Refreshing {index.name}", None)
+        assert fresh.detail == str(Progress(EMBED, 3, 9))
+        calm = shown(found, said(TreeState(index), TreeState(TREE / "b")), tree)
+        assert calm.label == "Up to date"
+        assert calm.detail.startswith("5 chunks of other trees")
+
+    def test_of_two_that_refresh_the_index_of_the_tree_itself_shows(self) -> None:
+        found = Read(5, {TREE / "a": NOW - 60, TREE: NOW - 60}, own=True)
+        below = TreeState(TREE / "a", Phase.REFRESHING, READ, 3, 9)
+        own = TreeState(TREE, Phase.REFRESHING, EMBED, 1, 2)
+        assert shown(found, said(below, own)).label == "Embedding 1 of 2"
+
+    def test_a_refresh_of_a_tree_that_this_one_does_not_read_is_no_news(self) -> None:
+        busy = TreeState(Path("/other"), Phase.REFRESHING, EMBED, 1, 2)
+        assert shown(read(), said(busy)).label == "Up to date"
+
+    @pytest.mark.parametrize(
+        ("kind", "level", "label"),
+        [
+            (ProblemKind.DISK, doctor.FAIL, "Index failed"),
+            (ProblemKind.LEFT, doctor.WARN, "Left as it is"),
+            (ProblemKind.LOCK, doctor.WARN, "Waiting"),
+        ],
+    )
+    def test_a_round_that_failed_says_why(
+        self, kind: ProblemKind, level: str, label: str
+    ) -> None:
+        problem = Problem(kind, {"said": "It went wrong."})
+        heard = said(TreeState(TREE, problem=problem))
+        fresh = shown(read(), heard)
+        assert (fresh.level, fresh.label) == (level, label)
+        assert fresh.detail == f"5 chunks · 60 s ago. {text_of(problem)}"
+
+    @pytest.mark.parametrize("kind", [ProblemKind.EMBEDDER, ProblemKind.LOCK])
+    def test_a_problem_of_another_index_names_it(self, kind: ProblemKind) -> None:
+        """A parent reads the index of each tree below it."""
+        below, problem = TREE / "tools", Problem(kind, {"said": "It went wrong."})
+        found = Read(5, {TREE: NOW - 60, below: NOW - 2 * HOUR}, own=True)
+        left = TreeState(TREE, problem=Problem(ProblemKind.LEFT, {"said": "Newer."}))
+        fresh = shown(found, said(left, TreeState(below, problem=problem)))
+        assert fresh.detail == f"5 chunks · 2 h ago. tools: {text_of(problem)}"
+
+    def test_a_first_index_that_another_program_makes_has_no_result(self) -> None:
+        problem = Problem(ProblemKind.LOCK, {"said": "It is busy."})
+        fresh = shown(Read(missing="None."), said(TreeState(TREE, problem=problem)))
+        assert (fresh.label, fresh.detail, fresh.missing) == (
+            "Waiting",
+            text_of(problem),
+            False,
         )
 
-    def test_only_the_server_of_this_tree_tells_that_it_refreshes(
-        self, tmp_path: Path
-    ) -> None:
-        """A server of another tree of the repository moved the pill."""
-        busy = refreshing(tmp_path, Progress(EMBED, 1, 2))
-        idle = written(tmp_path, last_finished=NOW - 60)
-        keepers = heartbeat.Keepers({TREE: idle, Path("/tree/sub"): busy})
-        fresh = trees.freshness(TREE, 5, keepers, NOW)
-        assert (fresh.label, fresh.moving) == ("Up to date", False)
+    def test_a_tree_that_nobody_refreshes_is_behind_with_its_age(self) -> None:
+        found = read(NOW - 2 * HOUR)
+        fresh = shown(found, said())
+        assert (fresh.level, fresh.label) == (doctor.INFO, "Indexed")
+        assert fresh.detail == "5 chunks · 2 h ago"
 
-
-class TestFreshness:
-    def test_a_tree_with_no_chunk_has_no_index(self) -> None:
-        fresh = trees.freshness(
-            TREE, 0, heartbeat.Keepers({}), NOW, missing="No index here."
+    def test_an_index_with_no_full_check_says_so(self) -> None:
+        fresh = shown(read(None), said())
+        assert fresh.label == "Indexed"
+        assert fresh.detail == f"5 chunks. {decided(read(None), said())}"
+        absent = NoDaemon(Absence.NEVER)
+        assert shown(read(None), said(absent=absent)).detail == (
+            f"5 chunks. The index of {TREE} can be incomplete."
         )
+
+    def test_an_idle_index_does_not_say_that_the_daemon_checks_it(self) -> None:
+        """The daemon knows an index after its use ends, and does nothing for it."""
+        found = read(NOW - 3 * HOUR)
+        fresh = shown(found, said(TreeState(TREE, checked=NOW - 3 * HOUR)))
+        assert (fresh.level, fresh.label) == (doctor.INFO, "Indexed")
+        assert fresh.detail == "5 chunks · 3 h ago"
+        # One that waits for its round says so.
+        waits = said(TreeState(TREE, Phase.WAITING, checked=NOW - 3 * HOUR))
+        assert shown(found, waits).detail == decided(found, waits)
+        assert "checks it now" in shown(found, waits).detail
+
+    def test_with_no_daemon_a_row_gives_the_age_alone(self) -> None:
+        """The Daemon card says once why no daemon runs, and has the button."""
+        absent = NoDaemon(Absence.NEVER)
+        fresh = shown(read(NOW - 2 * HOUR), said(absent=absent))
+        assert (fresh.label, fresh.detail) == ("Indexed", "5 chunks · 2 h ago")
+        assert shown(read(), said(absent=absent)).label == "Up to date"
+
+    def test_a_tree_with_no_index_offers_a_build(self) -> None:
+        fresh = shown(Read(missing="No index here."), said())
         assert (fresh.label, fresh.detail, fresh.missing) == (
             "No index",
             "No index here.",
             True,
         )
 
-    def test_a_kept_tree_is_up_to_date_since_its_last_refresh(
-        self, tmp_path: Path
-    ) -> None:
-        status = written(tmp_path, last_finished=NOW - 120)
-        fresh = trees.freshness(TREE, 12431, kept(status), NOW)
-        assert (fresh.label, fresh.detail) == (
-            "Up to date",
-            "12,431 chunks · 2 min ago",
+    def test_a_first_build_that_failed_says_why_and_offers_a_build(self) -> None:
+        problem = Problem(ProblemKind.DISK, {"said": "It went wrong."})
+        heard = said(TreeState(TREE, problem=problem))
+        fresh = shown(Read(missing="No index here."), heard)
+        assert (fresh.level, fresh.label, fresh.detail, fresh.missing) == (
+            doctor.FAIL,
+            "Index failed",
+            text_of(problem),
+            True,
         )
 
-    def test_a_kept_tree_that_never_finished_names_no_time(
-        self, tmp_path: Path
-    ) -> None:
-        assert trees.freshness(TREE, 3, kept(written(tmp_path)), NOW).detail == (
-            "3 chunks"
+    def test_an_index_that_this_ish_must_not_write_says_why(self) -> None:
+        fresh = shown(read(left="A newer ish made it."), said())
+        assert (fresh.level, fresh.label, fresh.detail) == (
+            doctor.WARN,
+            "Left as it is",
+            "A newer ish made it.",
         )
 
-    @pytest.mark.parametrize(
-        ("other", "said"), [(NOW - 7200, "9 chunks · 2 h ago"), (None, "9 chunks")]
-    )
-    def test_a_parent_of_kept_trees_tells_of_the_one_that_waits_longest(
-        self, tmp_path: Path, other: float | None, said: str
-    ) -> None:
-        """It told of the newest check, so an old index looked fresh."""
-        a, b = TREE / "a", TREE / "b"
-        keepers = heartbeat.Keepers(
-            {
-                a: written(tmp_path, tree=a, last_finished=NOW - 10),
-                b: written(tmp_path, tree=b, last_finished=other),
-            }
+    def test_an_index_that_nobody_here_reads_says_why(self) -> None:
+        fresh = shown(Read(unread="It is locked."), None)
+        assert (fresh.level, fresh.label, fresh.detail) == (
+            doctor.FAIL,
+            "Cannot read",
+            "It is locked.",
         )
-        assert trees.freshness(TREE, 9, keepers, NOW).detail == said
-
-    @pytest.mark.parametrize(
-        ("served", "said"),
-        [
-            (False, "the window refreshes it when it opens the tree"),
-            (True, "ish daemon does not run"),
-        ],
-    )
-    def test_a_tree_no_server_keeps_says_who_refreshes_it(
-        self, served: bool, said: str
-    ) -> None:
-        fresh = trees.freshness(TREE, 3, kept(None), NOW, served=served)
-        assert (fresh.label, fresh.detail) == ("Indexed", f"3 chunks · {said}")
-
-    def test_a_tree_that_a_refresh_just_finished_is_up_to_date(self) -> None:
-        fresh = trees.freshness(TREE, 3, kept(None), NOW, refreshed=True)
-        assert (fresh.label, fresh.detail) == ("Up to date", "3 chunks")
-
-    def test_a_tree_whose_index_ish_must_not_write_says_so(self) -> None:
-        fresh = trees.freshness(TREE, 3, kept(None), NOW, refreshed=True, left=True)
-        assert (fresh.label, fresh.level) == ("Left as it is", doctor.WARN)
 
     def test_a_folder_that_is_gone_says_so(self) -> None:
-        fresh = trees.GONE
+        fresh = shown(Read(gone=True), None)
         assert (fresh.label, fresh.level, fresh.gone) == (
             "Folder is gone",
             doctor.FAIL,
@@ -214,21 +264,35 @@ class TestFreshness:
         )
 
 
-class TestSignature:
-    def test_a_refresh_that_ends_changes_it_and_one_that_starts_too(
-        self, tmp_path: Path
+class TestOutdated:
+    """A tick reads a tree again when a round changed what the last read counted."""
+
+    @pytest.mark.parametrize(
+        ("state", "again"),
+        [
+            (TreeState(TREE, checked=NOW, chunks_changed=3), True),
+            (TreeState(TREE, checked=NOW), False),
+            (TreeState(TREE, checked=NOW - 60, chunks_changed=3), False),
+            (TreeState(TREE, Phase.REFRESHING, READ, 1, 2), False),
+            (TreeState(Path("/other"), checked=NOW, chunks_changed=3), False),
+        ],
+        ids=["changed", "same", "known", "runs", "other"],
+    )
+    def test_a_round_that_changed_chunks_is_news(
+        self, state: TreeState, again: bool
     ) -> None:
-        idle = written(tmp_path, last_finished=NOW - 60)
-        busy = refreshing(tmp_path, Progress(EMBED, 1, 2))
-        done = written(tmp_path, last_finished=NOW)
-        assert trees.signature(None) is None
-        assert trees.signature(idle) != trees.signature(busy)
-        assert trees.signature(idle) != trees.signature(done)
+        found = read(rounds={TREE: NOW - 60})
+        assert pill.is_outdated(TREE, found, said(state)) is again
+
+    def test_the_first_round_of_a_tree_with_no_index_is_news(self) -> None:
+        heard = said(TreeState(TREE, checked=NOW))
+        assert pill.is_outdated(TREE, Read(missing="none"), heard)
+        assert not pill.is_outdated(TREE, Read(missing="none"), None)
 
 
 class TestListed:
     def test_each_tree_shows_once_in_the_order_it_was_found(self) -> None:
-        listed = trees.listed(["/a", "/b"], [Path("/b"), Path("/c")], [Path("/a")])
+        listed = places.listed(["/a", "/b"], [Path("/b"), Path("/c")], [Path("/a")])
         assert listed == [Path("/a"), Path("/b"), Path("/c")]
 
 

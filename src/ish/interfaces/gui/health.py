@@ -190,6 +190,7 @@ class HealthCard:
         level = found[0].level if found else doctor.OK
         self.health_dot.classes(replace=f"ish-dot ish-level-{level}")
         self.first_fix.clear()
+        self.first_fix.set_visibility(bool(found and found[0].repair))
         if not found:
             self.health_detail.set_text("Every check passes.")
             return

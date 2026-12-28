@@ -676,11 +676,11 @@ class SearchView:
             if home.remote_on:
                 return
             ui.label("Trees").classes("ish-caps pt-4")
-            kept = [Path(t).expanduser() for t in home.session.settings.watch_trees]
-            for tree in listed(home.trees, kept, []):
-                self._tree_row(tree, kept=tree in kept)
+            watched = [Path(t).expanduser() for t in home.session.settings.watch_trees]
+            for tree in listed(home.trees, watched, []):
+                self._tree_row(tree, watched=tree in watched)
 
-    def _tree_row(self, tree: Path, *, kept: bool) -> None:
+    def _tree_row(self, tree: Path, *, watched: bool) -> None:
         open_now = tree == self.home.session.path
         button = ui.button(on_click=lambda t=tree: self.home.open_tree(t))
         button.props("flat no-caps align=left")
@@ -695,8 +695,8 @@ class SearchView:
                 ui.label(short_path(tree)).classes("ish-muted text-xs ish-line")
             if open_now:
                 ui.label("open").classes("ish-pill ish-open text-xs shrink-0")
-            if kept:
-                ui.label("kept current").classes("ish-pill text-xs shrink-0")
+            if watched:
+                ui.label("watched").classes("ish-pill text-xs shrink-0")
         if open_now:
             row.disable()
 

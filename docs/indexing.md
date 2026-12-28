@@ -523,8 +523,8 @@ names an option that is gone, so it ends with an error after the update. Run
 `ish install service` once. It removes that service and installs this one, and
 `ish uninstall service` removes both.
 
-The Service card in Trees of `ish gui` does the same, and the switch
-Keep current of each tree adds it to `watch_trees`. `ish doctor` says
+The switch Start at login on the Daemon card of `ish gui` installs and removes
+the service, and the switch Watch of each tree adds it to `watch_trees`. `ish doctor` says
 whether the service runs.
 
 The daemon writes a status file for each path of the list under `$XDG_RUNTIME_DIR/ish/`, named after

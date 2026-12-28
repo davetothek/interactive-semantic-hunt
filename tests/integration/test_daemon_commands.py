@@ -12,8 +12,8 @@ import pytest
 from ish import bootstrap
 from ish.adapters.daemon import mcp
 from ish.application.ports.daemon import TreeState
+from ish.interfaces import daemon_control as control
 from ish.interfaces import processes
-from ish.interfaces.cli import daemon as program
 from ish.interfaces.cli import run
 from ish.interfaces.python.api import Ish
 from tests.stub_ollama import StubOllama
@@ -99,9 +99,9 @@ def test_a_daemon_that_hangs_is_killed(
     daemon: subprocess.Popen, monkeypatch, capsys
 ) -> None:
     monkeypatch.setattr(mcp, "HANDSHAKE_SECONDS", 0.0)
-    monkeypatch.setattr(program, "TERM_SECONDS", 0.0)
+    monkeypatch.setattr(control, "TERM_SECONDS", 0.0)
     # The system can need long to end a process on a slow machine.
-    monkeypatch.setattr(program, "KILL_SECONDS", 60.0)
+    monkeypatch.setattr(control, "KILL_SECONDS", 60.0)
     daemon.send_signal(signal.SIGSTOP)
     assert run(["daemon", "status"]) == 1
     assert f"runs (process {daemon.pid}), and it gave no" in capsys.readouterr().err

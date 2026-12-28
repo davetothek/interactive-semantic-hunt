@@ -1,20 +1,20 @@
 """The Trees view of the window: the trees of this machine, the server, and the cards.
 
-Three cards sit at the top: the service, the embedder, and the health
+Three cards sit at the top: the daemon, the embedder, and the health
 of ish. Below them, each tree of this machine shows how fresh its index
-is, and whether ``ish daemon`` keeps it current. A last row signs this
-machine in to the server that ``remote`` names.
+is, and whether ish watches it. A last row signs this machine in to the
+server that ``remote`` names.
 
 When the window opens a tree, the index of the tree refreshes on a
 thread, through the ``Refresher`` that the picker and the chats use. The
 status line and the pill show each step, as for Refresh. A Refresh that
 finds the index in use by another program waits on such a thread too.
 
-The window reads the status files of the servers on every tick, Trees
-shown or not, so the pill of the status line follows a refresh of a
-server. A tick opens no session. It opens one for a tree only when the
-server of the tree finished a refresh, which changes what the index
-holds.
+The window asks the daemon for the state of each index on every tick, Trees
+shown or not, so the pill of the status line follows a refresh of the
+daemon. That call is no use of an index, so an open window starts no refresh.
+A tick opens a session of a tree only after a round of the daemon that changed
+what the index holds, or after another program wrote or deleted the index.
 """
 
 import asyncio
@@ -27,33 +27,32 @@ from typing import Any
 
 from nicegui import background_tasks, ui
 
+from ish import bootstrap
 from ish.application import named_servers
 from ish.application.division import IndexLeft
-from ish.application.freshness import State, ago
-from ish.application.keeping import LIST_SECONDS
+from ish.application.freshness import Heard
 from ish.application.ports.vector_store import StoreBusy, StoreUnreadable
-from ish.application.progress import (
-    DISCOVER,
-    EMBED,
-    HELD,
-    QUEUED,
-    READ,
-    READY,
-    WAIT,
-    Progress,
-)
-from ish.interfaces import doctor, heartbeat, places
+from ish.application.progress import Progress
+from ish.interfaces import doctor
 from ish.interfaces.conversation import model_failed, refresh_failed
 from ish.interfaces.format import cut_left
+from ish.interfaces.gui.daemon import DaemonCard
 from ish.interfaces.gui.health import HealthCard
-from ish.interfaces.gui.home import Home, labelled
-from ish.interfaces.gui.service import ServiceCard
+from ish.interfaces.gui.home import Home, labelled, tilde
+from ish.interfaces.gui.pill import (
+    UNREAD,
+    Pill,
+    Read,
+    draw,
+    from_progress,
+    is_outdated,
+    pill_of,
+    rounds_of,
+)
 from ish.interfaces.places import listed, short_path
 from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.refresher import Refresher
 from ish.interfaces.vocabulary import (
-    Index,
-    index_words,
     name_of_server,
     sentence,
     side_words,
@@ -62,18 +61,12 @@ from ish.interfaces.vocabulary import (
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import MCP_TOKEN_ENV_VAR
 
-# How often the window reads the status files of the servers. A tick
-# reads files of a few hundred bytes, so it runs while any view shows.
+# How often the window asks the daemon what it does. The answer is short, so a tick
+# runs while any view shows.
 TICK_SECONDS = 2.0
 
 # What Refresh says while the refresh that the window started runs.
 REFRESHING_NOW = "The index of this tree refreshes now."
-
-# What the window says when a server would build a deleted index again.
-KEPT = (
-    "ish daemon keeps {name} current and would build its index again. "
-    "Turn off Keep current for it first."
-)
 
 # The cells of a path in a row: the end of the path, with its tree name.
 PATH_CELLS = 64
@@ -82,199 +75,9 @@ PATH_CELLS = 64
 # names the server.
 ON_THE_SERVER = "On the server"
 
-# What a pill says for each stage of an index run.
-DOING = {
-    WAIT: "Waiting",
-    HELD: "Waiting",
-    QUEUED: "Waiting",
-    DISCOVER: "Looking for files",
-    READ: "Reading",
-    EMBED: "Embedding",
-    READY: "Finishing",
-}
-
 # What a refresh raises for an index that this ish must not write. That is no
 # failure, and the text says all.
 NOT_OURS = (IndexLeft, StoreUnreadable)
-
-# The stages that count, so a pill shows a bar.
-COUNTED = (READ, EMBED)
-
-
-@dataclass(frozen=True, slots=True)
-class Fresh:
-    """How fresh the index of one tree is, as its pill shows it.
-
-    *level* is a level of ``doctor``, which colors the pill. *done* and
-    *total* fill the bar of a refresh. *moving* marks a refresh that
-    runs, with a count or without one. *missing* marks a tree with no
-    index, which a row offers to build. *gone* marks a tree whose folder
-    is gone, which a row offers to forget.
-    """
-
-    level: str
-    label: str
-    detail: str = ""
-    done: int = 0
-    total: int = 0
-    moving: bool = False
-    missing: bool = False
-    gone: bool = False
-
-    @property
-    def share(self) -> float | None:
-        """Return how much of the refresh is done, or None when nothing counts."""
-        return self.done / self.total if self.total else None
-
-
-# What a pill says before the window reads the tree.
-UNREAD = Fresh(doctor.INFO, sentence(index_words(Index.OPENING)))
-
-
-def stepping(stage: str | None, done: int, total: int, text: str) -> Fresh:
-    """Return the freshness of a tree while a refresh is at *stage*.
-
-    A stage that counts shows *done* of *total* and a bar. Any other
-    step, such as the start of a refresh, still moves.
-    """
-    doing = DOING.get(stage or "", sentence(index_words(Index.REFRESHING)))
-    if stage in COUNTED and total:
-        label = f"{doing} {done:,} of {total:,}"
-        return Fresh(doctor.WARN, label, text, done, total, moving=True)
-    return Fresh(doctor.WARN, doing, text, moving=True)
-
-
-def from_progress(step: Progress) -> Fresh:
-    """Return the freshness of a tree that the window indexes, at *step*."""
-    return stepping(step.stage, step.done, step.total, str(step))
-
-
-def serving(tree: Path, status: heartbeat.Status) -> Fresh:
-    """Return the freshness of *tree* while a server refreshes an index of it.
-
-    A count and a bar show only while the step reads *tree* itself. A
-    step of another tree, such as the tree that holds *tree* or a tree
-    below it, names that tree and shows no bar. A status of an older
-    server holds no numbers, so it shows its text and no bar.
-    """
-    text = status.refreshing or ""
-    target = status.step_tree or status.tree
-    if target != tree:
-        return Fresh(
-            doctor.WARN,
-            f"{sentence(index_words(Index.REFRESHING))} {target.name}",
-            text,
-            moving=True,
-        )
-    return stepping(status.stage, status.done, status.total, text)
-
-
-def servers_of(tree: Path, keepers: heartbeat.Keepers) -> list[heartbeat.Status | None]:
-    """Return the servers that keep the index a search of *tree* reads.
-
-    The index of *tree* itself, when it has one. Else every index that
-    ``keepers()`` names for it: the index of a tree that holds it, or
-    the indexes of the trees below it.
-    """
-    if tree in keepers.servers:
-        return [keepers.servers[tree]]
-    return list(keepers.servers.values())
-
-
-def seen_of(tree: Path, keepers: heartbeat.Keepers) -> tuple:
-    """Return what of the servers of *tree* changes what its index holds."""
-    return tuple(signature(s) for s in servers_of(tree, keepers))
-
-
-def moving(tree: Path, keepers: heartbeat.Keepers) -> bool:
-    """Return True while a server of *tree* refreshes."""
-    return any(
-        s is not None and s.refreshing is not None for s in servers_of(tree, keepers)
-    )
-
-
-def freshness(
-    tree: Path,
-    chunks: int,
-    keepers: heartbeat.Keepers,
-    now: float,
-    *,
-    missing: str | None = None,
-    served: bool = False,
-    own: bool = True,
-    refreshed: bool = False,
-    left: bool = False,
-) -> Fresh:
-    """Return how fresh the index of *tree* with *chunks* is, and who keeps it.
-
-    A tree that a refresh of the window just finished is up to date,
-    which *refreshed* says. *left* says that this ish must not write the
-    index, so the refresh left it as it is.
-
-    Only the server that keeps *tree* itself tells that it refreshes. A
-    tree with no chunk has no index yet. A tree that servers keep is up
-    to date. The window brings any other tree up to date when it opens
-    it, and a tree that ``watch_trees`` names says that no server runs
-    for it.
-    """
-    for status in servers_of(tree, keepers):
-        if status is not None and status.refreshing is not None:
-            return serving(tree, status)
-    if not chunks:
-        return Fresh(
-            doctor.INFO,
-            sentence(index_words(Index.NO_INDEX)),
-            missing or "",
-            missing=True,
-        )
-    held = f"{chunks:,} chunks" if own else f"{chunks:,} chunks of other trees"
-    servers = [s for s in keepers.servers.values() if s is not None]
-    if servers and not keepers.unkept:
-        finished = [s.last_finished for s in servers if s.last_finished]
-        if len(finished) == len(servers):
-            # Of several, tell of the one that waits longest.
-            held += f" · {ago(now - min(finished))} ago"
-        return Fresh(doctor.OK, sentence(index_words(Index.UP_TO_DATE)), held)
-    if left:
-        return Fresh(doctor.WARN, sentence(index_words(Index.LEFT)), held)
-    if refreshed:
-        return Fresh(doctor.OK, sentence(index_words(Index.UP_TO_DATE)), held)
-    if served:
-        return Fresh(
-            doctor.OK,
-            sentence(index_words(Index.INDEXED)),
-            f"{held} · ish daemon does not run",
-        )
-    return Fresh(
-        doctor.OK,
-        sentence(index_words(Index.INDEXED)),
-        f"{held} · the window refreshes it when it opens the tree",
-    )
-
-
-def unreadable(error: Exception | str) -> Fresh:
-    """Return the freshness of a tree whose index nobody can read, for *error*."""
-    return Fresh(doctor.FAIL, "Cannot read", str(error))
-
-
-# What a pill says of a tree whose folder is gone.
-GONE = Fresh(doctor.FAIL, places.GONE, "No folder is at this path now.", gone=True)
-
-
-def signature(status: heartbeat.Status | None) -> tuple | None:
-    """Return what of a server changes what the index of its tree holds."""
-    if status is None:
-        return None
-    return (status.pid, status.refreshing is None, status.last_change)
-
-
-def pill(fresh: Fresh) -> None:
-    """Add the pill of *fresh*: a dot of its level, and its label."""
-    with ui.row().classes(
-        f"ish-pill ish-level-{fresh.level} items-center no-wrap gap-2 font-medium"
-    ):
-        ui.icon("circle").classes(f"ish-dot ish-level-{fresh.level}")
-        ui.label(fresh.label).classes("ish-pill-text").mark("fresh")
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,26 +92,6 @@ class Unread:
     stamp: Any
     why: str
     answers: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Read:
-    """What a read of one tree found: its freshness, its count, and its servers.
-
-    *own* marks a tree with an index of its own, which a row offers to
-    delete. *keepers* pairs each index that ``keepers()`` names for the
-    tree with the tree of the server that keeps it, or None, which a tick
-    looks for among the status files. *seen* is the signature of those
-    servers. *in_memory* is ``Keepers.in_memory``: a tick looks for no
-    server of such a tree.
-    """
-
-    fresh: Fresh
-    chunks: int = 0
-    keepers: tuple[tuple[Path, Path | None], ...] = ()
-    seen: tuple = ()
-    own: bool = False
-    in_memory: bool = False
 
 
 def anchored(method):
@@ -345,49 +128,45 @@ class TreesView:
         self._make_login = make_login
         self._choose_folder = choose_folder
         self._open_session = open_session
-        self.service = ServiceCard(
-            home, service_manager=service_manager, choose_folder=choose_folder
+        self.daemon = DaemonCard(
+            home,
+            service_manager=service_manager,
+            choose_folder=choose_folder,
+            build_index=self.build_index,
         )
         self.health = HealthCard(home, checks=checks, repair=repair)
         # The refresh of the open tree when the window opens it, on a
         # thread of its own, so a read of the status never waits for it.
         self._refresher = DaemonWorker("ish-gui-refresh")
-        # The refresh of a tree that runs behind the window, and the event of
-        # its end: the one of the open tree, and each Refresh of another
-        # tree that waits for another program.
+        # The refresh of a tree that the window follows, and the event of its
+        # end: the one of the open tree, and each Refresh of another tree.
         self._behind: dict[Path, tuple[Refresher, asyncio.Event]] = {}
         # How often a person asked for a Refresh of the open tree.
         self._asked = 0
-        # The other trees whose Refresh runs or waits, so a second click
+        # The trees whose Refresh runs, or waits in its row, so a second click
         # starts no second one.
         self._indexing: set[Path] = set()
         # The trees of this machine are read on a thread of their own,
         # because each opens its index.
         self._reader = DaemonWorker("ish-gui-trees")
-        # The status of the open tree, and the freshness of every tree.
+        # What the index of the open tree holds, or empty before its first read.
         self._status: dict[str, Any] = {}
         # What the open tree shows of the indexes that this ish cannot read, or
         # None while it reads each of them.
         self._unread: Unread | None = None
-        self._keepers: heartbeat.Keepers | None = None
-        self._fresh: dict[Path, Fresh] = {}
-        self._building: dict[Path, Fresh] = {}
+        # The step of each tree whose index run the window shows.
+        self._building: dict[Path, Pill] = {}
         # The last step of each tree that the status line showed.
         self._steps: dict[Path, str] = {}
-        # The trees whose refresh the window finished. A failed refresh, a
-        # deleted index, and a forgotten tree take a tree out.
-        self._refreshed: set[Path] = set()
-        # The trees whose index the last refresh of the window left as it is.
-        self._left: set[Path] = set()
-        # What the last read of each other tree found.
+        # What the last read of each tree found.
         self._reads: dict[Path, Read] = {}
-        # Which trees have an index of their own.
-        self._own: dict[Path, bool] = {}
         # The trees the rows show, in their order, and the box of each row.
         self._listed: list[Path] = []
         self._boxes: dict[Path, Any] = {}
         # What each row shows, so a tick draws only a row that changed.
-        self._drawn: dict[Path, Fresh] = {}
+        self._drawn: dict[Path, tuple[Pill, bool, bool]] = {}
+        # The label of the detail in each row that shows one.
+        self._details: dict[Path, ui.label] = {}
         # Whether a read of the open tree waits, so ticks start no second.
         self._rereading = False
 
@@ -404,8 +183,8 @@ class TreesView:
                 ui.button("Add a tree", icon="add", on_click=self.add_tree).props(
                     "no-caps unelevated"
                 ).mark("add-tree")
-            with ui.row().classes("w-full no-wrap gap-4 items-stretch"):
-                self.service.build()
+            with ui.row().classes("w-full gap-4 items-stretch ish-cards"):
+                self.daemon.build()
                 self.health.build_embedder()
                 self.health.build()
             with ui.column().classes("w-full ish-card ish-list gap-0"):
@@ -495,103 +274,82 @@ class TreesView:
     # ------------------------------------------------------------------
 
     async def tick(self) -> None:
-        """Read the status files of the servers, and show each tree that changed.
+        """Ask the daemon what it does, and show each tree that changed.
 
-        Open a session only for a tree whose server finished a refresh,
-        or stopped. While Trees shows, read the service again too.
+        Open a session only for a tree whose last round changed its index, for one
+        whose index another program wrote or deleted, and for one whose folder is
+        back. While Trees shows, read the list of trees and the service of the login
+        again too.
         """
         home = self.home
         loop = asyncio.get_running_loop()
-        keepers, servers = await self._reader.submit(loop, self._read_servers)
-        if keepers is not None:
-            self._tick_open(keepers)
+        await self.daemon.ask()
+        heard, path = self.daemon.heard, home.session.path
+        others = self._others()
+
+        def look() -> tuple[set[Path], set[Path]]:
+            stamp = self._stamp()
+            written = {t for t in (path, *others) if self._was_written(t, heard, stamp)}
+            return {t for t in others if t.is_dir()}, written
+
+        there, written = await self._reader.submit(loop, look)
         if self._unread is not None:
             await self._look_again(self._unread)
         again: list[Path] = []
-        now = time.time()
-        served = set(self.service.served)
-        for tree, (kept, there) in servers.items():
+        for tree in others:
             read = self._reads.get(tree)
-            if not there:
-                self._set_fresh(tree, GONE)
-                continue
-            if read is None or read.fresh.gone:
+            if tree not in there:
+                self._reads[tree] = replace(read or Read(), gone=True)
+            elif read is None or read.gone:
                 again.append(tree)
-                continue
-            if read.fresh.level == doctor.FAIL:
-                # A tree that cannot be read waits for the next show of Trees.
-                continue
-            if seen_of(tree, kept) != read.seen and not moving(tree, kept):
+            elif read.unread is None and (
+                tree in written or is_outdated(tree, read, heard)
+            ):
+                # A tree that nobody can read waits for the next show of Trees.
                 again.append(tree)
-                continue
-            fresh = freshness(
-                tree,
-                read.chunks,
-                kept,
-                now,
-                served=tree in served,
-                own=read.own,
-                refreshed=tree in self._refreshed,
-                left=tree in self._left,
-            )
-            self._set_fresh(tree, fresh)
-        for tree in list(self._building):
-            self._redraw(tree)
+        opened = self._reads.get(path)
+        if (
+            opened is not None
+            and self._status
+            and not home.remote_on
+            and not self._rereading
+            and (path in written or is_outdated(path, opened, heard))
+        ):
+            self._rereading = True
+            background_tasks.create(self._reread_open())
+        for tree in self._boxes:
+            self._show(tree)
         if again:
             await self._read_again(again)
         if home.tabs.value == "trees":
-            await self.service.show_service()
+            await self.daemon.show()
 
-    def _read_servers(
-        self,
-    ) -> tuple[heartbeat.Keepers | None, dict[Path, tuple[heartbeat.Keepers, bool]]]:
-        """Return the keepers of the open tree, and of each other tree.
+    def _was_written(
+        self, tree: Path, heard: Heard | None, stamp: frozenset[str]
+    ) -> bool:
+        """Return whether a program beside the daemon changed an index of *tree*.
 
-        Read the status files alone. An index of a tree is kept by the
-        server that kept it at the last read, or by a server of its own
-        path, unless that server leaves the index as it is. No server keeps
-        an index in memory. Say of each tree whether its folder is there.
+        Compare the last read with *stamp*, that of the catalog now, and with the
+        files beside the index, and open no index. A
+        check that *heard* knows is a round of the daemon.
         """
-        home = self.home
-        keepers = None
-        if self._status and not home.remote_on:
-            keepers = home.session.keepers()
-        now = time.time()
-        live = {
-            s.tree: s
-            for s in heartbeat.statuses()
-            if s.fresh(now) and heartbeat.alive(s.pid)
-        }
+        read, session = self._reads.get(tree), self.home.session
+        if read is None:
+            return False
+        indexes = bootstrap.catalog(session.settings)
+        if stamp != read.stamp:
+            # An index appeared or went. A tree can read that of a tree around it.
+            return True
+        rounds = rounds_of(tree, read, heard)
+        return any(
+            (indexes.checked(indexes.path_for(index)) or 0.0)
+            > max(checked or 0.0, rounds.get(index, 0.0))
+            for index, checked in read.checks.items()
+        )
 
-        def keeping(server: Path, key: Path) -> heartbeat.Status | None:
-            status = live.get(server)
-            return None if status is None or key in status.left else status
-
-        servers: dict[Path, tuple[heartbeat.Keepers, bool]] = {}
-        for tree in self._others():
-            read = self._reads.get(tree)
-            pairs = read.keepers if read is not None and read.keepers else ()
-            # An index with no server at the read finds a server of its own path.
-            alone = read is not None and read.in_memory
-            found = {
-                key: None if alone else keeping(server or key, key)
-                for key, server in pairs
-            }
-            servers[tree] = (
-                heartbeat.Keepers(found or {tree: keeping(tree, tree)}),
-                tree.is_dir(),
-            )
-        return keepers, servers
-
-    def _tick_open(self, keepers: heartbeat.Keepers) -> None:
-        """Show how fresh the open tree is, and read it again after a refresh."""
-        path = self.home.session.path
-        before = None if self._keepers is None else seen_of(path, self._keepers)
-        finished = before != seen_of(path, keepers) and not moving(path, keepers)
-        self._show_open(keepers)
-        if finished and not self._rereading:
-            self._rereading = True
-            background_tasks.create(self._reread_open())
+    def _stamp(self) -> frozenset[str]:
+        """Return what changes when an index of this machine appears or goes."""
+        return bootstrap.catalog(self.home.session.settings).stamp()
 
     async def _look_again(self, before: Unread) -> None:
         """Read the open tree again when an index changed since *before*.
@@ -625,15 +383,11 @@ class TreesView:
 
     async def _read_again(self, trees: Sequence[Path]) -> None:
         loop = asyncio.get_running_loop()
-        served = frozenset(self.service.served)
-        refreshed, left = frozenset(self._refreshed), frozenset(self._left)
-        read = await self._reader.submit(
-            loop, self._read_trees, trees, served, refreshed, left
-        )
-        self._reads.update(read)
-        for tree, found in read.items():
-            self._own[tree] = found.own
-            self._set_fresh(tree, found.fresh)
+        heard = self.daemon.heard
+        found = await self._reader.submit(loop, self._read_trees, trees, heard)
+        self._reads.update(found)
+        for tree in trees:
+            self._show(tree)
 
     # ------------------------------------------------------------------
     # The trees of this machine
@@ -645,107 +399,122 @@ class TreesView:
 
     async def show_trees(self) -> None:
         """Read how fresh each tree of this machine is, and show each one."""
-        await self.service.show_service()
+        await self.daemon.ask()
+        await self.daemon.show()
         home = self.home
         self._listed = listed(
             [str(home.session.path), *home.trees],
-            self.service.served,
-            [k.tree for k in self.service.kept],
+            self.daemon.watched,
+            [],
         )
         self.render_rows()
         await self._read_again(self._others())
-        if self._status and not home.remote_on:
-            loop = asyncio.get_running_loop()
-            keepers = await self._reader.submit(loop, home.session.keepers)
-            self._show_open(keepers)
 
     def _read_trees(
-        self,
-        trees: Sequence[Path],
-        served: frozenset[Path] = frozenset(),
-        refreshed: frozenset[Path] = frozenset(),
-        left: frozenset[Path] = frozenset(),
+        self, trees: Sequence[Path], heard: Heard | None
     ) -> dict[Path, Read]:
-        """Return how fresh the index of each of *trees* is, read and closed again.
+        """Return what the index of each of *trees* holds, read and closed again.
 
         Open no session for a tree whose folder is gone. A session of
         such a path reads as a tree with no index. Ask the catalog for
         each tree whether its index file is there, so a row offers to
         delete an index whose folder is gone or whose file is damaged.
         """
-        now = time.time()
         found: dict[Path, Read] = {}
+        # Take the stamp first, so a change during the read is not missed.
+        stamp = self._stamp()
         for tree in trees:
             own = self.home.session.index_exists(tree)
             if not tree.is_dir():
-                found[tree] = Read(GONE, own=own)
+                found[tree] = Read(own=own, gone=True)
                 continue
             try:
                 session = self._open_session(tree)
                 try:
-                    chunks, keepers = session.held(), session.keepers()
+                    chunks, checks = session.held(), session.checks()
                     reach = session.reach()
                 finally:
                     session.close()
             except Exception as exc:
-                found[tree] = Read(unreadable(exc), own=own)
+                found[tree] = Read(own=own, unread=str(exc))
                 continue
             if reach.unread is not None and reach.own_unread:
                 # The count is that of a source beside the tree.
-                found[tree] = Read(unreadable(reach.unread), own=own)
+                found[tree] = Read(own=own, unread=reach.unread)
                 continue
-            fresh = freshness(
-                tree,
-                chunks,
-                keepers,
-                now,
-                served=tree in served,
-                own=own,
-                refreshed=tree in refreshed,
-                left=tree in left,
+            read = Read(
+                chunks, checks, stamp=stamp, own=own, missing=reach.missing or ""
             )
-            pairs = tuple(
-                (key, None if server is None else server.tree)
-                for key, server in keepers.servers.items()
-            )
-            found[tree] = Read(
-                fresh, chunks, pairs, seen_of(tree, keepers), own, keepers.in_memory
-            )
+            found[tree] = replace(read, rounds=rounds_of(tree, read, heard))
         return found
 
-    def _keep_end(
-        self, tree: Path, *, refreshed: bool = False, left: bool = False
-    ) -> None:
-        """Keep what the last refresh of *tree* by the window came to.
+    def _heard_of(self, tree: Path) -> Heard | None:
+        """Return what the daemon said last of *tree*.
 
-        *refreshed* and *left* are those of ``freshness()``. Neither is for a
-        refresh that failed, and for a tree that the window forgets.
+        The session of the open tree hears it too, and knows of a refresh that no
+        daemon did.
         """
-        for trees, holds in ((self._refreshed, refreshed), (self._left, left)):
-            (trees.add if holds else trees.discard)(tree)
+        heard = self.daemon.heard
+        session = self.home.session
+        own = session.heard if tree == session.path else None
+        if own is None:
+            return heard
+        newest = own if heard is None or own.at > heard.at else heard
+        return replace(newest, missed=own.missed)
 
-    def _set_fresh(self, tree: Path, fresh: Fresh) -> None:
-        """Keep *fresh* for *tree*, and draw its row again when it changed."""
-        self._fresh[tree] = fresh
-        self._redraw(tree)
-
-    def _shown(self, tree: Path) -> Fresh:
+    def _shown(self, tree: Path) -> Pill:
         """Return what the row of *tree* shows: a run of the window, else the read."""
-        return self._building.get(tree) or self._fresh.get(tree, UNREAD)
+        if tree in self._building:
+            return self._building[tree]
+        read = self._reads.get(tree)
+        if read is None:
+            return UNREAD
+        return pill_of(
+            tree,
+            read,
+            self._heard_of(tree),
+            now=time.time(),
+            interval=self.home.session.settings.refresh_seconds,
+        )
 
-    def _redraw(self, tree: Path) -> None:
-        """Draw the row of *tree* again when what it shows changed."""
-        if self._drawn.get(tree) != self._shown(tree):
-            self._draw_row(tree)
+    def _show(self, tree: Path) -> None:
+        """Draw the row of *tree* again when what it shows changed.
+
+        The age in the detail changes with each tick, so write such a text into its
+        label. A new row closes the menu that a person opened. The status line shows
+        the pill of the open tree, unless the views read the server.
+        """
+        row, drawn = self._row_of(tree), self._drawn.get(tree)
+        if drawn != row:
+            detail, label = row[0].detail, self._details.get(tree)
+            if (
+                drawn is not None
+                and label is not None
+                and detail
+                and (replace(drawn[0], detail=detail), *drawn[1:]) == row
+            ):
+                self._drawn[tree] = row
+                label.set_text(tilde(detail))
+            else:
+                self._draw_row(tree)
+        if tree == self.home.session.path and not self.home.remote_on:
+            self.home.show_fresh(self._shown(tree))
+
+    def _row_of(self, tree: Path) -> tuple[Pill, bool, bool]:
+        """Return the pill of *tree*, and whether ish watches and indexes it."""
+        read = self._reads.get(tree)
+        own = read is not None and read.own
+        return self._shown(tree), tree in self.daemon.watched, own
 
     def render_rows(self) -> None:
-        """Show one row for each tree: its name, freshness, and whether it is kept."""
+        """Show one row for each tree: its name, its pill, and its switch."""
         path = self.home.session.path
         trees = listed([str(path), *self.home.trees], self._listed, [])
         self.count.set_text(f"{len(trees)} tree{'' if len(trees) == 1 else 's'}")
         self.rows.clear()
         self._boxes = {}
         self._drawn = {}
+        self._details = {}
         with self.rows:
             for tree in trees:
                 self._boxes[tree] = ui.column().classes("w-full gap-0 ish-tree-row")
@@ -756,22 +525,14 @@ class TreesView:
         box = self._boxes.get(tree)
         if box is None:
             return
-        path = self.home.session.path
-        fresh = self._shown(tree)
-        self._drawn[tree] = fresh
+        row = self._drawn[tree] = self._row_of(tree)
+        self._details.pop(tree, None)
         box.clear()
         with box:
-            self._row(
-                tree,
-                fresh,
-                kept=tree in set(self.service.served),
-                open_now=tree == path,
-                own=self._own.get(tree, False),
-            )
+            self._row(tree, *row)
 
-    def _row(
-        self, tree: Path, fresh: Fresh, *, kept: bool, open_now: bool, own: bool
-    ) -> None:
+    def _row(self, tree: Path, shown: Pill, watched: bool, own: bool) -> None:
+        open_now = tree == self.home.session.path
         name = tree.name or str(tree)
         with (
             ui.row()
@@ -797,49 +558,54 @@ class TreesView:
                 if open_now:
                     self._open_status()
             with ui.column().classes("ish-fresh gap-1").mark("fresh-cell"):
-                pill(fresh)
-                if fresh.share is not None:
+                draw(shown)
+                if shown.share is not None:
                     # The theme colors the bar and its track from roles.
                     ui.linear_progress(
-                        value=fresh.share, show_value=False, size="6px"
+                        value=shown.share, show_value=False, size="6px"
                     ).props("rounded").classes("ish-progress").mark("progress")
-                if fresh.missing:
+                if shown.detail and (not shown.missing or shown.level == doctor.FAIL):
+                    self._details[tree] = (
+                        ui.label(tilde(shown.detail))
+                        .classes("ish-muted text-sm ish-wrap")
+                        .mark("fresh-detail")
+                    )
+                if shown.missing:
                     ui.button(
                         "Build the index", on_click=lambda t=tree: self.build_index(t)
                     ).props("no-caps outline dense").classes("ish-local").mark(
                         "build-index"
                     )
-                elif fresh.detail:
-                    ui.label(fresh.detail).classes("ish-muted text-sm ish-wrap")
             # The actions stay together, so a narrow row wraps them as one.
-            with ui.row().classes("items-center no-wrap gap-2 shrink-0"):
-                # A folder that is gone has nothing to keep current.
-                if not fresh.gone:
+            with ui.row().classes(
+                "items-center no-wrap gap-2 shrink-0 ish-tree-actions"
+            ):
+                # A folder that is gone has nothing to watch.
+                if not shown.gone:
                     switch = ui.switch(
-                        "Keep current",
-                        value=kept,
-                        on_change=lambda e, t=tree: self.keep(t, e.value),
+                        "Watch",
+                        value=watched,
+                        on_change=lambda e, t=tree: self.watch(t, e.value),
                     )
-                    labelled(switch, f"Keep {name} current").classes("shrink-0").mark(
-                        "keep"
-                    )
-                if not open_now and not fresh.gone:
+                    labelled(switch, f"Watch {name}").classes("shrink-0").mark("watch")
+                if not open_now and not shown.gone:
                     button = ui.button(
                         "Open", on_click=lambda t=tree: self.home.open_tree(t)
                     ).props("no-caps outline dense")
                     labelled(button, f"Open the tree {name}").classes(
                         "shrink-0 ish-local"
                     ).mark("open-button")
+                ui.space()
                 more = ui.button(icon="more_horiz").props("flat dense round")
                 with (
                     labelled(more, f"More for {name}").tooltip("More").mark("tree-menu")
                 ):
                     with ui.menu():
-                        if not open_now and not fresh.gone:
+                        if not open_now and not shown.gone:
                             ui.menu_item(
                                 "Open", on_click=lambda t=tree: self.home.open_tree(t)
                             ).mark("tree-open")
-                        if not fresh.gone:
+                        if not shown.gone:
                             ui.menu_item(
                                 "Refresh", on_click=lambda t=tree: self.build_index(t)
                             ).mark("tree-refresh")
@@ -872,17 +638,15 @@ class TreesView:
         The tree that is open stays in the rows, marked open, until the
         person opens another tree: the window never switches trees
         unasked. A tree that ``watch_trees`` names would come back at
-        the next read, so it stops being kept current first. When that
-        fails, say so and leave the row. A server that a shell started
-        keeps the row in the list for as long as it runs. End a Refresh of
-        the tree that waits for another program.
+        the next read, so ish stops watching it first. When that
+        fails, say so and leave the row. End a Refresh of the tree that waits
+        for another program.
         """
         name = tree.name or str(tree)
-        watched = tree in set(self.service.served)
-        if watched:
-            if not await self.service.change_served(remove=[str(tree)]):
+        if tree in self.daemon.watched:
+            if not await self.daemon.change_watched(remove=[str(tree)]):
                 self._say(
-                    f"{name} stays in the list: ish could not stop keeping it current.",
+                    f"{name} stays in the list: ish could not stop watching it.",
                     type="warning",
                     multi_line=True,
                 )
@@ -890,22 +654,12 @@ class TreesView:
         if tree != self.home.session.path:
             await self.stop_refresh(tree)
         self.home.forget_tree(tree)
-        shown = any(k.tree == tree and k.status is not None for k in self.service.kept)
-        if not shown:
-            self._listed = [t for t in self._listed if t != tree]
+        self._listed = [t for t in self._listed if t != tree]
+        opened = tree == self.home.session.path
+        if not opened:
             self._reads.pop(tree, None)
-            self._fresh.pop(tree, None)
-            self._keep_end(tree)
         self.render_rows()
-        if shown:
-            self._say(
-                f"ish daemon keeps {name} until it reads its list again. Open Trees "
-                "again after that, and the row is gone."
-                if watched
-                else f"{name} stays in the list while ish daemon keeps it. "
-                "Stop the daemon to remove the row."
-            )
-        elif tree == self.home.session.path:
+        if opened:
             self._say(f"{name} stays open until you open another tree.")
         else:
             self._say(f"Removed {name} from the list.")
@@ -965,30 +719,6 @@ class TreesView:
         dialog.on("hide", dialog.delete)
         dialog.open()
 
-    def _kept_text(self, tree: Path, session: Any) -> str | None:
-        """Return why a server keeps the index of *tree* from going, or None."""
-        name = tree.name or str(tree)
-        if tree in set(self.service.served):
-            return KEPT.format(name=name)
-        server = session.kept_by(leaving=True)
-        if server is None:
-            return None
-        if server.left:
-            return (
-                f"ish daemon runs for {server.tree} and would build the index of "
-                f"{name} again. Stop the daemon first."
-            )
-        if server.tree == tree:
-            return (
-                f"ish daemon keeps {name} current and would build its index again. "
-                "Stop the daemon first. When you turned off Keep current just now, "
-                f"try again in {LIST_SECONDS:.0f} s."
-            )
-        return (
-            f"ish daemon keeps {server.tree} current, which holds {name}. "
-            "Stop the daemon first."
-        )
-
     @anchored
     async def delete_index(self, tree: Path, *, shown: Path | None = None) -> None:
         """Delete the index of *tree* alone, and show the tree as having none.
@@ -997,10 +727,9 @@ class TreesView:
         elsewhere now. Hold the lock of a switch for the whole delete, so
         no switch replaces the open session between the checks and the
         delete. Decide inside the lock whether the tree is open, and use
-        that one session. Refuse while a server keeps the tree, because
-        it would build the index again. Stop the refresh of the tree
-        first, then close the stores, so nothing builds the index again
-        on its own. Say each failure.
+        that one session. Stop the refresh of the tree first, then close the
+        stores. The session refuses a watched tree and an index that another
+        program holds, as ``ish --forget`` does. Say each failure.
         """
         home = self.home
         loop = asyncio.get_running_loop()
@@ -1032,14 +761,6 @@ class TreesView:
         is_open = tree == home.session.path
         held = home.session if is_open else None
 
-        def kept() -> str | None:
-            session = held or self._open_session(tree)
-            try:
-                return self._kept_text(tree, session)
-            finally:
-                if held is None:
-                    session.close()
-
         def forget() -> None:
             session = held or self._open_session(tree)
             try:
@@ -1052,14 +773,9 @@ class TreesView:
                     session.close()
 
         try:
-            why = await home.indexer.submit(loop, kept)
-            if why is None:
-                await self.stop_refresh(tree)
-                await home.indexer.submit(loop, forget)
-                self._keep_end(tree)
-                self._say(f"Deleted the index of {name}.")
-            else:
-                self._say(why, type="warning", multi_line=True)
+            await self.stop_refresh(tree)
+            await home.indexer.submit(loop, forget)
+            self._say(f"Deleted the index of {name}.")
         except Exception as exc:
             self._say(
                 f"Cannot delete the index of {name}: {exc}",
@@ -1074,13 +790,13 @@ class TreesView:
             await self._read_again([tree])
 
     def _open_status(self) -> None:
-        """Add what the index of the open tree holds, and who keeps it current."""
-        status, keepers = self._status, self._keepers
-        if not status or keepers is None:
+        """Add what the index of the open tree holds."""
+        status = self._status
+        if not status:
             return
         with ui.column().classes("gap-0 pt-1 min-w-0").mark("tree"):
             held = f"{status['chunks']} chunks in {status['files']} files"
-            if not self._own.get(self.home.session.path, True):
+            if not self._reads[self.home.session.path].own:
                 held += ", from the indexes of other trees"
             ui.label(held).classes("text-sm")
             languages = status.get("languages") or {}
@@ -1088,25 +804,17 @@ class TreesView:
                 ui.label(
                     "  ".join(f"{name} {count}" for name, count in languages.items())
                 ).classes("ish-muted text-sm")
-            if not keepers.unkept:
-                ui.label("ish-daemon keeps this index current.").classes(
-                    "ish-muted text-sm"
-                )
-            elif keepers.kept:
-                ui.label(
-                    f"ish-daemon keeps {len(keepers.kept)} of "
-                    f"{len(keepers.servers)} indexes current."
-                ).classes("ish-muted text-sm")
             if status.get("missing"):
                 ui.label(str(status["missing"])).classes("ish-muted text-sm ish-wrap")
 
     @anchored
-    async def keep(self, tree: Path, on: bool) -> None:
-        """Keep *tree* current with ish daemon, or stop keeping it."""
+    async def watch(self, tree: Path, on: bool) -> None:
+        """Let ish watch *tree*, or stop watching it."""
         if on:
-            await self.service.change_served(add=[str(tree)])
+            await self.daemon.change_watched(add=[str(tree)])
         else:
-            await self.service.change_served(remove=[str(tree)])
+            await self.daemon.change_watched(remove=[str(tree)])
+        # A change that failed leaves the switch of the row as the list says.
         self._draw_row(tree)
 
     # ------------------------------------------------------------------
@@ -1126,11 +834,11 @@ class TreesView:
         """
 
         def shown(step: Progress) -> None:
-            fresh = from_progress(step)
-            if self._building.get(tree) != fresh:
+            shown_now = from_progress(step)
+            if self._building.get(tree) != shown_now:
                 self._steps[tree] = f"{step}..."
                 self.home.status.set_text(self._steps[tree])
-                self._building[tree] = fresh
+                self._building[tree] = shown_now
 
         def report(step: Progress) -> None:
             loop.call_soon_threadsafe(shown, step)
@@ -1142,9 +850,9 @@ class TreesView:
         """Build or refresh the index of *tree*, as the Refresh of the window does.
 
         The open tree goes through its own session. Another tree opens a
-        session of its own for the run, and closes it after. When another
-        program refreshes the index now, wait for it on a thread of its
-        own, so no other call of the window waits.
+        session of its own for the run, and closes it after. A run can take
+        hours, and it can wait for another program. So follow it on a thread
+        of its own, and no other call of the window waits.
         """
         home = self.home
         if tree == home.session.path:
@@ -1153,49 +861,35 @@ class TreesView:
         if tree in self._indexing:
             home.status.set_text(REFRESHING_NOW)
             return
-        loop = asyncio.get_running_loop()
-        report = self._progress(loop, tree)
-
-        def run() -> int | None:
-            session = self._open_session(tree)
-            try:
-                return session.index(report, wait=False)
-            except StoreBusy:
-                return None
-            finally:
-                session.close()
-
+        report = self._progress(asyncio.get_running_loop(), tree)
         self._indexing.add(tree)
         try:
-            chunks = await home.indexer.submit(loop, run)
-            if chunks is None:
-                chunks = await self._index_later(tree, report)
+            chunks = await self._follow(tree, report)
             if chunks is None:
                 return
         except NOT_OURS as exc:
-            self._keep_end(tree, left=isinstance(exc, IndexLeft))
             home.status.set_text(str(exc))
         except Exception as exc:
-            self._keep_end(tree)
             home.status.set_text(f"Error building the index of {tree.name}: {exc}")
         else:
-            self._keep_end(tree, refreshed=True)
             home.status.set_text("Ready")
             if chunks:
                 home.remember_tree(tree)
         finally:
             self._indexing.discard(tree)
             self._building.pop(tree, None)
-            self._redraw(tree)
+            self._show(tree)
+        # The daemon holds why it left an index as it is.
+        await self.daemon.ask()
         await self._read_again([tree])
 
-    async def _index_later(
+    async def _follow(
         self, tree: Path, report: Callable[[Progress], None]
     ) -> int | None:
-        """Refresh the index of *tree* once the other program ends.
+        """Refresh the index of *tree*, which is not the open one, to its end.
 
         Return the chunks it holds, or None when ``stop_refresh()`` ended
-        the wait. Raise the error of a refresh that failed.
+        the following. Raise the error of a refresh that failed.
         """
         loop = asyncio.get_running_loop()
         session = await self.home.indexer.submit(loop, self._open_session, tree)
@@ -1217,7 +911,7 @@ class TreesView:
         ended = asyncio.Event()
         self._behind[tree] = (refresher, ended)
         try:
-            await in_thread(loop, run, name="ish-gui-wait")
+            await in_thread(loop, run, name="ish-gui-follow")
         finally:
             del self._behind[tree]
             ended.set()
@@ -1278,7 +972,7 @@ class TreesView:
                 await self._refresher.submit(loop, work)
             finally:
                 self._building.pop(path, None)
-                self._redraw(path)
+                self._show(path)
                 ended.set()
             if refresher.stopped or session is not home.session:
                 # The window left the tree, and closes its session.
@@ -1289,17 +983,12 @@ class TreesView:
                 if left:
                     reached.append(await home.indexer.submit(loop, session.reach))
                 elif failed:
-                    self._keep_end(path)
                     home.status.set_text(refresh_failed(failed[0]))
                     return
                 unread = bool(failed) and isinstance(failed[0], StoreUnreadable)
-                left = left or reached[0].left is not None
-                fresh = reached[0].freshness
-                current = fresh is None or fresh.state is State.CURRENT
-                self._keep_end(
-                    path, refreshed=current and not left, left=left and not unread
+                left = (
+                    left or reached[0].left is not None or reached[0].aged is not None
                 )
-                left = left or reached[0].aged is not None
                 if left:
                     # The index is not up to date. The note says why.
                     home.note = reached[0].notice
@@ -1318,8 +1007,8 @@ class TreesView:
                     if note != home.note:
                         home.note = note
                         await home.search_again()
-                elif self._status and self._keepers is not None:
-                    self._show_open(self._keepers)
+                else:
+                    await self.show_tree_status()
                 if unread:
                     # No search reads this index, so no count shows the note.
                     home.status.set_text(str(failed[0]))
@@ -1379,10 +1068,12 @@ class TreesView:
         refresh that the window started runs already, so say so and
         start no second one. When another program refreshes the index now,
         wait for it behind the window, as the refresh of an opened tree
-        does. The window can then open another tree, which ends the wait.
+        does. The window can open another tree meanwhile. That ends the
+        following, and the daemon goes on with the refresh.
         """
         home = self.home
-        if not home.remote_on and home.session.refreshing:
+        runs = home.session.path in self._indexing or home.session.refreshing
+        if not home.remote_on and runs:
             home.status.set_text(REFRESHING_NOW)
             return
         self._asked += 1
@@ -1392,24 +1083,35 @@ class TreesView:
             index = functools.partial(
                 session.index, self._progress(loop, path), wait=False
             )
+            following, ended = Refresher(session), asyncio.Event()
+            self._behind[path] = (following, ended)
+            self._indexing.add(path)
             try:
-                chunks = await home.indexer.submit(loop, index)
+                chunks = await self._refresher.submit(loop, index)
             except StoreBusy:
-                self.refresh_behind(build=True)()
+                if not following.stopped:
+                    self.refresh_behind(build=True)()
                 return
             except NOT_OURS as exc:
-                self._keep_end(path, left=isinstance(exc, IndexLeft))
-                home.status.set_text(str(exc))
-                chunks = None
+                chunks, why = None, str(exc)
             except Exception as exc:
-                self._keep_end(path)
-                home.status.set_text(f"Error building the index: {exc}")
+                if not following.stopped:
+                    home.status.set_text(f"Error building the index: {exc}")
                 return
             finally:
+                self._indexing.discard(path)
                 self._building.pop(path, None)
-                self._redraw(path)
+                self._show(path)
+                ended.set()
+            if following.stopped:
+                # The window left the tree as the refresh ended.
+                return
             if chunks is None:
+                await self.daemon.ask()
                 await self.show_tree_status()
+                if session is home.session:
+                    # Say it last. A search that began before can end in between.
+                    home.status.set_text(why)
                 return
             await self._show_indexed(path, chunks)
             return
@@ -1418,7 +1120,6 @@ class TreesView:
     async def _show_indexed(self, path: Path, chunks: int) -> None:
         """Show the open tree at *path* after a Refresh, which left *chunks* in it."""
         home = self.home
-        self._keep_end(path, refreshed=True)
         if chunks:
             home.remember_tree(path)
         home.note = await self._note()
@@ -1437,7 +1138,7 @@ class TreesView:
         return joined(reach.gaps, left, left_out)
 
     async def show_tree_status(self) -> None:
-        """Show what the index holds, and who keeps it current.
+        """Show what the index holds, and how fresh it is.
 
         On the server, show the status the server writes of its tree. An index
         that this ish cannot read has no status, so say that in its place, also
@@ -1454,56 +1155,50 @@ class TreesView:
             self.server_status.clear()
             with self.server_status:
                 ui.label(text).classes("font-mono whitespace-pre ish-muted text-sm")
-            home.show_fresh(Fresh(doctor.INFO, ON_THE_SERVER, text))
+            home.show_fresh(Pill(doctor.INFO, ON_THE_SERVER, text))
             return
         self.server_status.clear()
+        session, heard = home.session, self.daemon.heard
+        path = session.path
         # Take the stamp first, so a change during the read is not missed.
-        stamp = await home.indexer.submit(loop, home.session.index_stamp)
+        stamp = await home.indexer.submit(loop, session.index_stamp)
+        indexes = await home.indexer.submit(loop, self._stamp)
         unread = None
         try:
-            status = await home.indexer.submit(loop, home.session.status)
-            reach = await home.indexer.submit(loop, home.session.reach)
+            status = await home.indexer.submit(loop, session.status)
+            checks = await home.indexer.submit(loop, session.checks)
+            reach = await home.indexer.submit(loop, session.reach)
         except StoreUnreadable as exc:
-            unread, own = Unread(stamp, str(exc), answers=False), True
+            unread, nothing = Unread(stamp, str(exc), answers=False), True
         else:
-            own = reach.own_unread
+            nothing = reach.own_unread
             if reach.unread is not None:
                 unread = Unread(stamp, reach.unread, answers=True)
-        self._unread = unread
         # A row also offers to delete an index that nobody here can read.
-        self._own[home.session.path] = await home.indexer.submit(
-            loop, home.session.has_own_index
-        )
-        if unread is not None and own:
-            # A tick shows a tree again only with a status, or a new stamp.
-            self._status, fresh = {}, unreadable(unread.why)
-            self._set_fresh(home.session.path, fresh)
-            home.show_fresh(self._building.get(home.session.path, fresh))
+        own = await home.indexer.submit(loop, session.has_own_index)
+        if session is not home.session:
+            # The window opened another tree, which shows its own status.
             return
-        keepers = await home.indexer.submit(loop, home.session.keepers)
+        self._unread = unread
+        if unread is not None and nothing:
+            # A tick shows a tree again only with a status, or a new stamp.
+            self._status = {}
+            self._reads[path] = Read(own=own, unread=unread.why)
+            self._show(path)
+            return
         self._status = status
-        self._show_open(keepers)
-        self._draw_row(home.session.path)
-
-    def _show_open(self, keepers: heartbeat.Keepers) -> None:
-        """Keep how fresh the open tree is, and show it in the status line."""
-        home, status = self.home, self._status
-        path = home.session.path
-        self._keepers = keepers
-        missing = status.get("missing")
-        fresh = freshness(
-            path,
+        read = Read(
             int(status["chunks"]),
-            keepers,
-            time.time(),
-            missing=None if missing is None else str(missing),
-            served=path in set(self.service.served),
-            own=self._own.get(path, True),
-            refreshed=path in self._refreshed,
-            left=path in self._left,
+            checks,
+            stamp=indexes,
+            own=own,
+            missing=str(status.get("missing") or ""),
+            left=reach.left,
         )
-        self._set_fresh(path, fresh)
-        home.show_fresh(self._building.get(path, fresh))
+        self._reads[path] = replace(read, rounds=rounds_of(path, read, heard))
+        self._show(path)
+        # The row of the open tree names the languages of the index too.
+        self._draw_row(path)
 
     # ------------------------------------------------------------------
     # Sign-in
@@ -1677,7 +1372,7 @@ class TreesView:
         """For a new *tree*, clear the path field and read the trees again."""
         if tree:
             self.tree_path.set_value("")
-            self._status, self._keepers = {}, None
+            self._status = {}
             self.render_rows()
 
     @anchored

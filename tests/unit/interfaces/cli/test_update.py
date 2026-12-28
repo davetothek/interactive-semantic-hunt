@@ -15,8 +15,8 @@ from ish.application.ports.channel import DaemonRecord, StartedBy, Unreachable
 from ish.application.ports.daemon import Absence, NoDaemon, StopReason
 from ish.application.ports.service_manager import ServiceError, ServiceState
 from ish.application.starting import DaemonStarter
+from ish.interfaces import daemon_control as ending
 from ish.interfaces import installed
-from ish.interfaces.cli import daemon as ending
 from ish.interfaces.cli import run
 from ish.interfaces.cli import update as program
 from ish.interfaces.updates import PACKAGE
@@ -179,7 +179,7 @@ class TestTheDaemon:
         """Let a daemon run: a record, and the lock until a ``stop`` call frees it."""
         for limit in ("STOP_SECONDS", "TERM_SECONDS", "KILL_SECONDS"):
             monkeypatch.setattr(ending, limit, 0.0)
-        monkeypatch.setattr(program, "END_SECONDS", 0.0)
+        monkeypatch.setattr(ending, "END_SECONDS", 0.0)
         monkeypatch.setattr(ending.processes, "daemon_has", lambda pid: False)
         lock = bootstrap.build_daemon_lock()
 
@@ -270,7 +270,7 @@ class TestTheDaemon:
             return self.held()
 
         local = daemon()
-        monkeypatch.setattr(program, "end_daemon", ends_it)
+        monkeypatch.setattr(ending, "end_daemon", ends_it)
         try:
             assert update(tool) == 0
         finally:
@@ -287,7 +287,7 @@ class TestTheDaemon:
             local.ends()
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(program, "end_daemon", interrupted)
+        monkeypatch.setattr(ending, "end_daemon", interrupted)
         with pytest.raises(KeyboardInterrupt):
             update(self.held)
         assert starts == ["process"]
@@ -344,9 +344,9 @@ class TestTheDaemon:
     ) -> None:
         daemon()
         ended: list[StopReason] = []
-        monkeypatch.setattr(program, "end_daemon", ended.append)
+        monkeypatch.setattr(ending, "end_daemon", ended.append)
         assert update(lambda: 0) == 0
-        assert ended == [StopReason.UPDATE] * program.TRIES
+        assert ended == [StopReason.UPDATE] * ending.TRIES
         # The text ends with a command, so nothing comes after it.
         assert capsys.readouterr().err == f"ish update: {GOES_ON} {HELD}\n"
 
@@ -362,7 +362,7 @@ class TestTheDaemon:
             if len(ended) == 2:
                 local.ends()
 
-        monkeypatch.setattr(program, "end_daemon", ends)
+        monkeypatch.setattr(ending, "end_daemon", ends)
         assert update(self.held) == 0
         assert (len(ended), starts) == (2, ["process"])
 
@@ -372,7 +372,7 @@ class TestTheDaemon:
         """The daemon that the other one starts at its end can find the lock held."""
         local = daemon()
         (bootstrap.data_dir() / bootstrap.DAEMON_FILE).unlink()
-        monkeypatch.setattr(program, "end_daemon", lambda _reason: local.ends())
+        monkeypatch.setattr(ending, "end_daemon", lambda _reason: local.ends())
         assert update(self.held) == 0
         assert starts == ["process"]
 

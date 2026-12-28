@@ -13,7 +13,6 @@ from ish.application.ports.indexer import Owner, Plan, StepCallback
 from ish.application.progress import EMBED, HELD, READ, Progress
 from ish.interfaces import heartbeat
 from ish.interfaces.daemon import _files
-from ish.interfaces.gui.trees import signature
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
@@ -374,7 +373,7 @@ class TestTheClients:
             # The index that nobody could refresh is the one that waits longest.
             assert after.last_finished == before.last_round
             assert after.incomplete and not before.incomplete
-            assert signature(after) != signature(before)
+            assert after.last_change != before.last_change
             assert "languages: 1 markdown\n" in tools.index_status({})
         finally:
             tools.close()
