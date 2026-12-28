@@ -16,6 +16,9 @@
 --
 --   vim.keymap.set('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
 --     { desc = 'Ask ish a question' })
+--
+-- A longer question has a floating window of its own, with the Vim rules of
+-- a buffer: `require('utils.ish_ask').ask(nil, { large = true })`.
 
 local M = {}
 
@@ -25,6 +28,15 @@ M.split = 'vsplit'
 
 -- Keys that open the source under the cursor, in the answer only.
 M.link_keys = { 'gf' }
+
+-- The part of the editor that the window of a large question takes.
+local LARGE_WIDTH = 0.6
+local LARGE_HEIGHT = 0.4
+
+-- The keys of that window, which its footer names. Neovim cuts the start of
+-- a footer that is too long, so the one key that sends from the insert mode
+-- is near the end.
+local LARGE_KEYS = ' q, Esc: close | normal Enter, ctrl+s: send '
 
 -- How often the waiting line counts the seconds, in milliseconds.
 local TICK_MS = 1000
@@ -89,10 +101,16 @@ local function lines_of(text)
   return vim.split(vim.trim(text), '\n', { plain = true })
 end
 
+-- The heading of the buffer of an answer. A buffer line holds no line end, so
+-- a question of several lines joins into one.
+local function heading(question)
+  return '# ' .. (question:gsub('%s*[\r\n]%s*', ' '))
+end
+
 -- Return the text a buffer shows for a run that gave no answer: the
 -- question, the exit code, and what ish wrote on stderr.
 local function failure(question, code, stderr)
-  local lines = { '# ' .. question, '', ('ish gave no answer (exit code %d).'):format(code) }
+  local lines = { heading(question), '', ('ish gave no answer (exit code %d).'):format(code) }
   local said = vim.trim(stderr or '')
   if said ~= '' then
     vim.list_extend(lines, { '', '```text' })
@@ -142,15 +160,133 @@ local function open(question)
   return buffer
 end
 
+-- Open a floating window that takes a question of several lines, with *text*
+-- in it, and call *send* with the question. An empty question sends nothing.
+local function compose(text, send)
+  local origin = vim.api.nvim_get_current_win()
+  local buffer = vim.api.nvim_create_buf(false, true)
+  vim.bo[buffer].bufhidden = 'wipe'
+  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, vim.split(text, '\n', { plain = true }))
+  -- Neovim cuts a width that the screen does not have.
+  local width = math.max(math.floor(vim.o.columns * LARGE_WIDTH), vim.api.nvim_strwidth(LARGE_KEYS))
+  local height = math.max(1, math.floor(vim.o.lines * LARGE_HEIGHT))
+  local window = vim.api.nvim_open_win(buffer, true, {
+    relative = 'editor',
+    width = width,
+    height = height,
+    -- The border adds one cell on each side.
+    col = math.max(0, math.floor((vim.o.columns - width) / 2) - 1),
+    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
+    border = 'rounded',
+    title = ' Ask ish ',
+    title_pos = 'center',
+    footer = LARGE_KEYS,
+    footer_pos = 'center',
+  })
+  vim.wo[window].wrap = true
+  vim.wo[window].linebreak = true
+  vim.bo[buffer].filetype = 'markdown'
+
+  local function close()
+    -- After ctrl+o, Neovim goes back to the insert mode when the mapping
+    -- ends. That mode would then start in the file behind.
+    if vim.fn.mode(1):find('^ni') then
+      vim.cmd.stopinsert()
+    end
+    if vim.api.nvim_win_is_valid(window) then
+      vim.api.nvim_win_close(window, true)
+    end
+    if vim.api.nvim_win_is_valid(origin) then
+      vim.api.nvim_set_current_win(origin)
+    end
+  end
+  local function submit()
+    local question = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buffer, 0, -1, false), '\n'))
+    close()
+    if question ~= '' then
+      send(question)
+    end
+  end
+  local function map(modes, key, action, desc)
+    vim.keymap.set(modes, key, action, { buffer = buffer, nowait = true, desc = desc })
+  end
+  -- After the filetype, so these keys win over the ones a ftplugin sets.
+  map('n', '<CR>', submit, 'Send the question')
+  map('n', '<C-s>', submit, 'Send the question')
+  -- `stopinsert` takes effect after the mapping ends. So the insert mode
+  -- ends here first, and then the key of the normal mode closes the window.
+  -- In one step, it would end in the window behind and move its cursor.
+  vim.keymap.set('i', '<C-s>', '<Cmd>stopinsert<CR><C-s>',
+    { buffer = buffer, nowait = true, remap = true, desc = 'Send the question' })
+  map('n', 'q', close, 'Close and ask nothing')
+  map('n', '<Esc>', close, 'Close and ask nothing')
+
+  vim.api.nvim_win_set_cursor(window, { vim.api.nvim_buf_line_count(buffer), 0 })
+  vim.cmd('startinsert!')
+end
+
+-- Ask *question* where *choice* says: this tree, the server, or this tree and
+-- then the server.
+local function ask_at(choice, question, opts)
+  if not choice.use_local then
+    return answer(question, remote_command(question, opts))
+  end
+  answer(question, command(question, opts), function(code)
+    -- The tree here does not cover it. The server may, so offer it.
+    if code == NOT_COVERED and choice.use_remote then
+      require('utils.ish_server').confirm('This tree does not cover it. Ask the server?', true, function(yes)
+        if yes then
+          answer(question, remote_command(question, opts))
+        end
+      end)
+    end
+  end)
+end
+
+-- Whether a large question waits for the choice of its source.
+local choosing = false
+
+-- Choose where to ask, then open the window of a large question. The choice
+-- can end with no source, and a question typed before it would be lost.
+local function ask_large(text, opts)
+  -- A second press of the key would put a second window on top of the first.
+  if choosing then
+    return
+  end
+  choosing = true
+  local server = require('utils.ish_server')
+  -- A no stands for the session, so a later key gets no question. An index
+  -- does not help a question that goes to the server alone.
+  local refused = server.build_answers[opts.cwd] == false and (opts.source or vim.g.ish_source) ~= 'remote'
+  server.choose(opts.cwd, opts.source, function(choice)
+    choosing = false
+    if not choice then
+      if refused then
+        vim.notify('ish: this tree has no index. :Ish index builds one.', vim.log.levels.WARN)
+      end
+      return
+    end
+    compose(text, function(question)
+      ask_at(choice, question, opts)
+    end)
+  end)
+  -- The first choice of a session starts a process, and a key that shows
+  -- nothing looks dead.
+  if choosing then
+    vim.api.nvim_echo({ { 'ish: looking for an index of this tree.' } }, false, {})
+  end
+end
+
 --- Ask *question* and show the answer in a split. With no question, ask
 --- for one first.
 --- @param question string|nil
 --- @param opts table|nil  cwd: the tree to ask about, the repository by
----   default. args: more flags for ish, such as { '--brief' }.
+---   default. args: more flags for ish, such as { '--brief' }. large: write
+---   the question in a floating window, which starts with *question*.
 function M.ask(question, opts)
   opts = opts or {}
   question = question and vim.trim(question) or ''
-  if question == '' then
+  if question == '' and not opts.large then
     vim.ui.input({ prompt = 'Ask ish: ' }, function(typed)
       if typed and vim.trim(typed) ~= '' then
         M.ask(typed, opts)
@@ -162,26 +298,17 @@ function M.ask(question, opts)
     vim.notify('ish is not on PATH', vim.log.levels.WARN)
     return
   end
+  -- A copy, so a table that a mapping gives each time names no tree.
+  opts = vim.tbl_extend('force', opts, { cwd = opts.cwd or root() })
+  if opts.large then
+    return ask_large(question, opts)
+  end
 
-  opts.cwd = opts.cwd or root()
-  -- Ask this tree, the server, or this tree and then the server. With no
-  -- index and no server, the choice asks before it builds an index.
+  -- With no index and no server, the choice asks before it builds an index.
   require('utils.ish_server').choose(opts.cwd, opts.source, function(choice)
-    if not choice then
-      return
+    if choice then
+      ask_at(choice, question, opts)
     end
-    if not choice.use_local then
-      return answer(question, remote_command(question, opts))
-    end
-    answer(question, command(question, opts), function(code)
-      -- The tree here does not cover it. The server may, so offer it.
-      if code == NOT_COVERED and choice.use_remote then
-        local asked = vim.fn.confirm('This tree does not cover it. Ask the server?', '&Ask\n&No', 1)
-        if asked == 1 then
-          answer(question, remote_command(question, opts))
-        end
-      end
-    end)
   end)
 end
 
@@ -193,7 +320,7 @@ answer = function(question, argv, after)
   local function waiting()
     if vim.api.nvim_buf_is_valid(buffer) then
       local seconds = math.floor((vim.uv.now() - started) / 1000)
-      fill(buffer, { '# ' .. question, '', ('Waiting for the answer, %d s.'):format(seconds) })
+      fill(buffer, { heading(question), '', ('Waiting for the answer, %d s.'):format(seconds) })
     end
   end
   waiting()

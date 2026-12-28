@@ -26,6 +26,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   sizes.
 - The Chat view of the window offers `/new` in the list of the commands. It starts a
   new chat, as `ctrl+n` does.
+- In Neovim, `:Ish ask!` opens a floating window for a question of several
+  lines. `require('utils.ish_ask').ask(nil, { large = true })` does the same
+  from a mapping. `ctrl+s` sends the question. The client chooses this tree or
+  the server before the window opens, so no written question is lost.
 
 ### Changed
 
@@ -33,6 +37,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   Search, in a source card of Chat, and in the view of Read file. Each line keeps its
   number. A line of code still scrolls sideways. In all three places, a copy of a
   selection holds no line number.
+- Neovim asks its questions of yes or no as `[Y]es, [N]o`. A typed `y` or
+  `yes`, in capitals or small letters, is a yes. Before, the dialog ended at
+  the first letter, and the other letters of `yes` ran as commands. The
+  question about an index is one short line, after a notice of what a build
+  costs.
 
 ### Fixed
 
@@ -62,6 +71,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   question field under the status line. The list shrinks, and scrolls.
 - The `complete_filter` tool completes a filter word after a line break or a tab, as it
   does after a space. The Chat view of VS Code uses it for a question of several lines.
+- In Neovim, the answer window still showed "Waiting for the answer" when the
+  client offered to ask the server. It now shows the closest sources of this
+  tree before the offer.
 
 ## 0.30.1 - 2026-12-28
 

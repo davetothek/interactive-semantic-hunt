@@ -1288,7 +1288,7 @@ end
 --- Build or refresh the index of the tree, as asked for by name.
 ---
 --- The picker asks before it builds an index, once for each tree. This
---- is the way to build one after a "Not now", and a save refreshes the
+--- is the way to build one after a no, and a save refreshes the
 --- tree from then on.
 function M.index(opts)
   opts = opts or {}
