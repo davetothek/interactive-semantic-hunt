@@ -75,11 +75,33 @@ jobs:
           tests/unit/test_programs.py
           tests/unit/adapters/vector_store/sqlite/test_lock.py
       # The lock and the record of the daemon hold on each system. The
-      # tests of the Unix socket run on macOS and skip on Windows.
+      # tests of the Unix socket skip on Windows, and the tests of the
+      # pipe take a real named pipe there.
       - run: >-
           uv run --python 3.12 pytest --no-cov -q
           tests/unit/adapters/test_file_lock.py
           tests/unit/adapters/channel
+        timeout-minutes: 10
+
+      # Only Windows has a named pipe and ``taskkill``, so these steps are
+      # apart. A hang ends at the limit of its step.
+      - name: Start, ask, and stop the daemon of Windows
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
+        run: >-
+          uv run --python 3.12 pytest --no-cov -v
+          tests/unit/adapters/starter
+          tests/unit/adapters/daemon
+          tests/unit/interfaces/daemon
+        timeout-minutes: 15
+      # A daemon that ``taskkill /T`` must not reach is a test of the
+      # starter above. These run the commands and a refresh, with a stub
+      # in place of Ollama.
+      - name: Run the commands of the daemon and a refresh on Windows
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
+        run: >-
+          uv run --python 3.12 pytest --no-cov -v
+          tests/integration/test_daemon_commands.py
+        timeout-minutes: 10
 
       - name: Run the installed commands
         run: |

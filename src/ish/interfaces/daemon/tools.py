@@ -9,6 +9,7 @@ A state reaches a program that reads slowly late, and never in a queue: the
 """
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -177,8 +178,11 @@ class ControlTools:
     def _watch(self, given: Arguments) -> Message:
         trees = _trees(given)
         self._replied.clear()
+        # The clock of Windows can stand still for 16 ms, and a round can end in that
+        # time. So a round that ends at this moment counts too.
+        before = math.nextafter(self._wall(), -math.inf)
         for tree in trees:
-            self._checked.setdefault(tree, self._wall())
+            self._checked.setdefault(tree, before)
         self._listener.follow(trees)
         self._keeping.use(trees)
         states = self._keeping.states(trees)

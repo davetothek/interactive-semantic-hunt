@@ -9,6 +9,7 @@ no path of a tree. The plan of a path gives the resolved path and its
 repository, so a path has no file before its first plan.
 """
 
+import contextlib
 import logging
 import math
 import os
@@ -39,17 +40,25 @@ STOP_SECONDS = 5.0
 """How long ``close()`` waits for the thread."""
 
 
-def running_beside(index: Path) -> heartbeat.Status | None:
+def running_beside(
+    index: Path, ended: Callable[[int], bool]
+) -> heartbeat.Status | None:
     """Return a status of another live program that keeps the indexes in *index*.
 
-    A program that says no directory writes the default one, so count it too.
+    A program that says no directory writes the default one, so count it too. Pass
+    over a process that *ended* knows to be gone, and delete its status. The record
+    names the next daemon soon, and then nobody can tell that this one is gone.
     """
     for status in heartbeat.statuses():
         elsewhere = status.index is not None and status.index != index
         if status.pid == os.getpid() or elsewhere or not status.fresh():
             continue
         if heartbeat.alive(status.pid):
-            return status
+            if not ended(status.pid):
+                return status
+            # On Windows, a program that reads the file holds it. It goes stale soon.
+            with contextlib.suppress(PermissionError):
+                heartbeat.remove(heartbeat.named(status.tree, heartbeat.STATUS_SUFFIX))
     return None
 
 

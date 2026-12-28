@@ -3,6 +3,12 @@
 A program reads the file to find the doorway. So a program with another
 environment, such as a cron job with no ``XDG_RUNTIME_DIR``, finds the
 same daemon. The daemon that holds the lock is the only writer.
+
+On Windows the file also holds the key of the pipe, so a program that reads it
+can call the daemon. There the mode of the file does nothing. The file gets its
+rights from the directory. A profile lets in its user, the system, and the
+administrators. With an ``XDG_DATA_HOME`` outside the profile, the rights of that
+directory decide who can read the key.
 """
 
 import contextlib
@@ -11,6 +17,8 @@ import json
 import logging
 import math
 import os
+import time
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import get_args
@@ -21,8 +29,12 @@ from ish.application.ports.channel import DaemonRecord, Obstacle, StartedBy
 
 log = logging.getLogger(__name__)
 
-# Who may read the file: the user alone.
+# Who may read the file: the user alone. Windows has no such mode.
 FILE_MODE = 0o600
+
+# How often to try a call that Windows refuses, and the pause between two tries.
+TRIES = 10
+PAUSE_SECONDS = 0.02
 
 # The most that ``pid_t`` holds, a signed number of 32 bits.
 MAX_PID = 2**31 - 1
@@ -36,7 +48,7 @@ def write_record(path: Path, record: DaemonRecord) -> None:
             descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 stream.write(text)
-            os.replace(part, path)
+            _tried(lambda: os.replace(part, path))
     except OSError as exc:
         raise unreachable(exc, path) from exc
 
@@ -55,7 +67,7 @@ def read_record(path: Path) -> DaemonRecord | None:
     one. Raise ``Unreachable`` when the file does not open.
     """
     try:
-        text = path.read_bytes()
+        text = _tried(path.read_bytes)
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -65,6 +77,20 @@ def read_record(path: Path) -> DaemonRecord | None:
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _warn_of(path)
         return None
+
+
+def _tried[T](work: Callable[[], T]) -> T:
+    """Do *work*, and try again for a short time when the system refuses it.
+
+    Windows renames no file over one that a program reads at that moment, and it
+    opens no file in the middle of such a rename.
+    """
+    for _again in range(TRIES - 1):
+        try:
+            return work()
+        except PermissionError:
+            time.sleep(PAUSE_SECONDS)
+    return work()
 
 
 @functools.cache
@@ -90,6 +116,7 @@ def _record(raw: dict[str, object]) -> DaemonRecord:
         started_by=started_by,
         obstacle=obstacle,
         obstacle_path=_text(raw.get("obstacle_path", "")),
+        key=_text(raw.get("key", "")),
     )
 
 

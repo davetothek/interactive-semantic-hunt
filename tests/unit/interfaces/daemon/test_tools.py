@@ -1,6 +1,7 @@
-"""Test each call and each notification of the daemon, over a real socket."""
+"""Test each call and each notification of the daemon, over a real channel."""
 
 import json
+import queue
 import threading
 import time
 from dataclasses import replace
@@ -20,7 +21,8 @@ from ish.application.progress import EMBED, Progress
 from ish.interfaces.daemon import tools
 from tests.unit.interfaces.daemon.talking import RECORD, SOON, Held, Talking
 
-ONE, TWO = Path("/p/one"), Path("/p/two")
+# A path of Windows is absolute only with a drive.
+ONE, TWO = Path("/p/one").absolute(), Path("/p/two").absolute()
 SECRET = "hunter2"
 
 
@@ -29,7 +31,7 @@ def test_the_handshake_says_which_daemon_answers(talking: Talking) -> None:
     assert hello["serverInfo"] == {"name": "ish-daemon", "version": "1.2.3"}
     assert hello["_meta"] == {
         "control": messages.CONTROL,
-        "index": "/data/ish",
+        "index": str(RECORD.index),
         "pid": 42,
         "prefix": "/venv",
         "started_by": "person",
@@ -91,6 +93,29 @@ class TestWatch:
             while program.until(messages.STATE)["state"]["done"] != number:
                 """A state of the round can come late."""
         assert {method for method, _params in program.told} <= {messages.STATE}
+
+    def test_a_round_that_ends_in_the_tick_of_the_watch_is_told(self) -> None:
+        """The clock of Windows stands still for some milliseconds."""
+        made = Talking()
+        control = tools.Control(made.keeping, made.board, RECORD)
+        sent: queue.SimpleQueue[tools.Message] = queue.SimpleQueue()
+        calls = tools.ControlTools(control, sent.put, wall=lambda: 5.0)
+        calls.replied()
+        watch = {"name": "watch", "arguments": {"trees": [str(ONE)]}}
+        line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": watch}
+        assert calls.server().handle_line(json.dumps(line)) is not None
+        calls.replied()
+        # An end before the watch is no news. The next one is, and only once.
+        for number, checked in enumerate((4.9, 5.0, 5.0, 6.0)):
+            made.board.post(TreeState(ONE, checked=checked, done=number))
+            told = sent.get(timeout=SOON)
+            assert told["params"]["state"]["done"] == number
+            if number in (1, 3):
+                ended = sent.get(timeout=SOON)
+                assert ended["method"] == messages.REFRESHED
+                assert ended["params"]["checked"] == checked
+        calls.close()
+        assert sent.empty()
 
     def test_a_state_waits_for_the_reply_and_for_nothing_after_the_end(
         self, monkeypatch

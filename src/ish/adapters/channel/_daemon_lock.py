@@ -22,6 +22,11 @@ from ish.application.ports.channel import Unreachable
 
 DIRECTORY_MODE = 0o700
 
+# How long a daemon that starts looks for the lock, and opens its doorway
+# again when it loses the lock. A program that only asks whether a daemon
+# runs holds the lock for an instant.
+TAKE_SECONDS = 1.0
+
 
 class DaemonLock:
     """Hold the lock file at one path, from ``take()`` to ``free()``."""

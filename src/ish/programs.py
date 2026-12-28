@@ -45,12 +45,22 @@ def outside_every_tree() -> str:
     return Path(sys.prefix).anchor
 
 
-def python(platform: str = sys.platform, executable: str = sys.executable) -> str:
-    """Return the Python that runs ish, with no console window on Windows."""
+def python(
+    platform: str = sys.platform,
+    executable: str = sys.executable,
+    *,
+    console: bool = False,
+) -> str:
+    """Return the Python that runs ish, with no console window on Windows.
+
+    ``pythonw.exe`` has no console, so each console program that it starts opens a
+    window. With *console*, return the one that has a console. The caller hides it
+    with ``CREATE_NO_WINDOW``, and the programs that it starts use it too.
+    """
     if platform == "win32":
-        quiet = Path(executable).with_name("pythonw.exe")
-        if quiet.is_file():
-            return str(quiet)
+        other = Path(executable).with_name("python.exe" if console else "pythonw.exe")
+        if other.is_file():
+            return str(other)
     return executable
 
 

@@ -406,6 +406,14 @@ class TestAlive:
         assert not heartbeat.alive(0)
         assert not heartbeat.alive(-1)
 
+    def test_windows_gets_no_signal(self, monkeypatch) -> None:
+        """Signal 0 is ctrl+c there."""
+        sent: list[tuple[int, int]] = []
+        monkeypatch.setattr(heartbeat, "on_windows", lambda: True)
+        monkeypatch.setattr(heartbeat.os, "kill", lambda *given: sent.append(given))
+        assert heartbeat.alive(12345) and not heartbeat.alive(0)
+        assert sent == []
+
     def test_a_process_of_another_user_counts_as_alive(self, monkeypatch) -> None:
         def refused(pid, sig):
             raise PermissionError

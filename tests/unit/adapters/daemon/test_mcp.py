@@ -2,7 +2,6 @@
 
 import itertools
 import json
-import os
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future
@@ -39,7 +38,8 @@ from ish.application.ports.daemon import (
 from ish.application.problems import text_of
 from tests.unit.interfaces.daemon.talking import RECORD, SOON, Held, Talking
 
-ONE, TWO = Path("/p/one"), Path("/p/two")
+# A path of Windows is absolute only with a drive.
+ONE, TWO = Path("/p/one").absolute(), Path("/p/two").absolute()
 SOCKET = Path("/run/ish.sock")
 NEXT = replace(RECORD, pid=43)
 ABSENT = Unreachable("absent", SOCKET)
@@ -355,7 +355,8 @@ class TestAReplyThatDoesNotCome:
         [
             LONG,
             "no JSON",
-            "[" * 100_000,
+            # Windows takes no name of a test that is as long as this line.
+            pytest.param("[" * 100_000, id="deep"),
             "5",
             told(messages.STOPPING),
             reply(2, {}),
@@ -433,7 +434,6 @@ class TestTheStart:
         [
             (Unreachable("denied", SOCKET), False),
             (ABSENT, Unreachable("locks", Path("/data"))),
-            (Unreachable("platform", SOCKET), Unreachable("platform", SOCKET)),
         ],
     )
     def test_what_blocks_the_look_starts_nothing(self, world, near, held) -> None:
@@ -807,9 +807,7 @@ class TestTheClose:
 
 @pytest.fixture()
 def talking(short_runtime_dir) -> Iterator[Talking]:
-    """The daemon on a real socket."""
-    if os.name != "posix":
-        pytest.skip("Windows has no channel to the daemon")
+    """The daemon on a real socket, or on a real pipe on Windows."""
     made = Talking()
     made.start()
     yield made
@@ -822,8 +820,7 @@ def _followers() -> list[threading.Thread]:
 
 @pytest.fixture()
 def client(talking: Talking) -> Iterator[McpDaemon]:
-    record = replace(RECORD, address=str(bootstrap.daemon_socket()))
-    made = McpDaemon(lambda: record, bootstrap.build_channel, talking.lock.taken)
+    made = McpDaemon(bootstrap.read_daemon, bootstrap.build_channel, talking.lock.taken)
     yield made
     made.close()
     for thread in _followers():
@@ -1042,9 +1039,8 @@ class Releases:
 
     def start(self, version: str, by: StartedBy = "host") -> None:
         """Start a daemon, unless another one holds the lock."""
-        address = str(bootstrap.daemon_socket())
-        record = replace(RECORD, address=address, version=version, started_by=by)
-        record = replace(record, pid=100 + len(self.daemons))
+        pid = 100 + len(self.daemons)
+        record = replace(RECORD, version=version, started_by=by, pid=pid)
         daemon = Talking(record)
         if not daemon.lock.take():
             return
@@ -1057,7 +1053,6 @@ class Releases:
 
         daemon.keeping.end = ends
         daemon.start()
-        bootstrap.write_daemon(record)
 
         def close() -> None:
             daemon.loop.join()
@@ -1077,8 +1072,6 @@ class Releases:
 
 @pytest.fixture()
 def releases(short_runtime_dir, monkeypatch) -> Iterator[Releases]:
-    if os.name != "posix":
-        pytest.skip("Windows has no channel to the daemon")
     limits = ("FIND", "REPLACE", "START", "HANDSHAKE", "CALL")
     for limit in limits:
         monkeypatch.setattr(mcp, f"{limit}_SECONDS", float(SOON))
@@ -1108,7 +1101,7 @@ def _at_once(calls: Sequence[Callable[[], object]]) -> None:
 
 
 class TestTwoReleases:
-    """Programs of two releases beside a real socket and a real lock."""
+    """Programs of two releases beside a real channel and a real lock."""
 
     def program(self, releases: Releases, version: str) -> McpDaemon:
         return McpDaemon(
@@ -1146,8 +1139,6 @@ class TestTheDaemonOfTheUser:
     def test_it_finds_a_daemon_by_its_record(
         self, talking: Talking, build_daemon, monkeypatch
     ) -> None:
-        address = str(bootstrap.daemon_socket())
-        bootstrap.write_daemon(replace(RECORD, address=address))
         # A cron job has no runtime directory.
         monkeypatch.delenv("XDG_RUNTIME_DIR")
         assert build_daemon().status().pid == 42
@@ -1157,8 +1148,6 @@ class TestTheDaemonOfTheUser:
     ) -> None:
         from ish.settings import Settings
 
-        address = str(bootstrap.daemon_socket())
-        bootstrap.write_daemon(replace(RECORD, address=address))
         with pytest.raises(NoDaemon) as absent:
             build_daemon(Settings(cache_dir=str(tmp_path))).status()
         assert absent.value.kind is Absence.ELSEWHERE
@@ -1172,8 +1161,6 @@ class TestTheDaemonOfTheUser:
 
         link = tmp_path / "link"
         link.symlink_to(RECORD.index)
-        address = str(bootstrap.daemon_socket())
-        bootstrap.write_daemon(replace(RECORD, address=address))
         assert build_daemon(Settings(cache_dir=str(link))).status().pid == 42
 
     @pytest.mark.parametrize(
@@ -1238,13 +1225,4 @@ class TestTheDaemonOfTheUser:
                 build_daemon().status()
             kinds.append(absent.value.kind)
         lock.free()
-        first = Absence.NONE if os.name == "posix" else Absence.BLOCKED
-        second = Absence.UNREACHABLE if os.name == "posix" else Absence.BLOCKED
-        assert kinds == [first, second]
-
-    def test_on_windows_ish_has_no_channel(self, build_daemon, monkeypatch) -> None:
-        monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
-        with pytest.raises(NoDaemon) as absent:
-            build_daemon().status()
-        assert absent.value.kind is Absence.BLOCKED
-        assert absent.value.fields["obstacle"] == "platform"
+        assert kinds == [Absence.NONE, Absence.UNREACHABLE]

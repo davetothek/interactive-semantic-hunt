@@ -2,6 +2,7 @@
 
 import json
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from ish.application.board import Board
 from ish.application.keeping import Keeping
 from ish.application.ports.channel import Channel, ChannelClosed, DaemonRecord
 from ish.application.ports.indexer import Owner, Plan, StepCallback
+from ish.interfaces.daemon import _enter
 from ish.interfaces.daemon.serving import Entrance, Serving
 from tests.unit.application.test_keeping import FakeIndexer, FakeWatchList
 
@@ -41,7 +43,12 @@ class Talking:
         self.lock = bootstrap.build_daemon_lock()
         self.serving = Serving(self.keeping, self.board, record)
         self.entrance = Entrance(
-            lambda: bootstrap.build_doorway(self.lock),
+            partial(
+                _enter,
+                partial(bootstrap.build_doorway, self.lock),
+                self.lock.held,
+                record,
+            ),
             self.serving.admit,
             lambda: None,
         )
@@ -68,8 +75,11 @@ class Talking:
 
     def stranger(self, channel: Channel | None = None) -> "Program":
         """Connect one more program, which said nothing yet."""
-        address = str(bootstrap.daemon_socket())
-        self.programs.append(Program(channel or bootstrap.build_channel(address)))
+        if channel is None:
+            record = bootstrap.read_daemon()
+            assert record is not None
+            channel = bootstrap.build_channel(record.address)
+        self.programs.append(Program(channel))
         return self.programs[-1]
 
     def close(self) -> None:

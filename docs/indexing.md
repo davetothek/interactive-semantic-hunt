@@ -198,15 +198,15 @@ place of that, [run it as a service](#run-it-as-a-service).
 | `ish daemon stop` | ends the daemon that runs, whoever started it |
 | `ish daemon restart` | ends the daemon when one runs, and [starts one in the background](#when-ish-starts-the-daemon). The exit code is 1 when none can start |
 
-The last three work on Linux and macOS. On Windows each one says that ish has no
-channel to a daemon yet.
-
 `ish daemon stop` asks the daemon first, and waits until it is gone. When the
 daemon does not answer, or stays, ish sends `SIGTERM` to its process, and
 `SIGKILL` 7 seconds later. ish signals a process only when it is an `ish daemon`
-of yours. Otherwise the command says so, with exit code 1. A stop is no switch for
-a service: the service starts a new daemon at the next login, and soon after a
-`SIGKILL`. To remove the service, run `ish uninstall service`.
+of yours. Otherwise the command says so, with exit code 1. On Windows ish sends no
+signal, because it cannot tell there which program a process runs. When the daemon
+does not end, the command says how you can find its process in the Task Manager.
+
+A stop is no switch for a service: the service starts a new daemon at the next
+login, and soon after a `SIGKILL`. To remove the service, run `ish uninstall service`.
 
 A daemon that runs reads the list again every 30 seconds, so a change needs no
 restart. The daemon refreshes a new path as soon as a child is free, and keeps the
@@ -341,8 +341,9 @@ when each new version of one file ends the parser.
 search and no window starts one. When the [service](#run-it-as-a-service) is
 installed, ish asks the system to start it. Without a service, or when the system
 does not start it, ish starts the daemon as a process of its own. That daemon
-outlives the terminal and the program that started it. On Windows the command
-starts none, because a program has no channel to a daemon there yet.
+outlives the terminal and the program that started it. On Windows a program can put
+all that it starts in a group that ends with it. ish leaves such a group when the
+group allows it. Otherwise that daemon ends with the group.
 
 To let ish start none, set this in the config file of the user:
 
@@ -494,14 +495,20 @@ and the query slips in between them. One text a request costs the daemon about
 a fifth of its throughput on small chunks and nothing on large ones, and
 changes no vector.
 
-On Linux and macOS, the daemon also opens a socket in the
-[directory for run-time files](configuration.md#where-ish-keeps-its-files),
-which only you can use. While it runs, `daemon.json` in the data directory of
-ish names the socket. `ish daemon status`, `stop`, and `restart` use it. When the socket does not open,
-such as in a directory that others can enter, the log says so once, and
-`ish daemon status` says why. The daemon
-keeps your trees all the same, and tries again every 30 seconds. On Windows it
-opens no socket, and its log says so.
+A program calls the daemon over a socket on Linux and macOS, and over a named pipe
+on Windows. While the daemon runs, `daemon.json` in the
+[data directory](configuration.md#where-ish-keeps-its-files) of ish names it.
+`ish daemon status`, `stop`, and `restart` use it. When it does not open, such as
+for a socket in a directory that others can enter, the log says so once, and
+`ish daemon status` says why. The daemon keeps your trees all the same, and tries
+again every 30 seconds.
+
+- The socket is in the directory for run-time files, which only you can use.
+- The pipe takes a program that proves a key. The daemon makes a new key at each
+  start, and writes it to `daemon.json` alone. The rights of the data directory
+  protect that file. In your profile, only you, the system, and the administrators
+  can read it. When you set `XDG_DATA_HOME` to another place, make sure that no
+  other user can read that place.
 
 Without a daemon everything works as before: `ish` brings the index up to
 date in front of the answer, behind a line that shows what it is doing, and

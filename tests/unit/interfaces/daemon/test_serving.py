@@ -1,5 +1,6 @@
 """Test the limits of a connection, the doorway, and the end of the daemon."""
 
+import contextlib
 import json
 import os
 import socket
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
+from ish.adapters.channel import pipe
 from ish.application.ports import daemon as messages
 from ish.application.ports.channel import (
     MAX_LINE_TO_DAEMON,
@@ -23,8 +25,13 @@ from ish.interfaces.daemon import _threads, serving
 from ish.interfaces.daemon.serving import Entrance, Serving
 from tests.unit.interfaces.daemon.talking import RECORD, SOON, Held, Talking
 
-ONE = Path("/p/one")
+# A path of Windows is absolute only with a drive.
+ONE = Path("/p/one").absolute()
 SECRET = "hunter2"
+
+posix = pytest.mark.skipif(
+    os.name != "posix", reason="Windows has a pipe, with no file and no socket"
+)
 
 
 class TestTheLimits:
@@ -53,12 +60,20 @@ class TestTheLimits:
 
     def test_a_long_line_gets_one_error(self, talking: Talking) -> None:
         program = talking.program()
-        program.channel.send("x" * (MAX_LINE_TO_DAEMON + 1))
+        # The daemon reads no more of it, so on a pipe the write can fail.
+        with contextlib.suppress(ChannelClosed):
+            program.channel.send("x" * (MAX_LINE_TO_DAEMON + 1))
         (error,) = program.rest()
         text = f"A message holds at most {MAX_LINE_TO_DAEMON} bytes."
         assert error["error"]["message"] == text
 
-    @pytest.mark.parametrize("line", ["[" * 60000, '{"id": ' + "1" * 5000 + "}"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            pytest.param("[" * 60000, id="deep"),
+            pytest.param('{"id": ' + "1" * 5000 + "}", id="digits"),
+        ],
+    )
     def test_a_line_that_breaks_the_reader_gets_an_error(
         self, talking: Talking, line: str
     ) -> None:
@@ -134,6 +149,7 @@ def silent(talking: Talking) -> socket.socket:
 
 
 class TestAProgramThatDoesNotRead:
+    @posix
     def test_it_loses_its_connection_and_holds_nobody(
         self, talking: Talking, silent: socket.socket
     ) -> None:
@@ -169,6 +185,7 @@ class TestAProgramThatDoesNotRead:
         assert channel.closed.is_set() and waited == []
         ended.set()
 
+    @posix
     def test_half_a_line_holds_nobody(self, talking: Talking) -> None:
         near, far = socket.socketpair()
         from ish.adapters.channel.unix import UnixChannel
@@ -298,6 +315,25 @@ class TestTheEntrance:
 
         return Entrance(enter, admit, forget)
 
+    def test_a_program_of_windows_finds_the_key_in_the_record_alone(
+        self, short_runtime_dir, monkeypatch, caplog
+    ) -> None:
+        caplog.set_level("DEBUG")
+        monkeypatch.setattr(bootstrap, "on_windows", lambda: True)
+        if os.name == "posix":
+            # The library takes a Unix socket for such a name.
+            name = str(short_runtime_dir.parent / "0.pipe")
+            monkeypatch.setattr(pipe, "pipe_name", lambda: name)
+        talking = Talking()
+        talking.start()
+        program = talking.program()
+        said = [program.hello, program.call("status")]
+        record = bootstrap.read_daemon()
+        assert record is not None and record.key
+        assert record.key not in f"{said} {record} {caplog.text}"
+        talking.close()
+
+    @posix
     def test_a_deleted_socket_file_comes_back(self, talking: Talking) -> None:
         before = talking.program()
         bootstrap.daemon_socket().unlink()
@@ -307,14 +343,13 @@ class TestTheEntrance:
         for program in (before, talking.program()):
             assert program.call("status")["trees"] == []
 
+    @posix
     @pytest.mark.parametrize("busy", [False, True])
     def test_a_deleted_socket_file_comes_back_with_no_help(
         self, short_runtime_dir, monkeypatch, busy: bool
     ) -> None:
         """Also while nothing is due, and while a long round runs."""
         assert serving.LOOK_SECONDS == 30.0
-        if os.name != "posix":
-            pytest.skip("Windows has no channel to the daemon")
         monkeypatch.setattr(serving, "LOOK_SECONDS", 0.001)
         talking, opened = Talking(), threading.Semaphore(0)
         enter = talking.entrance._enter
@@ -355,13 +390,14 @@ class TestTheEntrance:
         assert len(self.left) == 1
 
     def test_a_doorway_that_does_not_open_is_said_once(self, caplog) -> None:
-        cannot = Unreachable("shared", Path("/run/ish"))
+        path = Path("/run/ish")
+        cannot = Unreachable("shared", path)
         good = FakeDoorway()
         entrance = self.entrance(cannot, DoorwayTaken(Path("/lock")), good, cannot)
         for _again in range(3):
             entrance.look()
         (line,) = caplog.messages
-        assert "No program can call this ish daemon (shared: /run/ish)" in line
+        assert f"No program can call this ish daemon (shared: {path})" in line
         # A doorway that programs still find stays as it is.
         entrance.look()
         assert len(self.left) == 1 and not good.closed.is_set()

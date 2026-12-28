@@ -22,6 +22,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ish.paths import on_windows
 from ish.runtime import runtime_dir
 
 STATUS_SUFFIX = ".status"
@@ -335,9 +336,15 @@ def remove(path: Path) -> None:
 
 
 def alive(pid: int) -> bool:
-    """Return True when a process with *pid* runs."""
+    """Return True when a process with *pid* runs.
+
+    Signal 0 asks for that, and on Windows it is ctrl+c. So nobody asks there, and
+    each status that is not stale counts as one of a process that runs.
+    """
     if pid <= 0:
         return False
+    if on_windows():
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
