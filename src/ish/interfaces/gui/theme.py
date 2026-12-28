@@ -1201,17 +1201,38 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   font-size: 15px; line-height: 1.5;
 }}
 .ish-composer-filters {{ width: 300px; flex: 0 1 300px; }}
-/* The question has one height at most: about 40 % of the window, and less
-   in a low window, so the chat keeps room. A long text scrolls inside it.
-   The large field has that height with any text. */
-.ish-composer-box {{ --ish-question-cap: max(52px, min(40vh, 100vh - 420px)); }}
+/* The question has two sizes, and a longer text scrolls inside each. The
+   small field grows with its text up to 8 lines. The large field has one
+   height with any text: about 40 % of the window, and less in a low window.
+   --ish-chat-room is what the chat and the parts around the field keep. */
+.ish-composer-box {{
+  --ish-chat-room: 420px;
+  --ish-question-large: max(52px, min(40vh, 100vh - var(--ish-chat-room)));
+  --ish-question-small: min(203px, var(--ish-question-large));
+}}
+.ish-composer-box.ish-vim {{ --ish-chat-room: 450px; }}
 .ish-composer-box .ish-question textarea {{
-  max-height: var(--ish-question-cap); overflow-y: auto !important;
+  max-height: var(--ish-question-small); overflow-y: auto !important;
 }}
 .ish-composer-box.ish-large .ish-question textarea {{
-  height: var(--ish-question-cap) !important; resize: none;
+  height: var(--ish-question-large) !important; max-height: none; resize: none;
 }}
+/* The list of the commands takes its room from the large field: the height
+   of the list, its margin, and the gap of the box. In a low window the list
+   shrinks, so the chat stays readable and the box stays in the view. */
 .ish-composer-box.ish-large .ish-slash {{ max-height: 160px; }}
+.ish-composer-box.ish-large:not(.ish-vim[data-ish-mode=normal]):has(
+  .ish-slash:not(.hidden)) .ish-question textarea {{
+  height: max(52px, var(--ish-question-large) - 192px) !important;
+}}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-chat {{
+  flex: 1 1 0; min-height: 88px;
+}}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-composer-box {{ min-height: 0; }}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-composer-box > * {{ flex: none; }}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-composer-box > .ish-slash {{
+  flex: 0 1 auto;
+}}
 .ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
 @media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
 .q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}

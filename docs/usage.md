@@ -1818,10 +1818,12 @@ on a kept chat does.
 `ctrl+g`, or the button beside Send, makes the question field large, and
 small again. The large field takes about 40 % of the height of the window,
 and less in a low window, so the chat keeps room. The small field grows
-with its text up to the same height, and a longer text scrolls inside the
-field. Enter sends the question in both sizes. A change of size keeps the
-text, the cursor, and the mode of Vim. The size stays until you change it
-or close the window. No config file holds it.
+with its text up to about 8 lines, and never above the large field. A
+longer text scrolls inside the field in both sizes. While the list of the
+commands shows, the large field gives it room. Enter sends the question in
+both sizes. A change of size keeps the text, the cursor, and the mode of
+Vim. The size stays until you change it or close the window. No config
+file holds it.
 
 Each citation of an answer is a small chip with its number. Hover, or
 the keyboard focus, shows its source in a tip that stays in the column
@@ -1932,10 +1934,9 @@ window. The palette lists three groups:
 - **Commands**: search the server or this machine, refresh this tree,
   add a tree, show the status of each tree, hide or show the kept chats
   and the sources of Chat, make the question field large or small, start a
-  new chat, pin or unpin the chat that
-  Chat shows, delete it after the dialog asks, and use
-  the theme of the system, the dark theme, or the light theme. Each
-  command does what its button or key does. On the
+  new chat, pin or unpin the chat that Chat shows, delete it after the
+  dialog asks, and use the theme of the system, the dark theme, or the
+  light theme. Each command does what its button or key does. On the
   server, the command reads the status of the server again, because the
   index of a server is the server's to refresh. New chat shows Chat, as
   `ctrl+n` in Chat does.

@@ -2263,6 +2263,18 @@ class TestAReplyThatEndsAfterItsChatLeft:
         simulate(session, test, tmp_path)
 
 
+def rules(selector: str) -> list[str]:
+    """Return the body of each rule of the style sheet for *selector* alone."""
+    found = re.findall(rf"^{re.escape(selector)} \{{([^}}]*)\}}", theme.css(), re.M)
+    return [" ".join(body.split()) for body in found]
+
+
+def rule(selector: str) -> str:
+    """Return the body of the one rule of the style sheet for *selector*."""
+    [body] = rules(selector)
+    return body
+
+
 def large_key(user: User, window: app.Window) -> None:
     """Send the event that ctrl+g sends from the page."""
     layout = window.chat_view.keys.client.layout
@@ -2374,18 +2386,41 @@ class TestTheLargeQuestion:
         simulate(FakeSession(), test, tmp_path)
 
     def test_a_long_text_scrolls_in_the_field_in_both_sizes(self) -> None:
-        sheet = theme.css()
-        both = re.search(
-            r"\.ish-composer-box \.ish-question textarea \{([^}]*)\}", sheet
+        small = rule(".ish-composer-box .ish-question textarea")
+        large = rule(".ish-composer-box.ish-large .ish-question textarea")
+        assert "max-height: var(--ish-question-small)" in small
+        assert "overflow-y: auto" in small
+        assert "height: var(--ish-question-large) !important" in large
+        assert "max-height: none" in large
+
+    def test_each_size_has_a_height_of_its_own(self) -> None:
+        """One cap for both left ctrl+g with no effect on a long text."""
+        # One rule sets the padding of the box, and the next one its sizes.
+        box = " ".join(rules(".ish-composer-box"))
+        assert (
+            "--ish-question-large: "
+            "max(52px, min(40vh, 100vh - var(--ish-chat-room)))" in box
         )
-        large = re.search(
-            r"\.ish-composer-box\.ish-large \.ish-question textarea \{([^}]*)\}",
-            sheet,
+        assert "--ish-chat-room: 420px" in box
+        # Eight lines of 22.5px and 23px of padding, never above the large size.
+        assert "--ish-question-small: min(203px, var(--ish-question-large))" in box
+        # The keymap vim shows two more lines, which take room too.
+        assert "--ish-chat-room: 450px" in rule(".ish-composer-box.ish-vim")
+
+    def test_the_large_field_gives_the_list_of_the_commands_its_room(self) -> None:
+        """The list pushed the end of the box under the status line."""
+        field = rule(
+            ".ish-composer-box.ish-large:not(.ish-vim[data-ish-mode=normal]):has(\n"
+            "  .ish-slash:not(.hidden)) .ish-question textarea"
         )
-        assert both is not None and large is not None
-        assert "max-height: var(--ish-question-cap)" in both[1]
-        assert "overflow-y: auto" in both[1]
-        assert "height: var(--ish-question-cap) !important" in large[1]
+        assert "height: max(52px, var(--ish-question-large) - 192px)" in field
+        assert "max-height: 160px" in rule(".ish-composer-box.ish-large .ish-slash")
+        # In a low window the list shrinks before the box leaves the view.
+        listing = ".ish-chat-main:has(.ish-slash:not(.hidden))"
+        assert rule(f"{listing} .ish-chat") == "flex: 1 1 0; min-height: 88px;"
+        assert rule(f"{listing} .ish-composer-box") == "min-height: 0;"
+        assert rule(f"{listing} .ish-composer-box > *") == "flex: none;"
+        assert rule(f"{listing} .ish-composer-box > .ish-slash") == "flex: 0 1 auto;"
 
     def test_the_keys_of_chat_name_it(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:

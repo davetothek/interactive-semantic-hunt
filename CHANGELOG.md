@@ -11,8 +11,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - In the Chat view of the window, `ctrl+g` or a button makes the question field large,
-  about 40 % of the height of the window, and small again. A long text now scrolls
-  inside the field in both sizes.
+  about 40 % of the height of the window, and small again. The small field grows
+  with its text up to about 8 lines. A longer text scrolls inside the field in both
+  sizes.
 - The Chat view of the window offers `/new` in the list of the commands. It starts a
   new chat, as `ctrl+n` does.
 
@@ -25,6 +26,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the list of the kept chats shows it there. If you go back to that chat, the answer
   shows when it comes.
 - A chat that you delete while an answer for it is on its way stays deleted.
+- In a low window, the list of the commands of the Chat view no longer pushes the
+  question field under the status line. The list shrinks, and scrolls.
 
 ## 0.30.1 - 2026-12-28
 

@@ -1239,7 +1239,7 @@ class ChatView:
         """Show the question field in its size, and say it on the button.
 
         The style sheet sets the height of the large field. A small field
-        grows with its text, up to the same height. The field stays the
+        grows with its text, up to a lower height. The field stays the
         same element, so its text, its cursor, and its mode stay.
         """
         if self.large:
