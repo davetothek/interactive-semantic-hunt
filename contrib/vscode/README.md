@@ -73,7 +73,7 @@ so, and `Enter` searches and asks.
 | key or click | what it does |
 |---|---|
 | `↑` `↓`, `Ctrl+P` `Ctrl+N` | move the highlight, and preview the result. The focus stays in the query field |
-| click | preview the result |
+| click | preview the result. With `ish.preview` off, open it |
 | `Enter`, double click | open the result for editing, and move the focus to it |
 | `Ctrl+Enter` (`Cmd+Enter` on a Mac) | open it to the side |
 | `Ctrl+Y` | copy `path:line` |
@@ -84,7 +84,15 @@ so, and `Enter` searches and asks.
 A preview opens in a preview tab. It puts the cursor at the first line
 of the result and marks its lines in the overview ruler. A preview
 marks nothing in the text or in the gutter. `ish.preview` turns it off.
-A result of a page or a slide has no preview, and opens on `Enter`.
+A result of a page or a slide of this machine has no preview, and opens
+on `Enter`.
+
+A result of the server previews and opens the file that the server holds,
+from a private copy that ish writes on this machine. It never opens a file
+of the same path in your folder. A change of the copy does not reach the
+server. A document, such as a PDF, opens as the text of the result. The
+picker and a source of the Chat view do the same. A page or a slide needs
+ish newer than 0.30.0 on this machine and on the server.
 
 ### The keys of Vim
 

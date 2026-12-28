@@ -19,8 +19,6 @@ import {
   parseKeptTurns,
   parseListing,
   placeLine,
-  NO_TEXT,
-  targetOf,
   titleOf,
   lacksChat,
   linkCitations,
@@ -378,41 +376,13 @@ test("the view says where the next question goes", () => {
   );
 });
 
-test("a source of this tree opens its file at its lines", () => {
+test("a source keeps the lines that open it, beside a place with none too", () => {
   const [code] = parseReply(REPLY).cited;
-  assert.deepEqual(targetOf(code, true, (relative) => `/srv/fw/${relative}`), {
-    kind: "file",
-    file: "/srv/fw/src/boot.c",
-    line: 12,
-    end: 27,
-  });
+  assert.deepEqual([code.line, code.end, code.lines], [12, 27, undefined]);
+  const page = { n: 1, path: "a.pdf", location: { kind: "page", start: 3, end: 3 }, lines: [40, 52] };
+  const [cited] = parseReply(JSON.stringify({ chat: "c1", text: "It [1].", cited: [page] })).cited;
+  assert.deepEqual([cited.line, cited.end, cited.lines], [undefined, undefined, [40, 52]]);
 });
-
-test("a source of a server opens its copy, and never its page", () => {
-  // The page of the server asked the browser for a token, and gave 401.
-  const reply = JSON.stringify({
-    chat: "c1",
-    text: "It arms it [1].",
-    cited: [
-      {
-        n: 1,
-        path: "specs/SYS/15-02.adoc",
-        location: { kind: "lines", start: 40, end: 60 },
-        url: "https://ish.example.com/docs/specs/SYS/15-02.adoc",
-        copy: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
-      },
-      { n: 2, path: "specs/SYS/16.adoc", url: "https://ish.example.com/docs/specs/SYS/16.adoc" },
-    ],
-  });
-  const [sent, bare] = parseReply(reply).cited;
-  const nowhere = () => assert.fail("a source of a server is no file of this tree");
-  assert.deepEqual(targetOf(sent, false, nowhere), {
-    kind: "file",
-    file: "/run/user/1000/ish/open/15-02-40-60-1a2b3c4d.adoc",
-  });
-  assert.deepEqual(targetOf(bare, false, nowhere), { kind: "none", reason: NO_TEXT });
-});
-
 
 test("the chats tool lists each kept chat, and drops what is no chat", () => {
   const reply = JSON.stringify({

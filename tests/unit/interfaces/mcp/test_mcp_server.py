@@ -4,6 +4,8 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -17,6 +19,7 @@ from ish.application.ports.daemon import (
     TreeState,
 )
 from ish.application.progress import READ
+from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import AGENT_INSTRUCTIONS, IshTools, main
@@ -2489,6 +2492,29 @@ class TestATreeBesideAnIndexedPlace:
                 "note": no_index(tree.resolve()),
                 "words": ["walrus"],
             }
+
+    def test_an_entry_with_a_place_gives_the_lines_that_open_it(self) -> None:
+        """An editor could not open a slide of a server: open_source takes lines."""
+        from ish.application.files import Files
+        from ish.domain.location import SlideRange
+        from ish.interfaces.mcp.server import result_entries
+
+        session: Any = SimpleNamespace(
+            files=Files(),
+            encodings_of=lambda path: (),
+            link=lambda chunk: "",
+            kind_of=lambda chunk: "doc",
+            credit_of=lambda path: "",
+        )
+        slide = Chunk(
+            Path("/d/a.pptx"), "", "slide", "pptx", "Goals", 40, 52, SlideRange(3, 3)
+        )
+        plain = Chunk(Path("/d/a.md"), "", "section", "markdown", "Goals", 4, 9)
+        found = [(slide, 0.5), (plain, 0.4)]
+        one, two = result_entries(session, found, Path("/d"), ["Goals", "Goals"])
+        assert one["location"] == {"kind": "slide", "start": 3, "end": 3}
+        assert one["lines"] == [40, 52]
+        assert "lines" not in two
 
     def test_a_search_with_no_result_gives_the_note_in_meta(self, world) -> None:
         from ish.application.freshness import no_index

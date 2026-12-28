@@ -237,7 +237,7 @@
         "ish.preview": {
           "type": "boolean",
           "default": true,
-          "description": "Show the highlighted chunk in the editor while the picker is open."
+          "description": "Show the highlighted result in the editor, from the Search view and from the picker. When this is off, a click in the Search view opens the result."
         },
         "ish.refreshOnSave": {
           "type": "boolean",

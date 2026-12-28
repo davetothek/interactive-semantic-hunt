@@ -46,6 +46,7 @@ interface State {
   list: string;
   order: number[];
   selected: number;
+  clickOpens: boolean;
 }
 
 /** A view with its page stood in for, over the sides *reading*. */
@@ -72,6 +73,10 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
       calls.push(`side ${mode}`);
     },
     marks: () => undefined,
+    copies: {
+      look: async () => assert.fail("a result of this machine reads no server"),
+      want: async () => assert.fail("a result of this machine reads no server"),
+    },
     ask: (query) => calls.push(`ask ${query}`),
     ...more,
   });
@@ -185,10 +190,92 @@ test("a highlighted result previews with the focus kept, and the cursor at its f
   assert.equal(options.selection.start.line, 2);
 });
 
+/** A view of the server with one result, and copies that the test gives. */
+async function withServerResult(copies: SearchHost["copies"], preview = true) {
+  const remote = manual();
+  const page = started(() => ({ remote: remote.searcher }), { copies, preview: () => preview });
+  await page.type("watchdog");
+  remote.waiting[0](found("src/a.py"));
+  await settle();
+  vscode.documents.length = 0;
+  vscode.shown.length = 0;
+  return page;
+}
+
+const COPY = { file: "/run/ish/a.py", first: 5, last: 11, note: "" };
+
+test("a result of the server previews and opens its copy, never a path of this tree", async () => {
+  const asked: unknown[] = [];
+  const page = await withServerResult({
+    look: async (root, result, query) => {
+      asked.push(["look", root, result.path, query]);
+      return COPY;
+    },
+    want: async (root, result, query) => {
+      asked.push(["want", root, result.path, query]);
+      return { ...COPY, note: "The file is too large." };
+    },
+  });
+  await page.send({ type: "preview", index: 0, version: page.state().version });
+  await page.send({ type: "open", how: "here", index: 0, version: page.state().version });
+  assert.deepEqual(asked, [
+    ["look", "/tree", "src/a.py", "watchdog"],
+    ["want", "/tree", "src/a.py", "watchdog"],
+  ]);
+  const opened = vscode.documents as Array<{
+    uri: { fsPath: string };
+    options: { preview: boolean; selection: vscode.Range };
+  }>;
+  assert.deepEqual(opened.map(({ uri }) => uri.fsPath), ["/run/ish/a.py", "/run/ish/a.py"]);
+  assert.deepEqual(opened.map(({ options }) => options.preview), [true, false]);
+  assert.equal(opened[1].options.selection.start.line, 4);
+  assert.ok(vscode.shown.includes("ish: The file is too large."));
+});
+
+test("a copy that arrives after a newer preview shows nothing", async () => {
+  let arrive: (copy: typeof COPY) => void = () => undefined;
+  const page = await withServerResult({
+    look: () => new Promise((resolve) => (arrive = resolve)),
+    want: async () => ({ ...COPY, file: "/run/ish/b.py" }),
+  });
+  await page.send({ type: "preview", index: 0, version: page.state().version });
+  await page.send({ type: "open", how: "here", index: 0, version: page.state().version });
+  arrive(COPY);
+  await settle();
+  assert.deepEqual(
+    (vscode.documents as Array<{ uri: { fsPath: string } }>).map(({ uri }) => uri.fsPath),
+    ["/run/ish/b.py"],
+  );
+});
+
+test("a source that the server does not give says why", async () => {
+  const fails = async () => {
+    throw new Error("The server did not answer.");
+  };
+  const page = await withServerResult({ look: fails, want: fails });
+  await page.send({ type: "preview", index: 0, version: page.state().version });
+  assert.deepEqual(vscode.shown, ["ish: cannot show src/a.py: The server did not answer."]);
+  await page.send({ type: "open", how: "here", index: 0, version: page.state().version });
+  assert.equal(vscode.shown.at(-1), "ish: cannot open src/a.py: The server did not answer.");
+  assert.equal(vscode.documents.length, 0);
+});
+
 test("ish.preview off shows no preview", async () => {
   const off = await withResults({ preview: () => false });
   await off.send({ type: "preview", index: 0, version: off.state().version });
   assert.equal(vscode.documents.length, 0);
+});
+
+test("ish.preview off lets a click open the result, also after a change of the setting", async () => {
+  let preview = true;
+  const page = await withResults({ preview: () => preview });
+  assert.equal(page.state().clickOpens, false);
+  preview = false;
+  page.view.previewChanged();
+  assert.equal(page.state().clickOpens, true);
+  await page.send({ type: "open", how: "here", index: 1, version: page.state().version });
+  const [{ options }] = vscode.documents as Array<{ options: { preview: boolean } }>;
+  assert.equal(options.preview, false);
 });
 
 test("a message about an old list does nothing", async () => {

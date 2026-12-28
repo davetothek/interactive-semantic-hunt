@@ -287,6 +287,9 @@ def _entries(sent: Any, count: int) -> tuple[Mapping[str, Any], ...] | None:
         credit = credit_in(entry)
         if credit:
             kept["credit"] = credit
+        lines = entry.get("lines")
+        if isinstance(lines, list) and [type(n) for n in lines] == [int, int]:
+            kept["lines"] = lines
         entries.append(kept)
     return tuple(entries)
 

@@ -10,7 +10,7 @@ import { test } from "node:test";
 import type { Conversation, Filters, Turn } from "../src/chat";
 import type { Mode } from "../src/source";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
-import { FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
+import { documents, FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
 import type { ChatCommand, ToolReply } from "../src/server";
 import { LISTED } from "./fake_commands";
 
@@ -122,11 +122,25 @@ class Host implements ChatHost {
   }
 
   /** Each mark the view asked for. */
-  marks: Array<{ start: number; end: number; local: boolean }> = [];
+  marked: Array<{ start: number; end: number; local: boolean }> = [];
 
-  mark(_editor: unknown, start: number, end: number, local: boolean): void {
-    this.marks.push({ start, end, local });
+  marks() {
+    return {
+      show: (_editor: unknown, start: number, end: number, local: boolean) =>
+        this.marked.push({ start, end, local }),
+    } as unknown as ReturnType<ChatHost["marks"]>;
   }
+
+  /** Each source of the server that the view asked for, and the query with it. */
+  wanted: unknown[] = [];
+
+  copies: ChatHost["copies"] = {
+    look: async () => assert.fail("a chat previews nothing"),
+    want: async (root, source, query) => {
+      this.wanted.push({ root, source, query });
+      return { file: "/run/ish/a.py", first: 12, last: 30, note: "" };
+    },
+  };
 
   filters(): Filters {
     return this.kept;
@@ -835,7 +849,39 @@ test("a source of the chat opens through the one mark of the window", async () =
   await ask("why?");
   send({ type: "open", turn: 0, n: 1 });
   await settle();
-  assert.deepEqual(host.marks, [{ start: 12, end: 30, local: true }]);
+  assert.deepEqual(host.marked, [{ start: 12, end: 30, local: true }]);
+  assert.deepEqual(host.wanted, []);
+});
+
+test("a source of the server opens as a result of a search does, and never its page", async () => {
+  // The page of the server asks a browser for a token that it does not hold.
+  const host = new Host();
+  host.local = false;
+  host.found = false;
+  const { ask, send } = open(host);
+  send({ type: "ready" });
+  await settle();
+  const source = { path: "docs/a.md", symbol: "Reset", type: "doc", url: "https://ish.example.com/a" };
+  host.answers.push(() => ({
+    text: JSON.stringify({
+      chat: "c1",
+      text: "It resets [1].",
+      cited: [{ ...source, n: 1, location: { kind: "lines", start: 12, end: 30 }, copy: "/run/part.md" }],
+      searched: ["reset cause"],
+    }),
+  }));
+  await ask("why?");
+  documents.length = 0;
+  send({ type: "open", turn: 0, n: 1 });
+  await settle();
+  const [{ root, source: asked, query }] = host.wanted as Array<Record<string, unknown>>;
+  assert.equal(root, "/tree");
+  assert.equal(query, "reset cause");
+  assert.deepEqual(asked, {
+    path: "docs/a.md", symbol: "Reset", startLine: 12, endLine: 30, lines: undefined,
+  });
+  assert.deepEqual(documents.map(({ uri }) => uri), [{ fsPath: "/run/ish/a.py" }]);
+  assert.deepEqual(host.marked, [{ start: 12, end: 30, local: false }]);
 });
 
 /** The box fills the page was told to make. */

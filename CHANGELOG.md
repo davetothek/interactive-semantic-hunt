@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- `search_code`, `ask`, and `chat` give the `lines` of a page, a slide, a section, or a
+  block of cells beside its place, as `sources` does. An editor client opens such a
+  source of a server by them.
+
 ## 0.30.0 - 2026-12-28
 
 ### Update from 0.29.0

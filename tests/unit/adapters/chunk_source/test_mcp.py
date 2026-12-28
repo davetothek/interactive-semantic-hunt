@@ -144,6 +144,20 @@ class TestSearch:
         assert found.note == "n"
 
     @pytest.mark.parametrize(
+        ("lines", "kept"),
+        [([40, 52], True), ([40], False), ("40", False), ([True, 52], False)],
+        ids=["two", "one", "text", "bool"],
+    )
+    def test_the_lines_beside_a_place_travel(self, lines, kept: bool) -> None:
+        """An editor opens a page or a slide of a server by them."""
+        meta = {
+            "results": ["a.md:1-2  section  A"],
+            "entries": [self.ENTRY | {"lines": lines}],
+        }
+        more = {"lines": lines} if kept else {}
+        assert self._found(meta).entries == (self.ENTRY | {"name": None} | more,)
+
+    @pytest.mark.parametrize(
         "entries",
         [None, "x", [], [ENTRY, ENTRY], ["x"], [ENTRY | {"path": 3}], [{}]],
         ids=["none", "text", "few", "many", "item", "type", "empty"],

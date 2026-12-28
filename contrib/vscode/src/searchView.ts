@@ -12,8 +12,7 @@ import * as vscode from "vscode";
 
 import { asksAbout } from "./completion";
 import { Latest, Pause, type Searcher, type Sides, searchSides } from "./find";
-import type { EditorMarks } from "./markEditors";
-import { copyResult, openResult, peekResult } from "./opening";
+import { copyResult, type Listed, type OpenHost, openSource, previewSource } from "./opening";
 import { counted } from "./pick";
 import {
   type Entry,
@@ -34,7 +33,7 @@ import type { Mode } from "./source";
 export type Reading = Sides & { refused?: string; unchosen?: boolean };
 
 /** What the view asks of the extension. */
-export interface SearchHost {
+export interface SearchHost extends OpenHost {
   /**
    * The tree a search is about: the folder of the file in view, else
    * *previous*, else what the picker would take.
@@ -57,7 +56,6 @@ export interface SearchHost {
   serverSet(root: string): Promise<boolean>;
   /** Change the side, as the command of the side does. */
   setSide(mode: Mode): PromiseLike<void>;
-  marks(): EditorMarks | undefined;
   /** Take *query* to the Chat view as a question. */
   ask(query: string): void;
   /** Refresh the index of *root*, as the command of a refresh does. */
@@ -159,6 +157,11 @@ export class SearchView implements vscode.WebviewViewProvider {
   setKeymap(name: KeymapName): void {
     this.keymap = name;
     this.sendKeymap();
+  }
+
+  /** Take a change of the setting `ish.preview`. */
+  previewChanged(): void {
+    this.post();
   }
 
   private sendKeymap(): void {
@@ -409,6 +412,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       // The first row of each file, for the keys `]f` and `[f`.
       files: groupsOf(this.listing, this.facet).map((group) => group.members[0]),
       selected: this.selected,
+      clickOpens: !this.host.preview(),
     });
     if (this.view !== undefined) {
       this.view.description =
@@ -425,12 +429,11 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (!this.host.preview()) {
       return;
     }
-    const current = this.previews.next();
-    peekResult(this.listed, entry.result, this.host.marks(), entry.onServer, current).catch(
-      (error) => {
-        vscode.window.setStatusBarMessage(`ish: cannot show ${entry.result.path}: ${reason(error)}`, 4000);
-      },
-    );
+    void previewSource(this.listedOf(this.listed, entry), this.host, this.previews.next());
+  }
+
+  private listedOf(root: string, entry: Entry): Listed {
+    return { root, source: entry.result, onServer: entry.onServer, query: this.shown };
   }
 
   /**
@@ -449,15 +452,11 @@ export class SearchView implements vscode.WebviewViewProvider {
     }
     this.selected = index;
     this.previews.drop();
-    openResult(
-      this.listed,
-      entry.result,
-      this.host.marks(),
+    void openSource(
+      this.listedOf(this.listed, entry),
+      this.host,
       beside ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active,
-      entry.onServer,
-    ).catch((error) => {
-      void vscode.window.showWarningMessage(`ish: cannot open ${entry.result.path}: ${reason(error)}`);
-    });
+    );
   }
 
   private ask(text: string): void {
