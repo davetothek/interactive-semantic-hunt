@@ -803,6 +803,22 @@ class TestATitleLandsNowhereAfterADelete:
         assert landed == []
 
 
+class TestATurnLandsNowhereAfterADelete:
+    """A reply that ends after the delete of its chat kept the chat again."""
+
+    def test_the_turn_of_a_deleted_chat_writes_no_file(self, tmp_path: Path) -> None:
+        store = ChatFolder(tmp_path, clock=lambda: 9.0)
+        session = Session(store)
+        saved: set[str] = set()
+        keep = chat_log.recorder(session, clock=lambda: 5.0, saved=saved)
+        keep("gone2", (turn(),))
+        chat_log.delete_chat(session, "gone2")
+        saved.clear()
+        keep("gone2", (turn(), turn()))
+        assert store.load("gone2") is None
+        assert saved == set()
+
+
 class TestContinueGoesOnWithTheChatUpdatedLast:
     """--continue and the c key opened a pinned chat, not the last one asked."""
 

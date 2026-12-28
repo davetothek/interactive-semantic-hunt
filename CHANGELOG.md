@@ -20,6 +20,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   breaks inside it, and drops the ones at its end. A small field names the line that it
   shows. In the normal mode of Vim, `j` and `k` move between the lines of the question,
   and scroll the chat from the first or the last one.
+- In the Chat view of the window, `ctrl+g` or a button makes the question field large,
+  about 40 % of the height of the window, and small again. The small field grows
+  with its text up to about 8 lines. A longer text scrolls inside the field in both
+  sizes.
+- The Chat view of the window offers `/new` in the list of the commands. It starts a
+  new chat, as `ctrl+n` does.
 
 ### Changed
 
@@ -45,6 +51,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   result stands back.
 - With the keymap `vim`, alt+Backspace in the normal mode edits neither the query of the
   picker nor the question of the chat.
+- In the Chat view of the window, a new chat ends a `/edit` that waits. The next
+  question then asks as a new question.
+- In the Chat view of the window, a new chat that you start while an answer is on its
+  way gets no part of that answer. The answer ends in the chat that asked for it, and
+  the list of the kept chats shows it there. If you go back to that chat, the answer
+  shows when it comes.
+- A chat that you delete while an answer for it is on its way stays deleted.
+- In a low window, the list of the commands of the Chat view no longer pushes the
+  question field under the status line. The list shrinks, and scrolls.
 
 ## 0.30.1 - 2026-12-28
 

@@ -855,6 +855,30 @@ class TestADeleteOfTheOpenChat:
         assert [c.id for c in store.chats()] == [open_id]
 
 
+class TestAFreshConversation:
+    """A window that leaves a chat while it replies goes on with another one."""
+
+    def test_it_keeps_what_steers_and_shares_no_history(self) -> None:
+        session = Session()
+        before = Conversation(session)
+        before.reply("why")
+        before.steer("/type", "code")
+        before.steer("/model", "haiku")
+        before.pin("1")
+        after = before.afresh()
+        assert after.session is session
+        assert after.chat.filters == before.chat.filters
+        assert after.chat.filters.type == ("code",)
+        assert after.chat.pins == before.chat.pins != ()
+        assert after.chat.model == "haiku"
+        assert after.chat.id != before.chat.id
+        assert after.chat.turns == ()
+        # A reply of the chat before stays there.
+        before.reply("and then?")
+        assert after.chat.turns == ()
+        assert len(before.chat.turns) == 2
+
+
 class TestAKeptAnswerWithoutItsSources:
     """A window whose panel lists the sources shows a kept answer this way."""
 

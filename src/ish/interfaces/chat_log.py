@@ -132,11 +132,11 @@ def wait_for_titles(seconds: float = EXIT_SECONDS) -> None:
 
 atexit.register(wait_for_titles)
 
-# The id of each chat that this process deleted, so a title that lands
-# after the delete writes no file again.
+# The id of each chat that this process deleted, so a turn or a title that
+# lands after the delete writes no file again.
 _deleted: set[str] = set()
 
-# Held by a delete, and by the save of a title from its check of
+# Held by a delete, and by the save of a turn or a title from its check of
 # ``_deleted`` to its write, so a delete never lands between the two.
 _deleting = threading.Lock()
 
@@ -187,7 +187,10 @@ def recorder(
     asked: set[str] = set()
 
     def keep(chat_id: str, turns: tuple[Turn, ...]) -> None:
-        with lock:
+        with lock, _deleting:
+            if chat_id in _deleted:
+                # A person deleted the chat while this turn was on its way.
+                return
             now = clock()
             if chat_id not in started:
                 kept = store.load(chat_id)
@@ -524,8 +527,8 @@ def delete_chat(session: Session, chat_id: str) -> StoredChat:
     """Delete the kept chat *chat_id* from the store, and return what it held.
 
     A front end asks the person first, with ``DELETE_WARNING``, because
-    the file goes and nothing brings it back. A title on its way to the
-    chat lands nowhere. Raise ``ValueError`` as ``_own()`` does.
+    the file goes and nothing brings it back. A turn or a title on its way
+    to the chat lands nowhere. Raise ``ValueError`` as ``_own()`` does.
     """
     with _deleting:
         store, chosen = _own(session, chat_id)
