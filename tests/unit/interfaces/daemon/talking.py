@@ -114,7 +114,7 @@ class Program:
         self.channel.send(json.dumps({"jsonrpc": "2.0", **message}))
         return self._last
 
-    def reply(self, number: int) -> dict[str, Any]:
+    def reply(self, number: int | None) -> dict[str, Any]:
         """Return the reply with *number*. Keep each notification before it."""
         while "method" in (message := self.next()):
             self.told.append((message["method"], message["params"]))
