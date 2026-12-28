@@ -69,6 +69,7 @@ from ish.interfaces.tui.theme import OPTION as THEME_OPTION
 from ish.interfaces.tui.theme import (
     ReadableList,
     ThemeKeeper,
+    number_colors,
     register_themes,
     syntax_theme,
 )
@@ -576,6 +577,13 @@ class Framed[R](App[R]):
         self._choice = 0
         # Whether SIGTERM came while the window ran.
         self._terminated = False
+
+    def get_css_variables(self) -> dict[str, str]:
+        """Return the variables of the theme, with those of the line numbers."""
+        # Textual keeps the mapping that it returns here as ``theme_variables``.
+        variables = super().get_css_variables()
+        variables.update(number_colors(variables))
+        return variables
 
     # ------------------------------------------------------------------
     # The end on SIGTERM

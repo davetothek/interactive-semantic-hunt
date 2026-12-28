@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 from pygments.style import Style
+from pygments.styles import get_style_by_name
 
 from ish.interfaces.gui import theme
-from ish.interfaces.palettes import contrast
+from ish.interfaces.palettes import READABLE, VISIBLE, code_colors, contrast
 
 
 class TestModes:
@@ -799,3 +800,56 @@ class TestTheChatSeparators:
         assert "min-width: 0" in self._rule(sheet, ".ish-chats")
         assert "min-width: 0" in self._rule(sheet, ".ish-sources")
         assert "min-width: 280px" in self._rule(sheet, ".ish-chat-main")
+
+
+class TestTheNumbersOfACodeStyle:
+    """A marked number of github-dark was black on black in a light window.
+
+    The style brings its ground, and the number took its color from the mode.
+    """
+
+    @staticmethod
+    def _color(sheet: str, selector: str) -> str:
+        found = re.search(
+            rf"(?m)^{re.escape(selector)} \{{ color: (#\w{{6}}); \}}$", sheet
+        )
+        assert found is not None, selector
+        return found.group(1)
+
+    @pytest.mark.parametrize("name", theme.CODE_STYLES)
+    def test_each_number_reads_in_every_scheme_and_mode(self, name: str) -> None:
+        sheet = theme.code_css(name)
+        body = f".{theme.style_class(name)}" * 3
+        code = f".{theme.CODE_CLASS}"
+        ground = code_colors(get_style_by_name(name)).style.background_color
+        shown = [
+            self._color(sheet, f"{body} {code}{part}")
+            for part in ("", " .linenos", " .ish-mark .linenos")
+        ] + [
+            self._color(
+                sheet, f"{body}.{theme.scheme_class(s)} {code} .ish-lit .linenos"
+            )
+            for s in theme.SCHEMES
+        ]
+        assert all(contrast(color, ground) >= READABLE for color in shown)
+
+    def test_a_block_in_an_answer_takes_the_ground_of_the_style(self) -> None:
+        body = ".ish-style-github-dark" * 3
+        rule = f"{body} .{theme.CODE_CLASS} pre {{ background: transparent; }}"
+        assert rule in theme.code_css("github-dark").splitlines()
+
+    @pytest.mark.parametrize("name", sorted(theme.SCHEMES))
+    def test_each_token_of_a_scheme_shows_on_the_panel_and_the_page(
+        self, name: str
+    ) -> None:
+        sheet = theme.css()
+        for mode, palette in zip(("dark", "light"), theme.SCHEMES[name], strict=True):
+            selector = f".{theme.scheme_class(name)}.body--{mode} .{theme.CODE_CLASS} ."
+            rules = [r for r in sheet.splitlines() if r.startswith(selector)]
+            assert rules
+            for rule in rules:
+                color = re.search(r"[{ ]color: (#\w{6})", rule)
+                if color is None or "background-color" in rule:
+                    continue
+                for ground in (palette.panel, palette.background):
+                    assert contrast(color.group(1).lower(), ground) >= VISIBLE, rule

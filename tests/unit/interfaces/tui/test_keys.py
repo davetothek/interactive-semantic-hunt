@@ -24,6 +24,7 @@ from ish.interfaces.tui.app import AskThis, IshApp, ResultList
 from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
 from ish.interfaces.tui.frame import VIM_KEYS
 from ish.interfaces.tui.source import Source
+from ish.interfaces.tui.theme import number_colors
 from ish.settings import Settings
 from tests.unit.interfaces.tui.fakes import (
     Editor,
@@ -2044,6 +2045,33 @@ class TestTheMarkOfAResult:
         marked, lit = run(body())
         assert marked == range(2, 6)
         assert lit == [4]
+
+    def test_the_numbers_have_the_colors_that_read_in_the_theme(
+        self, tmp_path: Path
+    ) -> None:
+        """The number of a hit was 1.5:1 on the ground of textual-light."""
+        app = IshApp(FakeSession([self.hit(tmp_path)]), Path("."))
+        app.theme = "textual-light"
+
+        async def body():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await _ready(app, pilot)
+                app.query_one(Input).value = "needle"
+                box = app.query_one("#search-box")
+                await _until(lambda: "ms" in str(box.border_subtitle))
+                await _idle(app)
+                pane = app.query_one("#preview-pane", Static)
+                drawn = {}
+                for row in range(pane.size.height):
+                    for part in pane.render_line(row):
+                        if part.text.strip().isdigit() and part.style is not None:
+                            drawn.setdefault(int(part.text), part.style)
+                return drawn
+
+        drawn = run(body())
+        colors = number_colors(app.theme_variables)
+        for number, name in ((1, "line-number"), (4, "line-number-hit")):
+            assert drawn[number].color.get_truecolor().hex == colors[name]
 
     def test_a_picker_with_no_query_marks_the_result_with_no_hit(
         self, tmp_path: Path

@@ -7,12 +7,16 @@ front end reads its colors here, by role, so the two never drift apart.
 ``contrast()`` gives the ratio that both front ends hold a text to.
 ``keeps()`` decides for both whether a part of a selected row keeps its
 color or takes the text color of the row.
+``raised()`` gives the nearest color that reads on a ground, and
+``code_colors()`` uses it for each color of a code style.
 
 This module imports the standard library and Pygments alone, so either
 front end can read it without the other.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from pygments.style import Style
 from pygments.token import (
@@ -29,6 +33,16 @@ from pygments.token import (
 # The contrast that a text reaches against its background, as WCAG AA
 # asks of a normal text.
 READABLE = 4.5
+
+# The contrast that a color of a code style reaches, as WCAG AA asks of a part
+# of the screen. A style mutes a comment on purpose, so ask for no more.
+VISIBLE = 3.0
+
+# How far ``raised()`` moves a color in one step, in hundredths of the way.
+_STEP = 5
+
+# How far a line number is from the text color to the ground, in hundredths.
+_MUTED = 45
 
 
 class PaperStyle(Style):
@@ -199,11 +213,94 @@ def readable(color: str, background: str, fallback: str) -> str:
     return color if keeps(color, background, fallback) else fallback
 
 
+def raised(color: str, *grounds: str, need: float = READABLE) -> str:
+    """Return *color*, or the nearest color that reaches *need* on each of *grounds*.
+
+    Move the color toward black or white, the one that reads better on all of
+    *grounds*, and stop at the first step that reads.
+    """
+
+    def worst(shown: str) -> float:
+        return min(contrast(shown, ground) for ground in grounds)
+
+    end = max(("#000000", "#ffffff"), key=worst)
+    steps = (_mixed(color, end, part) for part in range(0, 100, _STEP))
+    return next((shown for shown in steps if worst(shown) >= need), end)
+
+
+def muted(text: str, *grounds: str) -> str:
+    """Return the color of a line number beside a text in *text* on *grounds*."""
+    return raised(_mixed(text, grounds[0], _MUTED), *grounds)
+
+
+def _mixed(color: str, other: str, part: int) -> str:
+    """Return *color* with *part* hundredths of the way to *other*."""
+    pairs = zip(_channels(color), _channels(other), strict=True)
+    return "#" + "".join(f"{round(a + (b - a) * part / 100):02x}" for a, b in pairs)
+
+
+@dataclass(frozen=True, slots=True)
+class CodeColors:
+    """The colors of code on its ground: a Pygments style, and what goes beside it.
+
+    *style* holds the colors of the tokens. *text* is the color of a token with
+    none of its own and of the number of a marked line. *number* is the color of
+    each other line number.
+    """
+
+    style: type[Style]
+    text: str
+    number: str
+
+
+def code_colors(style: type[Style], *grounds: str) -> CodeColors:
+    """Return the colors of *style* as they read on each of *grounds*.
+
+    With no ground, take the background of *style* itself. A token with a
+    background of its own reads on that one. A style that names no color for a
+    text gets the one of Paper or of Ink. A line number is the text color, muted,
+    because some styles name one that is stronger than their text.
+    """
+    grounds = grounds or (_full(style.background_color),)
+    named = style.style_for_token(Token)["color"]
+    own = max((PAPER.text, INK.text), key=lambda text: contrast(text, grounds[0]))
+    text = raised(_full(named) if named else own, *grounds)
+    fitted = {token: _fitted(look, grounds) for token, look in style}
+    fitted[Token] = f"noinherit {text}"
+    shown = type(style.__name__, (Style,), {"styles": fitted})
+    shown.background_color = _full(style.background_color)
+    return CodeColors(shown, text, muted(text, *grounds))
+
+
+def _fitted(look: Mapping[str, Any], grounds: tuple[str, ...]) -> str:
+    """Return *look*, how a style draws a token, with a color that reads."""
+    words = ["noinherit", *(k for k in ("bold", "italic", "underline") if look[k])]
+    if look["bgcolor"]:
+        grounds = (_full(look["bgcolor"]),)
+        words.append(f"bg:{grounds[0]}")
+    if look["border"]:
+        words.append(f"border:{_full(look['border'])}")
+    if look["color"]:
+        words.append(raised(_full(look["color"]), *grounds, need=VISIBLE))
+    return " ".join(words)
+
+
+def _full(color: str) -> str:
+    """Return *color* of Pygments, such as ``fff`` or ``#FFF``, as ``#rrggbb``."""
+    digits = color.lstrip("#").lower()
+    return "#" + ("".join(d * 2 for d in digits) if len(digits) == 3 else digits)
+
+
+def _channels(color: str) -> list[int]:
+    """Return the red, the green, and the blue of a color ``#rrggbb``."""
+    return [int(color[start : start + 2], 16) for start in (1, 3, 5)]
+
+
 def _luminance(color: str) -> float:
     """Return the relative luminance of a color ``#rrggbb``."""
     channels = []
-    for start in (1, 3, 5):
-        value = int(color[start : start + 2], 16) / 255
+    for channel in _channels(color):
+        value = channel / 255
         linear = value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
         channels.append(linear)
     red, green, blue = channels

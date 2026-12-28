@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- In the window, a line number reads in every code style. A dark style such as
+  `github-dark` in a light window drew the numbers of a result black on black, and a
+  light style in a dark window drew them, and the plain text, white on white.
+- In the window, a block of code in an answer takes the background of the code style.
+  Before, the colors of a dark style showed on the light page.
+- A color of a code style that is too faint for its background is drawn stronger, such
+  as the comments of `nord` and `vim`.
+- In the preview of the terminal, the number of a line that holds a word of the query
+  reads in every theme that names its colors, and the number of a line outside the
+  result stands back.
+
 ## 0.30.1 - 2026-12-28
 
 ### Fixed
