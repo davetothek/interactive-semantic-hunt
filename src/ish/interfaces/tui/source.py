@@ -144,9 +144,9 @@ class Source(Visual):
 
     def _line(self, number: int, code: Content, width: int) -> Content:
         """Return line *number* in exactly *width* cells."""
-        style = "$text-disabled"
+        style = "$line-number"
         if number in self.marked:
-            style = "bold $accent" if number in self.lit else "bold $text"
+            style = "bold $line-number-hit" if number in self.lit else "bold $text"
         gutter = Content.assemble((f"{number:>{self._gutter}}  ", style))
         room = max(0, width - gutter.cell_length)
         return Content.assemble(gutter, code.truncate(room, ellipsis=True)).truncate(

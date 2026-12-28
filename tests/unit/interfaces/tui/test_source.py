@@ -59,11 +59,11 @@ class TestTheMarkedLines:
         assert shown.lit_lines() == []
         styles = [number_style(shown, number) for number in range(10, 15)]
         assert styles == [
-            "$text-disabled",
+            "$line-number",
             "bold $text",
             "bold $text",
-            "$text-disabled",
-            "$text-disabled",
+            "$line-number",
+            "$line-number",
         ]
 
     def test_a_marked_line_has_no_background(self) -> None:
@@ -79,11 +79,11 @@ class TestTheMarkedLines:
     def test_the_numbers_mean_the_same_in_every_theme(self) -> None:
         shown = Source(CODE, "python", "ansi_dark", 10, range(11, 13), lit={12})
         assert number_style(shown, 11) == "bold $text"
-        assert number_style(shown, 12) == "bold $accent"
+        assert number_style(shown, 12) == "bold $line-number-hit"
 
     def test_the_number_of_a_line_that_holds_a_word_is_bold_in_the_accent(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
-        assert number_style(shown, 12) == "bold $accent"
+        assert number_style(shown, 12) == "bold $line-number-hit"
 
     def test_the_number_of_another_line_of_the_result_is_bold_in_the_text_color(
         self,
@@ -93,7 +93,7 @@ class TestTheMarkedLines:
 
     def test_the_number_of_a_line_outside_the_result_is_faint(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})
-        assert number_style(shown, 14) == "$text-disabled"
+        assert number_style(shown, 14) == "$line-number"
 
     def test_only_the_lines_that_hold_a_word_of_the_query_are_lit(self) -> None:
         shown = Source(CODE, "python", "gruvbox-dark", 10, range(10, 14), lit={12})

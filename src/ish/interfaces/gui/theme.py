@@ -22,10 +22,19 @@ from pathlib import Path
 
 from pygments.formatters.html import HtmlFormatter
 from pygments.style import Style
-from pygments.styles import get_all_styles
+from pygments.styles import get_all_styles, get_style_by_name
 
 from ish import programs
-from ish.interfaces.palettes import INK, PAPER, Palette, readable
+from ish.interfaces.palettes import (
+    INK,
+    PAPER,
+    Palette,
+    code_colors,
+    contrast,
+    measured,
+    raised,
+    readable,
+)
 
 MODES = ("system", "dark", "light")
 
@@ -448,14 +457,42 @@ def css() -> str:
 def code_css(style: str) -> str:
     """Return the code colors of Pygments style *style*, over those of the scheme.
 
+    The style brings its own background, which stays the same in both modes
+    of the window. So its line numbers take their colors from the style, and
+    never from the mode. The number of a line that holds a word of the query is
+    in the primary color of the scheme, from the mode that reads better there.
+
     The selector repeats the class, so it outweighs the selector of a
     scheme, which names two classes of the body.
     """
-    selector = "." + ".".join([style_class(style)] * 3)
-    return _code_colors(style, f"{selector} .{CODE_CLASS}")
+    body = "." + ".".join([style_class(style)] * 3)
+    selector = f"{body} .{CODE_CLASS}"
+    chosen = get_style_by_name(style)
+    if not measured(chosen.background_color):
+        # A style of a plugin can name its background in words. Draw it as it is.
+        return _code_rules(chosen, selector)
+    colors = code_colors(chosen)
+    ground = colors.style.background_color
+    rules = [
+        _code_rules(colors.style, selector),
+        f"{selector} {{ color: {colors.text}; }}",
+        f"{selector} pre {{ background: transparent; }}",
+        f"{selector} .linenos {{ color: {colors.number}; }}",
+        f"{selector} .ish-mark .linenos {{ color: {colors.text}; }}",
+    ]
+    for name, palettes in SCHEMES.items():
+        primary = max(
+            (palette.primary for palette in palettes),
+            key=lambda color: contrast(color, ground),
+        )
+        rules.append(
+            f"{body}.{scheme_class(name)} .{CODE_CLASS} .ish-lit .linenos "
+            f"{{ color: {raised(primary, ground)}; }}"
+        )
+    return "\n".join(rules)
 
 
-def _code_colors(style: str | type[Style], selector: str) -> str:
+def _code_rules(style: type[Style], selector: str) -> str:
     """Return the background and the token colors of Pygments style *style*.
 
     Each rule names *selector*. Pygments also writes rules for ``pre``
@@ -506,8 +543,13 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
             f"--q-dark: {palette.panel} !important;",
             f"--q-dark-page: {palette.background} !important;",
         ]
-    code = _code_colors(palette.syntax, f"{selector} .{CODE_CLASS}")
-    # The code of a scheme sits on its pane, as text does.
+    # The code of a scheme sits on its pane, as text does. The pane of a
+    # preview is a panel, and a block in an answer has the color of the page.
+    syntax = palette.syntax
+    style = get_style_by_name(syntax) if isinstance(syntax, str) else syntax
+    grounds = (palette.panel, palette.background)
+    fitted = code_colors(style, *grounds, text=palette.text).style
+    code = _code_rules(fitted, f"{selector} .{CODE_CLASS}")
     pane = f"{selector} .{CODE_CLASS} {{ background: transparent; }}"
     return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}\n{pane}"
 
@@ -615,6 +657,7 @@ pre {{ line-height: 125%; }}
   background: var(--ish-background); padding: 8px; border-radius: 8px;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }}
+.ish-answer .{CODE_CLASS} {{ border-radius: 8px; }}
 .ish-answer h1 {{ font-size: 1.3em; font-weight: 600; margin: 0.7em 0 0.3em; }}
 .ish-answer h2 {{ font-size: 1.15em; font-weight: 600; margin: 0.7em 0 0.3em; }}
 .ish-answer h3, .ish-answer h4 {{
