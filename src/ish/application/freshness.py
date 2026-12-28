@@ -202,6 +202,11 @@ def no_daemon(absent: NoDaemon) -> str:
     return _ABSENCES[absent.kind].format_map({**fields, **parts})
 
 
+def index_here(tree: Path | str) -> str:
+    """Return how a person refreshes the index of *tree* with no daemon."""
+    return f"To index in this process, run: ish index --here {tree}"
+
+
 def not_indexed(absent: NoDaemon, tree: Path, log: Path) -> str:
     """Return why no daemon refreshes the index of *tree*, and what to do.
 
@@ -210,17 +215,17 @@ def not_indexed(absent: NoDaemon, tree: Path, log: Path) -> str:
     why = no_daemon(absent).removesuffix(".")
     if absent.kind is Absence.LOST:
         why += f". The log of a daemon that ish starts is {log}"
-    return f"{why}. To index in this process, run: ish index --here {tree}"
+    return f"{why}. {index_here(tree)}"
 
 
-_AGAIN = "To try again from this terminal, run: ish daemon restart"
+AGAIN = "To try again from this terminal, run: ish daemon restart"
 
 
 def failed_in_the_daemon(why: str) -> str:
     """Return *why* a refresh failed where the environment can be the cause."""
     return (
         f"{why.rstrip('.')}. The ish daemon keeps the environment that it started "
-        f"with. {_AGAIN}"
+        f"with. {AGAIN}"
     )
 
 
@@ -377,7 +382,7 @@ def _failed(
         f"This result comes from {stored}."
     )
     if problem.kind in FROM_THE_ENVIRONMENT:
-        said += f" {_AGAIN}"
+        said += f" {AGAIN}"
     return Freshness(State.FAILED, said)
 
 

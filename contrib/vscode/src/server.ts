@@ -361,7 +361,7 @@ export class IshServer {
     return this.listed.commands;
   }
 
-  /** Ask the server to bring the index up to date, and return at once. */
+  /** Ask the ish daemon, through the server, for a refresh. Return at once. */
   async refresh(path: string): Promise<void> {
     await this.callTool("refresh_index", this.located({}, path));
   }

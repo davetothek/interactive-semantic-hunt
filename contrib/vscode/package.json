@@ -242,7 +242,7 @@
         "ish.refreshOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Ask the server to refresh the index when a file in a searched workspace folder is saved."
+          "description": "Ask the ish daemon, through ish-mcp, to refresh the index when a file in a searched workspace folder is saved."
         },
         "ish.askCommand": {
           "type": "string",
