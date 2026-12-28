@@ -10,7 +10,6 @@ import json
 import re
 import subprocess
 import threading
-import time
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -24,7 +23,6 @@ from ish.application import stored
 from ish.application.ports.embedder import ModelUnavailable
 from ish.application.ports.language_model import Passage, Reply
 from ish.domain.chunk import Chunk
-from ish.interfaces import heartbeat
 from ish.interfaces.cli import opening
 from ish.interfaces.cli.main import main
 from ish.interfaces.python.api import Ish
@@ -234,15 +232,6 @@ class TestAFolderInsideAnIndexedTree:
         assert server.main([]) == 0
         said = json.loads(capsys.readouterr().out.splitlines()[0])
         assert "`/gen/` holds one table per item" in said["result"]["instructions"]
-
-    def test_a_server_of_the_folder_keeps_the_tree(self, tree: Path) -> None:
-        """It refreshes the index above it, so no client does the same beside it."""
-        status = heartbeat.Status(tree / "sub", 4242, time.time())
-        with Ish(tree / "sub") as ish:
-            assert ish.keepers().kept == frozenset()
-            heartbeat.write(heartbeat.status_for(tree / "sub"), status)
-            assert ish.keepers().servers == {tree: ish.kept_by()}
-            assert ish.keepers().kept == {tree}
 
 
 class TestAFolderThatTheIndexAboveLeavesOut:
@@ -501,68 +490,6 @@ class TestARepositoryInAPlainFolder:
         with Ish(repo / "gen") as ish:
             assert _symbols(ish) == ["fresh"]
         assert _generation(repo) == before
-
-
-class TestAServerOfAnotherWorktree:
-    """It refreshes the indexes that record its repository, and no other."""
-
-    @pytest.fixture()
-    def one(self, tmp_path: Path, calls) -> Path:
-        """Return a repository in a plain folder. A server keeps its worktree."""
-        one, worktree = (tmp_path / "src/one").resolve(), (tmp_path / "wt").resolve()
-        one.mkdir(parents=True)
-        (one / "a.py").write_text("def first():\n    pass\n")
-        _repository(one)
-        git = ["git", "-C", str(one), "-c", "user.name=a", "-c", "user.email=a@b.c"]
-        for words in (
-            ["add", "-A"],
-            ["commit", "-qm", "x"],
-            ["worktree", "add", "-q", str(worktree)],
-        ):
-            subprocess.run([*git, *words], check=True, capture_output=True)
-        with Ish(worktree) as ish:
-            ish.index()
-        repository, _checkout = bootstrap.repository_identity(worktree)
-        heartbeat.write(
-            heartbeat.status_for(worktree),
-            heartbeat.Status(worktree, 4242, time.time(), repository=repository),
-        )
-        return one
-
-    def test_the_index_of_a_plain_folder_is_not_kept(self, one: Path) -> None:
-        """Each new file stayed out of the results while the server ran."""
-        with Ish(one.parent) as ish:
-            ish.index()
-        (one / "new.py").write_text("def second():\n    pass\n")
-        with Ish(one) as ish:
-            assert ish.kept_by() is None
-            assert ish.keepers().kept == frozenset()
-            ish.refresh()
-            assert _symbols(ish) == ["first", "second"]
-
-    @pytest.mark.parametrize("folder", ["", "docs"])
-    def test_an_index_of_the_repository_is_kept(self, one: Path, folder: str) -> None:
-        (one / "docs").mkdir()
-        with Ish(one) as ish:
-            assert ish.kept_by() is not None, "a build records the repository"
-        built = bootstrap.build_search(load_settings(start=one), one, create=True)
-        built.build_index(one)
-        built.close()
-        with Ish(one / folder) as ish:
-            assert ish.kept_by() is not None
-            assert ish.keepers().kept == {one}
-
-    def test_a_server_of_the_repository_refreshes_the_folder_above(
-        self, one: Path
-    ) -> None:
-        """It took the index of the other worktree for one below the repository."""
-        with Ish(one.parent) as ish:
-            ish.index()
-        for create in (False, True):
-            found = bootstrap.refresh_indexes(
-                Settings(), one, checkouts=True, create=create
-            )
-            assert one.parent in found
 
 
 class TestAnOwnerThatGoes:

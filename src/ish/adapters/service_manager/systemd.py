@@ -62,9 +62,6 @@ class Systemd(Manager):
     def start(self) -> None:
         self._call(["systemctl", "--user", "start", f"{NAME}.service"])
 
-    def stop(self) -> None:
-        self._call(["systemctl", "--user", "stop", f"{NAME}.service"])
-
     def restart(self) -> None:
         self._call(["systemctl", "--user", "restart", f"{NAME}.service"])
 

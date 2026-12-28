@@ -3,7 +3,6 @@
 import contextlib
 import os
 import sqlite3
-import time
 from pathlib import Path
 
 import pytest
@@ -593,8 +592,8 @@ class TestRefreshReportsProgress:
         assert all(step.tree == root.resolve() for step in said)
 
 
-class TestAQueryBesideAServer:
-    """Verify a query reads what ish-daemon wrote, and says when it is still writing.
+class TestAQueryBesideADaemon:
+    """A query reads what the ish daemon wrote, and says when it still writes.
 
     A run that refreshed the index itself would walk and embed beside
     the server. One that said nothing would answer from an index that
@@ -619,20 +618,6 @@ class TestAQueryBesideAServer:
         assert main(["index", str(project)]) == 0
         capsys.readouterr()
         return project
-
-    @staticmethod
-    def _keep(project: Path, refreshing: str | None) -> None:
-        from ish.interfaces import heartbeat
-
-        heartbeat.write(
-            heartbeat.status_for(project),
-            heartbeat.Status(
-                tree=project.resolve(),
-                pid=4242,
-                updated=time.time(),
-                refreshing=refreshing,
-            ),
-        )
 
     @staticmethod
     def _terminal(monkeypatch) -> None:
@@ -662,15 +647,15 @@ class TestAQueryBesideAServer:
         step = "embedded 8 of 16 chunks"
         assert f"The ish daemon refreshes the index of {stored}: {step}" in err
 
-    def test_a_server_between_refreshes_is_not_mentioned(
+    def test_a_daemon_between_refreshes_is_not_mentioned(
         self, stored: Path, monkeypatch, capsys
     ) -> None:
-        self._keep(stored, None)
+        bootstrap.build_daemon().runs()
         self._terminal(monkeypatch)
         assert main(["config", str(stored)]) == 0
-        assert "ish-daemon" not in capsys.readouterr().err
+        assert "ish daemon" not in capsys.readouterr().err
 
-    def test_without_a_server_the_run_shows_its_own_progress(
+    def test_with_no_cache_the_run_shows_its_own_progress(
         self, project: Path, offline, monkeypatch, capsys
     ) -> None:
         self._terminal(monkeypatch)
@@ -678,37 +663,38 @@ class TestAQueryBesideAServer:
         captured = capsys.readouterr()
         assert "Looking for source files" in captured.err
         assert "Embedded 4 of 4 chunks" in captured.err
-        assert "ish-daemon" not in captured.err
+        assert "ish daemon" not in captured.err
         assert "load_config" in captured.out
 
-    @pytest.mark.parametrize("refreshing", [None, "Embedded 8 of 16 chunks"])
+    @pytest.mark.parametrize("phase", [Phase.IDLE, Phase.REFRESHING])
     def test_a_run_with_no_cache_reads_its_own_index(
-        self, project: Path, offline, monkeypatch, capsys, refreshing: str | None
+        self, project: Path, offline, monkeypatch, capsys, phase: Phase
     ) -> None:
-        """The run left its index in memory to the server, and found nothing."""
+        """The run left its index in memory to the daemon, and found nothing."""
         self._terminal(monkeypatch)
         line = ["config", str(project), "--no-cache"]
         assert main(line) == 0
         alone = capsys.readouterr().out
         assert "load_config" in alone
-        self._keep(project, refreshing)
+        daemon, tree = bootstrap.build_daemon(), project.resolve()
+        daemon.runs()
+        daemon.says[tree] = TreeState(tree, phase)
         assert main(line) == 0
         beside = capsys.readouterr()
         assert beside.out == alone
-        assert "ish-daemon" not in beside.err
+        assert "ish daemon" not in beside.err
 
     @pytest.mark.parametrize("words", [["index"], ["--refresh", "config"]])
-    def test_a_run_with_no_cache_asks_nothing_of_the_server(
+    def test_a_run_with_no_cache_asks_nothing_of_the_daemon(
         self, project: Path, offline, capsys, words: list[str]
     ) -> None:
-        from ish.interfaces import heartbeat
-
-        self._keep(project, None)
+        daemon = bootstrap.build_daemon()
+        daemon.runs()
         assert main([*words, str(project), "--no-cache"]) == 0
         said = capsys.readouterr()
         assert "4 chunks" in said.err or "load_config" in said.out
-        assert "ish-daemon" not in said.err
-        assert not heartbeat.nudge_for(project).exists()
+        assert "ish daemon" not in said.err
+        assert daemon.asked == daemon.watched == []
 
 
 class TestTerminalSizeForPiping:

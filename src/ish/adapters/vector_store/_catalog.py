@@ -101,7 +101,6 @@ def _entry(db_path: Path) -> IndexEntry | None:
         checkout=identity.get("checkout"),
         present=present,
         newer=record.newer,
-        chunking=record.chunking,
         # A write can wait in the WAL file, and the time of the index file then
         # stays. So the version of the tables and the count of the writes count too.
         mark="newer"
@@ -181,10 +180,6 @@ class IndexCatalog:
             for file in _index_files(self.directory)
             if file.name not in named and not file.name.startswith(SHARED_PREFIX)
         ]
-
-    def entry(self, tree: Path) -> IndexEntry | None:
-        """Return the index of *tree*, or None. Read that one file alone."""
-        return _entry(self.path_for(tree))
 
     def mark(self, index: Path) -> str | None:
         """Return ``IndexEntry.mark`` of the index file *index*, or None for none."""

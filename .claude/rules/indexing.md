@@ -202,17 +202,15 @@ paths:
 - A refresh that passed an index by is still owed, because the other program
   read the tree before the last edits. The daemon says so with a problem of the
   kind `LOCK`. `Ish.refresh_waits` says that the last answer had one, and
-  `Refresher` asks again until it is False. `ish-daemon` looks
+  `Refresher` asks again until it is False. `ish daemon` looks
   again after `next_look()`. No question waits for that.
 - `refresh_trees()` reports one step with `left_out` for each tree that it
   did not refresh: `HELD` for an index that another program writes, `LEFT`
   for one that this ish must not write, with its tree and the reason, and
-  `FAILED` for every other reason. `ish-daemon` sets `last_finished` only
-  after a round with no such step, and `last_round` after each round. A
-  client that keeps what it read of an index compares
-  `Status.last_change`, because a round that left one index out changed the
-  others. A round with no `HELD` runs again on the interval, and one of
-  `ish-daemon` that failed or left the index waits as `WAITS` of
+  `FAILED` for every other reason. A program that keeps what it read of an
+  index compares its mark, `Ish.marks()`, because a round that left one index
+  out changed the others. A round with no `HELD` runs again on the interval, and one of
+  `ish daemon` that failed or left the index waits as `WAITS` of
   `application/watching.py` says.
 - A writer looks under the lock whether its open file still has its name, and
   raises `StoreReplaced` when a forget came first. Open the index through

@@ -27,7 +27,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - A program that loads numpy for a search or an index calls
   `cap_blas_threads()` of `interfaces/threads.py` first. The callers are:
   - `ish-mcp`.
-  - `interfaces/indexer.py`, the child of `ish-daemon`, once a refresh embeds
+  - `interfaces/indexer.py`, the child of `ish daemon`, once a refresh embeds
     or changes an index. A refresh with no change loads no numpy. The server
     itself loads none.
   - `ish index`, `ish list sources|labels|types`, and `ish --sweep`.
@@ -161,7 +161,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   index has one use a minute. `Ish.used()` counts one for a read that goes past the
   index, such as `list_chunks`.
 - A read builds no index and writes no file for a tree with no index.
-  Only `ish index`, `--refresh`, `ish-daemon`, the Refresh of the GUI,
+  Only `ish index`, `--refresh`, `ish daemon`, the Refresh of the GUI,
   and the `refresh_index` tool build one, through `Ish.index()`
   or `bootstrap.refresh_indexes()`. `Ish.refresh()` never does.
 - A read of a tree with no index shows the text of `Ish.no_index()`,
@@ -272,8 +272,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   gets that query, as it gets any query, and never an answer.
 - Write the refresh line to stderr, rewritten in place and cleared at the
   end. stdout holds only results. The line lives in `interfaces/busy.py`,
-  the one place a step is rendered with a rate and a time left, and
-  `ish-daemon` writes the same text into its status.
+  the one place a step is rendered with a rate and a time left.
 - Count skipped files in one line at WARNING. Name them at `-v`.
 - `--color` decides color for each stream apart: `auto` colors a terminal
   unless `NO_COLOR` is set.
@@ -368,22 +367,23 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## Service
 
-- `ish service`, and the switch Start at login of the GUI through
-  `interfaces/install.py`, manage one service,
-  `ish-daemon`, through the `ServiceManager` of
-  `bootstrap.build_service_manager()`. It runs the package
+- `ish install service`, `ish uninstall service`, and the switch Start at login
+  of the GUI manage one service, `ish-daemon`, through `interfaces/install.py` and
+  the `ServiceManager` of `bootstrap.build_service_manager()`. It runs the package
   `interfaces/daemon/`, which keeps `watch_trees`. No step needs the rights of an
   administrator.
 - `ish watch`, `ish unwatch`, and the window change `watch_trees` through
   the `WatchList` of `bootstrap.build_watch_list()` alone. It refuses a
   change while a variable or a named config file sets the option. No change
   restarts a daemon that runs. When no daemon runs, a path
-  that the window adds starts one. `src/ish/interfaces/service.py` says what keeps
-  each path, and whether a daemon runs.
-- Whether the service is installed comes from the system. Whether a
-  server runs comes from the status files.
-- `install()` and `uninstall()` of each manager remove the service
-  `ish-serve` of a release up to 0.29.0 too, so no two services start.
+  that the window adds starts one. `watched_line()` of
+  `src/ish/interfaces/daemon_control.py` says what the daemon does with each path.
+  It passes over the state of another checkout of the repository, because the path
+  does not mean that one.
+- Whether the service is installed comes from the system. Whether a daemon runs
+  comes from its lock, through `daemon_runs()`, and what it does from its answer.
+- `install()` and `uninstall()` of each manager remove the service of a release
+  up to 0.29.0 too, so no two services start. `_manager.py` alone holds its name.
 
 ## Install
 
@@ -561,55 +561,55 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   That is a store that does not open. The lock of a writer stops no read:
   see "One writer at a time" in `indexing.md`.
 - Report a tool failure through `isError`, not a JSON-RPC error.
-- `ish-daemon` refreshes no index itself. It gives each one to a free
+- `ish daemon` refreshes no index itself. It gives each one to a free
   `Indexer` of its two. `bootstrap.build_indexer()` makes each of
-  them, and it runs `interfaces/indexer.py` in a child. The child leaves after a refresh that changed an index or failed, and
-  when ish or an extension on the disk changed. It ends when its input closes.
+  them, and it runs `interfaces/indexer.py` in a child. The child leaves after a
+  refresh that changed an index or failed, and when ish or an extension on the disk
+  changed. It ends when its input closes.
   It sends a failure as a `Problem` of `application/problems.py`, with no
   traceback, and with a text only for an error that ish wrote for a person.
-- `ish-daemon` fills the index and answers no search. It keeps the paths of
+- `ish daemon` fills the index and answers no search. It keeps the paths of
   `watch_trees`, and takes no path on its line. `Keeping` reads the list
   again every `LIST_SECONDS` and before an end with no use, and keeps the last one
-  when it does not read.
-  `Keeping` of
+  when it does not read. `Keeping` of
   `application/keeping.py` alone decides what runs next: a plan of each path,
   then one round of each index that it means, from the start, on the
-  interval of each, or when nudged. A path means the indexes below it, the
-  one above it, and those of its repository in any checkout. `Keeping` and
+  interval of each, or when a program asks. A path means the indexes below it, or
+  the one above it, and no other checkout of its repository. `Keeping` and
   the package `interfaces/daemon/` ask the disk nothing about a path of a
   tree: no stat, no resolve. The `Plan` of the `Indexer` gives the resolved
   path, its repository, and each interval. A test fails on each such call.
-- `Ending` of `application/ending.py` alone decides when `ish-daemon` ends by
+- `Ending` of `application/ending.py` alone decides when `ish daemon` ends by
   itself. `Keeping` tells it of each use, success, and failure, and asks it. A use
   is a call that names a tree. Each end goes through `Keeping.end()` with a
   `StopReason`. `ENDS` of `interfaces/daemon/__init__.py` alone holds the exit
   code and the sentence of each reason. A reason after which a service must start
   again has a code that is not 0.
-- `ish-daemon` looks at the version and the index directory on the disk before
+- `ish daemon` looks at the version and the index directory on the disk before
   each job and every `LIST_SECONDS`. A look that fails ends nothing.
-- `ish-daemon --detached` logs through `interfaces/log_file.py`, and its children
+- `ish daemon --detached` logs through `interfaces/log_file.py`, and its children
   get `--for-a-file`. That module alone decides what a log file shows of an error.
   `main()` logs an error of its own thread before that log closes.
   Give an error to a log message as an argument, never inside the text, so that
   the module can see it.
-- A program calls `ish-daemon` over its channel: `watch`, `unwatch`, `index`,
+- A program calls `ish daemon` over its channel: `watch`, `unwatch`, `index`,
   `status`, and `stop` of `interfaces/daemon/tools.py`. A call asks `Keeping` or
   reads the `Board`, and no more. `application/ports/daemon.py` alone writes and
   reads the parts of a message. A new field keeps `CONTROL`, and each end passes
   over a field that it does not know.
 - `Keeping.use()`, `end_use()`, and `refresh()` hand their work to the thread of
-  `Keeping.run()`. A tree in use that no path means has a plan of its own, and
-  no status file. `refresh()` ends with a state for each tree, also when no index
+  `Keeping.run()`. A tree in use that no path means has a plan of its own, such as
+  a worktree. `refresh()` ends with a state for each tree, also when no index
   can be there. A round that `Slots` stops does not end it.
 - No thread of a connection holds the loop, a round, or the end of the daemon.
   Each limit of a connection is one constant of `interfaces/daemon/serving.py`,
   `interfaces/daemon/tools.py`, or the channel port.
-- `ish-daemon` gives no text of an error that ish did not raise, on the socket or
+- `ish daemon` gives no text of an error that ish did not raise, on the socket or
   in its log. The reason that the system gives is the one exception. Its threads
   start through `on_a_thread()` of `interfaces/daemon/_threads.py`, and its
   `Server` gets `told()`.
 - `interfaces/protocol.py` alone turns a message into its reply, for `ish-mcp`
-  and `ish-daemon`. It imports no transport and no front end.
+  and `ish daemon`. It imports no transport and no front end.
 - A daemon whose doorway does not open keeps its trees, and says so once. It
   still writes `daemon.json` with the reason, so a program learns why, and `stop`
   finds it. The connect of the program does not show each reason.
@@ -635,20 +635,15 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `ChildIndexer` counts its looks for it, never a clock, because a machine
   that sleeps would pass the limit.
 - An index whose round hangs, and a path with a plan whose next plan hangs or
-  stops for other work, rest for `PARKED_SECONDS`. A path with no plan has no status file, so no client can
-  ask for it, and it gets the usual waits.
+  stops for other work, rest for `PARKED_SECONDS`. A path with no plan gets the
+  usual waits.
 - After a second interrupt, each child has `END_SECONDS` to end what it started.
   Then `Indexer.kill()` kills it. The thread that waits for the child gets no
   interrupt.
 - The path of a file that ended its process goes to the log and to the next
   `Job`. No status, `Problem`, or notification holds it.
-- A status file shows one step. `StatusFiles` stays with the index that it
-  showed until the round of that index ends.
-- `StatusFiles` of `interfaces/daemon/_files.py` alone writes the status
-  files, one for each path with a plan, and takes the nudges. It reads the
-  states of the `Board`. A path that is gone loses its status and stays in
-  the list. `last_finished` is the check of the index that waits longest, and
-  `last_round` is the newest end of a round.
+- The `Board` alone holds what a program hears of an index. No program writes the
+  state of the daemon to a file. `daemon.json` says where the daemon is, and no more.
 - Each program calls the daemon through `bootstrap.build_daemon()`. Of the
   commands of `ish daemon`, only `restart` starts one.
 - A daemon that a program starts gets the variables of `passed_on()` alone, in
@@ -670,40 +665,24 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   free lock is the proof that
   the daemon writes no more. Its process can live a moment longer, so `ish daemon
   restart` calls `restart()` of the `ServiceManager` for a daemon of the service. A
-  `start()` of a service that still runs does nothing.
+  `start()` of a service that still runs does nothing. With `daemon = "never"`, it
+  does so for each installed service, because a person asks for that start.
 - One daemon runs for each data directory. It holds the lock of
-  `bootstrap.build_daemon_lock()` for its life. The status files alone cannot
-  decide it, because a daemon has none before its first plan.
-- On Windows nobody can ask whether the process of a status runs. A daemon that
-  starts there passes over the status of the daemon that `daemon.json` names, once it
-  holds the lock. The status of any other process stops it until the status is stale.
+  `bootstrap.build_daemon_lock()` for its life. Nothing else decides it. On a disk
+  with no locks, a second one stays too, with a warning.
 - `Keeping` builds an index only when the last plan found no check of it on
   record. So an index below a path stays deleted when a person deletes it. A
   path of the list gets its index again when it has a config file of its own,
-  or when no other index below it or of its repository is stored. `Keeping`
+  or when no other index below it is stored. `Keeping`
   compares the paths of the list by the resolved tree of each plan, and drops
   one inside another. It keeps another checkout of the same repository, because
-  the outer plan names that one only once it has an index.
+  the outer plan does not name that one.
 - The list can change while a round runs. Work that no path of the list needs
   after the change stops, and nothing owes it. A round that goes on can build an
   index that a person deleted.
-- `Ish.keepers()` tells from the status files who keeps a tree. It gives the live server
-  of each stored tree that a search of the path reads, or of the path
-  itself when none is stored, through `heartbeat.keepers()`. A parent is
-  kept when a server keeps each tree below it, though no server keeps
-  the parent. `Ish.kept_by()` gives the server of the path alone, on the
-  same terms, for a caller that names what the server does. A server
-  reaches a path from the same repository, wherever the checkout is, or
-  from a tree above it. For an index, the repository is the one that the
-  index records. A status nobody has written for `STALE_SECONDS`
-  is a dead server. A server keeps
-  no index that `Status.left` names: one that it must not write. Each plan looks at
-  the stamp of each index that it means, through
-  `bootstrap.indexes_to_leave()`, and each round corrects it. A client then
-  does not wait for the round to reach the index.
-- `Ish.index()` and `Ish.ask_index()` ask the daemon over its channel, and nudge
-  nobody. A read nudges nothing. `ish-daemon` nudges nobody. Editor clients know
-  nothing of the status file.
+- The daemon alone refreshes a stored index. A front end asks it through
+  `Ish.index()`, `Ish.ask_index()`, or `Ish.refresh()`, and a read tells it which
+  indexes it used. An editor client asks through the tools of `ish-mcp`.
 - `ish-mcp` serves stdio by default. `ish-mcp --http HOST:PORT` serves the
   same tools over MCP Streamable HTTP at `/mcp`. Each request carries a
   bearer token that a method of `auth` admits, or a login token, through

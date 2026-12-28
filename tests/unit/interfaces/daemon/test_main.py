@@ -1,8 +1,9 @@
-"""Test the command line of ish-daemon, its start, and its end."""
+"""Test the command line of the ish daemon, its start, and its end."""
 
 import builtins
 import errno
 import io
+import json
 import logging
 import os
 import runpy
@@ -25,11 +26,11 @@ from ish.application.keeping import LIST_SECONDS, Keeping
 from ish.application.ports.channel import DaemonRecord, Doorway, StartedBy, Unreachable
 from ish.application.ports.daemon import Absence, NoDaemon, StopReason
 from ish.application.ports.indexer import Owner, Plan, StepCallback
-from ish.interfaces import daemon, heartbeat, log_file, signals
-from ish.interfaces.daemon._files import running_beside
+from ish.interfaces import daemon, log_file, signals
 from ish.paths import state_dir
+from ish.runtime import runtime_dir
 from ish.settings import user_config_path
-from tests.kept_paths import at_once
+from tests.local_daemon import at_once
 from tests.unit.application.test_keeping import FakeIndexer
 from tests.unit.interfaces.daemon.talking import RECORD, SOON, Program
 
@@ -59,20 +60,12 @@ class Indexer(FakeIndexer):
             path: Plan(path, (Owner(path, None, 30.0),), interval=30.0)
             for path in paths
         }
-        self.refreshes[paths[-1]] = self.last
-        self.seen: list[heartbeat.Status] = []
+        self.refreshes[paths[-1]] = interrupted
         self.stopped: list[bool] = []
 
-    def last(self, _on_step: StepCallback) -> None:
-        # The thread of the status files wrote one for each path by now, or
-        # it does so soon.
-        deadline = time.monotonic() + 30
-        while len(self.seen) < len(self.plans) and time.monotonic() < deadline:
-            self.seen = list(heartbeat.statuses())
-        raise KeyboardInterrupt
-
     def stop(self) -> None:
-        self.stopped.append(bool(heartbeat.statuses()))
+        # Another daemon must not start while a child still writes.
+        self.stopped.append(bootstrap.build_daemon_lock().taken())
 
 
 @pytest.fixture(autouse=True)
@@ -107,10 +100,10 @@ class TestTheRun:
         indexer = serve(one, two)
         assert daemon.main([]) == 0
         assert indexer.visited == [one, two]
-        assert {status.tree for status in indexer.seen} == {one, two}
         # One stop for each of the two children.
         assert indexer.stopped == [True, True]
-        assert heartbeat.statuses() == []
+        assert bootstrap.read_daemon() is None
+        assert not bootstrap.build_daemon_lock().taken()
 
     def test_a_second_interrupt_also_takes_the_files_away(
         self, serve, tmp_path: Path, monkeypatch
@@ -119,7 +112,7 @@ class TestTheRun:
         indexer = serve(tmp_path)
         monkeypatch.setattr(indexer, "stop", interrupted)
         assert daemon.main([]) == 0
-        assert heartbeat.statuses() == []
+        assert bootstrap.read_daemon() is None
 
     def test_verbose_logs_more(self, serve, tmp_path: Path, capsys) -> None:
         serve(tmp_path)
@@ -211,7 +204,7 @@ class TestWhatItKeeps:
         seen: list[set[Path]] = []
 
         def change() -> None:
-            seen.append(set(made[0].plans()))
+            seen.append({state.tree for state in made[0].states()})
             now[0] += LIST_SECONDS
             step = len(seen)
             if step == 1:
@@ -251,96 +244,25 @@ class TestWhatItKeeps:
 
 
 class TestAnotherDaemon:
-    @pytest.mark.parametrize("dead", [False, True])
-    def test_a_second_one_steps_aside_for_a_live_one(
-        self, serve, tmp_path: Path, monkeypatch, capsys, dead: bool
+    def test_a_file_of_the_server_of_an_older_ish_does_no_harm(
+        self, serve, tmp_path: Path
     ) -> None:
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: not dead)
+        """That server wrote one file for each tree, with the state of the tree."""
+        file = runtime_dir() / "fw-0123456789abcdef.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(
+            {"tree": str(tmp_path), "pid": os.getppid(), "updated": time.time()}
+        )
+        file.write_text(text)
         indexer = serve(tmp_path)
-        other = tmp_path / "other"
-        pid = os.getpid() + 1
-        status = heartbeat.Status(tree=other, pid=pid, updated=time.time())
-        heartbeat.write(heartbeat.status_for(other), status)
         assert daemon.main([]) == 0
-        said = capsys.readouterr().err
-        assert (f"The process {pid} keeps {other} current" in said) is not dead
-        assert indexer.stopped == ([True, True] if dead else [])
-
-    @pytest.mark.parametrize(
-        ("windows", "held", "others", "starts"),
-        [
-            pytest.param(True, False, 0, True, id="ended"),
-            pytest.param(True, True, 0, False, id="runs"),
-            pytest.param(True, False, 1, False, id="another-program"),
-            # A person can delete the lock file of a daemon that runs there.
-            pytest.param(False, False, 0, False, id="posix"),
-        ],
-    )
-    def test_a_daemon_that_somebody_ended_on_windows_holds_up_no_start(
-        self,
-        serve,
-        tmp_path: Path,
-        monkeypatch,
-        capsys,
-        windows: bool,
-        held: bool,
-        others: int,
-        starts: bool,
-    ) -> None:
-        """Its status stays, and nobody can ask there whether a process runs."""
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-        monkeypatch.setattr(daemon, "on_windows", lambda: windows)
-        monkeypatch.setattr(daemon, "LOCK_SECONDS", 0.0)
-        indexer = serve(tmp_path)
-        pid = os.getpid() + 1
-        first = bootstrap.build_daemon_lock()
-        assert first.take()
-        bootstrap.write_daemon(replace(RECORD, pid=pid))
-        for number in range(1 + others):
-            tree = tmp_path / str(number)
-            status = heartbeat.Status(tree=tree, pid=pid + number, updated=time.time())
-            heartbeat.write(heartbeat.status_for(tree), status)
-        if not held:
-            first.free()
-        assert daemon.main([]) == 0
-        assert indexer.visited == [tmp_path] * starts
-        said = f"The process {pid + others} keeps"
-        assert (said in capsys.readouterr().err) is not starts
-        assert first.taken() is held
-        # The record names the new daemon now, so only this keeps the next start free.
-        gone = heartbeat.status_for(tmp_path / "0")
-        assert gone.exists() is not (windows and not held)
-        first.free()
-
-    def test_a_status_that_another_program_reads_stops_no_start(
-        self, monkeypatch, tmp_path: Path
-    ) -> None:
-        """Windows deletes no file that is open."""
-
-        def refuses(path: Path) -> None:
-            raise PermissionError(path)
-
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-        monkeypatch.setattr(heartbeat, "remove", refuses)
-        pid = os.getpid() + 1
-        status = heartbeat.Status(tree=tmp_path, pid=pid, updated=time.time())
-        heartbeat.write(heartbeat.status_for(tmp_path), status)
-        assert running_beside(tmp_path, lambda _pid: True) is None
-
-    def test_a_record_that_nobody_can_read_ends_no_daemon(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
-        def fails() -> None:
-            raise Unreachable("denied", tmp_path)
-
-        monkeypatch.setattr(daemon, "on_windows", lambda: True)
-        monkeypatch.setattr(bootstrap, "read_daemon", fails)
-        assert daemon._ended(lambda seconds: True, 1) is False
+        assert indexer.visited == [tmp_path]
+        assert file.read_text() == text
 
     def test_the_second_of_two_that_start_at_once_ends(
         self, serve, tmp_path: Path, monkeypatch, capsys
     ) -> None:
-        """Neither has a status file yet, so both stayed."""
+        """The lock lets one of them start."""
         monkeypatch.setattr(daemon, "LOCK_SECONDS", 0.0)
         indexer = serve(tmp_path)
         first = bootstrap.build_daemon_lock()
@@ -354,7 +276,7 @@ class TestAnotherDaemon:
         # The end of a daemon lets the next one start.
         assert not first.taken()
 
-    def test_it_waits_for_a_daemon_that_ends_now(self, tmp_path: Path) -> None:
+    def test_it_waits_for_a_daemon_that_ends_now(self) -> None:
         """At a restart, the old one can hold the lock for a moment more."""
         waits: list[float] = []
 
@@ -362,7 +284,7 @@ class TestAnotherDaemon:
             waits.append(seconds)
             return seconds > 0
 
-        assert daemon._refused(tmp_path, take) is None
+        assert daemon._refused(take) is None
         assert waits == [daemon.LOCK_SECONDS]
 
     def test_it_starts_where_the_disk_has_no_locks(
@@ -373,6 +295,7 @@ class TestAnotherDaemon:
 
         monkeypatch.setattr(_daemon_lock, "take", no_locks)
         indexer = serve(tmp_path)
+        monkeypatch.setattr(indexer, "stop", lambda: None)
         assert daemon.main([]) == 0
         assert indexer.visited == [tmp_path]
         assert "Start no second ish daemon." in capsys.readouterr().err
@@ -625,7 +548,7 @@ class TestTheEndByItself:
             "The ish daemon ends. The disk holds another version of ish, "
             in capsys.readouterr().err
         )
-        assert heartbeat.statuses() == []
+        assert bootstrap.read_daemon() is None
 
     def test_another_directory_of_the_indexes_ends_it(
         self, serve, later, tmp_path: Path, capsys
@@ -710,7 +633,7 @@ class TestTheLogOfADaemonOfAHost:
             raise RuntimeError("hunter2")
 
         serve(tmp_path)
-        monkeypatch.setattr(daemon, "StatusFiles", fails)
+        monkeypatch.setattr(daemon, "Board", fails)
         assert daemon.main(["--detached"]) == 1
         said = path.read_text()
         assert "The ish daemon ends: RuntimeError at test_main.py:" in said
@@ -887,7 +810,6 @@ class TestNoFileOfATree:
             real = getattr(module, name)
 
             def call(path=".", *given, **named):
-                # The name of a status file starts with the name of the tree.
                 if str(tree) in str(path):
                     asked.append((name, str(path)))
                     raise OSError("the disk does not answer")
@@ -896,7 +818,7 @@ class TestNoFileOfATree:
             monkeypatch.setattr(module, name, call)
 
         indexer = serve(tree, tree / "inner")
-        indexer.refreshes[tree] = indexer.last
+        indexer.refreshes[tree] = interrupted
         indexer.plans.pop(tree / "inner")
         for module, name in FILE_CALLS:
             guard(module, name)
@@ -906,7 +828,7 @@ class TestNoFileOfATree:
         code = daemon.main([])
         monkeypatch.undo()
         assert (code, asked) == (0, [])
-        assert [status.tree for status in indexer.seen] == [tree]
+        assert indexer.visited == [tree]
 
 
 def test_it_loads_no_numpy_and_no_library_of_a_parser() -> None:

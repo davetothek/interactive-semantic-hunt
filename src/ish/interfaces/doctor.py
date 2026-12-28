@@ -844,10 +844,10 @@ def check_service(manager: Any = None, old: str | None = None) -> list[Check]:
                 "Service",
                 WARN if trees else INFO,
                 f"The service is installed and stopped, {named}.",
-                "Run: ish service start"
+                "Run: ish daemon restart"
                 if trees
-                else "Run: ish watch PATH, then ish service start",
-                ("service", "start") if trees else (),
+                else "Run: ish watch PATH, then ish daemon restart",
+                ("daemon", "restart") if trees else (),
             )
         ]
     return [

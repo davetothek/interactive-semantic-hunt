@@ -292,7 +292,7 @@ class TestOutdated:
 
 class TestListed:
     def test_each_tree_shows_once_in_the_order_it_was_found(self) -> None:
-        listed = places.listed(["/a", "/b"], [Path("/b"), Path("/c")], [Path("/a")])
+        listed = places.listed(["/a", "/b"], [Path("/b"), Path("/c"), Path("/a")])
         assert listed == [Path("/a"), Path("/b"), Path("/c")]
 
 

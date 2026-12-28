@@ -79,7 +79,6 @@ class TestPlan:
             self.files(),
             asked,
             no_config,
-            checkouts=False,
             create=False,
         )
         assert (trees, identities) == ([SPECS], {})
@@ -98,7 +97,6 @@ class TestPlan:
             self.files(places=True),
             Asked((GIT, REPO)),
             no_config,
-            checkouts=False,
             create=False,
         )
         assert trees == [REPO / "a", REPO / "b", DOCS, SPECS]
@@ -111,7 +109,6 @@ class TestPlan:
             self.files(places=True),
             Asked(),
             no_config,
-            checkouts=False,
             create=False,
         )
         assert trees == [REPO / "a"]
@@ -123,7 +120,6 @@ class TestPlan:
             self.files(places=True),
             Asked(),
             no_config,
-            checkouts=False,
             create=True,
         )
         assert trees == [REPO / "a", DOCS, SPECS]
@@ -135,7 +131,6 @@ class TestPlan:
             Files(),
             Asked(),
             no_config,
-            checkouts=False,
             create=True,
         )
         assert trees == [REPO]
@@ -147,7 +142,6 @@ class TestPlan:
             Files(),
             Asked(),
             own_config,
-            checkouts=False,
             create=True,
         )
         assert trees == [REPO, REPO / "a"]
@@ -159,7 +153,6 @@ class TestPlan:
             Files(),
             Asked(),
             no_config,
-            checkouts=False,
             create=True,
         )
         assert trees == [REPO / "a"]
@@ -176,7 +169,6 @@ class TestPlan:
             Files(),
             Asked(),
             lambda tree: own_config,
-            checkouts=False,
             create=create,
         )
         assert trees == [REPO]
@@ -186,7 +178,7 @@ class TestPlan:
     def test_an_index_of_another_checkout_is_none_below_the_folder(
         self, create: bool
     ) -> None:
-        """A server of the folder left the index above it as it was."""
+        """A refresh of the folder left the index above it as it was."""
         other = at(BASE / "wt", repository=REPO / "src" / ".git")
         trees, _ = plan(
             FakeCatalog(at(REPO), other),
@@ -194,10 +186,9 @@ class TestPlan:
             Files(),
             lambda tree: (REPO / "src" / ".git", REPO / "src"),
             no_config,
-            checkouts=True,
             create=create,
         )
-        assert trees == sorted([REPO, other.tree])
+        assert trees == [REPO]
 
     def test_a_source_on_a_server_is_no_index_below_the_folder(self) -> None:
         """The directory of the sources can lie in a folder of an indexed tree."""
@@ -208,7 +199,6 @@ class TestPlan:
             files,
             Asked(),
             no_config,
-            checkouts=False,
             create=False,
         )
         assert trees == [BASE.parent.parent, SPECS]
@@ -231,7 +221,6 @@ class TestPlan:
             Files(),
             Asked(),
             no_config,
-            checkouts=False,
             create=create,
             whole=True,
         )
@@ -244,7 +233,6 @@ class TestPlan:
             Files(),
             Asked(),
             lambda tree: True,
-            checkouts=False,
             create=True,
         )
         assert trees == [REPO / "src"]
@@ -258,7 +246,6 @@ class TestPlan:
             Files(places={inside: "docs", apart: "copy"}),
             lambda tree: (None, REPO / "copy" if tree == apart else REPO),
             no_config,
-            checkouts=False,
             create=True,
         )
         assert trees == [REPO, apart]
@@ -272,7 +259,6 @@ class TestPlan:
             Files(),
             Asked(),
             no_config,
-            checkouts=False,
             create=True,
             unnamed=lambda tree: tree == BASE or BASE in tree.parents,
         )
@@ -286,46 +272,24 @@ class TestPlan:
             Files(),
             Asked(),
             no_config,
-            checkouts=False,
             create=False,
         )
         assert trees == []
 
-    def test_checkouts_adds_the_other_checkouts_of_the_repository(self) -> None:
-        catalog = FakeCatalog(
-            at(REPO / "a", repository=GIT, checkout=REPO),
-            at(OTHER / "a", repository=GIT, checkout=OTHER),
-            at(OTHER / "gone", repository=GIT, checkout=OTHER, present=False),
-            at(Path("/tmp/tree/unrelated"), repository=Path("/tmp/x/.git")),
-        )
-        args = (catalog, REPO, Files(), Asked((GIT, REPO)), no_config)
-        alone, _ = plan(*args, checkouts=False, create=False)
-        both, _ = plan(*args, checkouts=True, create=False)
-        assert alone == [REPO / "a"]
-        assert both == [OTHER / "a", REPO / "a"]
-
     @pytest.mark.parametrize("own", [False, True])
-    def test_a_checkout_with_no_index_gets_one_beside_the_stored_one(
+    def test_a_checkout_with_no_index_gets_one_and_the_stored_one_no_visit(
         self, own: bool
     ) -> None:
-        """A worktree got no index once the main checkout had one."""
+        """A path means its own trees and no other checkout of the repository."""
         trees, _ = plan(
             FakeCatalog(at(OTHER, repository=GIT, checkout=OTHER)),
             REPO,
             Files(),
             Asked((GIT, REPO)),
             lambda tree: own,
-            checkouts=True,
             create=True,
         )
-        assert trees == [OTHER, REPO]
-
-    def test_checkouts_outside_a_repository_adds_nothing(self) -> None:
-        catalog = FakeCatalog(at(OTHER / "a", repository=GIT, checkout=OTHER))
-        trees, _ = plan(
-            catalog, REPO, Files(), Asked(), no_config, checkouts=True, create=False
-        )
-        assert trees == []
+        assert trees == [REPO]
 
     def test_the_catalog_is_listed_once(self) -> None:
         catalog = FakeCatalog(at(REPO))
@@ -335,7 +299,6 @@ class TestPlan:
             Files(),
             Asked(),
             no_config,
-            checkouts=True,
             create=False,
         )
         assert catalog.listings == 1
@@ -400,17 +363,6 @@ class TestRefreshTrees:
         assert done == trees
         assert opener.asked == [(REPO / "a", (GIT, REPO)), (REPO / "b", None)]
         assert all(s.closed for s in opener.searches.values())
-
-    def test_a_kept_tree_is_left_out_and_named(self, caplog) -> None:
-        opener = Opener()
-        with caplog.at_level(logging.INFO, logger="ish"):
-            done = refresh_trees(
-                [REPO / "a", REPO / "b"], {}, Files(), opener, kept={REPO / "a"}
-            )
-        assert done == [REPO / "b"]
-        assert f"ish-daemon keeps {REPO / 'a'} current. Leaving them out." in (
-            caplog.text
-        )
 
     def test_a_place_that_is_not_there_is_skipped(self, tmp_path, caplog) -> None:
         gone = tmp_path / "gone"

@@ -12,7 +12,7 @@ functions below, so the two forms are always the same.
 """
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -93,15 +93,13 @@ class Plan:
 
     *tree* is the path with each link and each ``..`` resolved, and *identity*
     is its own repository and checkout. *owners* holds each index to visit, in
-    order. *interval* is ``refresh_seconds`` of the path. *left* maps the tree
-    of each of these indexes that this ish must not write to the reason.
+    order. *interval* is ``refresh_seconds`` of the path.
     """
 
     tree: Path
     owners: tuple[Owner, ...] = ()
     identity: RepositoryCheckout = (None, None)
     interval: float = 0.0
-    left: Mapping[Path, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,15 +170,16 @@ class Indexer(Protocol):
         path: Path,
         *,
         create: bool = False,
-        checkouts: bool = False,
+        watched: bool = False,
         stops: Stops = never,
     ) -> Plan | None:
         """Return what a refresh of *path* means, or None when it is no directory.
 
-        *create* and *checkouts* have the meaning that they have for
-        ``application.refresh.plan()``. Without *checkouts*, a program named *path*
-        itself. It can then be a file, and it gets an index of its own with
-        *create*, also beside the indexes below it.
+        *create* has the meaning that it has for ``application.refresh.plan()``.
+        *watched* says that *path* is one of the watch list, so it must be a
+        directory. Without it, a program named *path* itself. It can then be a file,
+        and it gets an index of its own with *create*, also beside the indexes below
+        it.
         """
         ...
 
@@ -208,9 +207,9 @@ Line = Mapping[str, Any]
 """One line, as the object that JSON holds."""
 
 
-def plan_request(path: Path, *, create: bool, checkouts: bool) -> Line:
+def plan_request(path: Path, *, create: bool, watched: bool) -> Line:
     """Return the request for the plan of *path*."""
-    return {"plan": str(path), "create": create, "checkouts": checkouts}
+    return {"plan": str(path), "create": create, "watched": watched}
 
 
 def job_request(job: Job) -> Line:
@@ -247,7 +246,6 @@ def plan_answer(plan: Plan | None) -> Line:
             "owners": [_owner_line(owner) for owner in plan.owners],
             "identity": [_text(path) for path in plan.identity],
             "interval": plan.interval,
-            "left": {str(tree): why for tree, why in plan.left.items()},
         }
     }
 
@@ -263,7 +261,6 @@ def plan_of(line: Line) -> Plan | None:
         owners=tuple(_owner_of(entry) for entry in plan["owners"]),
         identity=(_path(repository), _path(checkout)),
         interval=plan["interval"],
-        left={Path(tree): why for tree, why in plan["left"].items()},
     )
 
 

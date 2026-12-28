@@ -1210,7 +1210,7 @@ class Window:
         watched = [Path(t).expanduser() for t in settings.watch_trees]
         actions = []
         shown = places.Place(settings.remote if self.remote_on else self.session.place)
-        trees = places.listed(self.trees, watched, [])
+        trees = places.listed(self.trees, watched)
         for row in places.rows(trees, self.servers, shown):
             place = row.place
             if place.host is not None:

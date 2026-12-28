@@ -1,7 +1,7 @@
-"""Test the process that refreshes an index, and ``ish-daemon`` that starts it.
+"""Test the process that refreshes an index, and the daemon that starts it.
 
 Each test starts the real programs. No test sleeps: a daemon that holds an
-answer stops a refresh at a known place. ``ish-daemon`` and its indexer share
+answer stops a refresh at a known place. The ish daemon and its indexer share
 one standard error, so its end says that both processes are gone.
 """
 
@@ -25,9 +25,8 @@ from ish.application.ports.daemon import ProblemKind
 from ish.application.ports.indexer import IndexerFailed, Job, Owner
 from ish.application.progress import READY, REFRESH, Progress
 from ish.application.watching import WAITS
-from ish.interfaces import heartbeat
 from ish.interfaces.python.api import Ish
-from tests.kept_paths import at_once
+from tests.local_daemon import at_once
 from tests.stub_ollama import StubOllama
 from tests.unit.interfaces.daemon.talking import Program
 
@@ -256,7 +255,7 @@ class TestAFileThatKillsItsParser:
 
 
 class Serving:
-    """A real ``ish-daemon`` of some trees, as the service starts it.
+    """A real ish daemon of some trees, as the service starts it.
 
     With *at_once*, it waits for no time before it starts its second child.
     """
@@ -279,14 +278,6 @@ class Serving:
             text=True,
         )
         self.started.append(self.process)
-        tree = trees[0]
-        self.status = heartbeat.status_for(tree)
-
-    def wait_for_status(self) -> None:
-        """Return once the thread of the status files wrote one."""
-        deadline = time.monotonic() + 30
-        while not self.status.exists():
-            assert time.monotonic() < deadline and self.process.poll() is None
 
     def end(self) -> tuple[int, str]:
         """Wait until the server and its indexer are gone. Return the exit and the log.
@@ -356,10 +347,10 @@ class TestTheServer:
         stub = ollama(EMBED_BATCH)
         serving = Serving(tree, monkeypatch=monkeypatch)
         assert stub.holding.wait(30)
-        serving.wait_for_status()
+        wait_until(lambda: bootstrap.read_daemon() is not None)
         serving.process.send_signal(signum)
         assert serving.end() == (0, "")
-        assert not serving.status.exists()
+        assert bootstrap.read_daemon() is None
         assert stored_files(tree) == EMBED_BATCH
 
     def test_a_killed_server_takes_its_child_with_it(

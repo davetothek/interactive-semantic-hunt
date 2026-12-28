@@ -188,7 +188,7 @@ revision = "main"
   names as `HEAD`.
 - Every search reads the index of each tree beside its own, and filters
   its results the same way.
-- `ish --refresh` and `ish-daemon` bring each tree up to date after the
+- `ish --refresh` and the ish daemon bring each tree up to date after the
   trees of this machine. A server that cannot be reached stops its own
   tree, and the run goes on. A search never asks a server.
 - ish reads each file into memory. Nothing of the text is written to
@@ -224,7 +224,7 @@ path = "~/work/board"
   `revision` and no `link`.
 - Every search reads its index beside its own, as it reads a tree on a
   server. A search of a directory inside it reads only that part.
-- `ish --refresh` and `ish-daemon` bring it up to date, after the trees
+- `ish --refresh` and the ish daemon bring it up to date, after the trees
   of this machine and before the trees on a server. A directory that is
   gone is left out with a warning.
 - The line and text output name a file of it as `hwe/board/src/a.c`.
@@ -701,7 +701,7 @@ defaults
 | config, user parsers, login tokens | `$XDG_CONFIG_HOME/ish`, else `~/.config/ish` | `%APPDATA%\ish` |
 | indexes, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
 | what a program remembers, the log of `ish daemon --detached` | `$XDG_STATE_HOME/ish`, else `~/.local/state/ish` | `%LOCALAPPDATA%\ish\state` |
-| status of `ish-daemon`, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
+| the socket of the ish daemon, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
 
 - An XDG variable that you set wins on every system, Windows too.
 - macOS uses the XDG paths, as uv, gh, and git do.

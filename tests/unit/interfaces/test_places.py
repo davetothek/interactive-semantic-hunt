@@ -15,7 +15,7 @@ import pytest
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.interfaces import places, refresher, service
+from ish.interfaces import daemon_control, places, refresher
 from ish.interfaces.places import (
     Carried,
     Kept,
@@ -247,7 +247,7 @@ class TestWhyNot:
 
 class TestTheList:
     def test_each_tree_shows_once_the_recent_ones_first(self) -> None:
-        found = places.listed(["/a", "/b"], [Path("/b"), Path("/c")], [Path("/a")])
+        found = places.listed(["/a", "/b"], [Path("/b"), Path("/c"), Path("/a")])
         assert found == [Path("/a"), Path("/b"), Path("/c")]
 
     def test_the_server_comes_last_and_only_when_it_is_set(self) -> None:
@@ -513,7 +513,7 @@ class TestWhereThePersonCanGo:
 
     def test_the_rows_start_with_the_open_tree(self) -> None:
         places.remember("/src/lib")
-        known = Known([Path("/srv/kept")], [Path("/srv/live")])
+        known = Known([Path("/srv/kept"), Path("/srv/live")])
         here = held(Tree(), remote=SERVER, known=lambda: known)
         keys = [row.place.key for row in here.rows()]
         assert keys == ["/src/app", "/src/lib", "/srv/kept", "/srv/live", SERVER]
@@ -538,29 +538,14 @@ class TestWhereThePersonCanGo:
         def broken() -> list[Path]:
             raise failure
 
-        alive = SimpleNamespace(tree=Path("/live"), status=object())
-        monkeypatch.setattr(service, "watched", broken)
-        monkeypatch.setattr(service, "kept", lambda _trees: [alive])
+        monkeypatch.setattr(daemon_control, "watched", broken)
         here = held(Tree(), known=places._known_trees)
-        assert [row.place.name for row in here.rows()] == ["app", "live"]
+        assert [row.place.name for row in here.rows()] == ["app"]
         assert here.unread == f"The list has no tree of watch_trees: {failure}"
 
-    def test_a_status_that_does_not_read_leaves_the_rest(self, monkeypatch) -> None:
-        def broken(_trees: object) -> Any:
-            raise PermissionError("Permission denied")
-
-        monkeypatch.setattr(service, "watched", lambda: [Path("/kept")])
-        monkeypatch.setattr(service, "kept", broken)
-        here = held(Tree(), known=places._known_trees)
-        assert [row.place.name for row in here.rows()] == ["app", "kept"]
-        assert here.unread == "The list has no tree of ish-daemon: Permission denied"
-
-    def test_the_trees_of_the_service_are_read_from_it(self, monkeypatch) -> None:
-        alive = SimpleNamespace(tree=Path("/live"), status=object())
-        quiet = SimpleNamespace(tree=Path("/quiet"), status=None)
-        monkeypatch.setattr(service, "watched", lambda: [Path("/kept")])
-        monkeypatch.setattr(service, "kept", lambda _trees: [alive, quiet])
-        assert places._known_trees() == Known([Path("/kept")], [Path("/live")])
+    def test_the_trees_of_the_watch_list_are_read_from_it(self, monkeypatch) -> None:
+        monkeypatch.setattr(daemon_control, "watched", lambda: [Path("/kept")])
+        assert places._known_trees() == Known([Path("/kept")])
 
 
 class TestTheNotes:

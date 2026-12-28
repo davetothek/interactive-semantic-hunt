@@ -11,12 +11,20 @@ runs reads them again by itself.
 import argparse
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 from ish import bootstrap
+from ish.application.freshness import no_daemon
+from ish.application.ports.daemon import Absence, NoDaemon, TreeState
+from ish.interfaces.daemon_control import (
+    TAKES_IT,
+    daemon_runs,
+    watched,
+    watched_line,
+)
 from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain, plain_line
-from ish.interfaces.service import TAKES_IT, daemon_runs, describe, kept, watched
 from ish.settings import ConfigError
 
 NO_PATH = "watch_trees names no path. Add one: ish watch PATH"
@@ -28,14 +36,6 @@ HOW_TO_START = (
 
 FORGET = "To delete an index too, run ish --forget PATH after that."
 """A daemon that has not read the change yet can build a deleted index again."""
-
-
-def path_lines(trees: list[Path]) -> list[str]:
-    """Return one line for each of *trees*, and for each other path with a daemon."""
-    now = time.time()
-    return [
-        plain_line(f"{item.tree}  {describe(item, now)}") for item in kept(trees, now)
-    ]
 
 
 def main(argv: list[str] | None = None, *, remove: bool = False) -> int:
@@ -73,11 +73,23 @@ def main(argv: list[str] | None = None, *, remove: bool = False) -> int:
 
 
 def _list() -> int:
+    """Show each path, and what the daemon that runs does for it. Start none."""
     trees = watched()
-    lines = path_lines(trees)
-    print("\n".join(lines if trees else [*lines, NO_PATH]))
-    if trees and not daemon_runs():
-        sys.stderr.write(f"{HOW_TO_START}\n")
+    if not trees:
+        print(NO_PATH)
+        return 0
+    states: tuple[TreeState, ...] = ()
+    missing = ""
+    try:
+        with closing(bootstrap.build_daemon()) as daemon:
+            states = daemon.status().trees
+    except NoDaemon as exc:
+        missing = HOW_TO_START if exc.kind is Absence.NONE else no_daemon(exc)
+    now = time.time()
+    for tree in trees:
+        print(plain_line(f"{tree}  {watched_line(tree, states, now)}"))
+    if missing:
+        sys.stderr.write(f"{plain_line(missing)}\n")
     return 0
 
 

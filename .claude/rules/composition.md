@@ -100,7 +100,7 @@ paths:
   `application/refresh.py` decides which trees it visits and in what
   order. `bootstrap` gives it the search of each tree.
   It takes each option of index scope from `index_settings()`, for the
-  sources and for each tree. It warns for a tree of `kept` too. It visits no
+  sources and for each tree. It visits no
   tree under `tree_base()` that the user file does not name, because the root
   of a source is an empty directory, and a refresh of it as a tree of the disk
   drops every chunk. `plan()` takes such a tree as not stored, so it does not
@@ -111,17 +111,14 @@ paths:
   error. Take the sources from the user file alone, so the file of
   the root stops no source.
   `plan_refresh()` gives the trees, and `refresh_index()` refreshes one of
-  them. The child of `ish-daemon` calls these two, and `refresh_indexes()`
+  them. The child of `ish daemon` calls these two, and `refresh_indexes()`
   shares their parts. `refresh_index()` raises for a tree that is no
   directory, because a refresh of one that is gone would drop each chunk.
   It builds no index and visits no tree without one unless the caller
-  passes `create=True`. Only `ish-daemon` and `Ish.index()` pass it.
-  It visits no tree of `kept`, the trees that `Ish.keepers()` says a
-  live server keeps. `build_stores()` takes the same set, and warns only
-  of the other trees it reads.
+  passes `create=True`. Only `ish daemon` and `Ish.index()` pass it.
 
 - `build_indexer()` makes the command line of a child that refreshes for
-  `ish-daemon`. So the adapter that starts it names no interface.
+  `ish daemon`. So the adapter that starts it names no interface.
 - `trees_for_the_daemon()` gives the trees that a program names in an `index` call.
   They are those of `refresh_indexes()`. With `federate` off, both take `whole`, so
   the index that a search of the path reads is one of them.
@@ -154,7 +151,7 @@ paths:
 - A config file beside a subtree adds to the one above it. Each file settles
   only the keys it names.
 - An unknown key warns and is skipped. A malformed or unreadable file raises
-  `ConfigError` and exits 1. A refresh of several trees, and `ish-daemon`,
+  `ConfigError` and exits 1. A refresh of several trees, and `ish daemon`,
   leave out the one tree of such a file. A directory of the config file's name is absent.
 - Every field carries a `scope`. Session scope is the default: how a program
   runs or looks. Query scope (`lang`, `under`, `type`, `label`, `limit`,
@@ -196,11 +193,6 @@ paths:
   before a search. It keeps the config of its owner until the stamp of the
   catalog moves. A search embeds the query once, with the model of the owner of
   its path.
-- `stored.refreshed_with()` alone gives the repository that decides which server
-  keeps an index: the one that the index records. A server refreshes no index
-  that records another, such as the index of a plain folder above a repository.
-  `Ish.kept_by()` reads the one index of the owner through `IndexCatalog.entry()`,
-  because a caller can be outside the listing of a search.
 - `Ish.left_out()` alone says that the index above holds nothing of a folder.
   Give it the results of each search or listing of the folder, because a source
   beside the tree can give all of them. It asks `IndexCatalog.holds_below()`,

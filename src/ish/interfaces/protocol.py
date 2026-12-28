@@ -3,7 +3,7 @@
 MCP carries JSON-RPC 2.0 messages. That is small enough to implement
 directly, which keeps ish free of a protocol dependency. How a message
 travels is the business of a ``Transport``. This module only turns one
-message into its reply, for ``ish-mcp`` and for ``ish-daemon``.
+message into its reply, for ``ish-mcp`` and for ``ish daemon``.
 """
 
 import json

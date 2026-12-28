@@ -1158,7 +1158,7 @@ class TestService:
         monkeypatch.setenv("ISH_WATCH_TREES", "/a")
         (check,) = doctor.check_service(self.Manager(ServiceState(True, True, False)))
         assert check.level == doctor.WARN
-        assert check.fix == "Run: ish service start"
+        assert check.fix == "Run: ish daemon restart"
 
     def test_a_service_of_an_older_ish_says_what_to_run(self, home: Path) -> None:
         manager = self.Manager(ServiceState(True, True, True))
@@ -1394,12 +1394,12 @@ class TestRepair:
         assert empty.repair == broken.repair == ("index", "/fw")
         assert disabled.repair == ("install", "service")
         assert stopped.repair == ()
-        assert stopped.fix == "Run: ish watch PATH, then ish service start"
+        assert stopped.fix == "Run: ish watch PATH, then ish daemon restart"
         monkeypatch.setenv("ISH_WATCH_TREES", str(home))
         (stopped,) = doctor.check_service(
             TestService.Manager(ServiceState(True, True, False))
         )
-        assert stopped.repair == ("service", "start")
+        assert stopped.repair == ("daemon", "restart")
         assert old.repair == ("install", "nvim")
 
     def test_a_fix_that_needs_a_person_has_no_repair(self, home: Path) -> None:

@@ -1,16 +1,14 @@
 """Test that ``ish-mcp`` answers from what is stored, and asks the daemon for more."""
 
 import json
-import os
-import re
 import sqlite3
-import time
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from ish import bootstrap
+from ish.adapters.vector_store.sqlite._lock import lock_file
 from ish.adapters.vector_store.sqlite._schema import MIGRATES_FROM
 from ish.application.ports.daemon import (
     Absence,
@@ -22,13 +20,14 @@ from ish.application.ports.daemon import (
 )
 from ish.application.ports.language_model import Passage, Reply
 from ish.application.ports.vector_store import StoreTooOld
-from ish.interfaces import heartbeat
 from ish.interfaces.mcp.server import UNREAD_INDEX, IshTools
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 from tests.aged import daemon_of_the_test, indexed, join_uses, old_tree, write
 from tests.config_files import of_the_user
+from tests.kept_paths import KeptPaths
 from tests.paused_refresh import StubEmbedder
+from tests.unit.interfaces.daemon import stub
 
 __all__ = ["old_tree"]
 
@@ -249,16 +248,45 @@ def test_a_source_beside_such_an_index_does_not_hide_it(
         tools.close()
 
 
-def test_an_index_that_an_older_daemon_keeps_answers(
-    tools: IshTools, old_tree: Path
-) -> None:
-    """That daemon never converts it. The one of this ish does."""
-    _of_the_last_ish(old_tree)
-    status = heartbeat.Status(old_tree, os.getpid(), time.time())
-    heartbeat.write(heartbeat.status_for(old_tree), status)
-    with pytest.raises(ValueError, match=CONVERTS):
-        tools.search({"query": "first"})
-    _refreshed(old_tree)
-    assert json.loads(tools.index_exists({}))["chunks"] == 1
-    assert re.search(r"chunks\s*: 1\b", tools.index_status({}))
-    assert "first.py" in str(tools.search({"query": "first"}))
+class TestWhatADaemonWrote:
+    """The session of the server stays open while the daemon writes."""
+
+    @pytest.fixture(autouse=True)
+    def no_model(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", stub.StubEmbedder)
+
+    def test_a_status_counts_it(self, tmp_path: Path) -> None:
+        tree = indexed(tmp_path / "tree", "first")
+        tools = IshTools(Settings(), tree)
+        try:
+            assert "chunks   : 1\n" in tools.index_status({})
+            write(tree, "second")
+            assert KeptPaths(tree).refresh()
+            assert "chunks   : 2\n" in tools.index_status({})
+        finally:
+            tools.close()
+
+    def test_a_round_that_left_an_index_out_shows_the_change_of_another(
+        self, tmp_path: Path
+    ) -> None:
+        """Its clients kept the old counts of each index that it did refresh."""
+        held = indexed(tmp_path / "held", "first")
+        changed = indexed(tmp_path / "changed", "first")
+        kept = KeptPaths(tmp_path)
+        tools = IshTools(Settings(), changed)
+        try:
+            assert kept.refresh()
+            assert "languages: 1 python" in tools.index_status({})
+            lock = lock_file(bootstrap.catalog(Settings()).path_for(held))
+            lock.unlink()
+            # A directory opens for no writer, also for root.
+            lock.mkdir()
+            # The count of chunks stays, so only the mark of the index changes.
+            (changed / "first.py").unlink()
+            (changed / "first.md").write_text("# First\n\nText.\n")
+            assert not kept.refresh()
+            wrong = {state.tree: state.problem is not None for state in kept.states()}
+            assert wrong == {held: True, changed: False}
+            assert "languages: 1 markdown\n" in tools.index_status({})
+        finally:
+            tools.close()

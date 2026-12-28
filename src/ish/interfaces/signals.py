@@ -4,10 +4,9 @@ Python ends a process at once on SIGTERM, and no ``finally`` runs. A
 process that ran a child, such as ``claude`` for an answer, then leaves
 the child running, and the child spends the quota of the person. Under
 ``terminated_as_interrupt()``, SIGTERM raises ``KeyboardInterrupt`` in
-the main thread. Each ``finally`` on the way out runs: the code that
-started a child stops it, and the status file of ``ish-daemon`` goes.
-``ish-daemon``, its indexer, ``ish-mcp``, ``ish remote mcp``, and the windows
-of the terminal run under it.
+the main thread. Each ``finally`` on the way out runs, so the code that
+started a child stops it. ``ish daemon``, its indexer, ``ish-mcp``,
+``ish remote mcp``, and the windows of the terminal run under it.
 
 ``ish update`` runs under ``not_terminated()``, because an install that stops in the
 middle is broken.

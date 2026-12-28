@@ -1444,25 +1444,6 @@ class TestRefreshIndexes:
         after.close()
         assert symbols == {"two", "new"}
 
-    def test_a_kept_tree_is_left_to_its_server(
-        self, nested: Path, offline, caplog
-    ) -> None:
-        """A second walk beside ish-daemon would embed the same files again."""
-        settings = self._settings()
-        for sub in ("a", "b"):
-            search = bootstrap.build_search(
-                replace(settings, federate=False), nested / sub, create=True
-            )
-            search.build_index(nested / sub)
-            search.close()
-
-        with caplog.at_level("INFO", logger="ish"):
-            refreshed = bootstrap.refresh_indexes(
-                settings, nested, create=True, kept={(nested / "a").resolve()}
-            )
-        assert refreshed == [nested / "b"]
-        assert "Leaving them out" in caplog.text
-
     def test_a_refresh_picks_up_a_new_file(self, nested: Path, offline) -> None:
         settings = self._settings()
         search = bootstrap.build_search(
@@ -1540,10 +1521,10 @@ class TestRefreshIndexes:
         found = below_of(bootstrap.catalog(settings), nested)
         assert list(found) == [nested / "a"]
 
-    def test_the_checkouts_of_the_repository_join_on_request(
+    def test_no_other_checkout_of_the_repository_joins(
         self, nested: Path, offline, tmp_path: Path, monkeypatch
     ) -> None:
-        """One server keeps a repository current, a worktree beside it included."""
+        """A worktree beside the tree gets a refresh of its own."""
         repository = tmp_path / "repo" / ".git"
         other = tmp_path / "other"
 
@@ -1567,9 +1548,7 @@ class TestRefreshIndexes:
         assert bootstrap.refresh_indexes(settings, nested, create=True) == [
             nested / "a"
         ]
-        assert bootstrap.refresh_indexes(
-            settings, nested, checkouts=True, create=True
-        ) == sorted([nested / "a", other])
+        assert bootstrap.refresh_indexes(settings, other, create=True) == [other]
 
 
 class TestRefreshReadsEachTreeConfig:
@@ -1786,27 +1765,10 @@ class TestARefreshTakesTheIndexFromTheFiles:
             found = [match.chunk.symbol for match in search.search("anything")]
         assert found == ["changed"]
 
-    def test_a_tree_that_a_server_keeps_is_named_too(
+    def test_a_config_nobody_can_read_stops_no_other_tree(
         self, tree, models, caplog
     ) -> None:
-        """The flag had no effect at all, and no line said so."""
-        self._refresh(tree)
-        overrides = {"max_chunks": 5}
-        settings = load_settings(overrides, start=tree)
-        done = bootstrap.refresh_indexes(
-            settings, tree, None, overrides, create=True, kept=[tree]
-        )
-        assert done == []
-        assert caplog.messages == [
-            "--max-chunks does not change a stored index. "
-            f"Set max_chunks in {tree / CONFIG_DIRNAME / CONFIG_BASENAME}."
-        ]
-
-    @pytest.mark.parametrize("kept", [True, False])
-    def test_a_config_nobody_can_read_stops_no_other_tree(
-        self, tree, models, caplog, kept
-    ) -> None:
-        """The refresh ended at the first such file, also of a kept tree."""
+        """The refresh ended at the first such file."""
         other = tree.parent / "other"
         other.mkdir()
         (other / "one.py").write_text("def one():\n    pass\n")
@@ -1816,17 +1778,14 @@ class TestARefreshTakesTheIndexFromTheFiles:
         settings = load_settings(start=tree.parent)
 
         def refresh() -> list[Path]:
-            return bootstrap.refresh_indexes(
-                settings, tree.parent, kept=[tree] if kept else []
-            )
+            return bootstrap.refresh_indexes(settings, tree.parent)
 
         for text in ("max_chunks = = 7\n", "max_chunks = = 7\n", "", "x = = 7\n"):
             config.write_text(text)
-            assert refresh() == ([other] if kept or text else [other, tree])
-        head = "" if kept else f"Cannot refresh {tree}: "
+            assert refresh() == ([other] if text else [other, tree])
         assert len(caplog.messages) == 2
         assert all(
-            said.startswith(f"{head}Cannot parse {config}: ")
+            said.startswith(f"Cannot refresh {tree}: Cannot parse {config}: ")
             for said in caplog.messages
         )
 
@@ -2096,7 +2055,7 @@ class TestStoredTrees:
             Files(),
             federate=settings.federate,
         )
-        assert found == {nested.resolve(): Path("/tmp/repo")}
+        assert found == [nested.resolve()]
 
     def test_a_parent_gives_each_stored_tree_below(
         self, nested: Path, monkeypatch
@@ -2115,15 +2074,7 @@ class TestStoredTrees:
             Files(),
             federate=settings.federate,
         )
-        assert list(found) == [(nested / "child").resolve()]
-
-    def test_no_cache_reads_the_tree_alone(self, nested: Path) -> None:
-        from ish.interfaces.python import api
-
-        settings = Settings(git=False, no_cache=True)
-        keepers = api.Ish(nested, settings=settings).keepers()
-        assert keepers.servers == {nested.resolve(): None}
-        assert keepers.in_memory
+        assert found == [(nested / "child").resolve()]
 
 
 class TestCoveringIndex:

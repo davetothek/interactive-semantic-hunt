@@ -38,11 +38,11 @@ def no_index(
 
     Every interface shows this text, so a search, a listing, and a check
     name the same command. Only a refresh reads a tree *on_a_server*.
-    With *building*, an ``ish-daemon`` builds the index now, so the text
+    With *building*, the ish daemon builds the index now, so the text
     asks for no second build.
     """
     if building:
-        return f"{tree} has no index yet. ish-daemon is building it."
+        return f"{tree} has no index yet. The ish daemon builds it now."
     command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
     return f"{tree} has no index yet. Run {command} to make one."
 

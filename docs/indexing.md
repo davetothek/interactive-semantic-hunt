@@ -129,7 +129,9 @@ the last check is.
 
 A command waits for the daemon after the results, a little more than 2 seconds at
 most. In that time it finds out that a daemon hangs, and names it. When a daemon
-needs longer to start, the text gives the age alone.
+needs longer to start, the text gives the age alone. A search of a tree with no index
+asks a daemon that runs whether it builds that index now. When this daemon does not
+answer, the search waits for a few seconds, and then says only that there is no index.
 
 For several indexes, ish names the one in the worst state, and of these the one
 checked longest ago. The indexes of the tree come first. When each of them is
@@ -161,7 +163,7 @@ writes it. Only one program writes it. The others do one of these:
 |---|---|
 | A search, a question | It does not wait. It reads what is stored. When the daemon has to wait for the other program, the search says so. |
 | The picker, a chat, the window | It reads what is stored at once. Behind that, it asks the daemon again each second, until the other program ends. The status line says that it waits. |
-| `ish-daemon` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. |
+| The daemon | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. |
 | `ish mcp` | It reads what is stored at once. `index_status` says that the refresh waits for another program. |
 | Refresh in the window | It waits behind the window and says so, and then refreshes the index. The window stays in use. To open another tree ends the wait of the open tree. To open, remove, or delete a tree of the list ends the wait of that tree. |
 | `ish index`, `ish --refresh` | It asks the daemon, which refreshes an index once for all who ask. When a program beside the daemon writes the index, it waits, says so, and asks again. When a `--forget` came first, it builds the index again. |
@@ -186,11 +188,10 @@ writes the index. `ish index`, `--refresh`, `--forget`, and `--sweep` then stop
 with an error that names the file. The daemon refreshes nothing then, and a search
 says so and reads what is stored.
 The usual cause is a file that root or another user owns. Give it to your user
-with `chown`. `ish-daemon` warns once, tries again after 30 s and then less often,
-and records no finished refresh for that round, so `ish doctor` shows the time of the last
-complete one. A client of a live daemon leaves the refresh to it and sees no
-error. The log of the daemon names the index, and `ish doctor` says why its last
-refresh failed.
+with `chown`. The daemon warns once, tries again after 30 s and then less often,
+and records no finished check for that round. `ish doctor` shows the time of the last
+complete one, and says why the last refresh failed. The log of the daemon names the
+index too.
 
 ## Two releases of ish and one index
 
@@ -216,11 +217,10 @@ it. Search again a moment later. When another index answers, such as that of a s
 or of a tree beside it, the search leaves such an index out and names it. The daemon
 converts it then too.
 
-An `ish-daemon` that leaves an index says so in its status, before it refreshes
-its first tree. Each client reads what is stored and says why the daemon leaves
-the index.
-`ish doctor` names the index and the reason. Update the ish of that daemon, and
-start it again.
+A daemon that leaves an index gives the reason to each program that asks, such as
+`ish daemon status`. Each client reads what is stored and says why the daemon leaves
+the index. `ish doctor` names the index and the reason. Update the ish of that daemon,
+and start it again.
 
 To give the files of an index to the older ish all the same, run
 `ish index --reindex PATH` with it. The newer ish then divides them again on its
@@ -247,10 +247,10 @@ on its next refresh.
 ## Keep the index current
 
 `ish daemon` keeps the indexes of your trees current, for every client that
-reads them. It refreshes each tree as soon as it starts, then every
-`refresh_seconds`, 30 by default, or when a client asks, and it answers no
-query. It keeps the folders that `watch_trees` names. Add them once with
-`ish watch`, then start it:
+reads them. It keeps the folders that `watch_trees` names, and each other index for
+10 minutes after its last use. It refreshes a watched folder as soon as it starts,
+then every `refresh_seconds`, 30 by default, or when a client asks. It answers no
+query. Add the folders once with `ish watch`, then start it:
 
 ```sh
 ish watch ~/src/firmware ~/src/specs
@@ -264,7 +264,7 @@ place of that, [run it as a service](#run-it-as-a-service).
 |---|---|
 | `ish watch PATH...` | adds folders to the list. It refuses a path that is no folder |
 | `ish unwatch PATH...` | removes paths from the list, also when the folder is gone. Each index stays |
-| `ish watch` | shows each path of the list, and what the daemon does with it |
+| `ish watch` | shows each path of the list, and what the daemon does with it. It leaves out the state of another checkout of the repository |
 | `ish daemon status` | shows the version, the process, the age, and the index directory of the daemon that runs, and the state of each index that it knows. The exit code is 1 when no daemon answers |
 | `ish daemon stop` | ends the daemon that runs, whoever started it |
 | `ish daemon restart` | ends the daemon when one runs, and [starts one in the background](#when-ish-starts-the-daemon). The exit code is 1 when none can start |
@@ -320,11 +320,9 @@ One daemon keeps all trees, with
 [at most two refreshes at a time](#long-refreshes-and-files-that-stop-one). A second `ish daemon` of
 the same user says so and exits. So a shell hook may start one without checking
 first. A lock file in the data directory of the user decides which one stays.
-Where the disk has no file locks, the daemon warns, and a second one that starts
-before the first has written a status file stays too.
+Where the disk has no file locks, the daemon warns, and a second one stays too.
 
-Each tree keeps a status file of its own, and reads its own config. The
-config files alone decide
+Each tree reads its own config. The config files alone decide
 [what its index holds](configuration.md#options-that-decide-what-an-index-holds),
 never a variable of the shell that started the daemon. When ish cannot read
 the config file of a tree, the daemon warns, leaves that tree as it is, and keeps
@@ -332,20 +330,19 @@ the others current. After a failed refresh it tries again after 30 seconds, then
 after 1, 5, and 30 minutes. A client that asks for a refresh ends the wait.
 
 A path can hold several indexes, and one above it can hold its files. The daemon
-keeps each of them, and those of every other checkout of the repository, such as
-a worktree, wherever it is on the disk. For a path inside another path of the
-list, the daemon builds no index of its own, unless it is another checkout of the
-same repository or a link that leads out of that path. The index of the outer path holds the folder, unless git or an
-option leaves it out. When a path is gone, the daemon warns, removes its status,
-and leaves its index as it is. The path stays in the list, and the other paths go
-on. The daemon looks again after the same waits, so a disk that comes back is
+keeps each of them. It keeps no other checkout of the repository: a worktree gets a
+refresh while a program uses it, or when you watch it too. For a path inside another
+path of the list, the daemon builds no index of its own, unless it is another
+checkout of the same repository or a link that leads out of that path. The index of
+the outer path holds the folder, unless git or an option leaves it out. When a path
+is gone, the daemon warns, and leaves its index as it is. The path stays in the
+list, and the other paths go on. The daemon looks again after the same waits, so a disk that comes back is
 kept again.
 
 Each index is refreshed on the `refresh_seconds` of its own tree. With 0, it is
 refreshed as the daemon starts and when a client asks: the picker, a chat, the
 window, `ish index`, or `--refresh`. A search and a listing ask for no refresh then,
-so they can miss your last edits. The last refresh
-that `ish service` shows is the one of the index that waits longest.
+so they can miss your last edits.
 
 The daemon builds no new index below a path by itself, and none for a new worktree.
 To add one, run `ish index` there. The daemon builds it, and keeps it with the others:
@@ -420,9 +417,9 @@ To let ish start none, set this in the config file of the user:
 daemon = "never"
 ```
 
-ish still uses a daemon that you or the service started. `ish daemon restart` then
-ends a daemon with no service, and says why it starts none. A daemon of the
-service still starts again. The other value is `"auto"`. With any other text, such
+ish still uses a daemon that you or the service started. `ish daemon restart` still
+starts an installed service, also one that is stopped. With no service, it ends the
+daemon and says why it starts none. The other value is `"auto"`. With any other text, such
 as `false`, the command ends no daemon and starts none, and names the two values.
 
 A daemon that ish starts as a process gets few variables of your shell, such as
@@ -454,9 +451,6 @@ seconds stays, and the program names its process. With `daemon = "never"`, ish
 replaces none. `ish daemon status` and `ish daemon stop` replace none either, and
 `stop` ends a daemon of each version.
 
-`ish index`, `ish --refresh`, and Refresh and Build in the window call the daemon
-in this way. A search calls no daemon.
-
 A checkout of the source counts as the version that its last install wrote. Two
 checkouts with one version use the daemon that runs, whichever started it. To run
 the code of one of them, run `ish daemon restart` there.
@@ -468,14 +462,14 @@ launchd runs starts again after each exit code but 0.
 
 | When | Exit code | The service |
 |---|---|---|
-| the list is empty, and no program used the daemon for an hour | 0 | stays stopped until the next login, or `ish service start` |
+| the list is empty, and no program used the daemon for an hour | 0 | stays stopped until the next login, or until [a program starts it](#when-ish-starts-the-daemon) |
 | the disk holds another version of ish, after an update | 75 | starts again with the new version, about 10 seconds later |
 | the config names another `cache_dir` | 75 | starts again with the new directory, about 10 seconds later |
 
 The daemon looks for the last two before each refresh, and every 30 seconds. A
 refresh that runs then stops, and its next one starts where it left off. In a
-terminal, and as a task on Windows, nothing starts the daemon again: run
-`ish daemon`, or `ish service start`.
+terminal, and as a task on Windows, nothing starts the daemon again at once. The
+next program that needs it does, and so does `ish daemon restart`.
 
 A use is a call of a program that names a tree. A connection that is open, or a
 question for the status, is no use. A daemon that runs from a checkout of the
@@ -495,24 +489,24 @@ daemon runs with no log.
 
 ### Run it as a service
 
-`ish service` runs `ish daemon` as a service of the user, which starts at
-login and keeps the folders of `watch_trees` current:
+`ish install service` makes `ish daemon` a service of the user. It starts now, and at
+each login, and keeps the folders of `watch_trees` current:
 
 ```sh
 ish watch ~/src/firmware ~/src/specs
 ish install service
-ish service
+ish watch
 ```
 
 ```text
-service: installed, running
-  ~/src/firmware  ish-daemon 4242, embedding, last refresh 40 s ago
-  ~/src/specs  ish-daemon 4242, waiting, last refresh 3 min ago
+/home/me/src/firmware  up to date, last check 40 s ago
+/home/me/src/specs  waiting, last check 3 min ago
 ```
 
-`ish service refresh` asks for a refresh of each tree now. `start`, `stop`,
-and `restart` do what they say. `ish uninstall service` stops the service
-and removes it. No step needs the rights of an administrator:
+`ish install` says whether the service is installed and runs. `ish daemon stop` and
+`ish daemon restart` end and start the daemon of the service too.
+`ish uninstall service` stops the service and removes it. No step needs the rights of
+an administrator:
 
 | System | The service is |
 |---|---|
@@ -525,7 +519,7 @@ needs no `ish` on the `PATH`. On Linux and macOS it keeps the `PATH` of
 the shell that installed it. Each tree that a service keeps waits for
 the embedding backend in turn, so a few large trees keep it busy.
 
-A release up to 0.29.0 installed a service named `ish-serve`. Its command line
+A release up to 0.29.0 installed a service with another name. Its command line
 names an option that is gone, so it ends with an error after the update. Run
 `ish install service` once. It removes that service and installs this one, and
 `ish uninstall service` removes both.
@@ -534,21 +528,12 @@ The switch Start at login on the Daemon card of `ish gui` installs and removes
 the service, and the switch Watch of each tree adds it to `watch_trees`. `ish doctor` says
 whether the service runs.
 
-The daemon writes a status file for each path of the list under `$XDG_RUNTIME_DIR/ish/`, named after
-the path the way its index file is, every few seconds while it runs. Every
-client reads the index itself. It walks up from the path it asks about, and
-when it finds the status of a live daemon whose refresh reaches that path,
-it leaves the refreshing to the daemon and reads what is stored:
+### What a search costs beside the daemon
 
-- `ish "query" path` walks nothing and embeds nothing before it answers.
-  Measured on a firmware tree of 6,266 chunks, a cold query took 691 ms on
-  its own and 274 ms beside a daemon, the difference being the walk of the
-  tree. While the daemon is mid-refresh, the run says so on stderr, with
-  the step the daemon is at, how fast it embeds, and about how long is
-  left, because the answer may not hold the latest edit yet.
-- `ish mcp` answers from the stored index, and `refresh_index` asks the daemon
-  for a refresh now. `index_status` reports what the daemon is doing.
-- Nothing in the editor clients changes.
+A search walks no tree and embeds no file before it answers. Measured on a firmware
+tree of 6,266 chunks, a cold query took 691 ms with a walk of the tree on its way, and
+274 ms with no walk. While the daemon is in the middle of a refresh, the command says
+so on stderr with the step, because the answer may not hold the latest edit yet.
 
 A search goes first. Ollama serves one embedding request at a time, so a
 query that arrives while the daemon of ish embeds waits for the text in flight, and

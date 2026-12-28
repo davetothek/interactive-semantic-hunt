@@ -17,11 +17,10 @@ import sys
 from collections.abc import (
     Callable,
     Collection,
-    Iterable,
-    Iterator,
     Mapping,
     Sequence,
 )
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from importlib import import_module
@@ -49,7 +48,6 @@ from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import named_servers, stored
 from ish.application.attempts import Attempts
 from ish.application.categories import DOC, Categorizer, compile_categories
-from ish.application.division import reason_to_leave
 from ish.application.files import (
     Confined,
     Files,
@@ -79,7 +77,6 @@ from ish.application.ports.parser import FileReader, Parser
 from ish.application.ports.vector_store import (
     STALE,
     ResultFilter,
-    StoreTooNew,
     StoreUnreadable,
     VectorReader,
     VectorStore,
@@ -1841,21 +1838,18 @@ def refresh_indexes(
     on_progress: ProgressCallback | None = None,
     overrides: Mapping[str, Any] | None = None,
     *,
-    checkouts: bool = False,
     create: bool = False,
     whole: bool = False,
-    kept: Collection[Path] = (),
     wait: bool = False,
 ) -> list[Path]:
     """Bring every stored index at or below *root* up to date.
 
     Return the trees refreshed, in order. ``application/refresh.py``
-    decides which trees a refresh visits and in what order, and which
-    trees of *kept* it leaves out. Build an index only with *create*,
-    and with *whole* also the one of *root* beside those below it. Visit
-    the other checkouts of the repository with *checkouts*.
-    Wait for another program that refreshes an index only with *wait*.
-    Pass by that index otherwise, and report the step ``HELD`` for it.
+    decides which trees a refresh visits and in what order. Build an
+    index only with *create*, and with *whole* also the one of *root*
+    beside those below it. Wait for another program that refreshes an
+    index only with *wait*. Pass by that index otherwise, and report the
+    step ``HELD`` for it.
 
     Read the configuration beside each tree rather than the one beside
     the parent. An index-scope option decides what belongs in an index,
@@ -1865,7 +1859,7 @@ def refresh_indexes(
 
     Take each index-scope option from the config files of the tree alone,
     through ``index_settings()``, and warn of a flag or a variable that
-    has no effect, also for a tree of *kept*. The other options of
+    has no effect. The other options of
     *overrides* and of the environment survive.
 
     Visit no tree of a source that the user file does not name. The root
@@ -1879,37 +1873,16 @@ def refresh_indexes(
     from ish.application import refresh
 
     trees, identities = plan_refresh(
-        settings, root, overrides, checkouts=checkouts, create=create, whole=whole
+        settings, root, overrides, create=create, whole=whole
     )
-    for tree, wrong in _say_unheeded([t for t in trees if t in kept], overrides):
-        refresh.note_left_out(tree, wrong)
     files = build_files(index_settings(settings, None))
 
     def open_search(tree: Path, identity: RepositoryCheckout | None) -> Search:
         return _open_to_refresh(settings, tree, identity, files, overrides, create)
 
     return refresh.refresh_trees(
-        trees, identities, files, open_search, on_progress, kept, wait=wait
+        trees, identities, files, open_search, on_progress, wait=wait
     )
-
-
-def _say_unheeded(
-    trees: Iterable[Path], overrides: Mapping[str, Any] | None
-) -> Iterator[tuple[Path, str | None]]:
-    """Warn of each option of *overrides* that decides none of the indexes of *trees*.
-
-    Do so for a tree that another process refreshes, because no search opens it
-    here. Give each tree with what is wrong in its config file, or None.
-    """
-    from ish.application.refresh import Misconfigured
-
-    for tree in trees:
-        try:
-            _settings_of_index(tree, overrides)
-        except Misconfigured as exc:
-            yield tree, str(exc)
-        else:
-            yield tree, None
 
 
 def trees_for_the_daemon(
@@ -1922,11 +1895,16 @@ def trees_for_the_daemon(
     alone, so warn of each option of *overrides* and of the environment that does
     not count. The daemon reports a wrong config itself.
     """
+    from ish.application.refresh import Misconfigured
+
     whole = not settings.federate
     trees, _identities = plan_refresh(
         settings, root, overrides, create=True, whole=whole
     )
-    return [tree for tree, _wrong in _say_unheeded(trees, overrides)]
+    for tree in trees:
+        with suppress(Misconfigured):
+            _settings_of_index(tree, overrides)
+    return trees
 
 
 def plan_refresh(
@@ -1934,7 +1912,6 @@ def plan_refresh(
     root: Path,
     overrides: Mapping[str, Any] | None = None,
     *,
-    checkouts: bool = False,
     create: bool = False,
     whole: bool = False,
 ) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
@@ -1961,7 +1938,6 @@ def plan_refresh(
         files,
         repository_identity,
         lambda tree: any(path.is_file() for path in config_names(tree)),
-        checkouts=checkouts,
         create=create,
         whole=whole,
         unnamed=partial(of_no_source, decided, files),
@@ -2121,43 +2097,6 @@ def extensions_outdated() -> bool:
     from ish.adapters._extensions import outdated
 
     return outdated()
-
-
-def indexes_to_leave(
-    settings: Settings, among: Callable[[IndexEntry], bool]
-) -> dict[Path, str]:
-    """Return the tree of each stored index that a refresh would leave, and why.
-
-    Ask about the indexes that *among* takes. Read one listing of the catalog
-    and the config files of each tree, and open no index. Leave out a tree
-    whose config nobody can read, because its refresh fails and says so.
-    """
-    from ish.settings import ConfigError, index_settings, load_settings
-
-    base = tree_base(settings)
-    found: dict[Path, str] = {}
-    for entry in catalog(settings).entries():
-        tree = entry.tree
-        if not entry.present or not among(entry):
-            continue
-        if entry.newer:
-            found[tree] = str(StoreTooNew(tree))
-            continue
-        try:
-            own = index_settings(load_settings(start=tree), tree)
-        except ConfigError:
-            continue
-        why = reason_to_leave(
-            chunking_stamp(own),
-            entry.chunking,
-            tree,
-            extensions=own.extensions,
-            asked=own.reindex,
-            on_a_server=base in tree.parents,
-        )
-        if why:
-            found[tree] = why
-    return found
 
 
 def build_result_filter(

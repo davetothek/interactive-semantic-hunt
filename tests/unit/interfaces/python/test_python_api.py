@@ -1,6 +1,5 @@
 """Test the Python API, which wires the same use cases the CLI wires."""
 
-import time
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
@@ -10,13 +9,24 @@ import pytest
 
 from ish import bootstrap
 from ish.application import stored
+from ish.application.freshness import HEARD_SECONDS, no_index
+from ish.application.ports.channel import DaemonRecord, Unreachable
+from ish.application.ports.daemon import (
+    Absence,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
-from ish.interfaces import heartbeat
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
-from ish.settings import Settings
+from ish.settings import Settings, load_settings
+from tests.aged import daemon_of_the_test
 from tests.config_files import of_the_user
+from tests.local_daemon import LocalDaemon
 
 
 @pytest.fixture(autouse=True)
@@ -159,13 +169,8 @@ class TestIndex:
         assert said and all(isinstance(step, Progress) for step in said)
 
 
-class TestWhoKeepsTheTrees:
-    """Verify the one answer to which trees a live ish-daemon keeps current.
-
-    ish doctor, run from the parent of nine trees that each had a live
-    server, warned that it read all nine without a refresh, because no
-    server covers the parent itself.
-    """
+class TestAParentOfTwoTrees:
+    """A folder with no index of its own, above two trees that have one each."""
 
     @pytest.fixture()
     def parent(self, tmp_path: Path, offline, monkeypatch) -> Path:
@@ -178,66 +183,32 @@ class TestWhoKeepsTheTrees:
                 tree.index()
         return root.resolve()
 
-    @staticmethod
-    def _keep(tree: Path, **more) -> None:
-        fields: dict = {"tree": tree, "pid": 4242, "updated": time.time()}
-        fields.update(more)
-        heartbeat.write(heartbeat.status_for(tree), heartbeat.Status(**fields))
-
-    def test_each_stored_tree_is_asked(self, parent: Path) -> None:
-        self._keep(parent / "a")
-        keepers = Ish(parent, settings=Settings(git=False)).keepers()
-        assert set(keepers.servers) == {parent / "a", parent / "b"}
-        assert keepers.kept == {parent / "a"}
-
-    def test_a_search_of_kept_trees_warns_of_nothing(
-        self, parent: Path, caplog
-    ) -> None:
-        self._keep(parent / "a")
-        self._keep(parent / "b")
+    def test_a_search_of_it_warns_of_nothing(self, parent: Path, caplog) -> None:
         with Ish(parent, settings=Settings(git=False)) as ish:
             with caplog.at_level("WARNING"):
-                ish.search("a")
-        assert "without refreshing" not in caplog.text
+                assert ish.search("a")
+        assert caplog.text == ""
 
-    def test_the_status_of_kept_trees_warns_of_nothing(
-        self, parent: Path, caplog
-    ) -> None:
-        """ish doctor reads the status, and printed the warning above its report."""
+    def test_the_status_of_it_warns_of_nothing(self, parent: Path, caplog) -> None:
+        """ish doctor reads the status, and printed a warning above its report."""
         from ish.interfaces import doctor
 
-        self._keep(parent / "a")
-        self._keep(parent / "b")
         with Ish(parent, settings=Settings(git=False)) as ish:
             with caplog.at_level("WARNING"):
                 checks = doctor.check_index(parent, ish)
-        assert "without refreshing" not in caplog.text
+        assert caplog.text == ""
         assert checks[0].detail == f"{parent}: 2 chunks in 2 files."
-
-    def test_a_stale_status_keeps_nothing(self, parent: Path) -> None:
-        self._keep(parent / "a")
-        self._keep(parent / "b", updated=time.time() - heartbeat.STALE_SECONDS - 1)
-        with Ish(parent, settings=Settings(git=False)) as ish:
-            assert ish.keepers().unkept == [parent / "b"]
 
     def test_index_refreshes_each_tree_and_waits_for_each(
         self, parent: Path, caplog
     ) -> None:
-        """The count of a kept tree was the one from before its refresh."""
-        self._keep(parent / "a")
+        """The count was the one from before the refresh."""
         for name in ("a", "b"):
             (parent / name / "late.py").write_text("def late():\n    pass\n")
         settings = Settings(git=False, refresh=True)
         with Ish(parent, settings=settings) as ish, caplog.at_level("WARNING"):
             assert ish.index() == 4
-        assert not heartbeat.nudge_for(parent / "a").exists()
         assert caplog.text == ""
-
-    def test_a_read_of_a_kept_tree_nudges_nothing(self, parent: Path) -> None:
-        self._keep(parent / "a")
-        with Ish(parent / "a", settings=Settings(git=False)) as ish:
-            ish.refresh()
-        assert not heartbeat.nudge_for(parent / "a").exists()
 
 
 class TestSharedSession:
@@ -531,49 +502,17 @@ class TestWarmUp:
             ish.close()
 
 
-class TestKeptByAServer:
-    """Verify the session leaves the refresh to ish-daemon when one keeps the tree."""
+class TestAStoredIndex:
+    """Verify that the daemon alone refreshes an index on the disk."""
 
-    @staticmethod
-    def _stored(project: Path) -> Ish:
-        """Return a session that reads the index on disk, as a server writes it."""
-        return Ish(project, settings=Settings(git=False))
-
-    @staticmethod
-    def _keep(project: Path, **more) -> heartbeat.Status:
-        fields: dict = {"tree": project.resolve(), "pid": 4242, "updated": time.time()}
-        fields.update(more)
-        status = heartbeat.Status(**fields)
-        heartbeat.write(heartbeat.status_for(project), status)
-        return status
-
-    def test_a_refresh_of_a_kept_tree_asks_the_daemon(
-        self, project: Path, offline
-    ) -> None:
-        with self._stored(project) as ish:
+    def test_a_refresh_asks_the_daemon(self, project: Path, offline) -> None:
+        with Ish(project, settings=Settings(git=False)) as ish:
             held = ish.index()
-        self._keep(project)
         local = bootstrap.build_daemon()
         local.asked.clear()
-        with self._stored(project) as ish:
-            assert ish.kept_by() is not None
+        with Ish(project, settings=Settings(git=False)) as ish:
             assert ish.refresh() == held > 0
         assert local.asked == [[project]]
-
-    def test_a_stale_server_is_read_past(self, project: Path, offline) -> None:
-        self._keep(project, updated=0.0)
-        with self._stored(project) as ish:
-            assert ish.kept_by() is None
-            assert ish.index() > 0
-
-    def test_the_status_names_what_the_server_does(
-        self, project: Path, offline
-    ) -> None:
-        self._keep(project, refreshing="Embedded 8 of 16 chunks")
-        kept = self._stored(project).kept_by()
-        assert kept is not None
-        assert kept.refreshing == "Embedded 8 of 16 chunks"
-        assert kept.pid == 4242
 
     def test_held_counts_without_refreshing(self, project: Path, offline) -> None:
         with _ish(project) as ish:
@@ -593,51 +532,41 @@ class TestKeptByAServer:
         with _ish(project) as ish:
             ish.index()
             ish.search("configure")
-            ish.kept_by()
             ish.status()
             ish.scan()
         assert asked == [project.resolve()]
 
-    def test_this_process_is_not_a_server(self, project: Path, offline) -> None:
-        assert _ish(project).kept_by() is None
 
-    def test_a_link_in_the_place_of_the_folder_names_no_server(self, project) -> None:
-        """An open session raised a KeyError, because the path led elsewhere."""
-        with _ish(project) as ish:
-            assert ish.kept_by() is None
-            moved = project.with_name("moved")
-            project.rename(moved)
-            project.symlink_to(moved, target_is_directory=True)
-            assert ish.kept_by() is None
+class TestAnIndexInMemoryBesideADaemon:
+    """A session with no cache left its index to a daemon that cannot fill it.
 
-
-class TestAnIndexInMemoryBesideAServer:
-    """A session with no cache left its index to a server that cannot fill it.
-
-    The index is in the memory of the session, and a server writes the
+    The index is in the memory of the session, and a daemon writes the
     stored index alone. The session held no chunk and found nothing.
     """
 
     @pytest.fixture()
     def kept(self, project: Path, offline) -> Path:
-        TestKeptByAServer._keep(project, refreshing="Embedded 8 of 16 chunks")
-        return project.resolve()
+        """Return a tree whose stored index the daemon builds now."""
+        tree, daemon = project.resolve(), daemon_of_the_test()
+        daemon.runs()
+        daemon.says[tree] = TreeState(tree, Phase.REFRESHING)
+        return tree
 
-    def test_no_server_keeps_it(self, kept: Path) -> None:
-        assert Ish(kept, settings=Settings(git=False)).kept_by() is not None
+    def test_only_a_stored_index_waits_for_it(self, kept: Path) -> None:
+        said = Ish(kept, settings=Settings(git=False)).no_index()
+        assert said == no_index(kept, building=True)
         with _ish(kept) as ish:
-            assert ish.kept_by() is None
-            assert ish.keepers() == heartbeat.Keepers({kept: None}, in_memory=True)
+            assert ish.no_index() is None
 
     def test_a_question_reads_the_tree(self, kept: Path) -> None:
         with _ish(kept) as ish:
             assert ish.search("configure")
             assert ish.held() > 0
 
-    def test_index_nudges_no_server(self, kept: Path) -> None:
+    def test_index_asks_no_daemon(self, kept: Path) -> None:
         with _ish(kept) as ish:
             assert ish.index() > 0
-        assert not heartbeat.nudge_for(kept).exists()
+        assert daemon_of_the_test().asked == []
 
     def test_index_brings_it_up_to_date_and_stores_nothing(
         self, kept: Path, tmp_path: Path, monkeypatch
@@ -656,12 +585,13 @@ class TestAnIndexInMemoryBesideAServer:
             ) as search:
                 search.build_index(below)
         files = sorted(data.rglob("*"))
+        daemon_of_the_test().asked.clear()
         with _ish(kept) as ish:
             held = ish.index()
             (kept / "late.py").write_text("def late():\n    pass\n")
             assert ish.index() == ish.held() == held + 1
         assert sorted(data.rglob("*")) == files
-        assert not heartbeat.nudge_for(kept).exists()
+        assert daemon_of_the_test().asked == []
 
 
 class TestAsk:
@@ -1746,7 +1676,6 @@ class TestPlaces:
     def test_a_folder_with_nothing_stored_warns_and_finds_nothing(
         self, world, caplog
     ) -> None:
-        from dataclasses import replace
 
         settings = replace(
             world.settings,
@@ -1830,7 +1759,6 @@ class TestATreeOnAServer:
     @pytest.mark.parametrize("federate", [True, False])
     def test_the_status_names_the_trees_the_search_reads(self, world, federate):
         """A status that names a tree the search leaves out reads as more."""
-        from dataclasses import replace
 
         settings = replace(world.settings, federate=federate)
         with Ish(world.project, settings=settings) as ish:
@@ -1999,43 +1927,111 @@ class TestAReadBuildsNoIndex:
     def test_a_run_in_memory_reads_nothing_beside(self, project: Path) -> None:
         assert _ish(project).reads_beside() is False
 
-    def test_a_tree_that_ish_serve_keeps_is_being_built(
+    @pytest.mark.parametrize("phase", [Phase.WAITING, Phase.REFRESHING])
+    def test_a_tree_that_the_daemon_builds_says_so(
+        self, ish: Ish, phase: Phase
+    ) -> None:
+        """The text asked for a second build while the daemon ran the first."""
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        # The index of a path of the watch list holds each folder in it.
+        for tree in (ish.path, ish.path.parent):
+            daemon.says = {tree: TreeState(tree, phase)}
+            assert ish.no_index() == no_index(ish.path, building=True)
+        assert "The ish daemon builds it now." in (ish.no_index() or "")
+        assert daemon.asked == []
+
+    def test_a_tree_on_a_server_names_the_command_that_asks_the_server(self) -> None:
+        """Only a refresh reads such a tree, so ``ish index`` cannot take it."""
+        of_the_user(Settings(sources=("specs=svn://svn.example.invalid/hw",)))
+        (root,) = bootstrap.source_roots(load_settings(projects=False))
+        root.mkdir(parents=True, exist_ok=True)
+        with Ish(root) as ish:
+            said = ish.no_index() or ""
+        assert said == no_index(root, on_a_server=True)
+        assert f"ish --refresh {root}" in said
+
+    def test_a_tree_that_the_daemon_does_not_build_says_what_to_run(
         self, ish: Ish, monkeypatch
     ) -> None:
-        """The text asked for a second build while the server ran the first."""
-        from ish.application.freshness import no_index
-
-        status = heartbeat.Status(tree=ish.path, pid=7, updated=time.time())
-        monkeypatch.setattr(Ish, "kept_by", lambda self: status)
-        assert ish.no_index() == no_index(ish.path, building=True)
-        assert "ish-daemon is building it" in (ish.no_index() or "")
-        # The index of a path of the list holds each folder in it.
-        above = replace(status, tree=ish.path.parent)
-        monkeypatch.setattr(Ish, "kept_by", lambda self: above)
-        assert ish.no_index() == no_index(ish.path, building=True)
-
-    def test_a_new_folder_in_a_path_that_the_daemon_keeps_is_not_being_built(
-        self, ish: Ish, project: Path, monkeypatch
-    ) -> None:
-        """The text said that ish-daemon builds it, and no program did."""
-        from ish.application.freshness import no_index
-
-        beside = project.parent / "beside"
-        beside.mkdir()
-        (beside / "b.py").write_text("def b():\n    pass\n")
-        settings = Settings(git=False, cache_dir=str(ish.cache))  # type: ignore[attr-defined]
-        with Ish(beside, settings=settings) as other:
-            other.index()
-        for keeper in (project.parent, beside):
-            status = heartbeat.Status(tree=keeper, pid=7, updated=time.time())
-            monkeypatch.setattr(Ish, "kept_by", lambda self, found=status: found)
-            said = ish.no_index() or ""
-            assert said == no_index(ish.path)
-        # The daemon builds the first index of another checkout now.
-        checkout = project.parent.parent / "checkout"
-        status = heartbeat.Status(tree=checkout, pid=7, updated=time.time())
-        monkeypatch.setattr(Ish, "kept_by", lambda self: status)
+        """The text said that the daemon builds it, and no program did."""
+        daemon = daemon_of_the_test()
         assert ish.no_index() == no_index(ish.path)
+        assert not daemon.starts
+        daemon.runs()
+        above, beside = ish.path.parent, ish.path.with_name("beside")
+        failed = Problem(ProblemKind.CRASH)
+        for state in (
+            TreeState(beside, Phase.REFRESHING),
+            TreeState(ish.path / "src", Phase.REFRESHING),
+            TreeState(ish.path, problem=failed),
+            # An index above that is there does not hold this folder.
+            TreeState(above, Phase.REFRESHING, checked=1.0),
+        ):
+            daemon.says = {state.tree: state}
+            assert ish.no_index() == no_index(ish.path)
+        # The daemon builds the index of the checkout above, and not of this one.
+        daemon.says = {above: TreeState(above, Phase.REFRESHING)}
+        git = ish.path / ".git"
+        monkeypatch.setattr(bootstrap, "repository_identity", lambda root: (git, root))
+        assert ish.no_index() == no_index(ish.path)
+
+    def test_a_daemon_that_starts_is_asked_at_once(self, ish: Ish) -> None:
+        """Only one that gives no answer gets a rest."""
+        assert ish.no_index() == no_index(ish.path)
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says = {ish.path: TreeState(ish.path, Phase.REFRESHING)}
+        assert ish.no_index() == no_index(ish.path, building=True)
+
+    def test_a_daemon_that_no_program_can_call_is_not_asked(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        """Each search waited 5 s for a socket that never comes."""
+        record = DaemonRecord("a", 42, "1", "/venv", Path("/d"), 5.5, "person")
+        found = [replace(record, obstacle="long"), record]
+        monkeypatch.setattr(bootstrap, "read_daemon", lambda: found[0])
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says = {ish.path: TreeState(ish.path, Phase.REFRESHING)}
+        assert ish.no_index() == no_index(ish.path)
+        # The daemon tries again, and writes a record with no obstacle.
+        found.pop(0)
+        assert ish.no_index() == no_index(ish.path, building=True)
+
+    def test_a_record_that_nobody_can_read_ends_no_search(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        def read() -> DaemonRecord:
+            raise Unreachable("denied", Path("/d/daemon.json"))
+
+        monkeypatch.setattr(bootstrap, "read_daemon", read)
+        assert ish.no_index() == no_index(ish.path)
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says = {ish.path: TreeState(ish.path, Phase.REFRESHING)}
+        assert ish.no_index() == no_index(ish.path, building=True)
+
+    def test_a_daemon_that_does_not_answer_is_not_asked_again_at_once(
+        self, ish: Ish, monkeypatch
+    ) -> None:
+        """A window asks each second, and each call waited for its timeout."""
+        calls: list[int] = []
+        now = [1000.0]
+        monkeypatch.setattr(api.time, "time", lambda: now[0])
+
+        def build(*_given, **_more):
+            calls.append(1)
+            daemon = LocalDaemon()
+            daemon.absent = NoDaemon(Absence.SILENT)
+            return daemon
+
+        monkeypatch.setattr(bootstrap, "build_daemon", build)
+        assert ish.no_index() == ish.no_index() == no_index(ish.path)
+        assert len(calls) == 1
+        now[0] += HEARD_SECONDS
+        assert ish.no_index() == no_index(ish.path)
+        assert len(calls) == 2
 
 
 class TestATreeBesideAnIndexedPlace:

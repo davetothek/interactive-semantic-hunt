@@ -40,7 +40,7 @@ from ish.application.refresh import Misconfigured
 from ish.application.slots import LONG_SECONDS, SECOND_SECONDS, STEP_SECONDS
 from ish.application.watching import IN_USE_SECONDS, PARKED_SECONDS, WAITS
 from ish.domain.stamp import FileStamp
-from tests.kept_paths import at_once
+from tests.local_daemon import at_once
 
 ONE, TWO, SUB = Path("/p/one"), Path("/p/two"), Path("/p/one/sub")
 THREE = Path("/p/three")
@@ -62,10 +62,10 @@ class FakeIndexer:
         path: Path,
         *,
         create: bool = False,
-        checkouts: bool = False,
+        watched: bool = False,
         stops: Stops = never,
     ) -> Plan | None:
-        self.asked.append((path, create, checkouts))
+        self.asked.append((path, create, watched))
         plan = self.plans[path]
         if isinstance(plan, Exception):
             raise plan
@@ -179,6 +179,10 @@ class Kept:
         self.wall += seconds
         return self.work()
 
+    def known(self) -> set[Path]:
+        """Return each index that a program hears of."""
+        return {state.tree for state in self.keeping.states()}
+
     def state(self, tree: Path = ONE) -> TreeState:
         (state,) = self.board.states([tree])
         return state
@@ -224,17 +228,17 @@ class TestWhatRuns:
         assert kept.work() == [ONE, SUB]
         assert kept.indexer.asked == [(ONE, True, True)]
         assert [job.create for job in kept.indexer.jobs] == [True, True]
-        assert kept.keeping.plans() == {ONE: plan(ONE, ONE, SUB)}
+        assert kept.known() == {ONE, SUB}
 
     def test_nothing_runs_with_no_path(self, kept: Kept) -> None:
         assert kept.keeping.turn() is False
 
     def test_each_plan_comes_before_the_first_round(self, kept: Kept) -> None:
-        """A client sees at once which paths have a keeper."""
+        """A client sees at once which indexes the daemon keeps."""
         kept.keep(plan(ONE), plan(TWO))
         kept.keeping.turn()
         kept.keeping.turn()
-        assert set(kept.keeping.plans()) == {ONE, TWO}
+        assert kept.known() == {ONE, TWO}
         assert kept.indexer.jobs == []
 
     def test_a_round_comes_again_on_the_interval_of_its_index(self, kept: Kept) -> None:
@@ -257,7 +261,7 @@ class TestWhatRuns:
         with caplog.at_level(logging.INFO, logger="ish"):
             kept.keep(plan(SUB), plan(ONE))
             assert ONE in kept.work()
-        assert set(kept.keeping.plans()) == {ONE}
+        assert kept.known() == {ONE}
         assert not [job for job in kept.indexer.jobs if job.create and _is_sub(job)]
         assert caplog.text.count(f"{SUB} is inside another path") == 1
         kept.indexer.asked.clear()
@@ -267,7 +271,7 @@ class TestWhatRuns:
     def test_a_worktree_inside_its_main_checkout_is_kept_by_itself(
         self, kept: Kept
     ) -> None:
-        """The plan of the main checkout names it only once it has an index."""
+        """The plan of the main checkout never names it."""
         deep, git = SUB / "deep", Path("/p/one/.git")
         kept.keep(
             plan(ONE, identity=(git, ONE)),
@@ -275,7 +279,7 @@ class TestWhatRuns:
             plan(deep, identity=(git, SUB)),
         )
         assert set(kept.work()) == {ONE, SUB}
-        assert set(kept.keeping.plans()) == {ONE, SUB}
+        assert kept.known() == {ONE, SUB}
         assert [job.create for job in kept.indexer.jobs if _is_sub(job)] == [True]
 
     def test_a_link_inside_another_path_that_leads_out_of_it_is_kept(
@@ -285,7 +289,7 @@ class TestWhatRuns:
         kept.indexer.plans = {ONE: plan(ONE), SUB: plan(TWO)}
         kept.keeping.keep([ONE, SUB])
         assert kept.work() == [ONE, TWO]
-        assert set(kept.keeping.plans()) == {ONE, SUB}
+        assert kept.known() == {ONE, TWO}
         assert set(kept.after(30)) == {ONE, TWO}
 
     def test_a_path_is_planned_on_its_own_interval(self, kept: Kept) -> None:
@@ -465,7 +469,7 @@ class TestAFailure:
         kept.indexer.plans[ONE] = OSError("disk gone")
         assert kept.after(30) == [ONE]
         assert f"Cannot refresh {ONE}: " in caplog.text
-        assert ONE in kept.keeping.plans()
+        assert ONE in kept.known()
 
     def test_a_request_outlives_a_plan_that_fails(self, kept: Kept) -> None:
         kept.keep(plan(ONE, interval=0.0))
@@ -487,7 +491,7 @@ class TestAPathThatIsGone:
         back = kept.indexer.plans[ONE]
         kept.indexer.plans[ONE] = None
         assert kept.after(30) == [TWO]
-        assert set(kept.keeping.plans()) == {TWO}
+        assert kept.known() == {TWO}
         assert f"{ONE}: it is not a directory." in caplog.text
         kept.indexer.plans[ONE] = back
         assert ONE in kept.after(30)
@@ -511,7 +515,7 @@ class TestTheWatchList:
         assert kept.loop(LIST_SECONDS - 1) == []
         # The path that stays gets no round of its own for the change.
         assert kept.loop(1) == [TWO]
-        assert set(kept.keeping.plans()) == {ONE, TWO}
+        assert kept.known() == {ONE, TWO}
 
     def test_a_path_that_left_gets_no_plan_and_no_round(self, kept: Kept) -> None:
         kept.keep(plan(ONE), plan(TWO))
@@ -520,17 +524,17 @@ class TestTheWatchList:
         assert kept.loop(LIST_SECONDS) == [TWO]
         asked = len(kept.indexer.asked)
         assert kept.loop(LIST_SECONDS) == [TWO]
-        assert set(kept.keeping.plans()) == {TWO}
+        assert kept.known() == {TWO}
         assert [path for path, *_ in kept.indexer.asked[asked:]] == [TWO]
 
     def test_a_request_for_a_path_that_left_does_nothing(self, kept: Kept) -> None:
-        """The thread of the status files can ask between the plan and the list."""
+        """Another thread can ask between the plan and the list."""
         kept.keep(plan(ONE), plan(TWO))
         kept.loop(0)
         kept.keeping.ask(ONE)
         kept.lists(plan(TWO))
         assert kept.loop(LIST_SECONDS) == [TWO]
-        assert set(kept.keeping.plans()) == {TWO}
+        assert kept.known() == {TWO}
         # A path that comes back is new again, and one that is gone waits.
         kept.lists(plan(ONE), plan(TWO))
         kept.indexer.plans[ONE] = None
@@ -545,7 +549,7 @@ class TestTheWatchList:
         assert kept.loop(0) == [ONE]
         kept.lists(plan(SUB))
         assert kept.loop(LIST_SECONDS) == [SUB]
-        assert set(kept.keeping.plans()) == {SUB}
+        assert kept.known() == {SUB}
 
     def test_a_list_that_stays_the_same_plans_no_path_inside_another_one(
         self, kept: Kept
@@ -564,7 +568,7 @@ class TestTheWatchList:
         kept.loop(0)
         kept.lists()
         assert kept.loop(LIST_SECONDS) == []
-        assert kept.keeping.plans() == {}
+        assert kept.known() == set()
         kept.lists(plan(TWO))
         assert kept.loop(LIST_SECONDS) == [TWO]
 
@@ -697,29 +701,6 @@ class TestAnIndexThatAnotherProgramHolds:
         kept.leaves(ONE, Progress(HELD))
         assert kept.after(30) == [ONE]
         assert kept.after(1) == [ONE]
-
-
-class TestAnIndexToLeave:
-    def test_a_round_that_leaves_one_says_so_in_each_plan(self, kept: Kept) -> None:
-        """A newer ish took the index after the plan."""
-        kept.keep(plan(ONE, ONE, SUB), plan(TWO))
-        kept.leaves(SUB, Progress(LEFT, left={SUB: "why"}))
-        kept.work()
-        assert {path: of.left for path, of in kept.keeping.plans().items()} == {
-            ONE: {SUB: "why"},
-            TWO: {},
-        }
-
-    def test_it_stays_while_another_program_holds_it(self, kept: Kept) -> None:
-        kept.keep(plan(ONE, left={ONE: "why"}))
-        kept.leaves(ONE, Progress(HELD))
-        kept.work()
-        assert kept.keeping.plans()[ONE].left == {ONE: "why"}
-
-    def test_a_round_that_refreshes_it_ends_that(self, kept: Kept) -> None:
-        kept.keep(plan(ONE, left={ONE: "why"}))
-        kept.work()
-        assert kept.keeping.plans()[ONE].left == {}
 
 
 class TestTheBoard:

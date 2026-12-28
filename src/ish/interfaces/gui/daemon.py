@@ -22,14 +22,13 @@ from ish.application.freshness import Heard, ago, no_daemon, old_service
 from ish.application.ports.daemon import Absence, DaemonState, NoDaemon
 from ish.application.problems import text_of
 from ish.interfaces import daemon_control as control
-from ish.interfaces import doctor, places
+from ish.interfaces import doctor
 from ish.interfaces import install as installs
-from ish.interfaces import service as services
 from ish.interfaces.format import cut_left
 from ish.interfaces.gui.home import Home, labelled, tilde
 from ish.interfaces.installed import version
 from ish.interfaces.places import short_path
-from ish.interfaces.vocabulary import starter_words, state_in_daemon, state_line
+from ish.interfaces.vocabulary import starter_words
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import ConfigError
 
@@ -73,6 +72,8 @@ class DaemonCard:
         self.state: DaemonState | None = None
         # The paths of watch_trees, as the last read found them.
         self.watched: list[Path] = []
+        # What the daemon does with each one, as ``watched_line()`` says it.
+        self._said: dict[Path, str] = {}
         self._at_login = False
         # Whether a button of the card starts or ends the daemon now.
         self._acts = False
@@ -184,11 +185,12 @@ class DaemonCard:
         """Read the list of trees and the service of the login, and show each."""
         loop = asyncio.get_running_loop()
         try:
-            self.watched, login = await self.home.lister.submit(loop, self._read)
+            self._said, login = await self.home.lister.submit(loop, self._read)
         except Exception as exc:
             self.login.set_text(f"Cannot read the list of trees: {exc}")
             self.login.disable()
             return
+        self.watched = list(self._said)
         # An unreadable service says why in its detail.
         why = "" if login.installed else login.detail
         self._at_login = login.installed and login.current
@@ -198,8 +200,13 @@ class DaemonCard:
         self._show_card()
         self._show_watched()
 
-    def _read(self) -> tuple[list[Path], installs.State]:
-        return services.watched(), self._service.state()
+    def _read(self) -> tuple[dict[Path, str], installs.State]:
+        states = () if self.heard is None else self.heard.states.values()
+        now = time.time()
+        said = {
+            tree: control.watched_line(tree, states, now) for tree in control.watched()
+        }
+        return said, self._service.state()
 
     def _show_card(self) -> None:
         """Say whether a daemon runs, which one, and what stopped its last work."""
@@ -260,7 +267,7 @@ class DaemonCard:
                 ui.label(cut_left(short_path(tree), PATH_CELLS)).classes(
                     "font-mono ish-line"
                 ).tooltip(str(tree))
-                ui.label(tilde(self._said_of(tree))).classes("ish-muted text-sm").mark(
+                ui.label(tilde(self._said[tree])).classes("ish-muted text-sm").mark(
                     "watched-state"
                 )
             refresh = ui.button(
@@ -275,15 +282,6 @@ class DaemonCard:
             labelled(remove, f"Stop watching {tree.name}").tooltip(
                 "Stop watching it"
             ).mark("watched-remove")
-
-    def _said_of(self, tree: Path) -> str:
-        """Return what the daemon said last of the index of *tree*."""
-        if not tree.is_dir():
-            return places.GONE
-        state = None if self.heard is None else self.heard.states.get(tree)
-        if state is None:
-            return "No word of the ish daemon about this folder"
-        return state_line(state, state_in_daemon(state), time.time())
 
     # ------------------------------------------------------------------
     # What a person changes
@@ -355,7 +353,7 @@ class DaemonCard:
                 watch_list.add(Path(tree))
             for tree in remove:
                 watch_list.remove(Path(tree))
-            return watch_list.trees(), services.daemon_runs()
+            return watch_list.trees(), control.daemon_runs()
 
         try:
             trees, runs = await self.home.lister.submit(loop, change)
@@ -366,7 +364,7 @@ class DaemonCard:
         else:
             self.home.show_option("watch_trees", tuple(str(t) for t in trees))
             if runs:
-                self._say(services.TAKES_IT)
+                self._say(control.TAKES_IT)
             changed = True
         self.watch_path.set_value("")
         await self.show()

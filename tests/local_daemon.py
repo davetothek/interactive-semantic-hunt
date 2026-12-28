@@ -73,15 +73,14 @@ class TestIndexer:
         path: Path,
         *,
         create: bool = False,
-        checkouts: bool = False,
+        watched: bool = False,
         stops: Stops = never,
     ) -> Plan | None:
         trees, identities = bootstrap.plan_refresh(
             self._settings,
             path,
-            checkouts=checkouts,
             create=create,
-            whole=not checkouts,
+            whole=not watched,
         )
         owners = tuple(Owner(tree, identities.get(tree)) for tree in trees)
         return Plan(path, owners, bootstrap.repository_identity(path))

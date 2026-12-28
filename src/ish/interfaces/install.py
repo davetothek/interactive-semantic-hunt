@@ -23,7 +23,6 @@ from typing import Any
 
 from ish import bootstrap, programs
 from ish.application.ports.service_manager import ServiceError
-from ish.interfaces import service as services
 
 CLIENTS = Path(__file__).parent / "clients"
 
@@ -379,11 +378,9 @@ class Service(Target):
     def __init__(
         self,
         manager: Any = None,
-        trees: Callable[[], Sequence[Path]] = services.watched,
         environ: Mapping[str, str] | None = None,
     ) -> None:
         self._given = manager
-        self._trees = trees
         self._environ = os.environ if environ is None else environ
 
     def _manager(self) -> Any:
@@ -407,10 +404,6 @@ class Service(Target):
         ]
 
     def install(self) -> list[str]:
-        if not self._trees():
-            raise InstallError(
-                "Add a folder first, which the service keeps current: ish watch PATH"
-            )
         try:
             self._manager().install(self._environ.get("PATH", ""))
         except ServiceError as exc:

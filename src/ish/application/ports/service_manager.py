@@ -48,10 +48,6 @@ class ServiceManager(Starter, Protocol):
         """Stop the service, and remove it."""
         ...
 
-    def stop(self) -> None:
-        """Stop the service now. It starts again at the next login."""
-        ...
-
     def restart(self) -> None:
         """Start the service again, so it reads its settings again."""
         ...

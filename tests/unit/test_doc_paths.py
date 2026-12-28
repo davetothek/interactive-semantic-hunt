@@ -121,6 +121,29 @@ def test_every_outside_name_is_still_named() -> None:
     assert set(OUTSIDE) <= named, sorted(set(OUTSIDE) - named)
 
 
+# Names of the daemon that no command, option, or program has.
+_GONE = re.compile(r"\bish[- ]serve\b|\bish service\b|\bserve_trees\b")
+# It finds the service of an older release by its name, and removes it.
+_FINDS_THE_OLD_SERVICE = "src/ish/adapters/service_manager/_manager.py"
+
+
+def test_no_shipped_text_names_the_daemon_in_an_old_way() -> None:
+    """A person would run a command that is gone. A changelog tells the history."""
+    tops = ("src/", "docs/", "contrib/", ".claude/", "README.md")
+    found = []
+    for name in FILES:
+        if not name.startswith(tops) or name.endswith("CHANGELOG.md"):
+            continue
+        text = (ROOT / name).read_bytes().decode(errors="replace")
+        if name == ".claude/CLAUDE.md":
+            # The evidence says what a measurement ran.
+            text = text.split("\n## The evidence\n")[0]
+        if _GONE.search(text) and name != _FINDS_THE_OLD_SERVICE:
+            found.append(name)
+    assert found == []
+    assert _GONE.findall((ROOT / _FINDS_THE_OLD_SERVICE).read_text()) == ["ish-serve"]
+
+
 def test_a_stale_name_is_caught() -> None:
     assert not _exists("src/ish/adapters/parser/markup.py", FILES)
     assert _exists("_sections.py", FILES)

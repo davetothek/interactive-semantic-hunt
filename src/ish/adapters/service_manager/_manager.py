@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from ish import programs
-from ish.application.ports.service_manager import ServiceError, ServiceState
+from ish.application.ports.service_manager import ServiceError
 
 NAME = "ish-daemon"
 
@@ -26,7 +26,7 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 
 class Manager:
-    """Install, start, stop, and read one service, the way one system does."""
+    """Hold the command line of the service, and run the commands of one system."""
 
     def __init__(
         self,
@@ -61,28 +61,3 @@ class Manager:
             said = (done.stderr or done.stdout).strip()
             raise ServiceError(f"{' '.join(words)} failed: {said}")
         return done.stdout if done.returncode == 0 else ""
-
-    def install(self, path: str) -> None:
-        """Install the service with *path* as its PATH, and start it."""
-        raise NotImplementedError
-
-    def uninstall(self) -> None:
-        """Stop the service, and remove it."""
-        raise NotImplementedError
-
-    def start(self) -> None:
-        """Start the service now."""
-        raise NotImplementedError
-
-    def stop(self) -> None:
-        """Stop the service now. It starts again at the next login."""
-        raise NotImplementedError
-
-    def restart(self) -> None:
-        """Start the service again, so it reads its settings again."""
-        self.stop()
-        self.start()
-
-    def state(self) -> ServiceState:
-        """Return whether the service is installed, enabled, and running."""
-        raise NotImplementedError

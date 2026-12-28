@@ -181,6 +181,35 @@ def _readable[**P, R](
     return call
 
 
+def _in_one_state[**P, R](
+    method: Callable[Concatenate["Queries", P], R],
+) -> Callable[Concatenate["Queries", P], R]:
+    """Run each statement of a method on one state of the index.
+
+    Another process can commit between two statements. A file that it writes again
+    has other ids then, so a chunk that the first statement found is gone at the
+    second. A transaction gives every read one state. One that is open already
+    does too, and its owner ends it. Under WAL the open read blocks no writer, and
+    no writer blocks it.
+    """
+
+    @wraps(method)
+    def call(store: "Queries", *args: P.args, **kwargs: P.kwargs) -> R:
+        with store._lock:
+            begins = not store._db.in_transaction
+            # An interrupt can arrive as BEGIN returns, or as a context manager
+            # starts or ends. So begin inside the try, with no manager.
+            try:
+                if begins:
+                    store._db.execute("BEGIN")
+                return method(store, *args, **kwargs)
+            finally:
+                if begins:
+                    store._db.rollback()
+
+    return call
+
+
 class Queries:
     """Read the chunks and the vectors of one index over an open connection.
 
@@ -383,6 +412,7 @@ class Queries:
             lexical=self._lexical,
         )
 
+    @_in_one_state
     def _lexical(
         self, query_text: str, limit: int, keep: ResultFilter = None
     ) -> list[Chunk]:
@@ -393,45 +423,32 @@ class Queries:
         in_view = file_test(keep)
         answers: dict[str, bool] = {}
         kept: list[Chunk] = []
-        with self._lock:
-            # Another process can commit between two statements, and a
-            # transaction gives every read one state of the index. One that
-            # is open already does too, and its owner ends it. Under WAL the
-            # open read blocks no writer, and no writer blocks it.
-            begins = not self._db.in_transaction
-            # An interrupt can arrive as BEGIN returns, or as a context
-            # manager starts or ends. So begin inside the try, and close the
-            # pages and end the transaction in a finally, with no manager.
+        # Close the pages before the transaction ends. A statement that is still
+        # open holds the state past its end. Do so in a finally, with no manager,
+        # because an interrupt can arrive as a manager starts or ends.
+        try:
+            pages = self._best_first(query_text, max(limit, DETAIL_BATCH))
             try:
-                if begins:
-                    self._db.execute("BEGIN")
-                # Close the pages before the transaction ends. A statement
-                # that is still open holds the state past its end.
-                pages = self._best_first(query_text, max(limit, DETAIL_BATCH))
-                try:
-                    # Read in pages and stop at the limit, so a filter that
-                    # rejects most rows still finds a full page behind them.
-                    for row in itertools.chain.from_iterable(pages):
-                        if in_view is not None:
-                            name = str(row[0])
-                            if name not in answers:
-                                answers[name] = in_view(self._path_of(name))
-                            if not answers[name]:
-                                continue
-                        chunk = self._to_chunk(row)
-                        if keep is None or keep(chunk):
-                            kept.append(chunk)
-                            if len(kept) == limit:
-                                break
-                finally:
-                    pages.close()
-            except sqlite3.OperationalError as exc:
-                # A damaged lexical index must not fail the whole query.
-                log.debug("Lexical search skipped: %s", exc)
-                return []
+                # Read in pages and stop at the limit, so a filter that
+                # rejects most rows still finds a full page behind them.
+                for row in itertools.chain.from_iterable(pages):
+                    if in_view is not None:
+                        name = str(row[0])
+                        if name not in answers:
+                            answers[name] = in_view(self._path_of(name))
+                        if not answers[name]:
+                            continue
+                    chunk = self._to_chunk(row)
+                    if keep is None or keep(chunk):
+                        kept.append(chunk)
+                        if len(kept) == limit:
+                            break
             finally:
-                if begins:
-                    self._db.rollback()
+                pages.close()
+        except sqlite3.OperationalError as exc:
+            # A damaged lexical index must not fail the whole query.
+            log.debug("Lexical search skipped: %s", exc)
+            return []
 
         return kept
 
@@ -518,6 +535,7 @@ class Queries:
             scores[positions[stem]] += hits[stem]["score"]
         return identifiers, scores
 
+    @_in_one_state
     def _semantic(
         self, query_vector: Sequence[float], top: int, keep: ResultFilter = None
     ) -> list[Match]:
@@ -621,6 +639,9 @@ class Queries:
     def _scored_matrix(self, width: int):
         """Return the chunk ids and their vectors as one matrix.
 
+        ``_semantic()`` calls it inside its transaction, so each read here is of
+        one state of the index.
+
         Build it once and keep it, because a query changes only the
         vector it is multiplied by. Build it again when this store has
         written since, or when another connection has committed. Map the
@@ -633,40 +654,30 @@ class Queries:
         nothing. So bring a matrix that lacks a row up to date after each
         commit to the store of vectors, and never write it to the file.
         """
-        with self._lock:
-            token = self._token()
-            cache = self._matrix_cache
-            if cache is not None and cache.current(token):
-                return cache.matrix.identifiers, cache.matrix.vectors
+        token = self._token()
+        cache = self._matrix_cache
+        if cache is not None and cache.current(token):
+            return cache.matrix.identifiers, cache.matrix.vectors
 
-            # Read the stamp, the proof, and the rows in one state of the
-            # index. Begin inside the try, as ``_lexical`` does.
-            begins = not self._db.in_transaction
-            held = None
-            read = False
-            try:
-                if begins:
-                    self._db.execute("BEGIN")
-                stamp = self._stamp()
-                proof = self._proof()
-                rows = self._count_rows()
-                found = self._matrix_file.map(width, stamp, rows)
-                if found is None:
-                    held = self._updatable(width, proof)
-                if held is not None:
-                    found = self._updated(held, width)
-                elif found is None:
-                    found = self._read(width)
-                    read = True
-            finally:
-                if begins:
-                    self._db.rollback()
+        held = None
+        read = False
+        stamp = self._stamp()
+        proof = self._proof()
+        rows = self._count_rows()
+        found = self._matrix_file.map(width, stamp, rows)
+        if found is None:
+            held = self._updatable(width, proof)
+        if held is not None:
+            found = self._updated(held, width)
+        elif found is None:
+            found = self._read(width)
+            read = True
 
-            whole = len(found.identifiers) == rows
-            if held is not None or read:
-                self._matrix_made(stamp, found, whole=whole, anew=read)
-            self._matrix_cache = _Kept(token, found, proof, whole)
-            return found.identifiers, found.vectors
+        whole = len(found.identifiers) == rows
+        if held is not None or read:
+            self._matrix_made(stamp, found, whole=whole, anew=read)
+        self._matrix_cache = _Kept(token, found, proof, whole)
+        return found.identifiers, found.vectors
 
     def _matrix_made(
         self, stamp: tuple[int, int], made: Matrix, *, whole: bool, anew: bool

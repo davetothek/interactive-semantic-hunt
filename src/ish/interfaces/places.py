@@ -288,15 +288,9 @@ def _silence(exc: BaseException) -> str:
 # ----------------------------------------------------------------------
 
 
-def listed(
-    recent: Sequence[str], served: Sequence[Path], live: Sequence[Path]
-) -> list[Path]:
-    """Return the trees of this machine once each: the recent, the kept, the served."""
-    trees: list[Path] = []
-    for tree in [*(Path(t) for t in recent), *served, *live]:
-        if tree not in trees:
-            trees.append(tree)
-    return trees
+def listed(recent: Sequence[str], watched: Sequence[Path]) -> list[Path]:
+    """Return the trees of this machine once each: the recent, then the watched."""
+    return list(dict.fromkeys([*map(Path, recent), *watched]))
 
 
 @dataclass(frozen=True)
@@ -402,38 +396,29 @@ def _write(file: Path, trees: Sequence[str]) -> list[str]:
 
 
 class Known(NamedTuple):
-    """The trees that the service names, and why some of them are missing.
+    """The trees of ``watch_trees``, and why they are missing.
 
-    *served* are the trees of ``watch_trees``, and *live* those that a
-    live server keeps. *unread* is one sentence, or empty.
+    *unread* is one sentence, or empty.
     """
 
-    served: Sequence[Path] = ()
-    live: Sequence[Path] = ()
+    watched: Sequence[Path] = ()
     unread: str = ""
 
 
 def _known_trees() -> Known:
-    """Return the trees of ``watch_trees``, and those that a live server keeps.
+    """Return the trees of ``watch_trees``.
 
-    A config file with a mistake must not end a chat that works. So a
-    part that does not read is left out, and the result says why.
+    A config file with a mistake must not end a chat that works. So a list that
+    does not read gives none, and the result says why.
     """
-    from ish.interfaces import service
+    from ish.interfaces.daemon_control import watched
 
-    served: list[Path] = []
-    unread = []
     try:
-        served = service.watched()
+        return Known(watched())
     except (ConfigError, OSError, RuntimeError, ValueError) as exc:
         # A "~" of a user that this machine does not know is a RuntimeError.
-        unread.append(plain_line(f"The list has no tree of watch_trees: {exc}"))
-    live: list[Path] = []
-    try:
-        live = [kept.tree for kept in service.kept(served) if kept.status]
-    except (OSError, ValueError) as exc:
-        unread.append(plain_line(f"The list has no tree of ish-daemon: {exc}"))
-    return Known(served, live, "\n".join(unread))
+        said = plain_line(f"The list has no tree of watch_trees: {exc}")
+        return Known(unread=said)
 
 
 # ----------------------------------------------------------------------
@@ -804,7 +789,7 @@ class Places:
         self._open_server = open_server
         self._signed_in = signed_in
         self._known = known
-        # Why the rows of the last call lack trees of the service, or empty.
+        # Why the rows of the last call lack trees of ``watch_trees``, or empty.
         self.unread = ""
         self._kept: dict[str, Kept] = {}
 
@@ -852,9 +837,9 @@ class Places:
         ``unread`` then says which trees the rows lack, for the front end
         to show with them.
         """
-        served, live, self.unread = self._known()
+        watched, self.unread = self._known()
         first = [] if self.tree is None else [self.tree.place.key]
-        trees = listed([*first, *recent()], served, live)
+        trees = listed([*first, *recent()], watched)
         return rows(trees, self.servers, self.place)
 
     def notes(self, found: Sequence[Row]) -> dict[str, str]:

@@ -23,13 +23,13 @@ from ish.application.ports.daemon import (
     StopReason,
     TreeState,
 )
-from ish.application.ports.service_manager import ServiceError
+from ish.application.ports.service_manager import ServiceError, ServiceState
 from ish.interfaces import daemon_control as control
 from ish.interfaces import processes
 from ish.interfaces.cli import daemon as program
 from ish.interfaces.cli import run
 from ish.settings import Settings, user_config_path
-from tests.local_daemon import LocalDaemon
+from tests.local_daemon import LocalDaemon, NoStarter
 
 posix = pytest.mark.skipif(os.name != "posix", reason="Windows has no SIGKILL")
 
@@ -64,6 +64,7 @@ class Service:
     def __init__(self) -> None:
         self.started = 0
         self.fail = ""
+        self.installed = False
 
     def start(self) -> None:
         """Do nothing."""
@@ -72,6 +73,9 @@ class Service:
         if self.fail:
             raise ServiceError(self.fail)
         self.started += 1
+
+    def state(self) -> ServiceState:
+        return ServiceState(self.installed, enabled=self.installed, running=False)
 
 
 @pytest.fixture(autouse=True)
@@ -459,6 +463,28 @@ class TestRestart:
             "status\n"
         )
 
+    @pytest.mark.parametrize("runs", [False, True], ids=["stopped", "person"])
+    def test_a_stopped_service_starts_also_when_no_program_may_start_one(
+        self, held, service, monkeypatch, capsys, runs: bool
+    ) -> None:
+        """``ish doctor`` names this command for a service that is stopped."""
+        monkeypatch.setattr(NoStarter, "allowed", False)
+        service.installed = True
+        if runs:
+            held()
+        assert run(["daemon", "restart"]) == 0
+        assert service.started == 1
+        assert "Asked the service to start again." in capsys.readouterr().out
+
+    def test_with_no_service_and_no_start_allowed_it_says_why(
+        self, local, service, monkeypatch, capsys
+    ) -> None:
+        monkeypatch.setattr(NoStarter, "allowed", False)
+        local.absent = NoDaemon(Absence.NEVER)
+        assert run(["daemon", "restart"]) == 1
+        assert service.started == 0
+        assert 'the option daemon is "never"' in capsys.readouterr().err
+
     def test_a_service_that_does_not_start_is_an_error(
         self, held, service, capsys
     ) -> None:
@@ -490,6 +516,16 @@ class TestRestart:
         stopped, runs = capsys.readouterr().out.splitlines()
         assert stopped.startswith("Stopped the ish daemon (process 42)")
         assert runs == "An ish daemon runs now (process 43). See: ish daemon status"
+
+    def test_the_starter_decides_on_the_service_where_it_may_start_one(
+        self, held, service, asked, capsys
+    ) -> None:
+        """It asks the service itself, and then this command names the new process."""
+        service.installed = True
+        held()
+        assert run(["daemon", "restart"]) == 0
+        assert (service.started, len(asked)) == (0, 1)
+        assert "An ish daemon runs now (process 43)" in capsys.readouterr().out
 
     def test_with_no_daemon_it_starts_one(self, service, asked, capsys) -> None:
         assert run(["daemon", "restart"]) == 0

@@ -61,9 +61,6 @@ class Launchd(Manager):
     def start(self) -> None:
         self._call(["launchctl", "kickstart", f"{self._domain()}/{LABEL}"])
 
-    def stop(self) -> None:
-        self._call(["launchctl", "kill", "TERM", f"{self._domain()}/{LABEL}"])
-
     def restart(self) -> None:
         self._call(["launchctl", "kickstart", "-k", f"{self._domain()}/{LABEL}"])
 

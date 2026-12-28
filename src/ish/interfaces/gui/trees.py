@@ -405,7 +405,6 @@ class TreesView:
         self._listed = listed(
             [str(home.session.path), *home.trees],
             self.daemon.watched,
-            [],
         )
         self.render_rows()
         await self._read_again(self._others())
@@ -509,7 +508,7 @@ class TreesView:
     def render_rows(self) -> None:
         """Show one row for each tree: its name, its pill, and its switch."""
         path = self.home.session.path
-        trees = listed([str(path), *self.home.trees], self._listed, [])
+        trees = listed([str(path), *self.home.trees], self._listed)
         self.count.set_text(f"{len(trees)} tree{'' if len(trees) == 1 else 's'}")
         self.rows.clear()
         self._boxes = {}

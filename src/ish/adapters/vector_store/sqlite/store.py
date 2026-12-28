@@ -258,8 +258,6 @@ class Record(NamedTuple):
     identity: dict[str, Path]
     # Whether a newer ish wrote it, so this ish does not open it.
     newer: bool
-    # The chunking stamp that its files were read under, or empty.
-    chunking: str = ""
     # The version of its tables, or empty.
     schema: str = ""
     # The count of its writes, or empty.
@@ -732,7 +730,6 @@ class SqliteVectorStore(Queries):
         return Record(
             identity,
             too_new(meta),
-            meta.get("chunking", ""),
             meta.get("schema_version", ""),
             meta.get("generation", ""),
         )

@@ -8,25 +8,29 @@ import contextlib
 import logging
 import os
 import signal
-from collections.abc import Callable, Iterator
+import stat
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ish import bootstrap
 from ish.application.freshness import END_BY_HAND, HELD, ago, no_daemon
+from ish.application.keeping import LIST_SECONDS, are_checkouts
 from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.daemon import (
     Absence,
     DaemonState,
     NoDaemon,
+    Phase,
     StopReason,
+    TreeState,
 )
 from ish.application.ports.service_manager import ServiceError, ServiceManager
 from ish.application.ports.starter import Starter
 from ish.interfaces import processes
 from ish.interfaces.plain import plain_line
-from ish.interfaces.vocabulary import starter_words
+from ish.interfaces.vocabulary import starter_words, state_in_daemon, state_line
 from ish.paths import on_windows
 from ish.settings import ConfigError, load_settings
 
@@ -55,6 +59,12 @@ TASK_MANAGER = (
     "ish.interfaces.daemon or ish daemon"
 )
 """The advice on Windows, where ish cannot tell what a process is, and ends none."""
+
+TAKES_IT = f"The ish daemon reads the list again within {LIST_SECONDS:.0f} s."
+"""What a person hears after a change of the watch list, while a daemon runs."""
+
+NO_WORD = "No word of the ish daemon about this folder"
+"""What a person hears of a path that the daemon gives no index for."""
 
 SERVICE = "service"
 
@@ -105,6 +115,82 @@ def about_lines(state: DaemonState, now: float) -> list[str]:
     return lines
 
 
+def watched() -> list[Path]:
+    """Return the paths of ``watch_trees`` as they resolve now, each one once."""
+    trees = bootstrap.build_watch_list().trees()
+    return list(dict.fromkeys(tree.resolve() for tree in trees))
+
+
+def watched_line(tree: Path, states: Iterable[TreeState], now: float) -> str:
+    """Return what the daemon does for *tree*, a path of ``watch_trees``.
+
+    *states* are those that the daemon gives. Of several indexes of the path, show
+    one with a problem first, then one that a refresh reads, then the one checked
+    longest ago. The call can ask git, so no window makes it on its loop.
+    """
+    if _gone(tree):
+        return "Folder is gone"
+    found = _of_path(tree, states)
+    if not found:
+        return NO_WORD
+    state = min(
+        found,
+        key=lambda one: (
+            one.problem is None,
+            one.phase is not Phase.REFRESHING,
+            one.checked or 0.0,
+        ),
+    )
+    line = state_line(state, state_in_daemon(state), now)
+    return line if state.tree == tree else f"{processes.shown(state.tree)}: {line}"
+
+
+def _gone(tree: Path) -> bool:
+    """Return whether no folder is at *tree*.
+
+    An error such as one of permission means "cannot tell", and hides no index.
+    """
+    try:
+        return not stat.S_ISDIR(os.stat(tree).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
+def _of_path(tree: Path, states: Iterable[TreeState]) -> list[TreeState]:
+    """Return those of *states* that are of the indexes of *tree*.
+
+    They are the indexes at or below it, or else the nearest one above it. A path
+    means no other checkout of its repository, and no index of a folder that is gone.
+    """
+    identity_of = bootstrap.repository_identity
+    own = identity_of(tree)
+    found, above = [], []
+    for state in states:
+        if state.tree == tree:
+            found.append(state)
+        elif tree in state.tree.parents and not _gone(state.tree):
+            if not are_checkouts(own, identity_of(state.tree)):
+                found.append(state)
+        elif state.tree in tree.parents and identity_of(state.tree)[1] in (
+            None,
+            own[1],
+        ):
+            above.append(state)
+    return found or sorted(above, key=lambda state: len(state.tree.parts))[-1:]
+
+
+def daemon_runs() -> bool:
+    """Return whether an ish daemon runs for this user, also one with no path."""
+    try:
+        return bootstrap.build_daemon_lock().taken()
+    except Unreachable:
+        # The disk has no file locks, so ask the system for the processes.
+        found = processes.ish_processes() or ()
+        return any(process.role is processes.Role.DAEMON for process in found)
+
+
 def stop_daemon(say: Say) -> None:
     """End the daemon that runs, and give *say* each line for the person.
 
@@ -145,8 +231,9 @@ def _start(starter: "DaemonStarter", say: Say) -> None:
 def restart_daemon(say: Say) -> None:
     """End the daemon when one runs, start one, and give *say* each line.
 
-    Start it through the service when it is installed. Raise one of ``FAILURES``
-    when none starts.
+    Start it through the service when it is installed. A person asks here, so do so
+    also when the option ``daemon`` lets no program start one. Raise one of
+    ``FAILURES`` when none starts.
     """
     # The next daemon reads this file too. A mistake in it must not end the one
     # that runs.
@@ -154,10 +241,12 @@ def restart_daemon(say: Say) -> None:
     ended = end_daemon()
     if ended is not None:
         say(_ended_line(ended))
-    if ended is not None and ended.started_by == SERVICE:
+    manager = bootstrap.build_service_manager()
+    of_service = ended is not None and ended.started_by == SERVICE
+    if of_service or (not starter.allowed and _has_service(manager)):
         # The process can still run for a moment after its lock is free, and a start
         # of a service that runs does nothing.
-        bootstrap.build_service_manager().restart()
+        manager.restart()
         # The manager took the request. It does not say whether a daemon runs.
         say(
             "Asked the service to start again. In a few seconds, run: ish daemon status"
@@ -314,7 +403,7 @@ def _has_service(manager: ServiceManager) -> bool:
         return manager.state().installed
     except ServiceError as exc:
         # Such as in a cron job, or on a system with no manager.
-        log.info("Cannot read the state of the ish service: %s", exc)
+        log.info("Cannot read the state of the service of ish daemon: %s", exc)
         return False
 
 

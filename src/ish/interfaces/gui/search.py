@@ -677,7 +677,7 @@ class SearchView:
                 return
             ui.label("Trees").classes("ish-caps pt-4")
             watched = [Path(t).expanduser() for t in home.session.settings.watch_trees]
-            for tree in listed(home.trees, watched, []):
+            for tree in listed(home.trees, watched):
                 self._tree_row(tree, watched=tree in watched)
 
     def _tree_row(self, tree: Path, *, watched: bool) -> None:

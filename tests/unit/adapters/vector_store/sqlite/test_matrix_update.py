@@ -654,3 +654,38 @@ class TestEachFormatKeepsAFileOfItsOwn:
             reader.close()
         assert old.exists()
         assert db_path.with_name(db_path.name + MATRIX_SUFFIX).exists()
+
+
+class TestAVectorSearchReadsOneState:
+    """A file that another process writes again gets other ids for its chunks."""
+
+    @pytest.mark.parametrize("keep", [None, lambda _chunk: True], ids=["all", "kept"])
+    def test_a_file_written_again_during_a_search_is_found(
+        self, db_path: Path, keep
+    ) -> None:
+        """The other program commits after the ids are read and before the rows."""
+        one, two = Path("/t/one.py"), Path("/t/two.py")
+        query = [1.0, 0.0, 0.0, 0.0]
+
+        def found() -> list[str]:
+            return [str(m.chunk.path) for m in store.search(query, "", 5, keep)]
+
+        with open_store(db_path) as other, open_store(db_path) as store:
+            other.add_vectors({"h1": query, "h2": [0.0, 1.0, 0.0, 0.0]})
+            other.set_file(one, STAMP, [(make_chunk(str(one), 1), "h1")])
+            other.set_file(two, STAMP, [(make_chunk(str(two), 1), "h2")])
+            assert found() == [str(one), str(two)]
+            committed: list[bool] = []
+
+            def commit(statement: str) -> None:
+                if " id IN (" in statement and not committed:
+                    committed.append(True)
+                    other.set_file(two, STAMP, [(make_chunk(str(two), 1), "h2")])
+                    other.set_file(one, STAMP, [(make_chunk(str(one), 1), "h1")])
+
+            store._db.set_trace_callback(commit)
+            assert found() == [str(one), str(two)]
+            store._db.set_trace_callback(None)
+            assert committed == [True]
+            assert not store._db.in_transaction
+            assert found() == [str(one), str(two)]
