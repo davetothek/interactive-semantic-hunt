@@ -139,6 +139,84 @@ class TestTheSizeOfTheField:
 
         run(app, body, size=(width, height))
 
+    @pytest.mark.parametrize("width", [80, 140])
+    @pytest.mark.parametrize("grown", [False, True])
+    @pytest.mark.parametrize("height", [16, 20, 24, 30, 40, 60])
+    def test_the_answer_keeps_them_beside_the_open_commands(
+        self, width, grown, height
+    ) -> None:
+        """The list of the commands took all rows of the answer at 80x24."""
+        app = chat(carried=Carried(grown=grown, stack_percent=80, large=True))
+
+        async def body(pilot) -> None:
+            await ask(app, pilot, "why?", 1)
+            await pilot.pause()
+            before = rows_of(app, "#ask-box")
+            await pilot.press("slash")
+            await pilot.pause()
+            assert app.query_one("#slash").size.height >= 1
+            assert app.query_one("#messages").size.height >= 3
+            assert app.query_one("#sources").size.height >= 1
+            assert app.query_one("#keys").region.bottom == height
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not app.query_one("#slash").display
+            assert rows_of(app, "#ask-box") == before
+
+        run(app, body, size=(width, height))
+
+    @pytest.mark.parametrize("height", [12, 14])
+    def test_the_open_commands_keep_the_key_bar_in_a_short_window(self, height) -> None:
+        app = chat(carried=Carried(large=True))
+
+        async def body(pilot) -> None:
+            await ask(app, pilot, "why?", 1)
+            await pilot.press("slash")
+            await pilot.pause()
+            assert app.query_one("#slash").size.height >= 1
+            assert rows_of(app, "#side") >= 3
+            assert app.query_one("#keys").region.bottom == height
+
+        run(app, body, size=(80, height))
+
+    def test_the_commands_over_a_small_field_leave_the_sources_their_rows(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            for count in range(3):
+                await ask(app, pilot, f"question {count}?", count + 1)
+            await pilot.pause()
+            before = rows_of(app, "#sources")
+            assert before > 1
+            await pilot.press("slash")
+            await pilot.resize_terminal(81, 20)
+            await pilot.pause()
+            assert rows_of(app, "#slash") == 10
+            assert rows_of(app, "#sources") == before
+
+        run(app, body, size=(80, 20))
+
+    @pytest.mark.parametrize("height", [24, 40])
+    def test_a_large_field_takes_the_rows_that_the_commands_leave(self, height) -> None:
+        """A shorter list gives its rows back, and a small field gives none."""
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press("slash")
+            await pilot.pause()
+            assert rows_of(app, "#slash") == 10
+            assert rows_of(app, "#ask-box") == FIELD_ROWS
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            assert rows_of(app, "#slash") == 10
+            assert rows_of(app, "#ask-box") == {24: 4, 40: 16}[height]
+            await pilot.press(*"quit")
+            await pilot.pause()
+            assert rows_of(app, "#slash") == 3
+            assert rows_of(app, "#ask-box") == {24: 9, 40: 16}[height]
+
+        run(app, body, size=(80, height))
+
     def test_a_tall_list_of_sources_leaves_the_source_its_rows(self) -> None:
         carried = Carried(grown=True, stack_percent=80, list_lines=40, large=True)
         app = chat(carried=carried)
@@ -343,6 +421,39 @@ class TestMovingBetweenLines:
 
         run(app, body)
 
+    @pytest.mark.parametrize("large", [False, True])
+    def test_the_arrows_of_the_normal_mode_stop_on_a_character(self, large) -> None:
+        """As j and k do. The arrows left the cursor after a shorter line."""
+        app = chat(VIM, carried=Carried(large=large))
+
+        async def body(pilot) -> None:
+            field = question(app)
+            # The last character of the second line has a combining mark.
+            field.value = "abcdef\nabe\u0301\nabcdef\n"
+            field.cursor_position = 5
+            await pilot.press("escape")
+            seen = []
+            for key in ("down", "down", "down", "up", "up", "up"):
+                await pilot.press(key)
+                seen.append(field.cursor_location)
+            assert seen == [(1, 2), (2, 4), (3, 0), (2, 4), (1, 2), (0, 4)]
+            # The insert mode goes on to the end of a shorter line.
+            await pilot.press("i", "down")
+            assert field.cursor_location == (1, 4)
+
+        run(app, body)
+
+    def test_the_help_says_that_j_and_k_move_by_line_first(self) -> None:
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            await pilot.press("escape", "f1")
+            await pilot.pause()
+            listed = str(app.screen.query_one("#key-list", Static).content)
+            assert "by line in the question, then scroll the chat" in listed
+
+        run(app, body)
+
     def test_j_k_dd_and_p_of_vim_act_on_lines(self) -> None:
         app = chat(VIM)
 
@@ -391,17 +502,85 @@ class TestMovingBetweenLines:
 
         run(app, body)
 
+    def test_the_wheel_keeps_a_small_field_on_the_line_of_the_cursor(self) -> None:
+        """The view moved, and the border named a line that did not show."""
+        app = chat(VIM)
+
+        async def wheel(pilot, *kinds) -> tuple[int, int]:
+            await pilot._post_mouse_events([*kinds], "#question")
+            await pilot.pause()
+            return question(app).scroll_offset
+
+        async def body(pilot) -> None:
+            field = question(app)
+            app.write_field("one\ntwo\n" + "word " * 30 + "end")
+            await pilot.pause()
+            before = field.scroll_offset
+            assert before.x > 0
+            for kind in (events.MouseScrollUp, events.MouseScrollLeft):
+                assert await wheel(pilot, kind) == before
+            assert drawn(app).endswith("end")
+            assert border(app) == "line 3 of 3 · ↵ send"
+            assert app.shows_beam()
+
+        run(app, body)
+
+    def test_the_wheel_scrolls_a_large_field(self) -> None:
+        app = chat(carried=Carried(large=True))
+
+        async def body(pilot) -> None:
+            app.write_field("\n".join(f"line {n}" for n in range(40)))
+            await pilot.pause()
+            top = question(app).scroll_offset.y
+            await pilot._post_mouse_events([events.MouseScrollUp], "#question")
+            await pilot.pause()
+            assert question(app).scroll_offset.y < top
+
+        run(app, body)
+
 
 class TestTheTextOfTheField:
+    @pytest.mark.parametrize("settings", [STANDARD, VIM])
+    @pytest.mark.parametrize("end", ["\n", "\r", "\r\n\r\n", "\n\u2028"])
+    @pytest.mark.parametrize("key", ["", "ctrl+v"])
+    def test_a_small_field_shows_a_paste_that_ends_its_line(
+        self, settings, end, key
+    ) -> None:
+        """A copy of a whole line ends with a line break, and the field looked empty."""
+        app = chat(settings)
+
+        async def body(pilot) -> None:
+            if key:
+                app.copy_to_clipboard(f"what does it do?{end}")
+                await pilot.press(key)
+            else:
+                question(app).post_message(events.Paste(f"what does it do?{end}"))
+            await pilot.pause()
+            assert state(app) == ("what does it do?", 16, False)
+            assert drawn(app) == "what does it do?"
+            assert border(app) == "↵ send"
+
+        run(app, body)
+
+    def test_a_pasted_command_with_a_line_break_lists_its_values(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            question(app).post_message(events.Paste("/type co\n"))
+            await pilot.pause()
+            assert app.query_one("#slash").display
+
+        run(app, body)
+
     def test_a_paste_keeps_its_lines(self) -> None:
         """A terminal sends a line break of a paste as a carriage return."""
         app = chat()
 
         async def body(pilot) -> None:
             await pilot.press("a")
-            question(app).post_message(events.Paste("b\rc\r\nd\n"))
+            question(app).post_message(events.Paste("b\rc\r\n\r\nd\n"))
             await pilot.pause()
-            assert state(app) == ("ab\nc\nd\n", 7, False)
+            assert state(app) == ("ab\nc\n\nd", 7, False)
 
         run(app, body)
 
@@ -523,8 +702,45 @@ class TestTheTextOfTheField:
 
         run(app, body)
 
+    @pytest.mark.parametrize("key", ["alt+delete", "alt+backspace"])
+    def test_the_normal_mode_deletes_no_word_with_alt(self, key) -> None:
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            await pilot.press(*"one two three", "escape", "b")
+            await pilot.press(key)
+            assert state(app) == ("one two three", 8, True)
+            await pilot.press("i", key)
+            assert question(app).value != "one two three"
+
+        run(app, body)
+
 
 class TestTheLookOfTheField:
+    def test_the_cursor_marks_its_own_cell_alone(self) -> None:
+        """Textual can mark the line of the cursor, and the bracket that matches."""
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press(*"f(x)", "left")
+            field = question(app)
+            field.cursor_blink = False
+            await pilot.pause()
+            cells = [
+                (character, segment.style)
+                for segment in field.render_lines(field.size.region)[0]
+                for character in segment.text
+            ]
+            text = "".join(character for character, _style in cells)
+            assert text.startswith("f(x)")
+            plain = cells[0][1]
+            others = {n for n, (_c, style) in enumerate(cells) if style != plain}
+            assert others == {3}
+            box = app.query_one("#ask-box")
+            assert plain.bgcolor.triplet == box.background_colors[1].rich_color.triplet
+
+        run(app, body)
+
     @pytest.mark.parametrize(
         "theme", ["ish-paper", "ish-ink", "textual-light", "ansi-dark"]
     )

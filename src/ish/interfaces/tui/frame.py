@@ -327,11 +327,15 @@ PASSING = frozenset(
     }
 )
 
+# The keys with alt that a field binds to an edit.
+ALT_EDITS = frozenset({"alt+backspace", "alt+delete"})
+
 
 def passes(key: str) -> bool:
     """Return True for a key that the normal mode gives to the window."""
     function_key = key.startswith("f") and key[1:].isdigit()
-    return key in PASSING or key.startswith("alt+") or function_key
+    alt = key.startswith("alt+") and key not in ALT_EDITS
+    return key in PASSING or alt or function_key
 
 
 # The widget that a field adds the normal mode to, such as Input.

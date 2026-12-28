@@ -8,6 +8,7 @@ cursor and scrolls sideways. A large field wraps its lines.
 import re
 from typing import ClassVar
 
+from textual import events
 from textual.actions import SkipAction
 from textual.binding import Binding
 from textual.document._document import Location
@@ -123,6 +124,31 @@ class QuestionField(ModalField, TextArea):
         x, y = self.wrapped_document.location_to_offset(self.cursor_location)
         return self.content_region.offset + Offset(x, y) - self.scroll_offset
 
+    @property
+    def allow_vertical_scroll(self) -> bool:
+        """Let the wheel scroll a large field alone.
+
+        A small field shows the line of the cursor, which the border names.
+        """
+        return self.soft_wrap and super().allow_vertical_scroll
+
+    @property
+    def allow_horizontal_scroll(self) -> bool:
+        """Let the wheel move no line sideways, away from the cursor."""
+        return False
+
+    def on_paste(self, event: events.Paste) -> None:
+        """Drop the line breaks at the end of a paste, and keep the ones inside it.
+
+        A copy of a whole line ends with one. A small field then shows the
+        empty line after it.
+        """
+        event.text = "\n".join(event.text.splitlines()).rstrip("\n")
+
+    def action_paste(self) -> None:
+        """Paste the clipboard of the window as the terminal pastes a text."""
+        self.post_message(events.Paste(self.app.clipboard))
+
     def on_resize(self) -> None:
         """Keep the cursor in view as the field gets another size."""
         self.call_after_refresh(self.scroll_cursor_visible)
@@ -148,12 +174,27 @@ class QuestionField(ModalField, TextArea):
         if self.navigator.is_first_wrapped_line(self.cursor_location) and not select:
             raise SkipAction()
         super().action_cursor_up(select)
+        self._stand_on_character()
 
     def action_cursor_down(self, select: bool = False) -> None:
         """Go down a row, and leave the key to the window on the last one."""
         if self.navigator.is_last_wrapped_line(self.cursor_location) and not select:
             raise SkipAction()
         super().action_cursor_down(select)
+        self._stand_on_character()
+
+    def _stand_on_character(self) -> None:
+        """Take the cursor of the normal mode back from the end of a shorter line.
+
+        Keep the column that the next line goes on from.
+        """
+        app = self._normal()
+        if app is None:
+            return
+        cursor = self.cursor_position
+        back = cursor - app.modes.leave(self.value, cursor).cursor
+        row, column = self.cursor_location
+        self.move_cursor((row, column - back), record_width=False)
 
     def action_cut(self) -> None:
         """Cut the selected text. With none, keep the line."""

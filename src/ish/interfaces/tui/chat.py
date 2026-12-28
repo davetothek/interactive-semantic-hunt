@@ -265,6 +265,14 @@ PANE_ROWS = 5
 FIELD_ROWS = 3
 LARGE_PERCENT = 40
 
+# The most rows of the list of the commands with its border, and the fewest,
+# which show one command.
+SLASH_ROWS = 10
+SLASH_LEAST = 3
+
+# The rows that the replies and the sources keep beside a large question
+# field: PANE_ROWS for the replies, and one source in its border.
+KEPT_ROWS = PANE_ROWS + 3
 
 # The keys the chat answers under each keymap, for F1.
 CHAT_KEYS = (
@@ -293,7 +301,7 @@ CHAT_STANDARD_KEYS = (
     ("ctrl+l then up, down", "mark the next or the previous chat"),
 )
 CHAT_VIM_KEYS = (
-    ("j, k", "scroll the chat a line"),
+    ("j, k", "by line in the question, then scroll the chat"),
     ("ctrl+l then j, k", "mark the next or the previous chat"),
     ("gg, G", "the start or the end of the chat"),
     ("ctrl+d, ctrl+u", "scroll the chat half a page"),
@@ -457,7 +465,6 @@ class ChatApp(Framed[Switch | None]):
     #slash {
         display: none;
         height: auto;
-        max-height: 10;
         border: round $accent;
         border-title-color: $accent;
         padding: 0;
@@ -782,17 +789,40 @@ class ChatApp(Framed[Switch | None]):
     def _field_rows(self) -> int:
         """Return the rows of the question field with its border.
 
-        A large field leaves the replies their rows, and the list of sources
-        one row in its border. A short window has no room for a large one.
+        A large field leaves ``KEPT_ROWS`` to the panes, and the open list of
+        the commands its rows. A short window has no room for a large one.
         """
         if not self.large:
             return FIELD_ROWS
-        most = self._height - (FRAME_ROWS - FIELD_ROWS) - PANE_ROWS - 3
+        room = self._height - (FRAME_ROWS - FIELD_ROWS) - KEPT_ROWS
+        most = room - self._slash_rows()
         return max(FIELD_ROWS, min(self._height * LARGE_PERCENT // 100, most))
 
+    def _slash_most(self) -> int:
+        """Return the most rows of the list of the commands with its border.
+
+        When ctrl+g made the field large, the list leaves ``KEPT_ROWS`` to the
+        panes too. It shows one command at least.
+        """
+        if not self.large:
+            return SLASH_ROWS
+        room = self._height - FRAME_ROWS - KEPT_ROWS
+        return max(SLASH_LEAST, min(SLASH_ROWS, room))
+
+    def _slash_rows(self) -> int:
+        """Return the rows that a large field gives to the commands. Closed, none."""
+        if not self.large or not self._slash:
+            return 0
+        return min(len(self._slash) + 2, self._slash_most())
+
     def _pane_rows(self) -> int:
-        """Return the rows of the window that the field leaves to the panes."""
-        return self._height - (FRAME_ROWS - FIELD_ROWS) - self._field_rows()
+        """Return the rows that the field, and its commands, leave to the panes."""
+        frame_rows = FRAME_ROWS - FIELD_ROWS
+        return self._height - frame_rows - self._field_rows() - self._slash_rows()
+
+    def _crowded(self) -> bool:
+        """Return True when the sources give up rows, so the replies keep theirs."""
+        return self._field_rows() > FIELD_ROWS or self._slash_rows() > 0
 
     def lay_panes(self) -> None:
         """Lay out the question field, the sources, and the marked source.
@@ -800,6 +830,7 @@ class ChatApp(Framed[Switch | None]):
         A list with a size that the person set keeps it. Any other list is
         as tall as its rows, up to the size that ish gives. Below the
         replies, the sources leave them their rows when the field is large.
+        The open list of the commands takes its rows from a large field.
         """
         super().lay_panes()
         rows = self._field_rows()
@@ -810,8 +841,10 @@ class ChatApp(Framed[Switch | None]):
         self.query_one(QuestionField).soft_wrap = large
         self._show_ask_border()
         side = self.query_one("#side")
-        most = self._pane_rows() - PANE_ROWS
-        side.styles.max_height = most if large and not self._wide else None
+        # One source in its border takes three rows.
+        most = max(3, self._pane_rows() - PANE_ROWS)
+        side.styles.max_height = most if self._crowded() and not self._wide else None
+        self.query_one("#slash").styles.max_height = self._slash_most()
         side.set_class(self.tall, "grown")
         styles = self.query_one("#sources", OptionList).styles
         styles.max_height = self._list_rows()
@@ -829,7 +862,7 @@ class ChatApp(Framed[Switch | None]):
             rows = LIST_LINES if self.tall else short
         room: float = self._pane_rows()
         if self.shares_rows():
-            most = room - PANE_ROWS if self._field_rows() > FIELD_ROWS else room
+            most = room - PANE_ROWS if self._crowded() else room
             room = min(room * self.stack_percent / 100, most)
         # The border of the list takes two rows.
         return max(1, min(rows, int(room) - PANE_ROWS - 2))
@@ -1241,7 +1274,9 @@ class ChatApp(Framed[Switch | None]):
         if line.startswith("/model ") and not self._models_asked:
             self._models_asked = True
             self.run_worker(self._load_models(), group="models")
-        self._slash = found
+        before, self._slash = self._slash_rows(), found
+        if self._slash_rows() != before:
+            self.lay_panes()
         listed = self.query_one("#slash", OptionList)
         listed.clear_options()
         listed.add_options(

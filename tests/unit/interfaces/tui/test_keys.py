@@ -884,6 +884,20 @@ class TestTheNormalModeEditsNothing:
         # Esc leaves the cursor on the last letter, and no key moves it on.
         assert run(body()) == ("ab", 1, False)
 
+    def test_a_key_with_alt_deletes_no_word(self) -> None:
+        """alt+backspace is a key of the field, and no key of the window."""
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                await pilot.press(*"one two", "escape", "0")
+                await pilot.press("alt+backspace", "alt+delete")
+                return field.value, field.cursor_position
+
+        assert run(body()) == ("one two", 0)
+
     def test_a_paste_types_only_in_the_insert_mode(self) -> None:
         from textual import events
 

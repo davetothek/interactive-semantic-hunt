@@ -540,8 +540,9 @@ columns. From the top, it shows:
   chat. A small field shows one line of the question, and its border names
   that line when there are more. `ctrl+g` makes the field large. It then
   takes about 40 % of the window and wraps its lines. A short window keeps
-  the field small, so the answer has room. The size stays until you change
-  it, or until the chat ends.
+  the field small, so the answer has room. While the list of the commands
+  shows, the field gives rows to it. The size stays until you change it, or
+  until the chat ends.
 - A key bar.
 
 At 120 columns and more, the sources stand beside the chat, at half the
@@ -592,8 +593,8 @@ To write a question of several lines, type a backslash at the end of the
 line and press Enter. The backslash becomes a new line. Shift+Enter and
 alt+Enter write a new line only in a terminal that has the kitty keyboard
 protocol. Another terminal sends Shift+Enter as Enter, and alt+Enter as
-Escape and Enter, so both send the question there. A paste keeps its
-lines.
+Escape and Enter, so both send the question there. A paste keeps the
+line breaks inside it, and drops the ones at its end.
 
 On macOS the alt keys need "Option as Meta" in the terminal: "Use
 Option as Meta key" in Terminal, or "Esc+" for the Option key in iTerm2.
@@ -1444,7 +1445,7 @@ for example, ticks a filter.
 
 | key | the picker | the chat |
 |---|---|---|
-| `j`, `k` | move the highlight | scroll the chat a line |
+| `j`, `k` | move the highlight | move a line of the question, and scroll the chat from its first or last line |
 | `gg`, `G` | the first or the last result | the start or the end of the chat |
 | `ctrl+d`, `ctrl+u` | move half a page | scroll half a page |
 | `J`, `K` | move the preview half its height | mark the next or the previous source |
