@@ -26,6 +26,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   option in. It names a proxy variable or an `OLLAMA_HOST`
   that the daemon does not get, because the value holds more than an address. It
   says when a URL of `sources` holds a password. These lines show no password.
+- The error for an entry of `remotes` with no usable name gives its number, and quotes
+  no text that is not a URL. Before, it could show a password.
 - `ish watch PATH` adds folders to the list of `ish daemon`, `ish unwatch PATH`
   removes them, and `ish watch` shows each one with what the daemon does with it.
   A daemon that runs takes a change within 30 seconds. The switch Keep current of the window does the same. Before, a change

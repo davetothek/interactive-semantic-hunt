@@ -52,6 +52,20 @@ def words_of(text: str) -> str:
     return _plain("".join(found))
 
 
+def quoted_entry(entry: str) -> str:
+    """Return ``: 'ENTRY'`` for an error, or "" for an entry with no URL.
+
+    *entry* is one of an option that holds URLs, and the option cannot read it.
+    A shell splits an entry with a space in its password when no quotes
+    hold it together, and the rest of the password then reads as an entry.
+    So show nothing before an "@", and no text that holds no URL.
+    """
+    if "://" not in entry:
+        return ""
+    before, _at, after = words_of(entry).rpartition("@")
+    return f": {('...' if before else '') + after!r}"
+
+
 def credit_text(text: str) -> str:
     """Return *text*, a credit, on one line with no control character.
 
