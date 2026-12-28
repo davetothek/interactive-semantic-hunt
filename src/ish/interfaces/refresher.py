@@ -9,19 +9,18 @@ the index holds, and its reply says that a refresh still runs. After a
 refresh that failed, a question still reads what is stored, and its
 reply says why the refresh failed.
 
-While another program refreshes the index, the thread looks again until
-that program ends, and then refreshes. That program read the tree before
-the last edits. No question waits for this, and until the thread ends a
-reply says that the refresh is not complete. A Refresh of the window that
-finds the index in use waits here too, so the window stays in use and can
-end the wait.
+The ish daemon refreshes a stored index, and the thread follows it. While a
+program beside the daemon writes the index, the thread looks again until that
+program ends and the daemon refreshed. No question waits for this, and until the
+thread ends a reply says that the refresh is not complete. A Refresh of the
+window that finds the index in use waits here too, so the window stays in use and
+can end the wait.
 
-``stop()`` ends the refresh at its next step. The window waits for that
-end before it closes the session of a tree it leaves, so that refresh
-writes nothing to a closed store. A program that ends, such as the
-picker or a chat, stops the refresh and closes its session at once. A
-step under way then fails on the closed store, and no callback reports
-it.
+``stop()`` ends the following at once, and the daemon goes on. An index in
+memory is the work of this process, which ends at its next step. The window waits
+for that end before it closes the session of a tree it leaves. A program that
+ends, such as the picker or a chat, stops the refresh and closes its session at
+once. A step under way then fails on the closed store, and no callback reports it.
 """
 
 import threading
@@ -30,6 +29,7 @@ from contextlib import AbstractContextManager
 from functools import partial
 from typing import Any
 
+from ish.application.ports.vector_store import StoreBusy
 from ish.application.progress import WAIT, Progress, ProgressCallback
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reach
@@ -57,14 +57,14 @@ class Refresher:
         self._stop = threading.Event()
 
     def stop(self) -> None:
-        """End the refresh at its next step, and call no callback after it.
+        """End the refresh, and call no callback after it.
 
-        Call it before the session closes. A step comes after each batch
-        of vectors and each few files, so the refresh ends within one
-        request to the embedder. The daemon gives a step at least each 5 s,
-        and its refresh goes on.
+        Call it before the session closes. The following of the daemon ends at
+        once, and the refresh of the daemon goes on. The refresh of an index in
+        memory ends at its next step, within one request to the embedder.
         """
         self._stop.set()
+        self.session.hang_up()
 
     @property
     def stopped(self) -> bool:
@@ -82,16 +82,15 @@ class Refresher:
     ) -> Callable[[], None]:
         """Mark the refresh as under way now, and return the work that runs it.
 
-        From now on a question reads what is stored, and runs no refresh
-        of its own. Run the work on a thread that no question waits on.
+        From now on a question reads what is there, and fills no index in
+        memory. Run the work on a thread that no question waits on.
         The work caps the threads of numpy, runs *before*, and refreshes
         with each step to *on_step*. Then it gives the reach of the tree
         to *on_ready*, and loads the embedding model of a tree with an
         index, so the first question does not wait for it. It gives a
         failure of the refresh to *on_error*, and a failure of the model
         to *on_model_error*. Each callback runs on the thread of the
-        work. The session refreshes nothing when ``ish-daemon`` keeps the
-        tree. It builds no index for a tree with none, unless a person asked
+        work. It builds no index for a tree with none, unless a person asked
         for that and *build* says so.
         """
         pending = self.session.refresh_pending()
@@ -128,12 +127,16 @@ class Refresher:
         thread.start()
         return thread
 
-    def _refresh(self, on_step: ProgressCallback) -> None:
-        """Refresh the index once, or pass it by when another program holds it."""
-        if self._build:
-            self.session.index(on_step, wait=False)
-        else:
+    def _refresh(self, on_step: ProgressCallback) -> bool:
+        """Refresh the index once. Return False while another program holds it."""
+        if not self._build:
             self.session.refresh(on_step)
+            return not self.session.refresh_waits
+        try:
+            self.session.index(on_step, wait=False)
+        except StoreBusy:
+            return False
+        return True
 
     def _step(self, on_step: ProgressCallback, step: Progress) -> None:
         """Give *step* to *on_step*, unless ``stop()`` asked the refresh to end."""
@@ -156,20 +159,16 @@ class Refresher:
                     cap_blas_threads()
                     before()
                     step = partial(self._step, on_step)
-                    self._refresh(step)
-                    while self.session.passed_by:
+                    while not self._refresh(step):
                         step(Progress(WAIT))
                         if self._stop.wait(LOOK_SECONDS):
                             return
-                        self._refresh(step)
                 except _Stopped:
                     return
             if self._stop.is_set():
                 return
             reach = self.session.reach()
             if reach.failed is not None:
-                # The session read what is stored, because the index does
-                # not lock.
                 on_error(RuntimeError(reach.failed))
                 return
             on_ready(reach)

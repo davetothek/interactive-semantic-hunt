@@ -32,8 +32,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   for a value that it does not know, such as `false`, and says so.
 - A program of yours can call `ish daemon` over a private socket on Linux and
   macOS, and over a named pipe with a key on Windows. A call asks for a refresh
-  with its progress, for the state of an index, or for the end of the daemon. A
-  search of `ish` calls no daemon. When the socket or the pipe does not open, the
+  with its progress, for the state of an index, or for the end of the daemon. When
+  the socket or the pipe does not open, the
   log of the daemon says so once, and the daemon goes on.
 - `ish daemon` ends by itself after an update of ish, and when the config names
   another `cache_dir`. The exit code is 75, so systemd and launchd start it again.
@@ -52,14 +52,33 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   raise, the file shows the type, the place, and the reason of the system.
 - ish records when the last complete check of an index ended, in a `.checked`
   file beside the index. `index_status` of `ish-mcp` gives the age in the line
-  `checked`, and the warning of a search over several indexes gives the age of
-  the oldest. An index with no such time shows `not on record`. `Ish.checks()`
+  `checked`. An index with no such time shows `not on record`. `Ish.checks()`
   gives the times to a Python program.
+- `ish QUERY`, `ish ask`, and `ish list` say on stderr how old the index is, when it
+  is not current: when its last check was, that a refresh runs and how far it is,
+  why no daemon can refresh it, or why the last refresh failed. The picker, the
+  chats, and the window say so too. `Ish.reach()` gives the text to a Python program.
+  When the index of the tree is current, or the tree has none, they say it of a
+  source beside the tree.
 - `ish index --here` and `Ish.index(here=True)` refresh the index in their own
   process. ish refuses that while a daemon answers that writes the same indexes.
 
 ### Changed
 
+- A search only reads. `ish QUERY`, `ish ask`, `ish list`, the picker, the chats, the
+  window, and the questions of `Ish` answer at once from the stored index and write
+  nothing to it. Behind the answer, the `ish daemon` refreshes each index that they
+  read, and they start a daemon when none runs. An edit since the last refresh shows
+  in the next search. To find it in the first one, run `ish --refresh QUERY`. Before,
+  a search read the tree for changes and embedded them before it answered. A Python
+  program tells the daemon as it closes its `Ish`, so use `with`.
+- A search in a folder of an indexed tree, or in a parent of several, gets each of
+  these indexes refreshed as a whole. Before, a search of a parent refreshed none.
+- To quit the picker or a chat, or to open another tree there, leaves the refresh to
+  the daemon, which goes on with it.
+- `Ish.refresh()` of a stored index goes through the daemon too. It raises nothing
+  when no daemon can refresh the index, and `Ish.reach()` says why. The methods of
+  `Ish` that read take no `stored` any more, because each read takes what is stored.
 - `ish index`, `ish --refresh`, and Refresh and Build in the window run in the
   `ish daemon`, and start one when none runs. They show its progress. Ctrl+c ends
   the command alone, and the daemon goes on. When no daemon can start, they name
@@ -172,11 +191,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the older one, or take the index with `ish index --reindex PATH`. This release is
   the first with the rule, so start each `ish mcp` again after
   the update.
-- A search of a parent, and of the sources beside a tree, only reads their
-  indexes. It makes, changes, and drops no table, and writes no matrix file. An
-  index with the tables of an older ish stays out of such a search, with a
-  warning that names it. A refresh, such as `ish --refresh PARENT`, brings the
-  index to the tables of this ish. Before, the search did so itself.
+- No search makes, changes, or drops a table, or writes a matrix file. An index with
+  the tables of an older ish answers no search. The search says so, and the
+  `ish daemon` converts the index, so search again a moment later. A search of several
+  indexes leaves it out with a warning. Before, the search converted it itself.
 
 ### Fixed
 
@@ -189,8 +207,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - ctrl+c in the walk of a tree always ends `ish index`. Before, the run could go
   on.
 - A search, a listing, and a status answer from an index in a directory that
-  the user may not write. A search of the tree itself warns that its refresh
-  failed. Before, each of them could fail with an error of SQLite.
+  the user may not write. A search says that the last refresh failed. Before, each
+  of them could fail with an error of SQLite. When SQLite cannot open an index at
+  all, the error names the tree and the file.
 - An open picker, window, or `ish mcp` closes an index that another program
   built again. Before, it kept each old file open until it ended.
 - An open session of a parent reads an index that another program was making as

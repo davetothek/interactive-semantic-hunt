@@ -448,22 +448,21 @@ def find(
     *,
     server: bool,
     ranked: bool,
-    stored: bool = True,
 ) -> tuple[list[Match], int]:
     """Return the results of *session* for *text*, and how many there are in all.
 
     *server* says that *session* reads a server.
     *ranked* says that *text* holds words to search for, and not filters
     alone. With filters alone, a tree lists its chunks, and a server lists
-    nothing. With *stored*, read a tree as its index is now.
+    nothing.
     """
     if server:
         found = session.find(text, limit) if ranked else []
         return found, len(found)
     if ranked:
-        found = list(session.search(text, limit, stored=stored))
+        found = list(session.search(text, limit))
         return found, len(found)
-    chunks = session.chunks(text, stored=stored)
+    chunks = session.chunks(text)
     return [Match(chunk, 0.0) for chunk in chunks[:limit]], len(chunks)
 
 

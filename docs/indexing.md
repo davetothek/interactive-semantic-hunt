@@ -1,22 +1,29 @@
 # Index
 
 The index persists in SQLite under `$XDG_DATA_HOME/ish/`, one file per scanned
-tree. **A search of a parent reads the indexes below it and refreshes none** —
-choosing one of them to write to would be wrong — so it warns and offers
-`--refresh`, which visits each tree in turn. A repeated query reuses it, so only changed files are parsed and only new
-text is embedded. A renamed file re-embeds nothing.
+tree. A refresh parses only the changed files and embeds only new text. A renamed
+file embeds nothing again.
+
+**A search only reads.** It answers at once from what is stored, writes nothing to
+the index, and looks for no changed file. Then the [ish daemon](#keep-the-index-current) refreshes
+each index that the search read, also when the search names a folder of the tree or
+a parent of several trees. So the next search finds your last edit. When the index
+is old, the search [says so](#how-old-an-index-is). To find an edit in this search,
+put `--refresh` before the query:
+
+```sh
+ish --refresh "parse the config file" project/docs
+```
 
 Beside each index file, a `-matrix-v2` file holds the vectors of the model in
 use. A search maps that file into memory instead of reading every vector out
 of SQLite, which takes longer for each new process. A search reads past a file
-older than the index, so you can delete it at any time. A search of the tree
-itself writes the file again, and so does a refresh that changes the index. A
-search of a parent does not. Until then, each new process that searches the
-parent reads the vectors out of SQLite.
+older than the index, so you can delete it at any time. A refresh that changes the
+index writes the file again, and no search does. Until then, each new process that
+searches the index reads the vectors out of SQLite.
 
-A search builds the index of its tree before it answers. `ish index`
-builds it, or brings it up to date, with no search, and says how many
-chunks it holds:
+A search builds no index. `ish index` builds it, or brings it up to date, and says
+how many chunks it holds:
 
 ```sh
 ish index project/docs
@@ -48,23 +55,21 @@ ish "how is exposure set" project    # searches both
 
 When a release changes how files divide into chunks, the next refresh
 reads every file again under the new division and embeds only text it has
-never seen. A search in a folder refreshes that folder alone, so it reads
-the files of the folder. The next refresh that reaches another file of the
-index reads that file. Until then a search finds its old chunks. Parsing a
+never seen. Until then a search finds the old chunks. Parsing a
 10,000-file tree costs seconds. Embedding it costs hours, and a vector is
 keyed by its text, so none of that is paid twice.
 
-Searching a parent never writes to an index below it. Pass `--no-federate` to use
-only the index of the exact path.
+Pass `--no-federate` to use only the index of the exact path.
 
-A search needs no right to write the directory of the index. A search of the tree
-itself tries to refresh the index first. When it may not write there, it warns,
-and answers from what is stored. `ish index` stops with an error.
+A search needs no right to write the directory of the index. When SQLite cannot open
+the file there, because a program that stopped left a `-wal` file beside it, the
+search names the file. `ish index` stops with an error when it may not write.
 
 ### Who does the work
 
 | Command | Where the refresh runs |
 |---|---|
+| a search, a question, a listing, the picker, a chat, the window, `Ish.refresh()` | in the ish daemon, after the first answer |
 | `ish index PATH`, `ish --refresh`, Refresh and Build in the window, `Ish.index()` | in the ish daemon |
 | `ish index --here PATH`, `Ish.index(here=True)` | in the process of the command |
 | each command with `--no-cache` | in the process of the command, and the index stays in memory |
@@ -94,19 +99,39 @@ parse, to its log, which `ish daemon status` names. To see them on the terminal,
 
 Beside each index file, a `.checked` file holds the time when the last complete
 check of the tree ended, and nothing about the tree. A check that finds no
-change records its time too, and writes nothing to the index. ish says how
-long ago that was in two places:
+change records its time too, and writes nothing to the index. `index_status` of
+`ish-mcp` has the line `checked  : 3 h ago`.
 
-- `index_status` of `ish-mcp` has the line `checked  : 3 h ago`.
-- A search of a parent warns that it refreshes none of the indexes below it.
-  The warning gives the age.
+A search, a question, and a listing write what is not current on stderr, after the
+results. The exit code stays. The picker, the chats, and the window show the same
+texts once the refresh ends, and the step of the refresh until then:
 
-For several indexes, both give the one checked longest ago. From Python,
-`Ish.checks()` gives the time of each index.
+| Text | When |
+|---|---|
+| none | the last check is less than 2 minutes old, or less than `refresh_seconds` |
+| `The index of TREE was checked 3 h ago. The ish daemon checks it now.` | the index is older |
+| `The ish daemon refreshes the index of TREE: reading 120 of 800 files. ...` | a refresh runs |
+| `The index of TREE was checked 3 h ago. The ish daemon refreshes A, B first.` | other trees come first |
+| `The index of TREE was checked 3 h ago. No ish daemon ...` | no daemon can refresh it. The text gives the reason and the command to use |
+| `The last refresh of TREE failed: ...` | the daemon could not refresh it. The text gives the reason |
+| `The index of TREE can be incomplete. ...` | no complete check is on record |
+
+The picker, a chat, and the window ask the daemon for a refresh as they open, and so
+does `Ish.refresh()`. When no daemon does that refresh, the text says so, however new
+the last check is.
+
+A command waits for the daemon after the results, a little more than 2 seconds at
+most. In that time it finds out that a daemon hangs, and names it. When a daemon
+needs longer to start, the text gives the age alone.
+
+For several indexes, ish names the one in the worst state, and of these the one
+checked longest ago. The indexes of the tree come first. When each of them is
+current, or the tree has none, ish names a source beside the tree that is not. From
+Python, `Ish.reach()` gives the text, and `Ish.checks()` the time of each index of
+the tree.
 
 A check counts only when it reaches its end and covers the whole tree of the
-index. A run that somebody stops records no time. A search in a folder checks
-that folder alone, so it records none either. Two more runs record none:
+index. A run that somebody stops records no time. Two more runs record none:
 
 - A run that cannot list the top folder of the tree.
 - A run in which a server does not give a changed file that it listed. While
@@ -115,7 +140,7 @@ that folder alone, so it records none either. Two more runs record none:
 A file or a folder on the disk, inside the tree, that ish cannot read does not
 stop the time. ish keeps the chunks that it has of that file or folder.
 
-When there is no time, ish says `not on record`. That is so for an index that
+When there is no time, `index_status` says `not on record`. That is so for an index that
 only a release up to 0.29.0 refreshed, until the next complete check. Such a
 release records no time, so after it refreshes an index, ish gives the older
 time. `ish --forget` removes the file with the index.
@@ -127,8 +152,8 @@ writes it. Only one program writes it. The others do one of these:
 
 | Program | While another program writes the index |
 |---|---|
-| A search, a question | It does not wait. It leaves out the refresh of that index and reads what is stored. `-v` shows a line that says so. |
-| The picker, a chat, the window | It reads what is stored at once. Behind that, it looks again each second, and refreshes when the other program ends. The status line says that it waits. |
+| A search, a question | It does not wait. It reads what is stored. When the daemon has to wait for the other program, the search says so. |
+| The picker, a chat, the window | It reads what is stored at once. Behind that, it asks the daemon again each second, until the other program ends. The status line says that it waits. |
 | `ish-mcp`, `ish-daemon` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. `index_status` of `ish-mcp` says that it waits. |
 | Refresh in the window | It waits behind the window and says so, and then refreshes the index. The window stays in use. To open another tree ends the wait of the open tree. To open, remove, or delete a tree of the list ends the wait of that tree. |
 | `ish index`, `ish --refresh` | It asks the daemon, which refreshes an index once for all who ask. When a program beside the daemon writes the index, it waits, says so, and asks again. When a `--forget` came first, it builds the index again. |
@@ -150,7 +175,8 @@ each `ish daemon` and `ish mcp` that runs again after an update.
 Where the file system has no locks, ish warns once and goes on without one.
 When the lock file does not open, nobody can tell whether another program
 writes the index. `ish index`, `--refresh`, `--forget`, and `--sweep` then stop
-with an error that names the file, and a search warns and reads what is stored.
+with an error that names the file. The daemon refreshes nothing then, and a search
+says so and reads what is stored.
 The usual cause is a file that root or another user owns. Give it to your user
 with `chown`. `ish-daemon` warns once, tries again after 30 s and then less often,
 and records no finished refresh for that round, so `ish doctor` shows the time of the last
@@ -176,14 +202,15 @@ it. `ish daemon` and `ish mcp` go on with their other trees. Update the older is
 to end each case, or install the package that is not there. `ish --version` gives
 the release.
 
-After an update, an index can have the tables of an older ish. A search of a
-parent leaves such an index out and names it, because the search changes nothing.
-The next refresh of the tree brings the index to the tables of this ish. So run
-`ish --refresh PARENT` once, or search the tree itself.
+After an update, an index can have the tables of an older ish. A search changes
+nothing, so it cannot read such an index. It says so and asks the daemon to convert
+it. Search again a moment later. A search of a parent leaves such an index out and
+names it, and the daemon converts it too.
 
 An `ish-daemon` that leaves an index says so in its status, before it refreshes
-its first tree. Each client of this release then refreshes that index itself,
-and does not wait for the daemon.
+its first tree. `ish-mcp` of this release then refreshes that index itself, and
+does not wait for the daemon. The other clients read what is stored and say why the
+daemon leaves the index.
 `ish doctor` names the daemon and its reason. Update the ish of that daemon, and
 start it again.
 
@@ -307,8 +334,9 @@ on. The daemon looks again after the same waits, so a disk that comes back is
 kept again.
 
 Each index is refreshed on the `refresh_seconds` of its own tree. With 0, it is
-refreshed as the daemon starts and when a client asks. Every client leaves the
-index to the daemon, so such an index can miss your last edits. The last refresh
+refreshed as the daemon starts and when a client asks: the picker, a chat, the
+window, `ish index`, or `--refresh`. A search and a listing ask for no refresh then,
+so they can miss your last edits. The last refresh
 that `ish service` and `ish doctor` show is the one of the index that waits
 longest.
 
@@ -368,9 +396,11 @@ when each new version of one file ends the parser.
 
 ### When ish starts the daemon
 
-`ish index`, `ish --refresh`, and Refresh and Build in the window start the daemon
-in the background when none runs. So does `ish daemon restart`. No search starts
-one. When the [service](#run-it-as-a-service) is
+Each program that reads or refreshes a stored index starts the daemon in the
+background when none runs: a search, a question, a listing, the picker, a chat, the
+window, and `ish index`. So does `ish daemon restart`. A search starts it after its
+results. A search of a tree with no index, a command with `--no-cache`, and `ish mcp`
+start none. When the [service](#run-it-as-a-service) is
 installed, ish asks the system to start it. Without a service, or when the system
 does not start it, ish starts the daemon as a process of its own. That daemon
 outlives the terminal and the program that started it. On Windows a program can put

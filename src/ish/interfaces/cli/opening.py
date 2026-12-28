@@ -49,15 +49,6 @@ def for_chat_of_a_tree(settings: Settings) -> tuple[Settings, dict[str, object]]
     return replace(for_chat(settings), type=(), label=(), under=""), narrowing
 
 
-def after_a_refresh(settings: Settings) -> Settings:
-    """Return the settings to open a tree with, after a line with ``--refresh``.
-
-    The refresh of the line visited the trees of the line once, before the
-    window showed. A window that opens later has to refresh its tree itself.
-    """
-    return replace(settings, refresh=False)
-
-
 def open_tree(overrides: Mapping[str, Any], chat: bool, path: Path) -> Opened:
     """Return the tree at *path*, open, for the picker or for a *chat*.
 
@@ -68,7 +59,7 @@ def open_tree(overrides: Mapping[str, Any], chat: bool, path: Path) -> Opened:
 
     # A program that started on the server has loaded no numpy yet.
     cap_blas_threads()
-    settings = after_a_refresh(load_settings(overrides, start=path))
+    settings = load_settings(overrides, start=path)
     narrowing: dict[str, object] = {}
     if chat:
         settings, narrowing = for_chat_of_a_tree(settings)
@@ -98,6 +89,10 @@ def places(
     command line, which hold in each place.
     """
     from ish import bootstrap
+
+    # The first call keeps the version of this program, before an update changes it
+    # on the disk. A tree then asks for a daemon of the version that runs here.
+    bootstrap.build_daemon(settings).close()
 
     return Places(
         shown,

@@ -83,8 +83,10 @@ list is not in use. `/release` runs it before the release commit.
 `ish-complete` and `ish-daemon` are two more entry points, not interfaces.
 The first finishes a filter word rather than searching. The second keeps
 the indexes of its trees current, two refreshes at a time at most, and answers
-no query: it writes a status file for each tree that the clients read, and
-a client that finds a live one refreshes nothing itself. `ish watch` and
+no query. A search, a listing, the picker, a chat, and the window only read an
+index, and then ask the server to refresh it. They start a server when none runs.
+It also writes a status file for each tree, which `ish-mcp` reads: beside a live
+server, `ish-mcp` refreshes nothing itself. `ish watch` and
 `ish unwatch` choose its trees, `ish daemon status`, `stop`, and `restart`
 act on the one that runs, `ish service`
 runs it as a service of the user, `ish doctor` checks the setup, and
@@ -154,7 +156,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/scan.py` | Scan use case: discover, accept, parse |
 | Application | `src/ish/application/index.py` | Index use case: staleness, orphans, embedding |
 | Application | `src/ish/application/division.py` | `reason_to_leave()`: whether this ish may divide the files of a stored index again. `IndexLeft`, the refresh that must not |
-| Application | `src/ish/application/freshness.py` | The texts about the age and the state of an index, for every interface, `no_daemon()`, why no daemon answers, `old_service()`, and `ago()`, a span of time as text |
+| Application | `src/ish/application/freshness.py` | `freshness_of()`, the one decision of how old an index is and what a read says of it, the texts about the age and the state of an index, for every interface, `no_daemon()`, why no daemon answers, `old_service()`, and `ago()`, a span of time as text |
 | Application | `src/ish/application/starting.py` | `DaemonStarter`: start the daemon through its service, or else as a process of its own, unless the option `daemon` is `never` |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
 | Application | `src/ish/application/ranking.py` | The one ranking policy every store runs |
@@ -172,9 +174,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
 | Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. `owner()`: the tree whose index holds a path. The tree that the includes of a text stay in, and the trees whose config reads it, by the index that holds the chunk, the outer one first. Forget an index, and sweep the vectors no index references |
-| Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads and the one a refresh writes, from one listing of the catalog |
+| Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads, or those of a refresh with the one that it writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each. `NotRefreshed`, the error of an index that stays as it is |
-| Application | `src/ish/application/following.py` | `refreshed()`: ask the daemon for a refresh, and give its states as steps of `Progress` |
+| Application | `src/ish/application/following.py` | `refreshed()`: ask the daemon for a refresh, and give its states as steps of `Progress`. `used()`: say that a program reads indexes, and follow the round of each |
 | Application | `src/ish/application/watching.py` | `Watching`: which index is due now, and when the next one is. The watch list, the use of an index, the wait after a failure, and the requests that share one round |
 | Application | `src/ish/application/keeping.py` | `Keeping`: the loop of `ish daemon`. It reads the watch list again, starts the plan or the round that comes next on a free `Indexer`, notes how each one ended, and posts what happens to the `Board`. Any thread can note a use of a tree, or ask for a round and wait for its `Request` |
 | Application | `src/ish/application/ending.py` | `Ending`: when `ish daemon` ends by itself, and why: no use, failures alone, or a change on the disk |
@@ -317,7 +319,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
 | Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI, and `join()`, the wait for its last call |
-| Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the refresh of the index on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
+| Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the following of the refresh that the daemon does, on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
 | Interface | `src/ish/interfaces/gui/address.py` | The host and the address of the window, whether a port is free, and the line on stderr that names the address once the server listens |
 | Interface | `src/ish/interfaces/gui/guard.py` | `OwnWindowOnly`, which refuses each request and each socket that the window did not send, by its `Host`, its `Origin`, and its `Sec-Fetch-Site` |
@@ -1461,6 +1463,24 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   walked, 323 ms against 329 ms. `index_status` at the root built 74,459
   chunks to count them by language, 981 ms a call, and a repeated call
   costs 2 ms while the count and the last finish of the server stand.
+- A search only reads, and the daemon refreshes behind it. A tree of 6,250
+  chunks in 625 files outside git, a stub embedder, cold processes, median of
+  5, the two versions in turns. Beside a daemon that runs: 177 ms to the first
+  result and 216 ms to the end of the process, against 196 and 218 ms for the
+  search that walked first. With no daemon, the search starts one after its
+  results: 175 and 428 ms, against 198 and 222 ms. With `daemon = "never"`: 177
+  and 214 ms, against 197 and 221 ms. Hence the results first, then the daemon.
+- A Python script that searched and closed its session at once told nobody. The
+  close ended the call before it connected: 0 of 5 trees got their edit, beside a
+  daemon that ran. With a close that waits for the call: 5 of 5. The wait took 1 to
+  5 ms beside a daemon that ran, 0.3 s when the call started one, and 2.0 s beside
+  one that hung, one tree of 3 chunks. Hence `TELL_SECONDS`.
+- A cold search of a parent reads the rows of an index that has no current
+  matrix file, such as during a first index. Three indexes of 6,250 chunks at
+  rest took 185 ms to the first result. While the daemon made a fourth one,
+  the search took 207 ms with 3,000 chunks of it stored, 252 with 12,000, 301
+  with 20,000, 356 with 30,000, and 477 with 50,000. The search that could write
+  took 189 to 489 ms for the same steps, so this cost is not new.
 - Ollama serves one embedding request at a time. Beside an index run
   embedding 64 chunks of about 250 tokens in requests of 8, a picker
   keystroke 0.3 s after the last cost 605 ms, median of 5 trials, against

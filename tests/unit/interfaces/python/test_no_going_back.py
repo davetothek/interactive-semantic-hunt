@@ -20,13 +20,14 @@ from ish.adapters import file_source
 from ish.adapters.vector_store._catalog import IndexCatalog
 from ish.application import refresh as refresh_module
 from ish.application.division import IndexLeft
+from ish.application.ports.daemon import Problem, ProblemKind, TreeState
 from ish.application.ports.vector_store import (
-    StoreDamaged,
     StoreTooNew,
     StoreTooOld,
     StoreUnreadable,
 )
 from ish.application.progress import LEFT, Progress
+from ish.application.refresh import NotRefreshed
 from ish.interfaces import doctor, heartbeat
 from ish.interfaces.cli.main import main
 from ish.interfaces.mcp.server import UNREAD_INDEX, IshTools
@@ -205,12 +206,12 @@ class TestTheFilesThatANewerIshDivided:
         before = held(divided)
         with Ish(divided) as ish:
             assert names(ish.search("first")) == {"first"}
+            assert ish.refresh() == 1
             assert names(ish.search("first")) == {"first"}
             reach = ish.reach()
         assert held(divided) == before
-        assert [r.message for r in caplog.records if r.levelno >= logging.WARNING] == [
-            told_of(divided)
-        ]
+        # The front end shows the reach, so a session logs nothing beside it.
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
         # The index answers, so the refresh did not fail.
         assert reach.note == reach.left == told_of(divided)
         assert (reach.failed, reach.gaps) == (None, None)
@@ -270,10 +271,11 @@ class TestTheFilesThatANewerIshDivided:
         assert "2 chunks" in capsys.readouterr().err
 
     def test_a_refresh_after_that_says_it_again_when_it_comes_back(
-        self, divided, monkeypatch, caplog
+        self, divided, monkeypatch
     ) -> None:
         with Ish(divided) as ish:
             ish.refresh()
+            assert ish.reach().note == told_of(divided)
         with monkeypatch.context() as newer:
             newer.setattr(bootstrap, "CHUNKING_VERSION", NEWER)
             with Ish(divided) as ish:
@@ -281,13 +283,12 @@ class TestTheFilesThatANewerIshDivided:
                 assert ish.reach().note is None
         with Ish(divided) as ish:
             ish.refresh()
-        said = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert [r.message for r in said] == [told_of(divided)] * 2
+            assert ish.reach().note == told_of(divided)
 
     def test_a_refresh_of_a_folder_ends_the_reason_of_the_whole_index(
-        self, divided, monkeypatch, caplog
+        self, divided, monkeypatch
     ) -> None:
-        """The reason is about the index above, so its next return warns again."""
+        """The reason is about the index above, so its next return shows again."""
         (divided / "sub").mkdir()
         with Ish(divided / "sub") as ish:
             ish.refresh()
@@ -299,18 +300,18 @@ class TestTheFilesThatANewerIshDivided:
                 assert ish.reach().left is None
         with Ish(divided / "sub") as ish:
             ish.refresh()
-        said = [r.message for r in caplog.records if r.levelno == logging.WARNING]
-        assert said.count(told_of(divided)) == 2
+            assert ish.reach().left == told_of(divided)
 
-    def test_the_folders_of_one_index_warn_once(self, divided, caplog) -> None:
-        """Each folder gave the warning again in a server of tools."""
+    def test_the_folders_of_one_index_say_so_and_log_nothing(
+        self, divided, caplog
+    ) -> None:
+        """Each folder gave a warning again in a server of tools."""
         for name in ("x", "y"):
             (divided / name).mkdir()
             with Ish(divided / name) as ish:
                 ish.refresh()
-        assert [r.message for r in caplog.records if r.levelno >= logging.WARNING] == [
-            told_of(divided)
-        ]
+                assert ish.reach().left == told_of(divided)
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
     def test_a_tree_on_a_server_names_the_command_that_asks_the_server(
         self, tmp_path, monkeypatch, caplog
@@ -559,12 +560,14 @@ class TestAnIndexThatNeedsAPackage:
         write(root, "second")
         return root
 
-    def test_the_index_keeps_the_files_of_the_package(self, both, caplog) -> None:
+    def test_the_index_keeps_the_files_of_the_package(self, both) -> None:
         before = held(both)
         with Ish(both) as ish:
+            ish.refresh()
             assert names(ish.search("page")) == {"first", "page"}
+            text = ish.reach().left
         assert held(both) == before
-        (text,) = [r.message for r in caplog.records if "Install" in r.message]
+        assert text is not None and "Install" in text
         assert "no parser of the package ish-wiki" in text
         assert str(both) in text
 
@@ -783,6 +786,8 @@ class TestAnIndexThatIsDamaged:
     )
     def test_each_command_of_the_tree_says_one_line(self, tree, line, capsys) -> None:
         text = damage(tree)
+        problem = Problem(ProblemKind.OTHER, {"said": text})
+        bootstrap.build_daemon().says[tree] = TreeState(tree, problem=problem)
         assert main([*line, str(tree)]) == 1
         shown = capsys.readouterr()
         assert shown.out == ""
@@ -802,8 +807,8 @@ class TestAnIndexThatIsDamaged:
         with Ish(tree) as ish:
             ish.index()
         damage(tree)
-        with Ish(tree) as own, pytest.raises(StoreDamaged) as raised:
-            own.unread()
+        with Ish(tree) as own, pytest.raises(NotRefreshed) as raised:
+            own.index()
         with Ish(tmp_path) as ish:
             with pytest.raises(StoreTooOld):
                 ish.unread()
@@ -828,7 +833,9 @@ class TestAnIndexThatIsDamaged:
             with Ish(tree, settings=settings) as ish:
                 ish.refresh()
                 assert names(ish.search("alone")) == {"alone"}
-        assert caplog.text.count(text) == 1
+                assert text in str(ish.reach().notice)
+        said = too_old(tree) if why == "damaged" else text
+        assert caplog.text.count(said) == 1
 
     @pytest.mark.parametrize("why", ["newer", "damaged"])
     def test_the_stamp_moves_with_the_index_and_not_with_a_failed_open(
@@ -855,11 +862,11 @@ class TestAnIndexThatIsDamaged:
             assert len({before, gone, ish.index_stamp()}) == 3
 
     def test_the_doctor_names_no_refresh(self, tree) -> None:
-        """The fix said to refresh the index, which gives the same error."""
-        text = damage(tree)
+        """A reader sees the older tables. The daemon says that they are damaged."""
+        damage(tree)
         with Ish(tree) as ish:
             assert doctor.check_index(tree, ish) == [
-                doctor.Check("Index", doctor.FAIL, text)
+                doctor.Check("Index", doctor.FAIL, too_old(tree))
             ]
 
     @pytest.mark.parametrize("why", ["newer", "older"])

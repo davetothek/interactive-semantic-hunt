@@ -143,8 +143,10 @@ def _not_of_the_daemon(record: logging.LogRecord) -> bool:
 class LocalDaemon:
     """Answer with *state*, or raise *absent*. No daemon runs at first.
 
-    An ``index`` call starts this one, unless the test gives another *absent*. It
-    refreshes with the real loop on a thread, which goes on when the caller leaves.
+    A call of a program that may start one starts this one, unless the test gives
+    another *absent*. It refreshes with the real loop on a thread, which goes on when
+    the caller leaves. Only an ``index`` call that waits begins a round. A test that
+    needs the round of a ``watch`` call runs it with ``Ish.index()``.
     """
 
     def __init__(self) -> None:
@@ -157,20 +159,32 @@ class LocalDaemon:
         self.ends: Callable[[], object] = lambda: None
         self.stopped: list[StopReason] = []
         self.old_service: str | None = None
+        # Whether the program that asked last may start a daemon.
+        self.starts = False
+        # What it says of a tree, in place of an idle state and of a round.
+        self.says: dict[Path, TreeState] = {}
+        # The trees of each ``watch`` call, and of each ``index`` call.
+        self.watched: list[list[Path]] = []
+        self.asked: list[list[Path]] = []
 
     def runs(self, state: DaemonState | None = None) -> None:
         """Answer each call from now on."""
         self.absent, self.state = None, state
 
     def _answer(self) -> None:
-        if self.absent is not None:
-            raise self.absent
+        if self.absent is None or (self.starts and self.absent.kind is Absence.NONE):
+            return
+        raise self.absent
+
+    def _said_of(self, trees: Sequence[Path]) -> list[TreeState]:
+        return [self.says.get(tree, TreeState(tree)) for tree in trees]
 
     def watch(
         self, trees: Sequence[Path], on_state: StateCallback | None = None
     ) -> list[TreeState]:
         self._answer()
-        return [TreeState(tree) for tree in trees]
+        self.watched.append(list(trees))
+        return self._said_of(trees)
 
     def unwatch(self, trees: Sequence[Path]) -> None:
         self._answer()
@@ -186,7 +200,13 @@ class LocalDaemon:
     ) -> list[TreeState]:
         if self.absent is not None and self.absent.kind is not Absence.NONE:
             raise self.absent
-        assert wait, "No program asks for a round and leaves."
+        self.asked.append(list(trees))
+        if not wait or self.says.keys() >= set(trees):
+            said = self._said_of(trees)
+            for state in said:
+                if on_state is not None:
+                    on_state(state)
+            return said
         states: SimpleQueue[TreeState | None] = SimpleQueue()
         seconds = itertools.count(0.0, POST_SECONDS)
         keeping = Keeping(
@@ -219,6 +239,10 @@ class LocalDaemon:
 
     def status(self, trees: Sequence[Path] | None = None) -> DaemonState:
         self._answer()
+        if trees is not None and self.state is None:
+            here = Path("/ish")
+            said = tuple(self._said_of(trees))
+            return DaemonState("1", 42, here, 0.0, "person", here, None, said)
         assert self.state is not None
         return self.state
 

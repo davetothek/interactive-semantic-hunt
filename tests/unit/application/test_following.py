@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.following import GOES_ON, refreshed
+from ish.application.following import GOES_ON, refreshed, used
 from ish.application.ports.daemon import (
     DaemonState,
     Phase,
@@ -30,6 +30,11 @@ class FakeDaemon:
     def __init__(self, *turns: list[TreeState]) -> None:
         self.turns = list(turns)
         self.asked: list[tuple[list[Path], bool]] = []
+        # Whether each call so far may build an index.
+        self.built = True
+        # What it says of a tree, in place of an idle state.
+        self.says: dict[Path, TreeState] = {}
+        self.watched: list[list[Path]] = []
 
     def index(
         self,
@@ -40,7 +45,8 @@ class FakeDaemon:
         wait: bool = True,
         on_state: StateCallback | None = None,
     ) -> list[TreeState]:
-        assert create and wait and on_state is not None
+        assert wait and on_state is not None
+        self.built = self.built and create
         self.asked.append((list(trees), reindex))
         states = self.turns.pop(0)
         for state in states:
@@ -50,13 +56,18 @@ class FakeDaemon:
     def watch(
         self, trees: Sequence[Path], on_state: StateCallback | None = None
     ) -> list[TreeState]:
-        raise NotImplementedError
+        self.watched.append(list(trees))
+        return self._said_of(trees)
+
+    def _said_of(self, trees: Sequence[Path]) -> list[TreeState]:
+        return [self.says.get(tree, TreeState(tree)) for tree in trees]
 
     def unwatch(self, trees: Sequence[Path]) -> None:
         raise NotImplementedError
 
     def status(self, trees: Sequence[Path] | None = None) -> DaemonState:
-        raise NotImplementedError
+        said, here = tuple(self._said_of(trees or [])), Path("/ish")
+        return DaemonState("1", 42, here, 0.0, "person", here, None, said)
 
     def stop(self, reason: StopReason) -> None:
         raise NotImplementedError
@@ -172,3 +183,40 @@ def test_an_interrupt_before_the_daemon_has_the_work_says_nothing(
     with pytest.raises(KeyboardInterrupt) as stop:
         refreshed(daemon, [ONE], lambda _step: None)
     assert str(stop.value) == ""
+
+
+class TestAUse:
+    """A program that stays open says what it reads, and follows each round."""
+
+    @staticmethod
+    def follow(
+        daemon: FakeDaemon, trees: Sequence[Path], due: Sequence[Path]
+    ) -> tuple[list[Progress], list[TreeState]]:
+        steps: list[Progress] = []
+        states: list[TreeState] = []
+        used(daemon, trees, due, steps.append, states.append)
+        return steps, states
+
+    def test_a_due_index_gets_a_round_and_the_other_one_a_use(self) -> None:
+        reads = TreeState(TWO, Phase.REFRESHING, EMBED, done=1, total=2)
+        daemon = FakeDaemon([TreeState(TWO, Phase.WAITING), reads, done(TWO)])
+        steps, states = self.follow(daemon, [ONE, TWO], [TWO])
+        assert daemon.watched == [[ONE]]
+        assert daemon.asked == [([TWO], False)]
+        assert not daemon.built
+        assert steps == [Progress(QUEUED), Progress(EMBED, 1, 2)]
+        assert states[0] == TreeState(ONE)
+        assert states[-1] == done(TWO)
+
+    @pytest.mark.parametrize("phase", [Phase.WAITING, Phase.REFRESHING])
+    def test_a_round_that_waits_or_runs_is_followed(self, phase: Phase) -> None:
+        daemon = FakeDaemon([done(ONE)])
+        daemon.says[ONE] = TreeState(ONE, phase)
+        assert self.follow(daemon, [ONE], []) == ([], [done(ONE)])
+        assert daemon.watched == []
+
+    def test_an_index_that_waits_after_a_failure_keeps_its_wait(self) -> None:
+        daemon = FakeDaemon()
+        daemon.says[ONE] = not_done(ONE, BROKEN)
+        assert self.follow(daemon, [ONE], [ONE]) == ([], [not_done(ONE, BROKEN)])
+        assert (daemon.watched, daemon.asked) == ([[ONE]], [])

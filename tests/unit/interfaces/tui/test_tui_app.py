@@ -899,12 +899,16 @@ class TestStaleWorkIsDropped:
     class Slow:
         """A use case whose search waits for the test to release it."""
 
-        passed_by = False
-
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings
 
+        refresh_waits = False
+
+        def hang_up(self) -> None:
+            """Hold no call of a daemon."""
+
         def __init__(self, held: bool = False) -> None:
+            self.filled = False
             self.release = threading.Event()
             if not held:
                 self.release.set()
@@ -920,6 +924,7 @@ class TestStaleWorkIsDropped:
             return nullcontext()
 
         def refresh(self, on_progress=None):
+            self.filled = True
             return len(self._chunks)
 
         def reach(self):
@@ -928,10 +933,10 @@ class TestStaleWorkIsDropped:
         def filters_of(self, query=""):
             return Filters()
 
-        def chunks(self, query="", stored=False):
-            return [] if stored else self._chunks
+        def chunks(self, query=""):
+            return self._chunks if self.filled else []
 
-        def search(self, query, limit=5, stored=False):
+        def search(self, query, limit=5):
             self.begun.append(query)
             self.release.wait(10.0)
             return [Match(c, 0.5) for c in self._chunks[:limit]]
@@ -1038,10 +1043,13 @@ class TestQuittingIsImmediate:
     class Blocking:
         """A use case whose calls do not return in the life of a test."""
 
-        passed_by = False
-
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings
+
+        refresh_waits = False
+
+        def hang_up(self) -> None:
+            """Hold no call of a daemon."""
 
         def __init__(self) -> None:
             self.entered = threading.Event()
@@ -1066,10 +1074,10 @@ class TestQuittingIsImmediate:
         def filters_of(self, query=""):
             return Filters()
 
-        def chunks(self, query="", stored=False):
+        def chunks(self, query=""):
             return []
 
-        def search(self, query, limit=5, stored=False):
+        def search(self, query, limit=5):
             self.entered.set()
             time.sleep(30)
             return []
@@ -1174,13 +1182,17 @@ class TestTypingBeforeTheIndexOpens:
     class Slow:
         """A use case whose index takes a while to open."""
 
-        passed_by = False
-
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings
 
+        refresh_waits = False
+
+        def hang_up(self) -> None:
+            """Hold no call of a daemon."""
+
         def __init__(self, delay: float = 0.4) -> None:
             self.delay = delay
+            self.filled = False
             # The index waits for this, or for `delay`, so a test can hold
             # it closed until it has typed and looked.
             self.release = threading.Event()
@@ -1199,6 +1211,7 @@ class TestTypingBeforeTheIndexOpens:
             if on_progress is not None:
                 on_progress(Progress(EMBED, done=1, total=2))
             self.release.wait(timeout=self.delay)
+            self.filled = True
             return len(self._chunks)
 
         def reach(self):
@@ -1207,8 +1220,8 @@ class TestTypingBeforeTheIndexOpens:
         def filters_of(self, query=""):
             return Filters()
 
-        def chunks(self, query="", stored=False):
-            return [] if stored else self._chunks
+        def chunks(self, query=""):
+            return self._chunks if self.filled else []
 
         def search(self, query, limit=5):
             self.queries.append(query)
@@ -1767,10 +1780,13 @@ class TestPaintBeforeTheScan:
     class Stored:
         """A session whose index already holds chunks, and refreshes slowly."""
 
-        passed_by = False
-
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings
+
+        refresh_waits = False
+
+        def hang_up(self) -> None:
+            """Hold no call of a daemon."""
 
         def __init__(self, delay: float = 1.5) -> None:
             self.delay = delay
@@ -1806,13 +1822,14 @@ class TestPaintBeforeTheScan:
         def filters_of(self, query=""):
             return Filters()
 
-        def chunks(self, query="", stored=False):
-            if stored:
+        def chunks(self, query=""):
+            if not self.refreshed.is_set():
                 self.gate.wait(timeout=5)
                 return self._held
             return self._fresh
 
-        def search(self, query, limit=5, stored=False):
+        def search(self, query, limit=5):
+            stored = not self.refreshed.is_set()
             self.queries.append((query, stored))
             source = self._held if stored else self._fresh
             return [Match(c, 0.9) for c in source if query in (c.symbol or "")]

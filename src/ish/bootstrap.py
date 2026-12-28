@@ -80,7 +80,6 @@ from ish.application.ports.vector_store import (
     ResultFilter,
     StoreTooNew,
     StoreUnreadable,
-    StoreUnwritable,
     VectorReader,
     VectorStore,
 )
@@ -1412,13 +1411,12 @@ def build_stores(
     root: Path,
     embedder: Embedder,
     identity: RepositoryCheckout | None = None,
-    kept: Collection[Path] = (),
     files: Files | None = None,
     *,
     create: bool = False,
+    reads: bool = False,
     entries: Sequence[IndexEntry] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
-    on_unwritable: Callable[[StoreUnwritable], None] = lambda _exc: None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
 
@@ -1427,12 +1425,10 @@ def build_stores(
     unless the caller asked for a run that leaves none. Otherwise
     ``select_stores()`` decides which indexes to open, over the
     catalog, git, and SQLite stores. *identity* is the repository and
-    the checkout of *root*, when the caller knows them. *kept* names the
-    trees that another process keeps current. *files* names the trees on
-    a server. Build a new index only with *create*. *entries* is a
-    listing of the catalog the caller already holds. *on_unread* gets the error
-    of each index that the reader leaves out. *on_unwritable* gets why this
-    process may not write the index of a refresh, which the reader then reads.
+    the checkout of *root*, when the caller knows them. *files* names the
+    trees on a server. Build a new index only with *create*, and with *reads*
+    write to none. *entries* is a listing of the catalog the caller already
+    holds. *on_unread* gets the error of each index that the reader leaves out.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -1449,11 +1445,9 @@ def build_stores(
         identity=identity,
         federate=settings.federate,
         create=create,
-        kept=kept,
-        refreshed=settings.refresh,
+        reads=reads,
         known=entries,
         on_unread=on_unread,
-        on_unwritable=on_unwritable,
     )
 
 
@@ -1633,12 +1627,11 @@ def build_search(
     settings: Settings,
     root: Path,
     identity: RepositoryCheckout | None = None,
-    kept: Collection[Path] = (),
     files: Files | None = None,
     *,
     create: bool = False,
+    reads: bool = False,
     entries: Sequence[IndexEntry] | None = None,
-    embedder: Embedder | None = None,
     served: Callable[[Path], bool] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
     on_change: Callable[[], None] = lambda: None,
@@ -1648,13 +1641,12 @@ def build_search(
 
     Ask git once for the repository and the checkout *root* belongs to,
     unless the caller names them, and hand the answer to the scan and
-    to the stores. *kept* names the trees that another process keeps
-    current. *files* reads each file, and names the trees on a server
-    that a search reads beside its own. *create* lets the search build
-    the index of *root* when none is stored. *entries* is a listing of
+    to the stores. *files* reads each file, and names the trees on a
+    server that a search reads beside its own. *create* lets the search
+    build the index of *root* when none is stored. With *reads*, the search
+    writes to no stored index and refreshes none. *entries* is a listing of
     the catalog the caller already holds, which the search and its
-    stores share. Without it, list the catalog once here. *embedder* is one
-    that *settings* built before. Without it, build one.
+    stores share. Without it, list the catalog once here.
 
     A search of a path in a tree on a server reads that tree alone,
     narrowed to the path. A search of a folder of names reads each
@@ -1670,7 +1662,7 @@ def build_search(
     the index, whatever path the run was asked for. So *settings* are those
     of the owner of *root*, as ``index_settings()`` gives them.
     """
-    embedder = embedder if embedder is not None else build_embedder(settings)
+    embedder = build_embedder(settings)
     resolved = root.resolve()
     files = files if files is not None else build_files(settings)
     virtual = files.virtual(resolved)
@@ -1710,18 +1702,16 @@ def build_search(
         if (cover.repository, identity[0]) != (None, None):
             scope = stored.recorded_scope(cover, repository_identity)
 
-    refused: list[str] = []
     primary, reader = build_stores(
         settings,
         root,
         embedder,
         identity=identity,
-        kept=kept,
         files=files,
         create=create,
+        reads=reads,
         entries=entries,
         on_unread=on_unread,
-        on_unwritable=lambda exc: refused.append(str(exc)),
     )
     index = None
     if primary is not None:
@@ -1756,7 +1746,6 @@ def build_search(
         hybrid=not settings.no_hybrid,
         keep=keep,
         scope=_both(inside, served),
-        unwritable=refused[0] if refused else None,
     )
 
 

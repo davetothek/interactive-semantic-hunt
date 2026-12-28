@@ -454,7 +454,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     def _show_stored(self) -> None:
         """Show what the index held before this run, on the thread of the index."""
-        held = self.session.chunks(stored=True)
+        held = self.session.chunks()
         if held and self._still_here():
             self.call_from_thread(self._on_stored_ready, held)
 
@@ -927,18 +927,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 self.session, query, self.limit, server=True, ranked=True
             )
             return found
-        if not self._index_ready:
-            # The refresh is still running behind the field. Answer from
-            # what is stored, and the refresh asks again when it lands.
-            return list(self.session.search(query, self.limit, stored=True))
         return list(self.session.search(query, self.limit))
 
     def _listing_if_current(self, generation: int, query: str) -> list[Chunk] | None:
         """List the chunks, unless a later keystroke has replaced this."""
         if generation != self._generation:
             return None
-        if not self._index_ready:
-            return self.session.chunks(query, stored=True)
         return self.session.chunks(query)
 
     async def on_input_changed(self, event: Input.Changed) -> None:

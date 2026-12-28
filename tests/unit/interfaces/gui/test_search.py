@@ -243,7 +243,7 @@ class TestChips:
             await typed(window, "beta", "beta")
             assert view.query.value == "beta"
             assert view.words == ["type:code"]
-            assert session.searched[-1] == ("beta", True)
+            assert session.searched[-1] == "beta"
 
         simulate(session, test, tmp_path)
 
@@ -849,7 +849,7 @@ class TestTheEmptyQuery:
     def test_the_count_is_the_stored_count(self, tmp_path: Path) -> None:
         session = FakeSession()
 
-        def listed(query: str = "", *, stored: bool = False) -> list[Chunk]:
+        def listed(query: str = "") -> list[Chunk]:
             raise AssertionError("An empty query lists no chunk.")
 
         async def test(user: User, window: app.Window) -> None:

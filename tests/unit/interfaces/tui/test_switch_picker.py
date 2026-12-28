@@ -62,12 +62,13 @@ class Tree(FakeSession):
         self.done.append("refresh")
         assert self.fresh.wait(10)
         self.done.append("refreshed")
+        self._pending = False
         return len(self._chunks)
 
     def held(self) -> int:
         return len(self._chunks)
 
-    def search(self, query: str, limit: int = 5, stored: bool = False) -> list[Match]:
+    def search(self, query: str, limit: int = 5) -> list[Match]:
         self.done.append("search")
         assert self.answer.wait(10)
         assert "closed" not in self.done, "a closed session answers no search"

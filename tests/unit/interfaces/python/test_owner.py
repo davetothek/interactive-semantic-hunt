@@ -152,12 +152,15 @@ class TestAFolderInsideAnIndexedTree:
             assert ish.index() == 3
         assert calls == [("text", "of-the-tree")]
 
-    def test_a_search_brings_its_folder_up_to_date_alone(self, tree: Path) -> None:
+    def test_a_refresh_of_it_is_one_of_the_whole_tree(self, tree: Path) -> None:
         (tree / "new.py").write_text("def added():\n    pass\n")
         (tree / "sub" / "low.py").write_text("def changed():\n    pass\n")
         with Ish(tree / "sub") as ish:
+            ish.refresh()
             assert [chunk.symbol for chunk, _ in ish.search("x")] == ["changed"]
-            assert ish.held() == 2
+        assert bootstrap.build_daemon().asked[-1] == [tree]
+        with Ish(tree) as ish:
+            assert "added" in _symbols(ish)
 
     def test_the_command_names_the_tree(self, tree: Path, capsys, caplog) -> None:
         assert main(["index", str(tree / "sub")]) == 0
@@ -279,6 +282,7 @@ class TestAFolderThatTheIndexAboveLeavesOut:
         value = said.partition("add ")[2].partition(" to unignore")[0]
         _config(ignored.parent, f"unignore = [{value}]\n")
         with Ish(ignored) as ish:
+            ish.refresh()
             assert [chunk.symbol for chunk, _ in ish.search("kick")] == ["kick"]
             assert ish.left_out() is None
 
@@ -533,6 +537,7 @@ class TestAServerOfAnotherWorktree:
         with Ish(one) as ish:
             assert ish.kept_by() is None
             assert ish.keepers().kept == frozenset()
+            ish.refresh()
             assert _symbols(ish) == ["first", "second"]
 
     @pytest.mark.parametrize("folder", ["", "docs"])
@@ -1202,7 +1207,7 @@ class TestTwoIndexesThatReadOneFile:
             ish.index()
         with Ish(tree) as ish:
             kept = Chunk(path, "", "", "", "Kick", 1, 4)
-            [inner] = [c for c in ish.chunks(stored=True) if c.identity[:2] == (1, 4)]
+            [inner] = [c for c in ish.chunks() if c.identity[:2] == (1, 4)]
             assert inner.symbol == "Kick"
             assert "\u0436\u0448\u0435" in (ish.reread(kept).text or "")
 

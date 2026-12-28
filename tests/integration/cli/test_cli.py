@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.application.progress import Progress
+from ish.application.ports.daemon import Phase, TreeState
+from ish.application.progress import EMBED, Progress
 from ish.interfaces.cli.main import main
 from ish.settings import Settings
 from tests.config_files import of_the_user
@@ -644,8 +645,11 @@ class TestAQueryBesideAServer:
     ) -> None:
         from ish.application.search import Search
 
-        self._keep(stored, "Refreshing 1 of 1: proj, Embedded 8 of 16 chunks")
-        self._terminal(monkeypatch)
+        daemon = bootstrap.build_daemon()
+        daemon.runs()
+        daemon.says[stored] = TreeState(
+            stored, Phase.REFRESHING, stage=EMBED, done=8, total=16, reused=0
+        )
         walked: list[Path] = []
         monkeypatch.setattr(
             Search,
@@ -655,7 +659,8 @@ class TestAQueryBesideAServer:
         assert main(["config", str(stored)]) == 0
         err = capsys.readouterr().err
         assert walked == []
-        assert "ish-daemon: Refreshing 1 of 1: proj, Embedded 8 of 16 chunks" in err
+        step = "embedded 8 of 16 chunks"
+        assert f"The ish daemon refreshes the index of {stored}: {step}" in err
 
     def test_a_server_between_refreshes_is_not_mentioned(
         self, stored: Path, monkeypatch, capsys

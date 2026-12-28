@@ -2,6 +2,7 @@
 
 import pytest
 
+from ish import bootstrap
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.interfaces.cli import opening
 from ish.interfaces.places import Opened, Place
@@ -85,6 +86,26 @@ class TestThePlacesOfAProgram:
         assert opened.session.settings.limit == 3
         assert here.remote == SERVER
         opened.session.close()
+
+    def test_the_version_of_the_program_is_kept_at_its_start(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """An update can change the disk before the first tree asks for a daemon."""
+
+        class Tree:
+            place = str(tmp_path)
+
+        built = []
+        real = bootstrap.build_daemon
+
+        def build(*given, **named):
+            built.append(given)
+            return real(*given, **named)
+
+        monkeypatch.setattr(bootstrap, "build_daemon", build)
+        settings = Settings()
+        opening.places(Opened(Tree()), settings, {}, chat=False)
+        assert built == [(settings,)]
 
     def test_the_list_says_whether_the_person_is_signed_in(self, tmp_path) -> None:
         class Tree:

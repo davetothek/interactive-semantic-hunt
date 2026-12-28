@@ -219,7 +219,7 @@ class TestAnIndexInMemoryKeepsNoTextFromOutside:
 
 def stored(ish: Ish) -> set[str]:
     """Return the name of each file and heading that the stored index gives."""
-    found = [*ish.chunks(stored=True), *(chunk for chunk, _ in ish.search("watchdog"))]
+    found = [*ish.chunks(), *(chunk for chunk, _ in ish.search("watchdog"))]
     return {name for chunk in found for name in (chunk.path.name, chunk.symbol)}
 
 
@@ -410,5 +410,5 @@ class TestTheOtherReadsStayAsTheyAre:
         with session(world) as server:
             server.index()
         with session(world, gate=False) as local:
-            stored = {chunk.symbol for chunk in local.chunks(stored=True)}
+            stored = {chunk.symbol for chunk in local.chunks()}
         assert f"The {MARK} page" in stored

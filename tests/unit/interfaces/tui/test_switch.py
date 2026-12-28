@@ -70,8 +70,6 @@ class Store:
 class Here(Session):
     """A tree of this machine, which records its refresh and its close."""
 
-    passed_by = False
-
     def __init__(self, path: Path, store: Store | None = None) -> None:
         super().__init__()
         self.place = str(path)
@@ -83,6 +81,11 @@ class Here(Session):
         self.fresh.set()
         self.answer = threading.Event()
         self.answer.set()
+
+    refresh_waits = False
+
+    def hang_up(self) -> None:
+        """Hold no call of a daemon."""
 
     def chat_store(self) -> Any:
         return self.store

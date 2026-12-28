@@ -73,7 +73,7 @@ def main(tree: str, point: str) -> None:
 
     SqliteVectorStore.add_vectors = add_vectors
     with Ish(Path(tree)) as ish:
-        ish.refresh()
+        ish.index(here=True)
 
 
 if __name__ == "__main__":

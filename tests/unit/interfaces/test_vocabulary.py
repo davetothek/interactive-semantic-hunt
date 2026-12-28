@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.application.freshness import Freshness, State
 from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
 from ish.interfaces.python.session import Reach
 from ish.interfaces.vocabulary import (
@@ -65,6 +66,20 @@ class TestTheStateOfAnIndex:
     def test_an_index_that_ish_must_not_write_is_left(self) -> None:
         assert state_of(Reach(left="why")) is Index.LEFT
         assert state_of(Reach(missing="Run ish index.", left="why")) is Index.NO_INDEX
+
+    @pytest.mark.parametrize(
+        ("state", "shown"),
+        [
+            (State.CURRENT, Index.UP_TO_DATE),
+            (State.BEHIND, Index.INDEXED),
+            (State.REFRESHING, Index.REFRESHING),
+            (State.LEFT, Index.LEFT),
+            (State.FAILED, Index.FAILED),
+            (State.HELD, Index.WAITING),
+        ],
+    )
+    def test_the_freshness_has_a_word(self, state: State, shown: Index) -> None:
+        assert state_of(Reach(freshness=Freshness(state, "why"))) is shown
 
 
 class TestTheSide:

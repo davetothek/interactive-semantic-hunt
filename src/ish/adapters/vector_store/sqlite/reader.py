@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ish.adapters.vector_store.sqlite._open import (
+    NOT_PERMITTED,
     Look,
     attach_to_read,
     busy,
@@ -85,6 +86,13 @@ class SqliteReader(Queries):
             if not self._path.exists():
                 # A forget can come between the listing and the open.
                 raise StoreBusy(f"The index {self._path} is gone.") from exc
+            if code_of(exc) in NOT_PERMITTED:
+                tree = self._tree or self._path
+                why = (
+                    f"This program cannot read the index of {tree}: {exc}. Make sure "
+                    f"that you can read and write {self._path} and its directory."
+                )
+                raise StoreUnreadable(why, {tree: why}) from exc
             raise busy(self._path, exc) from exc
         self._still = still
 

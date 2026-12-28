@@ -216,20 +216,19 @@ class TestASearchOfAParent:
                 other.index()
             assert names(ish.search("one")) == {"one", "two"}
 
-    def test_a_search_out_of_use_writes_its_matrix_file(self, parent) -> None:
-        """A search that wrote holds the file back until it closes."""
+    def test_the_refresh_writes_the_matrix_file_and_no_search_does(
+        self, parent
+    ) -> None:
+        """The search maps the file, so the process that writes the index makes it."""
         index = index_of(parent / "one")
         matrix = index.with_name(index.name + MATRIX_SUFFIX)
         with Ish(parent / "one") as ish:
             write(parent / "one", "three")
             assert ish.refresh() == 2
-            matrix.unlink()
-            # A new index takes the search of the session out of use.
-            (parent / "other").mkdir()
-            with Ish(parent / "other") as other:
-                other.index()
-            assert ish.held() == 2
             assert matrix.exists()
+            matrix.unlink()
+            assert names(ish.search("one")) == {"one", "three"}
+        assert not matrix.exists()
 
     @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="Needs /proc.")
     def test_a_session_keeps_no_index_that_it_opened_before(self, parent) -> None:
@@ -297,7 +296,7 @@ class TestADirectoryThatNobodyMayWrite:
 
     @pytest.mark.parametrize("below", [".", "one"], ids=["parent", "tree"])
     def test_a_search_a_listing_and_a_status_answer(
-        self, fixed, below, index_in_use, shared_in_use
+        self, fixed, below, index_in_use
     ) -> None:
         path = fixed / below
         folder = index_of(fixed / "one").parent
@@ -311,11 +310,7 @@ class TestADirectoryThatNobodyMayWrite:
             assert ish.status()["chunks"] == len(expected)
             assert names(ish.search("one")) == expected
             assert {chunk.symbol for chunk in ish.chunks()} == expected
-        after = contents(folder)
-        if below == "one" and index_in_use and shared_in_use:
-            # The WAL files let the refresh go on, and it records when it ended.
-            assert after.pop(checked.name) != before.pop(checked.name)
-        assert after == before
+        assert contents(folder) == before
 
     def test_the_command_line_and_the_tools_answer(self, fixed, capsys) -> None:
         tree = fixed / "one"
@@ -346,15 +341,16 @@ class TestARefreshThatMayNotWrite:
         assert not list(index_of(parent / "one").parent.glob("*-wal"))
         return parent / "one"
 
-    def test_a_reply_says_that_the_refresh_failed(self, tree, caplog) -> None:
+    def test_a_reply_says_that_the_refresh_failed(self, tree) -> None:
         with read_only(index_of(tree).parent), Ish(tree) as ish:
+            ish.refresh()
             for _question in range(2):
                 assert names(ish.search("one")) == {"one"}
-            note = ish.reach().note
-        said = [text for text in caplog.messages if "Cannot write the index" in text]
-        assert len(said) == 1
-        assert said[0].startswith(f"Cannot write the index of {tree} in ")
-        assert note is not None and "Cannot write the index" in note
+            note = ish.reach().notice
+        said = (
+            f"The last refresh of {tree} failed: Cannot write the index of {tree} in "
+        )
+        assert note is not None and note.startswith(said)
 
     def test_an_index_run_fails_and_says_why(self, tree, capsys) -> None:
         with read_only(index_of(tree).parent):
@@ -372,17 +368,19 @@ class TestARefreshThatMayNotWrite:
             assert names(ish.search("one")) == {"one", "later"}
 
     @pytest.mark.parametrize("below", [".", "sub"], ids=["tree", "folder"])
-    def test_a_question_refreshes_again_once_it_may(self, tree, below) -> None:
+    def test_a_session_refreshes_again_once_it_may(self, tree, below) -> None:
         """A session kept the first refusal, and gave old results until it ended."""
         (tree / "sub").mkdir()
         with Ish(tree / below) as ish:
             with read_only(index_of(tree).parent):
                 for _question in range(2):
+                    ish.refresh()
                     assert "later" not in names(ish.search("one"))
-                    assert ish.reach().failed is not None
+                    assert "Cannot write the index" in (ish.reach().aged or "")
             write(tree / "sub", "deep")
+            ish.refresh()
             assert "deep" in names(ish.search("one"))
-            assert ish.reach().failed is None
+            assert ish.reach().aged is None
 
     @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="Needs /proc.")
     @pytest.mark.parametrize(
@@ -433,29 +431,14 @@ class TestARefreshThatMayNotWrite:
             with read_only(index_of(tree).parent):
                 for _question in range(3):
                     assert names(ish.search("one")) == {"one"}
-            assert names(ish.search("one")) == {"one", "later"}
+            assert names(ish.search("one")) == {"one"}
             assert len(built) == 1
             # A session that gives its memory back holds no model.
             ish.release()
             ish.search("one")
             assert len(built) == 2
-
-    def test_new_settings_get_an_embedder_of_their_own(self, tree, monkeypatch) -> None:
-        """The index names each vector after the settings, not the embedder."""
-        windows: list[int] = []
-
-        def build(settings) -> StubEmbedder:
-            windows.append(settings.context_tokens)
-            return StubEmbedder()
-
-        monkeypatch.setattr(bootstrap, "build_embedder", build)
-        with Ish(tree) as ish:
-            with read_only(index_of(tree).parent):
-                ish.search("one")
-                ish.settings = of_the_user(Settings(context_tokens=8192))
-                ish.search("one")
-            assert windows[-1] == 8192
-            assert len(windows) == 2
+            ish.refresh()
+            assert names(ish.search("one")) == {"one", "later"}
 
     def test_a_folder_of_the_tree_says_so_too(self, tree) -> None:
         (tree / "sub").mkdir()
@@ -485,8 +468,8 @@ class TestARefreshThatMayNotWrite:
         assert f"Cannot write the index of {parent / 'two'}" in caplog.text
 
 
-def test_only_the_index_of_the_tree_opens_to_write(parent, monkeypatch) -> None:
-    """A search of the parent opened each index below it to write."""
+def test_only_a_refresh_opens_an_index_to_write(parent, monkeypatch) -> None:
+    """A search opened the index of its tree, and each index below it, to write."""
     opened: list[Path] = []
     make = SqliteVectorStore.__init__
 
@@ -495,11 +478,15 @@ def test_only_the_index_of_the_tree_opens_to_write(parent, monkeypatch) -> None:
         make(self, path, **options)
 
     monkeypatch.setattr(SqliteVectorStore, "__init__", record)
-    with Ish(parent) as ish:
-        ish.search("one")
-        ish.status()
-        ish.chunks()
-    assert opened == []
+    (parent / "one" / "sub").mkdir()
+    for path in (parent, parent / "one", parent / "one" / "sub"):
+        with Ish(path) as ish:
+            ish.search("one")
+            ish.status()
+            ish.chunks()
+            ish.listing("types")
+            ish.whole_file("one.py")
+        assert opened == []
     with Ish(parent / "one") as ish:
-        ish.search("one")
+        ish.refresh()
     assert opened == [parent / "one"]

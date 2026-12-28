@@ -246,6 +246,19 @@ class TestADirectoryThatThisProcessMayNotWrite:
         assert contents(fixed.parent) == before
         assert not list(fixed.parent.glob("*-wal"))
 
+    @pytest.mark.parametrize("cause", ["wal", "mode"])
+    def test_a_file_that_does_not_open_is_named(self, fixed, shared, cause) -> None:
+        """Commits wait in a WAL file that SQLite cannot use, or nobody may read."""
+        fixed.parent.chmod(0o755)
+        fixed.with_name(fixed.name + "-wal").write_bytes(b"")
+        if cause == "mode":
+            fixed.chmod(0)
+        fixed.parent.chmod(0o555)
+        with pytest.raises(StoreUnreadable, match="cannot read the index") as said:
+            reader(fixed, shared)
+        assert f"read and write {fixed} and its directory" in str(said.value)
+        assert list(said.value.reasons) == [Path("/t")]
+
     @staticmethod
     def once(change: Callable[[], None]) -> Callable[[Chunk], bool]:
         """Return a filter that keeps each chunk, and calls *change* at the first."""

@@ -179,7 +179,7 @@ def test_a_warm_session_lists_the_catalog_no_more_than_this(
         for call in (
             lambda: ish.search("tree"),
             lambda: ish.search("tree"),
-            lambda: ish.search("tree", stored=True),
+            lambda: ish.search("tree"),
             ish.status,
             # The command line asks beside its search, which lists for itself.
             ish.kept_by,

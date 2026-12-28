@@ -20,13 +20,15 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 """
 
 import logging
+import math
 import re
 import threading
+import time
 import weakref
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import replace
-from functools import partial, wraps
+from functools import wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -49,8 +51,12 @@ from ish.application.files import (
 )
 from ish.application.filters import Filters, parse_query
 from ish.application.freshness import (
+    Freshness,
+    Heard,
+    State,
     daemon_writes,
     failed_in_the_daemon,
+    freshness_of,
     is_watched,
     no_index,
     not_indexed,
@@ -60,27 +66,34 @@ from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
 from ish.application.named_sources import parse_texts
 from ish.application.ports.chunk_source import Sources
-from ish.application.ports.daemon import NoDaemon, Problem, ProblemKind
+from ish.application.ports.daemon import (
+    Absence,
+    Daemon,
+    NoDaemon,
+    Problem,
+    ProblemKind,
+    StateCallback,
+    TreeState,
+)
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.vector_store import (
-    LockFailed,
     StoreBusy,
-    StoreReplaced,
     StoreTooNew,
+    StoreTooOld,
     StoreUnreadable,
+    StoreUnwritable,
 )
 from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.problems import text_of
-from ish.application.progress import LEFT, Progress, ProgressCallback
+from ish.application.progress import FAILED, LEFT, Progress, ProgressCallback
 from ish.application.refresh import (
     NotRefreshed,
     cannot_refresh,
     note_left_out,
-    note_not_ours,
 )
-from ish.application.search import Search, again_when_replaced
+from ish.application.search import Search
 from ish.application.sources import read_sources
 from ish.domain.address import shown_url
 from ish.domain.chunk import Chunk
@@ -106,6 +119,12 @@ if TYPE_CHECKING:
     from ish.interfaces.copies import Opening
 
 log = logging.getLogger(__name__)
+
+# How often a session tells the daemon at most that somebody reads.
+USE_SECONDS = 60.0
+
+# How long ``close()`` waits at most until the daemon knows of a read.
+TELL_SECONDS = 2.0
 
 # Lines one citation of a file may name. A model that reads the tree cites
 # the lines it read, and a citation of a whole file would let a quote of any
@@ -296,16 +315,16 @@ class Ish:
     Hold the index open for as long as the object lives. Close it with
     `close()`, or use the object as a context manager.
 
-    Bring a stored index up to date once, on the first question, and
-    then answer from what is stored. Call `refresh()` to bring it up to
-    date again; a resident interface does that on a thread, so a
-    question never waits for a walk of the tree. Once a caller marks a
-    refresh with `refresh_pending()`, a question reads what is stored and
-    never refreshes on its way. When `ish-daemon` keeps the tree current,
-    `refresh()` reads what it wrote and refreshes nothing.
+    A read answers from what is stored, and writes nothing. It then tells
+    the ish daemon on a thread, at most once a minute, that somebody uses
+    the indexes, and the daemon brings them up to date. `close()` waits a
+    short time for that thread, so a program that ends without it can tell
+    nobody. `reach()` says how old they are. Call `refresh()` to wait until
+    they are current.
 
-    Only `index()` builds an index. Every other method reads, and writes
-    no file for a tree with no index.
+    Only `index()` builds a stored index. An index in memory is the work of
+    this process alone: the first question fills it, unless a caller marked
+    a refresh with `refresh_pending()`.
 
     The config files of the ``owner`` decide what a stored index holds,
     and a flag, a variable, or a keyword does not. The session says so once
@@ -320,6 +339,7 @@ class Ish:
         settings: Settings | None = None,
         served: Served | None = None,
         flags: Mapping[str, Any] | None = None,
+        tells: bool = True,
         **overrides: object,
     ) -> None:
         """Open *path* for searching.
@@ -337,6 +357,9 @@ class Ish:
         *served* is the gate of a server over HTTP. With it, every chunk,
         path, and count the session gives comes from a path it passes, and
         an include reads only a file it passes.
+
+        With *tells* off, no read tells the daemon of the use. The caller then
+        calls `use()` itself, or refreshes the index itself.
         """
         self.path = Path(path).expanduser().resolve()
         base = settings if settings is not None else load_settings(start=self.path)
@@ -355,7 +378,6 @@ class Ish:
         self._compared: set[Path] = set()
         self._served = served
         self._search: Search | None = None
-        self._opened_with: Settings | None = None
         # The stamp of the catalog when the search was built: the name
         # and the inode of each index file. A file that appears, goes,
         # or is built again in place changes it, and the search is then
@@ -376,14 +398,19 @@ class Ish:
         self._pending = 0
         self._pending_lock = threading.Lock()
         # True once a caller refreshes this session on a thread of its own,
-        # so a question never refreshes on its way.
+        # so a question never fills an index in memory on its way.
         self._behind = False
-        # True once a caller refreshed the stored indexes for this session,
-        # so ``refresh()`` reads what they hold.
-        self._current = False
-        # Whether the last refresh passed the index by, because another
-        # program refreshes it. The session then owes a refresh.
-        self._passed_by = False
+        # Whether a read tells the daemon, when one last did, and what the
+        # daemon last said.
+        self._tells = tells
+        self._told = -math.inf
+        self._telling: threading.Thread | None = None
+        self._heard: Heard | None = None
+        # The clients of the daemon that a call uses now.
+        self._daemons: set[Daemon] = set()
+        # Whether a program beside the daemon wrote the index at the last
+        # ``index()``, so the next one shows that it waits for that program.
+        self._held = False
         # Why the last refresh that a caller marked failed, or None.
         self._failed: str | None = None
         # Why the last refresh left the index as it is on purpose, or None.
@@ -557,17 +584,23 @@ class Ish:
         self.close()
 
     def close(self) -> None:
-        """Release the index. Using the object again reopens it."""
+        """Release the index. Using the object again reopens it.
+
+        Wait at most ``TELL_SECONDS`` until the daemon knows of the last read. Do
+        not wait after a refresh on a thread of the caller, which told the daemon
+        already. Then end each call to the daemon, whose refresh goes on.
+        """
+        if self._telling is not None and not self._behind:
+            self._telling.join(TELL_SECONDS)
+        self._telling = None
+        self.hang_up()
         self.release()
         self._indexed = False
 
     def release(self) -> None:
         """Close the searches and their stores, and keep what the session knows.
 
-        Using the object again reopens the stores. The index stays
-        brought up to date for the session, so the next question does
-        not refresh it on its way. A resident server that calls this
-        refreshes on a thread of its own.
+        Using the object again reopens the stores.
         """
         with self._building:
             if self._search is not None:
@@ -665,29 +698,17 @@ class Ish:
         """Return the use case that reads, building it on first use."""
         return self._opened()
 
-    def _opened(self, *, to_write: bool = False) -> Search:
-        """Return the use case, building it on first use.
+    def _opened(self) -> Search:
+        """Return the use case, building it on first use. It writes no stored index.
 
         Build it again when ``_outdated()`` says that the indexes changed
         since. The search reads the indexes the catalog held when it was
         built, and a server that outlives a refresh of a new source must
         read it.
-        With *to_write*, open the indexes again also when this process could
-        not write the index at the last open, because it can have the right by
-        now.
         """
         self._compared.clear()
         with self._building:
             self._notice_new_indexes()
-            embedder = None
-            if to_write and self._search is not None and self._search.unwritable:
-                # Each question can come here, and a backend can load its model
-                # as ish builds it. So keep the embedder, but only for the
-                # settings that built it, because the index names each vector
-                # after the settings.
-                if self._opened_with == self.settings:
-                    embedder = self._search.embedder
-                self._drop(self._search)
             if self._search is None:
                 # An index in memory holds the text of each chunk, and only
                 # this session reads it, so its run keeps to the guard.
@@ -702,10 +723,9 @@ class Ish:
                     self.settings,
                     self.path,
                     identity=self.identity,
-                    kept=self.keepers().kept,
                     files=self.files if in_memory else self._index_files,
+                    reads=not in_memory,
                     entries=entries,
-                    embedder=embedder,
                     served=self._served,
                     on_unread=self._unread.append,
                 )
@@ -716,7 +736,6 @@ class Ish:
                 if entries is not None:
                     indexes = bootstrap.catalog(self._given)
                     self._unread_marks |= dict.fromkeys(indexes.unnamed(entries))
-                self._opened_with = self.settings
                 with self._listing_trees:
                     self._text_trees = None
                 self._stamp = stamp
@@ -869,8 +888,7 @@ class Ish:
         Take each stored tree a search reads, or this tree when none is
         stored. A parent of several trees is kept when a server keeps
         each of them, though no server keeps the parent itself. Every
-        caller that decides who refreshes asks here: the warning of a
-        search, ``refresh()``, and each front end.
+        caller that asks who keeps a tree asks here.
         """
         federate = self._given.federate and not self._given.no_cache
         entries = [] if self._given.no_cache else self._entries()
@@ -1039,7 +1057,7 @@ class Ish:
         must not write. Raise it too when nothing got a refresh.
 
         Wait for a program beside the daemon that writes the index. Without
-        *wait*, read what is stored then, and ``passed_by`` says so. A window
+        *wait*, raise ``StoreBusy`` then. What is stored still answers. A window
         asks that way, because a person there can end no wait of this call.
         """
         if self._given.no_cache:
@@ -1057,11 +1075,9 @@ class Ish:
                 self._retire(search)
             raise
         except StoreBusy:
-            if wait:
-                raise
-            self._passed_by = True
-        else:
-            self._indexed, self._passed_by = True, False
+            self._held = True
+            raise
+        self._indexed, self._held = True, False
         return self.held()
 
     def _index_here(self, report: ProgressCallback) -> None:
@@ -1097,23 +1113,21 @@ class Ish:
         trees = bootstrap.trees_for_the_daemon(self._given, self.path, self._flags)
         if self.owner in trees:
             self._warn_of_unheeded()
-        starter = bootstrap.build_starter(self._given)
-        daemon = bootstrap.build_daemon(self._given, starter=starter)
+        daemon = self._build_daemon()
         try:
-            problems = following.refreshed(
-                daemon,
-                trees,
-                report,
-                reindex=self._given.reindex,
-                wait=wait,
-                held=self._passed_by,
-                on_wait=lambda said: log.warning("%s Waiting until it ends.", said),
-            )
+            with self._talking(daemon):
+                problems = following.refreshed(
+                    daemon,
+                    trees,
+                    report,
+                    reindex=self._given.reindex,
+                    wait=wait,
+                    held=self._held,
+                    on_wait=lambda said: log.warning("%s Waiting until it ends.", said),
+                )
         except NoDaemon as exc:
             log_file = bootstrap.daemon_log_file()
             raise NotRefreshed(not_indexed(exc, self.path, log_file)) from exc
-        finally:
-            daemon.close()
         if daemon.old_service is not None:
             log.warning("%s", old_service(daemon.old_service, version()))
         errors = {t: self._error_in_daemon(t, p) for t, p in problems.items()}
@@ -1156,95 +1170,288 @@ class Ish:
                 note_left_out(tree, str(exc))
         if raised is not None:
             raise raised
+        if self._heard is not None:
+            # What the daemon said of them, and a refresh that it did not do, are
+            # older than this one. The marks of the checks count whole seconds.
+            states = {t: s for t, s in self._heard.states.items() if t not in done}
+            self._heard = replace(self._heard, states=states, missed=None)
+
+    def _build_daemon(self) -> Daemon:
+        """Return a client of the daemon, which starts one when none runs."""
+        starter = bootstrap.build_starter(self._given)
+        return bootstrap.build_daemon(self._given, starter=starter)
+
+    def _daemon_of_a_read(self) -> Daemon | None:
+        """Return the client that a read tells, or None for a wrong option ``daemon``.
+
+        What is stored still answers then, so keep the error for ``reach()``.
+        """
+        try:
+            return self._build_daemon()
+        except ConfigError as exc:
+            self._no_answer(NoDaemon(Absence.UNSTARTED, {"said": str(exc)}))
+            return None
+
+    def _no_answer(self, absent: NoDaemon) -> None:
+        """Keep why the daemon gave no answer, and which refresh it did not do."""
+        missed = None if self._heard is None else self._heard.missed
+        self._heard = Heard(time.time(), absent=absent, missed=missed)
+
+    @contextmanager
+    def _talking(self, daemon: Daemon) -> Iterator[None]:
+        """Close *daemon* after the context, or at ``hang_up()``."""
+        with self._pending_lock:
+            self._daemons.add(daemon)
+        try:
+            yield
+        finally:
+            with self._pending_lock:
+                self._daemons.discard(daemon)
+            daemon.close()
+
+    def hang_up(self) -> None:
+        """End each call of this session to the daemon now, from any thread.
+
+        A refresh that the daemon runs goes on.
+        """
+        with self._pending_lock:
+            daemons = list(self._daemons)
+        for daemon in daemons:
+            daemon.close()
 
     def refresh(self, on_progress: ProgressCallback | None = None) -> int:
-        """Refresh the stored index of this tree, and build none.
+        """Bring the indexes that this path reads up to date, and build none.
 
-        Return the chunks it holds, 0 for a tree with no index. A read
-        calls this, so a search of a tree with no index writes no file.
-        ``no_index()`` gives the text that says so. Read what is stored
-        when another program refreshes the index now, and wait for nothing.
-        ``passed_by`` then says that the session still owes a refresh.
+        Return the chunks the index holds, 0 for a tree with no index. The
+        daemon does the work, and this call starts one when none runs. Follow
+        each round through *on_progress* until it ends. A tree on a server that
+        the daemon just checked gets no round, and neither does an index that
+        waits after a failure.
+
+        What stops a refresh raises nothing, because what is stored still
+        answers. ``reach()`` says why, and how old the index is.
+
+        An index in memory is the work of this process, and asks no daemon.
         """
-        return self._brought_up_to_date(on_progress)
+        if self._given.no_cache:
+            held = self._use_case.build_index(self.path, on_progress)
+            self._indexed = True
+            self._failed = self._left = None
+            return held
+        self._failed = self._left = None
+        trees = self._trees_in_use()
+        if trees:
+            self._told, asked = time.monotonic(), time.time()
+            daemon = self._daemon_of_a_read()
+            if daemon is not None:
+                with self._talking(daemon):
+                    self._hear(
+                        daemon,
+                        lambda note: following.used(
+                            daemon,
+                            trees,
+                            self._due(trees),
+                            on_progress or (lambda _step: None),
+                            note,
+                        ),
+                    )
+            if self._heard is not None and self._heard.absent is not None:
+                self._heard = replace(self._heard, missed=asked)
+        return self.held()
 
-    def take_as_current(self) -> None:
-        """Read the stored indexes as they are, because a refresh just ended.
+    def use(self, seconds: float | None = None, *, now: bool = False) -> None:
+        """Tell the daemon that somebody reads the indexes of this path.
 
-        ``index()`` of another session of the same line refreshed them, so a
-        second walk of the tree would find nothing. ``refresh()`` then changes
-        nothing, and ``index()`` still writes. An index in memory is not
-        stored, so this session still fills it.
+        The daemon then refreshes each one that is due, and builds none. This
+        call starts a daemon when none runs. Wait at most *seconds* for the
+        answer, or for as long as the client of the daemon does. An answer that
+        comes later counts too. ``reach()`` says what the daemon answered. With
+        *now*, ask for a round of each index, due or not.
         """
-        self._current = not self._given.no_cache
+        thread = self._start_use(now=now)
+        if thread is not None:
+            thread.join(seconds)
 
     @property
-    def passed_by(self) -> bool:
-        """Return True while the session owes a refresh that it passed by.
+    def in_the_daemon(self) -> Mapping[Path, TreeState]:
+        """Return what the daemon said last of each index, empty with no answer."""
+        return {} if self._heard is None else self._heard.states
 
-        The other program read the tree before the session asked, so an
-        edit after that is in no index. A caller that refreshes this
-        session on a thread asks again until this is False.
+    def _start_use(self, *, now: bool = False) -> threading.Thread | None:
+        """Send the call of ``use()`` on a thread, and return the thread.
+
+        Return None when no index of this path is stored, and when the option
+        ``daemon`` has a wrong word.
         """
-        return self._passed_by
+        self._told = time.monotonic()
+        trees = [] if self._given.no_cache else self._trees_in_use()
+        daemon = self._daemon_of_a_read() if trees else None
+        if daemon is None:
+            return None
+
+        def watch(note: StateCallback) -> None:
+            if now:
+                states = daemon.index(trees, create=False, wait=False)
+            else:
+                states = daemon.watch(trees)
+            for state in states:
+                note(state)
+
+        def run() -> None:
+            with self._talking(daemon):
+                self._hear(daemon, watch)
+
+        thread = threading.Thread(target=run, name="ish-use", daemon=True)
+        thread.start()
+        return thread
+
+    def _used(self) -> None:
+        """Tell the daemon of a read, on a thread, at most once a minute."""
+        if self._tells and time.monotonic() - self._told >= USE_SECONDS:
+            self._telling = self._start_use()
+
+    def _hear(self, daemon: Daemon, call: Callable[[StateCallback], None]) -> None:
+        """Keep what the daemon says during *call*, or why it does not answer."""
+        states: dict[Path, TreeState] = {}
+
+        def note(state: TreeState) -> None:
+            states[state.tree] = state
+            self._heard = Heard(time.time(), dict(states), service=service())
+
+        def service() -> str | None:
+            older = daemon.old_service
+            return None if older is None else old_service(older, version())
+
+        try:
+            call(note)
+        except NoDaemon as exc:
+            if exc.kind is not Absence.CLOSED:
+                self._no_answer(exc)
 
     @_one_listing
-    def _brought_up_to_date(self, on_progress: ProgressCallback | None) -> int:
-        """Bring the stored index up to date, and build none.
+    def _trees_in_use(self) -> list[Path]:
+        """Return the tree of each stored index that a read of this path takes.
 
-        Decide again from the start when the index goes meanwhile.
+        A folder inside an indexed tree means that tree. The sources beside the
+        path are among them.
         """
-        return again_when_replaced(partial(self._one_refresh, on_progress))
+        own = [self.owner] if self.index_exists(self.owner) else []
+        read = stored.text_trees(
+            self._entries(),
+            self.path.resolve(),
+            self.identity,
+            self._index_files,
+            federate=self._given.federate,
+        )
+        return list(dict.fromkeys([*own, *read]))
 
-    def _one_refresh(self, on_progress: ProgressCallback | None) -> int:
-        """Open the index, refresh it, and return the chunks it holds.
+    def _due(self, trees: Sequence[Path]) -> set[Path]:
+        """Return each of *trees* that a refresh now must read again.
 
-        While another program refreshes the index, read what is stored, and
-        ``passed_by`` says that a refresh is owed. A question of a session
-        that nobody refreshes on a thread tries again. Say once who is
-        not waited for, however often the session looks.
+        A round of a tree on a server costs that server a listing. So leave such
+        a tree out while its last complete check is younger than the interval of
+        the daemon.
         """
-        on_a_server = self._on_a_server
-        kept = None if on_a_server else self.kept_by()
-        if on_a_server or self._current:
-            held = self.held()
-        elif self.no_index() is not None:
-            held = 0
-        elif kept is None:
-            search = self._opened(to_write=True)
-            try:
-                held = search.build_index(self.path, on_progress)
-            except (StoreReplaced, StoreUnreadable):
-                self._retire(search)
-                raise
-            except StoreBusy as exc:
-                if not self._passed_by:
-                    log.info("%s", exc)
-                self._passed_by = True
-                self._failed = self._left = None
-                return self.held()
-            except LockFailed as exc:
-                note_left_out(self.owner, str(exc))
-                self._passed_by = False
-                self._failed, self._left = str(exc), None
-                return self.held()
-            except IndexLeft as exc:
-                note_not_ours(exc)
-                self._passed_by = False
-                self._failed, self._left = None, str(exc)
-                return self.held()
-            if search.writes:
-                note_left_out(self.owner, None)
-        else:
-            if not self._indexed:
-                log.info(
-                    "ish-daemon keeps %s current. Reading what it wrote.", kept.tree
-                )
-            held = self.held()
+        indexes = bootstrap.catalog(self._given)
+        oldest = time.time() - self.settings.refresh_seconds
+
+        def recent(tree: Path) -> bool:
+            if not self._index_files.virtual(tree):
+                return False
+            at = indexes.checked(indexes.path_for(tree))
+            return at is not None and at >= oldest
+
+        return {tree for tree in trees if not recent(tree)}
+
+    @_one_listing
+    def freshness(self) -> Freshness | None:
+        """Return how fresh the indexes of this tree are, or None when unknown.
+
+        The state is that of the tree. The text can be about a source beside it,
+        because a read gives the chunks of each. It is unknown for an index in
+        memory, when no index is stored, and for a session that told no daemon of
+        its reads and must not.
+        """
+        if self._given.no_cache or (not self._tells and self._told == -math.inf):
+            return None
+        found = self._checks_of(self._trees_in_use())
+        if not found:
+            return None
+        own = self.checks()
+        return freshness_of(
+            own,
+            self._heard,
+            beside={tree: at for tree, at in found.items() if tree not in own},
+            now=time.time(),
+            interval=self.settings.refresh_seconds,
+            log=bootstrap.daemon_log_file(),
+            text_of=text_of,
+        )
+
+    @property
+    def refresh_waits(self) -> bool:
+        """Return True when the last refresh found another program at the index.
+
+        That program can have read the tree before the last edits. A caller that
+        refreshes on a thread refreshes again until this is False.
+        """
+        states = () if self._heard is None else self._heard.states.values()
+        return any(
+            state.problem is not None and state.problem.kind is ProblemKind.LOCK
+            for state in states
+        )
+
+    def refresh_first(self) -> None:
+        """Refresh the index that holds this path in this process, once.
+
+        Only ``ish-mcp`` calls it, before an answer. It refreshes the indexes
+        itself and asks no daemon. Refresh nothing when an ``ish-daemon`` keeps
+        the index. After a refresh that failed, or that another program kept out,
+        try again at the next call.
+        """
+        if self._indexed or self._given.no_cache:
+            return
+        if (
+            not self._on_a_server
+            and self.index_exists(self.owner)
+            and self.kept_by() is None
+        ):
+            left = bootstrap.refresh_index(
+                self._given, self.owner, None, lambda _step: None
+            )
+            self._failed = self._left = None
+            if left is not None:
+                why = " ".join(left.left.values())
+                self._failed = why if left.stage == FAILED else None
+                self._left = why if left.stage == LEFT else None
+                return
         self._indexed = True
-        self._passed_by = False
-        self._failed = self._left = None
-        return held
+
+    def has_older_tables(self) -> bool:
+        """Return True when the open search leaves out the index of this path.
+
+        Its tables are those of an older ish, and another index answers beside
+        it. With no other index, the read raises ``StoreTooOld``.
+        """
+        return any(
+            isinstance(exc, StoreTooOld) and self.owner in exc.reasons
+            for exc in self._unread
+        )
+
+    def convert(self) -> None:
+        """Give the index that holds this path the tables of this ish.
+
+        Only ``ish-mcp`` calls it, before it counts or lists. Read no file of the
+        tree, and embed nothing. Leave an index that this process may not write
+        as it is.
+        """
+        with suppress(StoreUnwritable):
+            bootstrap.build_search(
+                self.settings,
+                self.path,
+                identity=self.identity,
+                files=self._index_files,
+            ).close()
 
     def _retire(self, search: Search) -> None:
         """Take *search* out of use, so the next call opens the indexes again."""
@@ -1333,10 +1540,17 @@ class Ish:
             self._index_files,
             federate=self._given.federate,
         )
+        return self._checks_of(trees)
+
+    def _checks_of(self, trees: Collection[Path]) -> dict[Path, float | None]:
+        """Return when the last complete check of the index of each of *trees* ended.
+
+        Leave out the index of a newer ish.
+        """
         indexes = bootstrap.catalog(self._given)
         return {
             e.tree: indexes.checked(e.path)
-            for e in entries
+            for e in self._entries()
             if e.tree in trees and not e.newer
         }
 
@@ -1399,19 +1613,24 @@ class Ish:
         that this ish cannot read. Only an open finds a damaged one, so call
         ``unread()`` for all before the first read. While a refresh that
         ``refresh_pending()`` marked runs, the reach is stale. After such
-        a refresh failed, or left the index as it is, the reach names why.
+        a refresh failed, or left the index as it is, the reach names why. It
+        carries ``freshness()`` too.
         """
         missing = self.no_index()
         beside = missing is not None and self.reads_beside()
         unread = self._unread_now()
+        fresh, left = self.freshness(), self._left
+        if fresh is not None and fresh.state is State.LEFT:
+            fresh, left = None, fresh.text
         return Reach(
             missing,
             beside,
             stale=self.refreshing,
             failed=self._failed,
-            left=self._left,
+            left=left,
             unread=_text_of(unread),
             own_unread=self._own_among(unread),
+            freshness=fresh,
         )
 
     def unread(self) -> str | None:
@@ -1465,11 +1684,8 @@ class Ish:
 
         Call this before the thread that refreshes starts, and run the
         refresh inside the context on that thread. From now on a
-        question reads what is stored: it does not wait for the refresh,
-        and runs no refresh of its own, also after a refresh that failed.
-        ``reach()`` says that the refresh runs, or why it failed. A
-        refresh through ``index()``, such as Refresh of the window, tries
-        again.
+        question fills no index in memory on its way, also after a refresh
+        that failed. ``reach()`` says that the refresh runs, or why it failed.
         """
         with self._pending_lock:
             self._pending += 1
@@ -1505,16 +1721,13 @@ class Ish:
         """
         self._use_case.warm()
 
-    def _ensure_indexed(self) -> None:
-        """Bring a stored index up to date once, before the first question.
+    def _fill(self) -> None:
+        """Fill an index in memory once, before the first question.
 
-        Try again at each question while another program holds the index.
-        Refresh nothing once a caller marked a refresh through
-        ``refresh_pending()``. That caller refreshes on a thread of its
-        own, and the question reads what is stored.
+        Do nothing once a caller marked a refresh through ``refresh_pending()``.
+        That caller fills it on a thread of its own.
         """
-        owed = self._passed_by or not self._indexed
-        if owed and not self._behind:
+        if self._given.no_cache and not self._indexed and not self._behind:
             self.refresh()
 
     # ------------------------------------------------------------------
@@ -1551,7 +1764,6 @@ class Ish:
         type: Sequence[str] = (),
         label: Sequence[str] = (),
         hybrid: bool | None = None,
-        stored: bool = False,
     ) -> list[Match]:
         """Return the best matching chunks, most similar first.
 
@@ -1559,10 +1771,6 @@ class Ish:
         from the arguments, so a line typed by a person works unchanged.
         Raise ``ValueError`` when nothing is left to search for once the
         filter words are taken out, or when a filter is malformed.
-
-        With *stored*, answer from what the index holds without bringing
-        it up to date first. A picker asks that way while its refresh
-        runs behind the query field.
         """
         text, _typed = parse_query(query)
         if not text:
@@ -1574,16 +1782,15 @@ class Ish:
             self.files,
             root=self.path,
         )
-        if not stored:
-            self._ensure_indexed()
-        return list(
-            self._use_case.search(
-                text,
-                limit if limit is not None else self.settings.limit,
-                keep=keep,
-                hybrid=hybrid,
-            )
+        self._fill()
+        found = self._use_case.search(
+            text,
+            limit if limit is not None else self.settings.limit,
+            keep=keep,
+            hybrid=hybrid,
         )
+        self._used()
+        return list(found)
 
     def ask(
         self,
@@ -1899,15 +2106,14 @@ class Ish:
         the tree, or from the name of a source. Give only a file that holds
         a chunk of an index a search of the tree reads, and that lies in a
         tree that the search reads once each link is followed, so a name
-        reaches no other file. Bring a stored index up to date first, as
-        a search does. Refuse a document that is not text, such as a Word
+        reaches no other file. Refuse a document that is not text, such as a Word
         file, which opens as the text of its chunk. Read the file as
         ``read_whole()`` does, and name it as the caller gave it. A session
         of a server over HTTP also asks the gate of what it serves, so a
         file out of the served trees, or behind a link out of them, is no
         file that the index holds.
         """
-        self._ensure_indexed()
+        self._fill()
         held = set(self._use_case.chunk_paths())
         path = held_file(
             name, base=self.path, files=self.files, held=held, trees=self._trees()
@@ -2024,7 +2230,7 @@ class Ish:
         """
         self._reader_for_answers()
         by_file: dict[Path, list[Chunk]] = {}
-        for chunk in self.chunks(stored=True):
+        for chunk in self._use_case.all_chunks():
             by_file.setdefault(chunk.path, []).append(chunk)
         files = list(by_file.values())[: max(0, self.settings.ask_files)]
         return [chunk for chunks in files for chunk in chunks]
@@ -2087,13 +2293,11 @@ class Ish:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-        stored: bool = False,
     ) -> list[Chunk]:
         """Return every indexed chunk the filters allow, unranked.
 
         Read filter words out of *query* the way `search()` does, so a
-        query line with no words left lists what it allows. With
-        *stored*, list what the index holds without refreshing it.
+        query line with no words left lists what it allows.
         """
         keep = bootstrap.build_result_filter(
             self.settings,
@@ -2102,9 +2306,10 @@ class Ish:
             self.files,
             root=self.path,
         )
-        if not stored:
-            self._ensure_indexed()
-        return self._use_case.all_chunks(keep)
+        self._fill()
+        chunks = self._use_case.all_chunks(keep)
+        self._used()
+        return chunks
 
     def scan(
         self,
@@ -2124,9 +2329,7 @@ class Ish:
         of a path it passes: a link to a file can point out of the tree.
         """
         if self._on_a_server:
-            return self.chunks(
-                lang=lang, under=under, type=type, label=label, stored=True
-            )
+            return self.chunks(lang=lang, under=under, type=type, label=label)
         given = self._given
         served = self._served
         files = self.scan_files
@@ -2233,8 +2436,8 @@ class Ish:
         }
 
     def entries(self, kind: str) -> list[dict[str, object]]:
-        """Return each source, label, or type the index holds, with no refresh."""
-        return self.listing(kind, stored=True)
+        """Return each source, label, or type the index holds, and fill no index."""
+        return self._counted(kind)
 
     def listing(
         self,
@@ -2245,19 +2448,25 @@ class Ish:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-        stored: bool = False,
     ) -> list[dict[str, object]]:
         """Return each source, label, or type, with the chunks it holds.
 
         *kind* is one of ``LISTINGS``. Count what the index holds,
-        narrowed by the filters as a search is. With *stored*, count it
-        without refreshing it first. Name
+        narrowed by the filters as a search is. Name
         each source, label, and type the configuration gives, also one
         that holds no chunk, so a rule that matches nothing shows. A
         listing that a filter narrows leaves out each one with no chunk,
         because the filter left it out. Raise ``ValueError`` for another
         kind.
         """
+        return self._counted(
+            kind, query, fill=True, lang=lang, under=under, type=type, label=label
+        )
+
+    def _counted(
+        self, kind: str, query: str = "", *, fill: bool = False, **narrowing: Any
+    ) -> list[dict[str, object]]:
+        """Return what ``listing()`` does. Fill an index in memory only with *fill*."""
         if kind not in LISTINGS:
             raise ValueError(
                 f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
@@ -2265,22 +2474,23 @@ class Ish:
         # A count says what the tree holds, the hidden types too.
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(query, lang=lang, under=under, type=type, label=label),
+            self.filters_of(query, **narrowing),
             self._words,
             self.files,
             root=self.path,
             hide=False,
         )
-        if not stored:
-            self._ensure_indexed()
+        if fill:
+            self._fill()
         chunks = self._use_case.all_chunks(keep)
+        self._used()
         if kind == "sources":
             entries = self._sources_listed(chunks)
         elif kind == "labels":
             entries = self._labels_listed(chunks)
         else:
             entries = self._types_listed(chunks)
-        if query or lang or under or type or label:
+        if query or any(narrowing.values()):
             return [entry for entry in entries if entry["chunks"]]
         return entries
 

@@ -3281,9 +3281,7 @@ class TestControlCharacters:
 
     def test_the_filters_and_the_kept_chats(self, tmp_path) -> None:
         session = Session()
-        session.listing = lambda kind, stored=False: [
-            {"name": self.HOSTILE, "chunks": 1}
-        ]
+        session.listing = lambda kind: [{"name": self.HOSTILE, "chunks": 1}]
         store = kept_store(tmp_path, session, "boot")
         store.save(replace(store.chats()[0], title=self.HOSTILE))
 

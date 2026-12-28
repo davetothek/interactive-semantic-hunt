@@ -29,9 +29,9 @@ from nicegui import background_tasks, ui
 
 from ish.application import named_servers
 from ish.application.division import IndexLeft
-from ish.application.freshness import ago
+from ish.application.freshness import State, ago
 from ish.application.keeping import LIST_SECONDS
-from ish.application.ports.vector_store import StoreUnreadable
+from ish.application.ports.vector_store import StoreBusy, StoreUnreadable
 from ish.application.progress import (
     DISCOVER,
     EMBED,
@@ -1156,24 +1156,22 @@ class TreesView:
         loop = asyncio.get_running_loop()
         report = self._progress(loop, tree)
 
-        def run() -> tuple[Any, int]:
+        def run() -> int | None:
             session = self._open_session(tree)
-            chunks = 0
             try:
-                chunks = session.index(report, wait=False)
+                return session.index(report, wait=False)
+            except StoreBusy:
+                return None
             finally:
-                if not session.passed_by:
-                    session.close()
-            return session, chunks
+                session.close()
 
         self._indexing.add(tree)
         try:
-            session, chunks = await home.indexer.submit(loop, run)
-            if session.passed_by:
-                held = await self._index_later(tree, session, report)
-                if held is None:
-                    return
-                chunks = held
+            chunks = await home.indexer.submit(loop, run)
+            if chunks is None:
+                chunks = await self._index_later(tree, report)
+            if chunks is None:
+                return
         except NOT_OURS as exc:
             self._keep_end(tree, left=isinstance(exc, IndexLeft))
             home.status.set_text(str(exc))
@@ -1192,15 +1190,15 @@ class TreesView:
         await self._read_again([tree])
 
     async def _index_later(
-        self, tree: Path, session: Any, report: Callable[[Progress], None]
+        self, tree: Path, report: Callable[[Progress], None]
     ) -> int | None:
         """Refresh the index of *tree* once the other program ends.
-
-        *session* is a session of the tree, which this call closes.
 
         Return the chunks it holds, or None when ``stop_refresh()`` ended
         the wait. Raise the error of a refresh that failed.
         """
+        loop = asyncio.get_running_loop()
+        session = await self.home.indexer.submit(loop, self._open_session, tree)
         held: list[int] = []
         failed: list[Exception] = []
         refresher = Refresher(session, build=True)
@@ -1219,7 +1217,7 @@ class TreesView:
         ended = asyncio.Event()
         self._behind[tree] = (refresher, ended)
         try:
-            await in_thread(asyncio.get_running_loop(), run, name="ish-gui-wait")
+            await in_thread(loop, run, name="ish-gui-wait")
         finally:
             del self._behind[tree]
             ended.set()
@@ -1236,9 +1234,8 @@ class TreesView:
         question of Chat reads what is stored, and its reply says that
         the refresh runs, or why it failed. The status line and the pill
         show each step, as for Refresh. A refresh that showed a step
-        shows the results and the status again at its end. The session
-        refreshes nothing for a tree that ``ish daemon`` keeps, and builds
-        no index for a tree with none.
+        shows the results and the status again at its end. It builds no
+        index for a tree with none.
 
         A Refresh that a person asked for and that waits for another
         program runs here with *build*. It builds the index when that
@@ -1297,7 +1294,12 @@ class TreesView:
                     return
                 unread = bool(failed) and isinstance(failed[0], StoreUnreadable)
                 left = left or reached[0].left is not None
-                self._keep_end(path, refreshed=not left, left=left and not unread)
+                fresh = reached[0].freshness
+                current = fresh is None or fresh.state is State.CURRENT
+                self._keep_end(
+                    path, refreshed=current and not left, left=left and not unread
+                )
+                left = left or reached[0].aged is not None
                 if left:
                     # The index is not up to date. The note says why.
                     home.note = reached[0].notice
@@ -1309,7 +1311,7 @@ class TreesView:
                     await self.show_tree_status()
                     # Another program can repair an index during the refresh.
                     # Read the note after the status, which a tick compares.
-                    note = await self._note(reached[0].left)
+                    note = await self._note(joined(reached[0].left, reached[0].aged))
                     if session is not home.session or asked != self._asked:
                         # A newer Refresh, or another tree, shows its own end.
                         return
@@ -1392,6 +1394,9 @@ class TreesView:
             )
             try:
                 chunks = await home.indexer.submit(loop, index)
+            except StoreBusy:
+                self.refresh_behind(build=True)()
+                return
             except NOT_OURS as exc:
                 self._keep_end(path, left=isinstance(exc, IndexLeft))
                 home.status.set_text(str(exc))
@@ -1405,9 +1410,6 @@ class TreesView:
                 self._redraw(path)
             if chunks is None:
                 await self.show_tree_status()
-                return
-            if session.passed_by:
-                self.refresh_behind(build=True)()
                 return
             await self._show_indexed(path, chunks)
             return
@@ -1427,7 +1429,7 @@ class TreesView:
     async def _note(self, left: str | None = None) -> str | None:
         """Return what each search of the open tree leaves out, or None.
 
-        *left* says why the refresh left the index as it is.
+        *left* says why the index is not up to date after a refresh.
         """
         home, loop = self.home, asyncio.get_running_loop()
         reach = await home.indexer.submit(loop, home.session.reach)

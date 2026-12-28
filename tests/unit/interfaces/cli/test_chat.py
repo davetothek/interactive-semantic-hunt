@@ -31,8 +31,11 @@ from ish.interfaces.places import (
     in_turn,
 )
 from ish.interfaces.plain import plain
-from ish.interfaces.python.api import Reach
+from ish.interfaces.python.api import Ish, Reach
 from ish.settings import EditorOfTheLine, Settings
+from tests.aged import Case, arrange, each_text, old_tree
+
+__all__ = ["old_tree"]
 
 WATCHDOG = Chunk(Path("docs/boot.md"), "", "section", "markdown", "Watchdog", 1, 3)
 
@@ -1688,6 +1691,19 @@ class TestTheLineChatStartsBeforeTheRefresh:
             Session(), refresh, refresh.step, lambda: refresh.given["on_ready"](Reach())
         )
         assert "The index is up to date." in capsys.readouterr().err
+
+    @each_text
+    def test_an_index_that_is_not_current_says_so(
+        self, old_tree: Path, case: Case, capsys
+    ) -> None:
+        """The refresh of the session gives the reach that the chat shows."""
+        said = arrange(case, old_tree)
+        with Ish(old_tree) as ish:
+            ish.refresh()
+            reach = ish.reach()
+        refresh = Refreshing()
+        _refreshed_chat(Session(), refresh, lambda: refresh.given["on_ready"](reach))
+        assert said in capsys.readouterr().err
 
     def test_a_refresh_with_nothing_to_do_ends_with_no_word(
         self, capsys, monkeypatch

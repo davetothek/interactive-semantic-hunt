@@ -49,8 +49,6 @@ def _until(event: threading.Event) -> None:
 class Tree:
     """Stand in for the session of a tree, and record what uses it in order."""
 
-    passed_by = False
-
     def __init__(self, path: str | Path = "/src/app") -> None:
         self.place = str(path)
         self.done: list[str] = []
@@ -61,6 +59,11 @@ class Tree:
         self.release = threading.Event()
         self.release.set()
         self.refreshing = threading.Event()
+
+    refresh_waits = False
+
+    def hang_up(self) -> None:
+        """Hold no call of a daemon."""
 
     def refresh_pending(self) -> ExitStack:
         return ExitStack()
@@ -90,12 +93,12 @@ class Tree:
     def close(self) -> None:
         self.done.append("close")
 
-    def search(self, query: str, limit: int, *, stored: bool) -> list[Match]:
-        self.done.append(f"search {query} {limit} {stored}")
+    def search(self, query: str, limit: int) -> list[Match]:
+        self.done.append(f"search {query} {limit}")
         return [Match(CHUNK, 0.9)]
 
-    def chunks(self, query: str, *, stored: bool) -> list[Chunk]:
-        self.done.append(f"chunks {query} {stored}")
+    def chunks(self, query: str) -> list[Chunk]:
+        self.done.append(f"chunks {query}")
         return [CHUNK, CHUNK, CHUNK]
 
 
@@ -313,11 +316,11 @@ class TestASearchOfEitherSide:
 
     def test_a_tree_searches_words_and_lists_for_filters_alone(self) -> None:
         tree = Tree()
-        found = places.find(tree, "dog", 5, server=False, ranked=True, stored=False)
+        found = places.find(tree, "dog", 5, server=False, ranked=True)
         assert found == ([Match(CHUNK, 0.9)], 1)
         found = places.find(tree, "lang:py", 2, server=False, ranked=False)
         assert found == ([Match(CHUNK, 0.0)] * 2, 3)
-        assert tree.done == ["search dog 5 False", "chunks lang:py True"]
+        assert tree.done == ["search dog 5", "chunks lang:py"]
 
 
 class App:

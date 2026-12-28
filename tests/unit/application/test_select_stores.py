@@ -133,8 +133,7 @@ def select(catalog, path, stores=None, files=None, asked=None, **values):
         "identity": None,
         "federate": True,
         "create": False,
-        "kept": (),
-        "refreshed": False,
+        "reads": False,
     } | values
     return select_stores(
         catalog,
@@ -215,7 +214,7 @@ class TestAParentOfSeveralIndexes:
     def entries(self) -> list[IndexEntry]:
         return [at(REPO / name) for name in "abcd"]
 
-    def test_each_is_read_as_one_and_none_is_written(self, caplog) -> None:
+    def test_each_is_read_as_one_and_none_is_written(self) -> None:
         catalog = FakeCatalog(*self.entries())
         primary, reader = select(catalog, REPO, create=True)
         assert primary is None
@@ -223,23 +222,6 @@ class TestAParentOfSeveralIndexes:
         assert reader.trees == [REPO / name for name in "abcd"]
         assert reader.disjoint is True
         assert catalog.listings == 1
-        assert (
-            f"Reading 4 stored indexes under {REPO} that no ish-daemon keeps current"
-            in caplog.text
-        )
-        assert "and 1 more" in caplog.text
-
-    def test_the_warning_says_how_old_the_oldest_is(self, monkeypatch, caplog) -> None:
-        monkeypatch.setattr("ish.application.select_stores.time.time", lambda: 7200.0)
-        catalog = FakeCatalog(*self.entries())
-        catalog.checks = {entry.path: 7100.0 for entry in catalog.listed}
-        catalog.checks[at(REPO / "b").path] = 0.0
-        select(catalog, REPO)
-        assert "Last complete check of the oldest: 2 h ago." in caplog.text
-        caplog.clear()
-        # A server keeps the oldest one, so its age does not count.
-        select(catalog, REPO, kept={REPO / "b"})
-        assert "Last complete check of the oldest: 2 min ago." in caplog.text
 
     def test_one_index_below_is_still_read_as_one(self) -> None:
         _primary, reader = select(FakeCatalog(at(REPO / "a")), REPO)
@@ -249,18 +231,6 @@ class TestAParentOfSeveralIndexes:
         catalog = FakeCatalog(at(REPO), at(REPO / "a"))
         _primary, reader = select(catalog, Path("/tmp/tree"))
         assert isinstance(reader, Federated) and reader.disjoint is False
-
-    def test_the_warning_names_only_trees_no_server_keeps(self, caplog) -> None:
-        catalog = FakeCatalog(*self.entries())
-        kept = {REPO / "a", REPO / "b", REPO / "c"}
-        select(catalog, REPO, kept=kept)
-        assert "Reading 1 stored index under" in caplog.text
-        assert str(REPO / "d") in caplog.text
-
-    def test_the_warning_names_two_indexes_in_the_plural(self, caplog) -> None:
-        catalog = FakeCatalog(*self.entries())
-        select(catalog, REPO, kept={REPO / "a", REPO / "b"})
-        assert "Reading 2 stored indexes under" in caplog.text
 
     def test_the_search_line_counts_one_index_in_the_singular(self, caplog) -> None:
         catalog = FakeCatalog(at(REPO / "a"))
@@ -273,21 +243,6 @@ class TestAParentOfSeveralIndexes:
         with caplog.at_level(logging.INFO, logger="ish.application.select_stores"):
             select(FakeCatalog(*self.entries()), REPO)
         assert f"Searching 4 indexes under {REPO}" in caplog.text
-
-    def test_the_warning_names_one_index_in_the_singular(self, caplog) -> None:
-        catalog = FakeCatalog(*self.entries())
-        select(catalog, REPO, kept={REPO / "a", REPO / "b", REPO / "c"})
-        assert "Reading 1 stored index under" in caplog.text
-        assert "1 stored indexes" not in caplog.text
-
-    def test_no_warning_when_every_tree_is_kept(self, caplog) -> None:
-        catalog = FakeCatalog(*self.entries())
-        select(catalog, REPO, kept={e.tree for e in self.entries()})
-        assert "Reading" not in caplog.text
-
-    def test_no_warning_after_a_refresh(self, caplog) -> None:
-        select(FakeCatalog(*self.entries()), REPO, refreshed=True)
-        assert "Reading" not in caplog.text
 
     def test_a_held_index_is_left_out_and_named(self, caplog) -> None:
         stores = FakeStores(REPO / "b")
@@ -494,14 +449,30 @@ class TestWhatIsWritten:
         assert isinstance(primary, FakeStore) and primary.tree == REPO
 
     @pytest.mark.parametrize("path", [REPO, REPO / "src"])
-    def test_an_index_that_nobody_here_may_write_is_read(self, tmp_path, path) -> None:
+    def test_a_read_opens_nothing_to_write(self, tmp_path, path) -> None:
         catalog = FakeCatalog(at(REPO), directory=tmp_path)
         catalog.path_for(REPO).touch()
         stores = FakeStores(fixed=[REPO])
-        said: list[StoreUnwritable] = []
-        primary, reader = select(catalog, path, stores, on_unwritable=said.append)
+        primary, reader = select(catalog, path, stores, reads=True)
         assert primary is None
         assert isinstance(reader, FakeReader) and reader.tree == REPO
-        assert [str(exc) for exc in said] == [f"Cannot write the index of {REPO}."]
         with pytest.raises(StoreUnwritable):
-            select(catalog, path, stores, create=True)
+            select(catalog, path, stores)
+
+    @pytest.mark.parametrize("path", [REPO, REPO / "src"])
+    def test_a_read_leaves_its_own_index_with_older_tables(
+        self, tmp_path, path
+    ) -> None:
+        """Only a refresh converts the tables, so the error names the tree."""
+        catalog = FakeCatalog(at(REPO), directory=tmp_path)
+        catalog.path_for(REPO).touch()
+        with pytest.raises(StoreTooOld):
+            select(catalog, path, FakeStores(older=[REPO]), reads=True)
+        assert isinstance(select(catalog, path, FakeStores())[0], FakeStore)
+
+    @pytest.mark.parametrize("path", [REPO, REPO / "src"])
+    def test_a_read_of_a_held_index_is_an_error(self, tmp_path, path) -> None:
+        catalog = FakeCatalog(at(REPO), directory=tmp_path)
+        catalog.path_for(REPO).touch()
+        with pytest.raises(StoreBusy):
+            select(catalog, path, FakeStores(REPO), reads=True)

@@ -1,6 +1,7 @@
-"""Write the texts about the age and the state of an index, and about its daemon.
+"""Decide how fresh an index is, and write the texts about it and its daemon.
 
-Every interface takes them from here, so a search, a listing, and a check say
+``freshness_of()`` is the one decision. ``Reach`` carries what it gives. Every
+interface takes the texts from here, so a search, a listing, and a check say
 one thing in one way. The errors of a store carry their own text, because a
 port does not import the application. The short labels of a window are in
 ``vocabulary.Index``.
@@ -10,10 +11,20 @@ complete pass over its tree. It needs no server. An index can have no such time.
 An ish that keeps none can have made it, or no pass reached its end.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
-from ish.application.ports.daemon import Absence, NoDaemon
+from ish.application.ports.daemon import (
+    Absence,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
+from ish.application.progress import EMBED, READ, Progress
 from ish.application.stored import named_trees
 
 
@@ -101,23 +112,6 @@ def last_check(checks: Collection[float | None], now: float) -> str:
     if len(times) < len(checks):
         return "not on record"
     return f"{ago(max(0.0, now - min(times)))} ago"
-
-
-def not_kept(under: Path, checks: Mapping[Path, float | None], now: float) -> str:
-    """Return what a search of *under* says of the indexes below it that it reads.
-
-    The search refreshes none of them, and no ``ish-daemon`` keeps them. *checks*
-    maps the tree of each to the end of its last complete check.
-    """
-    one = len(checks) == 1
-    return (
-        f"Reading {len(checks)} stored {'index' if one else 'indexes'} under {under} "
-        "that no ish-daemon keeps current, without refreshing them: "
-        f"{named_trees(list(checks))}. "
-        f"Last complete check{'' if one else ' of the oldest'}: "
-        f"{last_check(checks.values(), now)}. "
-        "Pass --refresh to bring them up to date first."
-    )
 
 
 RESTART = "To start it again, run: ish daemon restart"
@@ -219,11 +213,14 @@ def not_indexed(absent: NoDaemon, tree: Path, log: Path) -> str:
     return f"{why}. To index in this process, run: ish index --here {tree}"
 
 
+_AGAIN = "To try again from this terminal, run: ish daemon restart"
+
+
 def failed_in_the_daemon(why: str) -> str:
     """Return *why* a refresh failed where the environment can be the cause."""
     return (
         f"{why.rstrip('.')}. The ish daemon keeps the environment that it started "
-        "with. To try again from this terminal, run: ish daemon restart"
+        f"with. {_AGAIN}"
     )
 
 
@@ -235,3 +232,162 @@ def daemon_writes(tree: Path) -> str:
 def is_watched(tree: Path) -> str:
     """Return why the index of *tree*, a path of ``watch_trees``, must stay."""
     return f"ish watches {tree}. Run: ish unwatch {tree}"
+
+
+BEHIND_SECONDS = 120.0
+"""How old the last complete check of an index can be before a read names its age."""
+
+
+class State(StrEnum):
+    """How fresh an index is, the worst one last."""
+
+    CURRENT = "current"
+    BEHIND = "behind"
+    REFRESHING = "refreshing"
+    LEFT = "left"
+    """This ish must not write the index."""
+    FAILED = "failed"
+    HELD = "held"
+    """A program beside the daemon writes the index, so the daemon waits for it."""
+
+
+@dataclass(frozen=True, slots=True)
+class Freshness:
+    """How fresh the index of a tree is, and what a read of the tree says of it.
+
+    The text of a current index is None, or it is about a source beside the tree or
+    about the service.
+    """
+
+    state: State = State.CURRENT
+    text: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Heard:
+    """What the daemon last said of the indexes that a program reads.
+
+    *at* is the time of the answer, in seconds of the wall clock. *absent* says why
+    there was none. *service* is the text of ``old_service()``, or None. *missed* is
+    the time of the last refresh that somebody asked for and that no daemon did.
+    """
+
+    at: float
+    states: Mapping[Path, TreeState] = field(default_factory=dict)
+    absent: NoDaemon | None = None
+    service: str | None = None
+    missed: float | None = None
+
+
+def freshness_of(
+    checks: Mapping[Path, float | None],
+    heard: Heard | None,
+    *,
+    beside: Mapping[Path, float | None] | None = None,
+    now: float,
+    interval: float,
+    log: Path,
+    text_of: Callable[[Problem], str],
+) -> Freshness:
+    """Return how fresh the indexes of *checks* are.
+
+    *checks* maps the tree of each to the end of its last complete check. *beside*
+    does so for each source beside the tree that the read takes. *heard*
+    is None while no daemon was asked, or gave no answer yet. *interval* is the
+    seconds between two rounds of the daemon, and *log* its log file. *text_of*
+    gives the text of a problem.
+
+    Of several indexes, name the worst one, and of two alike the one checked
+    longest ago. The state is that of *checks* alone. A source gives the text only
+    when *checks* gives none, so it never hides that the tree itself is old.
+    """
+
+    def worst(indexes: Mapping[Path, float | None]) -> Freshness:
+        found = Freshness()
+        for tree, checked in sorted(indexes.items(), key=lambda one: one[1] or 0.0):
+            one = _one_of(tree, checked, heard, now, interval, log, text_of)
+            if _RANKS[one.state] > _RANKS[found.state]:
+                found = one
+        return found
+
+    found = worst(checks)
+    said = found.text or worst(beside or {}).text
+    if heard is not None and heard.service is not None:
+        said = heard.service if said is None else f"{said} {heard.service}"
+    return Freshness(found.state, said)
+
+
+_AS_IT_IS = "This result comes from the index as it is now."
+
+_RANKS = {state: rank for rank, state in enumerate(State)}
+
+
+def _one_of(
+    tree: Path,
+    checked: float | None,
+    heard: Heard | None,
+    now: float,
+    interval: float,
+    log: Path,
+    text_of: Callable[[Problem], str],
+) -> Freshness:
+    """Return how fresh the index of *tree* is."""
+    state = None if heard is None else heard.states.get(tree)
+    if state is not None and checked is not None and heard and checked > heard.at:
+        # A round ended after the daemon said this.
+        state = None
+    age = "" if checked is None else ago(max(0.0, now - checked))
+    # A first run that somebody stopped, or an ish that records no check.
+    partial = f"The index of {tree} can be incomplete. "
+    if state is not None and state.problem is not None:
+        return _failed(tree, state.problem, age, text_of)
+    if state is not None and state.stage in (READ, EMBED):
+        step = str(Progress(state.stage, state.done, state.total, state.reused))
+        return Freshness(
+            State.REFRESHING,
+            f"{'' if age else partial}The ish daemon refreshes the index of {tree}: "
+            f"{step[:1].lower()}{step[1:]}. {_AS_IT_IS}",
+        )
+    if checked is not None and now - checked <= max(BEHIND_SECONDS, interval):
+        missed = None if heard is None else heard.missed
+        if missed is None or checked > missed:
+            return Freshness()
+    said = f"The index of {tree} was checked {age} ago." if age else partial.strip()
+    if heard is not None and heard.absent is not None:
+        said += f" {not_indexed(heard.absent, tree, log)}"
+    elif state is not None and state.behind:
+        first = named_trees(state.behind)
+        said += f" The ish daemon refreshes {first} first."
+    elif state is not None and (interval > 0 or state.phase is not Phase.IDLE):
+        said += " The ish daemon checks it now."
+    return Freshness(State.BEHIND, said)
+
+
+def _failed(
+    tree: Path, problem: Problem, age: str, text_of: Callable[[Problem], str]
+) -> Freshness:
+    """Return the state of an index whose last round ended with *problem*."""
+    if problem.kind is ProblemKind.LEFT:
+        return Freshness(State.LEFT, text_of(problem))
+    if problem.kind is ProblemKind.LOCK:
+        return Freshness(State.HELD, f"{text_of(problem)} {_AS_IT_IS}")
+    stored = f"the index of {age} ago" if age else "an index that can be incomplete"
+    said = (
+        f"The last refresh of {tree} failed: {text_of(problem).rstrip('.')}. "
+        f"This result comes from {stored}."
+    )
+    if problem.kind in FROM_THE_ENVIRONMENT:
+        said += f" {_AGAIN}"
+    return Freshness(State.FAILED, said)
+
+
+FROM_THE_ENVIRONMENT = (ProblemKind.EMBEDDER, ProblemKind.SOURCE)
+"""The problems whose cause can be the environment that the daemon started with."""
+
+
+def converted_now(tree: Path | str) -> str:
+    """Return what a read of *tree* says while the daemon makes its tables anew.
+
+    *tree* can be the names of several.
+    """
+    return f"An older ish wrote the index of {tree}. The ish daemon converts it now."
