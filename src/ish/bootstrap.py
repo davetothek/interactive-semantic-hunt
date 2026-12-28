@@ -24,6 +24,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from functools import partial
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -1007,6 +1008,21 @@ def forget_daemon(lock: "DaemonLock") -> None:
         delete_record(data_dir() / DAEMON_FILE)
 
 
+def load_readers() -> None:
+    """Load each module that this one imports only when a search needs it.
+
+    A server can wait for hours before its first call, and an update can move a
+    module in that time.
+    """
+    for name in (
+        "_extensions",
+        "parser._plugins",
+        "vcs.git",
+        "vector_store.federated",
+    ):
+        import_module(f"ish.adapters.{name}")
+
+
 def build_daemon(
     settings: Settings | None = None, *, starter: "DaemonStarter | None" = None
 ) -> "Daemon":
@@ -1020,11 +1036,14 @@ def build_daemon(
     none.
 
     The program keeps the version that the disk held at its first call of this
-    function. So a program that stays open makes that call as it starts, before an
-    update can change the disk.
+    function, and the modules that a call needs. So a program that stays open makes
+    that call as it starts, before an update can change the disk.
     """
     from ish.adapters._mcp import VERSION
     from ish.adapters.daemon.mcp import McpDaemon
+
+    for name in ("_daemon_file", "pipe" if on_windows() else "unix"):
+        import_module(f"ish.adapters.channel.{name}")
 
     runs = build_daemon_lock().taken
     index = None if settings is None else index_dir(settings).resolve()

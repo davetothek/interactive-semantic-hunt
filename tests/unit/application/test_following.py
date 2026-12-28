@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.following import GOES_ON, refreshed, used
+from ish.application.following import GOES_ON, doing, refreshed, used
 from ish.application.ports.daemon import (
     DaemonState,
     Phase,
@@ -110,6 +110,31 @@ def test_a_step_names_its_tree_when_there_are_several() -> None:
     steps: list[Progress] = []
     assert refreshed(daemon, [ONE, TWO], steps.append) == {TWO: BROKEN}
     assert steps == [Progress(EMBED, 1, 2).within(TWO, 2, 2)]
+
+
+@pytest.mark.parametrize(
+    ("states", "shown", "to_a_client"),
+    [
+        ([TreeState(ONE), TreeState(TWO)], None, None),
+        ([TreeState(ONE, problem=BROKEN)], None, None),
+        ([TreeState(ONE, Phase.REFRESHING)], "starting", "starting"),
+        ([TreeState(ONE, Phase.WAITING)], str(Progress(QUEUED)), str(Progress(QUEUED))),
+        ([TreeState(ONE, problem=HELD)], str(Progress(WAIT)), str(Progress(WAIT))),
+        (
+            [
+                TreeState(ONE, Phase.WAITING),
+                TreeState(TWO, Phase.REFRESHING, EMBED, 8, 16),
+            ],
+            str(Progress(EMBED, 8, 16).within(TWO, 2, 2)),
+            str(Progress(EMBED, 8, 16)),
+        ),
+    ],
+)
+def test_the_step_of_a_status(
+    states: list[TreeState], shown: str | None, to_a_client: str | None
+) -> None:
+    assert doing(states) == shown
+    assert doing(states, named=False) == to_a_client
 
 
 def test_it_asks_again_for_an_index_that_another_program_writes() -> None:

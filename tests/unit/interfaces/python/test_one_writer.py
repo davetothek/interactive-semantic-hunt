@@ -19,7 +19,6 @@ from ish import bootstrap
 from ish.adapters.vector_store.sqlite import SqliteVectorStore
 from ish.adapters.vector_store.sqlite import store as store_module
 from ish.adapters.vector_store.sqlite._lock import lock_file, sweeping, writing
-from ish.application import refresh as refresh_module
 from ish.application.index import Index
 from ish.application.ports.daemon import Problem, ProblemKind, TreeState
 from ish.application.ports.vector_store import LockFailed, StoreBusy
@@ -32,6 +31,7 @@ from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python.api import Ish
 from ish.interfaces.refresher import Refresher
 from ish.settings import Settings
+from tests.aged import daemon_of_the_test
 from tests.index_files import listing
 from tests.paused_refresh import EMBEDDING, ROOT, STORED, PausedRefresh, StubEmbedder
 
@@ -253,50 +253,22 @@ class TestARefreshOfAReadDoesNotWait:
         assert tried == []
         assert "first.py" in printed.out
 
-    def test_a_request_of_an_editor_is_kept_until_the_index_is_free(
-        self, tree, paused, monkeypatch
-    ) -> None:
-        """With no interval, the watch of ``ish-mcp`` lost the request."""
-        monkeypatch.setattr(refresh_module, "FIRST_LOOK_SECONDS", 0.01)
-        monkeypatch.setattr(refresh_module, "LONGEST_LOOK_SECONDS", 0.01)
-        rounds: queue.Queue[int] = queue.Queue()
-        refresh = bootstrap.refresh_indexes
-
-        def counted(*args, **options):
-            try:
-                return refresh(*args, **options)
-            finally:
-                rounds.put(1)
-
-        monkeypatch.setattr(bootstrap, "refresh_indexes", counted)
-        other = paused()
-        write(tree, "edited")
+    def test_the_status_of_a_server_says_who_it_waits_for(self, tree) -> None:
+        held = Problem(ProblemKind.LOCK, {"said": "Another ish program refreshes it."})
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        daemon.says[tree] = TreeState(tree, problem=held)
         tools = IshTools(Settings(refresh_seconds=0), tree)
         try:
-            tools.refresh({"path": str(tree)})
-            for _ in range(2):
-                rounds.get(timeout=30)
-            other.go_on()
-            while tools._session_for(tree).held() < 3:
-                rounds.get(timeout=30)
-        finally:
-            tools.close()
-
-    def test_the_status_of_a_server_says_who_it_waits_for(self, tree, paused) -> None:
-        other = paused()
-        tools = IshTools(Settings(refresh_seconds=0), tree)
-        try:
-            soon(lambda: tools._refresh_once(tree))
             waiting = "refreshing: Waiting for another ish program"
             assert waiting in tools.index_status({"path": str(tree)})
-            other.go_on()
-            tools._refresh_once(tree)
+            daemon.says.clear()
             assert "refreshing: no" in tools.index_status({"path": str(tree)})
         finally:
             tools.close()
 
     def test_a_round_of_a_server_passes_the_tree_by(self, tree, paused) -> None:
-        """``ish-daemon`` and the watch of ``ish-mcp`` refresh through this call."""
+        """``ish-daemon`` refreshes through this call."""
         other = paused()
         assert (
             soon(lambda: bootstrap.refresh_indexes(Settings(), tree, create=True)) == []
@@ -305,7 +277,7 @@ class TestARefreshOfAReadDoesNotWait:
         assert bootstrap.refresh_indexes(Settings(), tree, create=True) == [tree]
 
     def test_two_threads_of_one_process(self, tree, monkeypatch) -> None:
-        """The watch of ``ish-mcp`` and a tool call each open the index."""
+        """A refresh and a call of a tool each open the index."""
         embedding, go_on = threading.Event(), threading.Event()
 
         class Slow(StubEmbedder):
@@ -726,8 +698,10 @@ def test_an_index_in_memory_waits_for_nobody(tree) -> None:
             assert "second.py" in soon(
                 lambda: tools.search({"query": "second", "path": str(tree)})
             )
-            soon(lambda: tools._refresh_once(tree))
-            assert not tools._passed_by
+            write(tree, "third")
+            tools.refresh({})
+            soon(tools._in_memory[tree].close)
+            assert "third.py" in str(tools.search({"query": "third"}))
         finally:
             tools.close()
 

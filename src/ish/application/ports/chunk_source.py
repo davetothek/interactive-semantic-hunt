@@ -70,14 +70,16 @@ class ChunkText:
 class Sources:
     """Hold the ranked chunks with their text, and the terms they use.
 
-    *note* is the text of a partial answer: the tree of the source has no
-    index, and the chunks come from the sources beside it. A source that
-    sends no such text gives None.
+    *note* says what the chunks leave out, such as the tree of a source with no
+    index, and how old the index is. A source that sends no such text gives None.
+    *complete* says that the chunks leave nothing out, so the note is about the age
+    alone.
     """
 
     chunks: tuple[ChunkText, ...]
     terms: tuple[Definition, ...]
     note: str | None = None
+    complete: bool = False
 
 
 @dataclass(frozen=True, slots=True)

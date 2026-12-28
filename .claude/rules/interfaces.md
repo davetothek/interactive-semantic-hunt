@@ -117,8 +117,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Before the files of an index go, `Ish.forget()` and `Ish.forget_own()` end its
   use in the daemon. They refuse the index of a path in `watch_trees`.
 - A program that stays open makes its first call of `build_daemon()` as it starts,
-  so an update of the disk does not change its version. `ish gui` and `places()` of
-  `cli/opening.py` do so.
+  so an update of the disk does not change its version. `ish gui`, `places()` of
+  `cli/opening.py`, and `main()` of `mcp/server.py` do so. The call also loads the
+  modules of the channel, which an update can move. The last one also calls
+  `build_starter()` and `load_readers()`, because a search fails when an update moved
+  the modules of these. A server can wait for hours before its first call.
 - A read of a stored tree opens each index to read, looks for no changed file, and
   writes nothing. Only an index in memory is filled on the way to an answer.
 - Tell the daemon of each read, with the owner of the path and never a folder of it.
@@ -143,12 +146,20 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   gives the text only when these give none. `Heard.missed` names a refresh that
   somebody asked for and no daemon did, so a check before it is never called current.
   A complete `Ish.index()` clears it, because a check counts whole seconds.
+  What the daemon does now counts for `HEARD_SECONDS` after its answer, because a
+  daemon that died says nothing more. So does a reason of `_PASSING` why no daemon
+  answered, because it can end with no word. Any other reason stays until the next
+  answer, and a failure until a check ends.
 - A wrong word in the option `daemon` stops no read. `reach()` gives the text of the
   error, and `Ish.index()` raises it.
-- `ish-mcp` refreshes with its own watch and asks no daemon. It opens `Ish` with
-  `tells=False`, and calls `Ish.refresh_first()` before an answer. Nothing else does.
-  A tool that only counts or lists refreshes nothing. For an index with older tables,
-  `_converted()` calls `Ish.convert()`, which embeds nothing.
+- For an index with older tables, a search of the CLI and a call of `ish-mcp` go
+  through `Ish.convert()`. It has the daemon convert the index, and gives the text to
+  show. No read converts one. When another index answers, no read fails. The use that
+  `Ish` then tells the daemon also asks for a round of each older index that the search
+  left out, because no check of it can be due. One whose last round failed gets none.
+- A program with several sessions, such as `ish-mcp`, gives them one `Uses`, so each
+  index has one use a minute. `Ish.used()` counts one for a read that goes past the
+  index, such as `list_chunks`.
 - A read builds no index and writes no file for a tree with no index.
   Only `ish index`, `--refresh`, `ish-daemon`, the Refresh of the GUI,
   and the `refresh_index` tool build one, through `Ish.index()`
@@ -503,27 +514,36 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   stderr. A test asserts every emitted line parses as JSON.
 - The protocol layer is hand-written on the standard library. Do not add an
   MCP package.
-- Hold one `Search` per root. Refresh on a thread, never on the way to an
-  answer. `refresh_index` wakes the thread and returns at once.
+- Hold one `Search` per root. `ish-mcp` refreshes no stored index in its process.
+  `refresh_index` goes through `Ish.ask_index()`, which sends `index` with
+  `wait=False` and returns at once. When no daemon can do it, the call fails with
+  the reason. No connection to the daemon stays open between calls.
+- `InMemory` of `interfaces/mcp/in_memory.py` alone refreshes the index of a
+  `no_cache` server, and asks no daemon. A call looks at the files when the last
+  look is older than `refresh_seconds`. `refresh_index` refreshes on a thread: one
+  refresh runs, and one more waits at most.
 - Count each tool call through `IshTools.calling()`. After
   `mcp_idle_seconds` with no call, release each session through
-  `Ish.release()`, stop each watch, and keep the process, its tools, and
-  each session object. A call never runs while a release does.
-- A watch refreshes on the interval only while calls come. A call wakes
-  a watch that waits, and the first call after a release refreshes at
-  once, on the thread, never on the way to its answer. A new watch of a
-  tree waits for the watch a release could not stop.
+  `Ish.release()`, and keep the process, its tools, and
+  each session object. A call never runs while a release does. A server that
+  nobody calls has the one thread that waits for the release, and no other.
 - Keep at most `MAX_SESSIONS` sessions open once a call ends, on stdio
   and over HTTP. Take a session through `IshTools._session_for()`, which
-  holds it until the call ends. Close no session that a call, a round of
-  a watch, or an open chat uses.
+  holds it until the call ends. Close no session that a call, a refresh in
+  memory, or an open chat uses.
 - `index_status` reports what the index holds. It never builds one.
-  A client polls it, so a call of it keeps the idle time and starts no
-  watch and no refresh.
-- A tool that reads starts no watch thread for a tree with no index.
-  Only `refresh_index` starts one there. A watch builds an index only
-  for a tree that `refresh_index` named, and refreshes the stored
-  indexes otherwise, through `refresh_indexes(create=False)`.
+  A client polls it, so a call of it keeps the idle time, starts no
+  daemon, and counts no use. `index_exists` and `about` count none either. It keeps
+  the lines `refreshing:` and `chunks   :`, which both editor clients read.
+  `following.doing()` alone turns the states of the daemon into the first one. It asks
+  for each index of `Ish.trees_in_use()`, a source beside the tree too, and for the
+  owner while the tree has none. After a daemon that did not answer, it asks none for
+  `QUIET_SECONDS`, because each question takes seconds and holds back a search. A
+  record of another daemon ends that time.
+  It counts the chunks by language again only when `Ish.marks()` moves, and a check
+  that finds no change moves none.
+- Each tool that reads the index goes through `IshTools._reading()`, or through `_open()`
+  when it takes no reach.
 - An index another process holds is left out of a search above it, with a
   warning that names it. A search of the held tree itself raises `StoreBusy`.
   That is a store that does not open. The lock of a writer stops no read:
@@ -617,9 +637,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   states of the `Board`. A path that is gone loses its status and stays in
   the list. `last_finished` is the check of the index that waits longest, and
   `last_round` is the newest end of a round.
-- `ish daemon status`, `stop`, and `restart` alone call the daemon, through
-  `bootstrap.build_daemon()`. No search and no other front end calls it yet. Only
-  `restart` starts one.
+- Each program calls the daemon through `bootstrap.build_daemon()`. Of the
+  commands of `ish daemon`, only `restart` starts one.
 - A daemon that a program starts gets the variables of `passed_on()` alone, in
   `adapters/starter/_environment.py`. Add a name there only when its value holds
   no secret. No `ISH_*` variable passes, so such a daemon reads its options from
@@ -653,7 +672,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - The list can change while a round runs. Work that no path of the list needs
   after the change stops, and nothing owes it. A round that goes on can build an
   index that a person deleted.
-- `Ish.keepers()` alone tells `ish-mcp` and the Trees view who keeps a tree. It gives the live server
+- `Ish.keepers()` alone tells the Trees view who keeps a tree. It gives the live server
   of each stored tree that a search of the path reads, or of the path
   itself when none is stored, through `heartbeat.keepers()`. A parent is
   kept when a server keeps each tree below it, though no server keeps
@@ -662,18 +681,14 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   reaches a path from the same repository, wherever the checkout is, or
   from a tree above it. For an index, the repository is the one that the
   index records. A status nobody has written for `STALE_SECONDS`
-  is a dead server, and `ish-mcp` refreshes itself again. A server keeps
-  no index that `Status.left` names: one that it must not write. `ish-mcp`
-  refreshes that index itself, or says why it cannot. Each plan looks at
+  is a dead server. A server keeps
+  no index that `Status.left` names: one that it must not write. Each plan looks at
   the stamp of each index that it means, through
   `bootstrap.indexes_to_leave()`, and each round corrects it. A client then
   does not wait for the round to reach the index.
-- The `refresh_index` tool nudges the server of each kept tree through
-  `Keepers.nudge()`, says so, and refreshes only the other trees. `Ish.index()`
-  asks the daemon over its channel, and nudges nobody. A read nudges
-  nothing. `IshTools` starts a watch thread only when a tree below the
-  root is not kept, and each round skips the kept trees. The tree status
-  of the GUI shows the same answer. `ish-daemon` nudges nobody. Editor clients know
+- `Ish.index()` and `Ish.ask_index()`
+  ask the daemon over its channel, and nudge nobody. A read nudges
+  nothing. `ish-daemon` nudges nobody. Editor clients know
   nothing of the status file.
 - `ish-mcp` serves stdio by default. `ish-mcp --http HOST:PORT` serves the
   same tools over MCP Streamable HTTP at `/mcp`. Each request carries a
@@ -708,9 +723,13 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   of the server reads through it: the scope of its search, its scan,
   and the directories that `complete_filter` offers. The path of each
   chunk in a reply passes the gate, and each count counts only such
-  chunks. A reply names the index file, or the tree of an `ish-daemon`
-  in its kept line and its step, only when the gate passes it. `about`
+  chunks. A reply names the index file, or a tree that the daemon refreshes,
+  only when the gate passes it. `about`
   and `list` leave out where each source is.
+- Over HTTP, no reply says what the daemon said of itself. `Ish.freshness()`
+  gives the text of `age_alone()`, `index_status` shows the step with no tree and
+  no `problem`, and a `refresh_index` that fails gives `NOT_ANSWERED`. The daemon
+  hears only of a path that `_resolve()` passed, or of the index that holds it.
 - An include of a served file reads only what the gate passes. The
   session gives `Served.within` to its reader and to its scan, whatever
   tree the index belongs to.
@@ -763,7 +782,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   only where a chunk comes from, how a text is read, and the lookup.
 - The `note` of a `sources` reply belongs to that call. It travels with
   the chunks, through `asking.ask()`, to `Answer.note` and the note of a
-  turn. No session keeps a note between calls. A server of an older
+  turn. No session keeps a note between calls. A note can give the age of the
+  index alone. `complete` of the reply then says that the chunks leave nothing out,
+  and `ish remote ask` ends with 0. A server of an older
   release sends none. A chat asks the reach once a turn, before the search.
 - Build the language model before the first request. A machine with no
   allowed model reads no text of the server.

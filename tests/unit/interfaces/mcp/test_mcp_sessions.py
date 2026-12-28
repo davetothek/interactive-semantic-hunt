@@ -1,8 +1,8 @@
 """Test the bound of the sessions that a server keeps open.
 
 Each directory that a client names gets a session: four open files for
-each index it reads, and a thread that watches its tree. A server that
-kept each of them for good ran out of descriptors.
+each index it reads. A server that kept each of them for good ran out of
+descriptors.
 """
 
 import json
@@ -15,7 +15,9 @@ import pytest
 from ish import bootstrap
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.mcp.server import IshTools
+from ish.interfaces.python.api import Ish
 from ish.settings import Settings
+from tests.aged import daemon_of_the_test
 from tests.unit.interfaces.mcp import test_mcp_server as server_tests
 from tests.unit.interfaces.mcp.test_mcp_idle import _until
 
@@ -96,22 +98,16 @@ class TestTheBound:
         assert tree / "d1" not in tools._by_root
         assert "config_of_d1" in _search(tools, tree / "d1")
 
-    def test_the_watch_of_a_closed_session_ends(
-        self, settings: Settings, tree: Path, monkeypatch
+    def test_a_tree_named_again_tells_the_daemon_once_a_minute(
+        self, tools: IshTools, tree: Path
     ) -> None:
-        monkeypatch.setattr(bootstrap, "refresh_indexes", lambda *a, **k: [])
-        tools = IshTools(replace(settings, refresh_seconds=3600), tree)
-        try:
-            tools._session_for(tree).index()
-            _search(tools, tree / "d0")
-            watcher = tools._threads[tree / "d0"]
-            _search_each(tools, tree)
-            assert _until(lambda: not watcher.is_alive())
-            assert watcher not in tools._watchers
-            assert len(tools._watchers) == len(tools._watched) == BOUND - 1
-            assert set(tools._asked) == set(tools._watched)
-        finally:
-            tools.close()
+        """Its new session reads the same index."""
+        _search(tools, tree / "d0")
+        _search_each(tools, tree)
+        assert tree / "d0" not in tools._by_root
+        _search(tools, tree / "d0")
+        tools.close()
+        assert daemon_of_the_test().watched == [[tree]]
 
 
 class TestASessionInUse:
@@ -152,57 +148,32 @@ class TestASessionInUse:
         finally:
             tools.close()
 
-    def test_a_refresh_under_way_keeps_its_session_until_it_ends(
+    def test_a_refresh_in_memory_keeps_its_session_until_it_ends(
         self, settings: Settings, tree: Path, monkeypatch
     ) -> None:
         begun, held = threading.Event(), threading.Event()
+        real = Ish.refresh
 
-        def slow(*args, **kwargs) -> None:
-            begun.set()
-            held.wait(30)
+        def slow(session: Ish, *given) -> int:
+            if threading.current_thread().name == "ish-in-memory":
+                begun.set()
+                assert held.wait(30)
+            return real(session, *given)
 
-        monkeypatch.setattr(bootstrap, "refresh_indexes", slow)
-        tools = IshTools(settings, tree)
+        monkeypatch.setattr(Ish, "refresh", slow)
+        tools = IshTools(replace(settings, no_cache=True), tree)
         try:
-            tools._session_for(tree).index()
             with tools.calling():
                 tools.refresh({"path": str(tree / "d0")})
-            assert begun.wait(5)
+            assert begun.wait(30)
             refreshed = tools._by_root[tree / "d0"]
-            _search_each(tools, tree, NAMES[1:BOUND])
-            _search_each(tools, tree, NAMES[BOUND:])
+            _search_each(tools, tree)
             assert tools._by_root[tree / "d0"] is refreshed
             held.set()
-            assert _until(lambda: tree / "d0" not in tools._progress)
-            _search_each(tools, tree, ("d1", "d2"))
-            assert _until(lambda: not tools._in_use[tree / "d0"])
-            _search_each(tools, tree, ("d3", "d4"))
+            assert _until(lambda: not tools._in_use[tree / "d0"], 30)
+            _search_each(tools, tree, ("d1", "d2", "d3"))
             assert tree / "d0" not in tools._by_root
-        finally:
-            held.set()
-            tools.close()
-
-    def test_a_refresh_that_waits_to_start_is_not_lost(
-        self, settings: Settings, tree: Path, monkeypatch
-    ) -> None:
-        """A watch waits for the watch that a release could not stop."""
-        rounds: list[Path] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda s, root, **_: rounds.append(root)
-        )
-        held = threading.Event()
-        previous = threading.Thread(target=held.wait, args=(30,), daemon=True)
-        previous.start()
-        tools = IshTools(settings, tree)
-        try:
-            tools._session_for(tree).index()
-            tools._stopped[tree / "d0"] = previous
-            with tools.calling():
-                tools.refresh({"path": str(tree / "d0")})
-            _search_each(tools, tree)
-            assert rounds == []
-            held.set()
-            assert _until(lambda: rounds == [tree / "d0"])
+            assert tools._in_memory.keys() == tools._by_root.keys()
         finally:
             held.set()
             tools.close()

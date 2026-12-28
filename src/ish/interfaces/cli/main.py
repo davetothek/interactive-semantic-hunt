@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
 from ish.application.division import IndexLeft
-from ish.application.freshness import converted_now
 from ish.application.ports.daemon import NoDaemon
 from ish.application.ports.vector_store import (
     LockFailed,
@@ -26,7 +25,6 @@ from ish.application.ports.vector_store import (
     StoreTooOld,
     StoreUnreadable,
 )
-from ish.application.problems import text_of
 from ish.application.refresh import NotRefreshed, told
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
@@ -100,20 +98,12 @@ def _tell_the_daemon(args: CliArgs, ish: Ish) -> None:
 def _converting(args: CliArgs, old: StoreTooOld) -> str | None:
     """Return what to say of *old* tables, or None when no daemon answers.
 
-    A read converts nothing, so ask the daemon for a refresh now. When its last
-    one failed, give the reason.
+    ``--refresh`` asked the daemon already.
     """
     if args.settings.refresh:
         return None
     with _one_read(args) as ish:
-        ish.use(DAEMON_SECONDS)
-        for state in ish.in_the_daemon.values():
-            if state.problem is not None:
-                return text_of(state.problem)
-        if not ish.in_the_daemon:
-            return None
-        ish.use(DAEMON_SECONDS, now=True)
-    return converted_now(", ".join(map(str, old.reasons)))
+        return ish.convert(old, DAEMON_SECONDS)
 
 
 def _run_query(args: CliArgs) -> int:

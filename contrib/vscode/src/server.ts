@@ -45,6 +45,8 @@ export interface IndexState {
   /** What the refresh is doing, or undefined when nothing runs. */
   refreshing?: string;
   chunks?: number;
+  /** Why a search leaves an index of the tree out, or undefined when none is. */
+  leftOut?: string;
 }
 
 /** What `complete_filter` answers. */
@@ -444,6 +446,10 @@ export function parseStatus(text: string): IndexState {
   const chunks = /chunks\s*:\s*(\d+)/.exec(text)?.[1];
   if (chunks !== undefined) {
     state.chunks = Number(chunks);
+  }
+  const leftOut = /left out\s*:\s*([^\n]+)/.exec(text)?.[1]?.trim();
+  if (leftOut !== undefined) {
+    state.leftOut = leftOut;
   }
   return state;
 }

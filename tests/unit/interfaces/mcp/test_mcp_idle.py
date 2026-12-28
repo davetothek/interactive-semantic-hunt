@@ -1,8 +1,7 @@
-"""Test the idle release of ish-mcp, and the watch that follows the calls.
+"""Test the idle release of ish-mcp.
 
 A host keeps its server for days. One machine held seven, each with the
-mapped matrices of its indexes and a watch that walked every tree twice
-a minute while nobody asked.
+mapped matrices of its indexes, while nobody asked.
 """
 
 import os
@@ -14,12 +13,13 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.application import refresh
-from ish.application.progress import HELD, Progress
 from ish.interfaces.mcp import server as server_module
-from ish.interfaces.mcp.server import RELEASE_RETRY_SECONDS, IshTools
+from ish.interfaces.mcp.server import IshTools
+from ish.interfaces.python import api
+from ish.interfaces.python.api import Ish
 from ish.interfaces.threads import USER_THREAD_VARIABLES
-from ish.settings import Settings, load_settings
+from ish.settings import Settings
+from tests.aged import daemon_of_the_test, join_uses
 from tests.unit.interfaces.mcp.test_mcp_server import StubEmbedder
 
 
@@ -142,16 +142,6 @@ class TestIdleRelease:
             assert tools.release_if_idle() == 600
         assert tools._by_root[project]._search is not None
 
-    def test_a_refresh_under_way_holds_the_release(
-        self, tools: IshTools, project: Path, clock: Clock
-    ) -> None:
-        """A refresh writes to the index that a release would close."""
-        _search(tools, project)
-        clock.now += 601
-        tools._progress[project] = "Reading 3 of 9 files"
-        assert tools.release_if_idle() == RELEASE_RETRY_SECONDS
-        assert tools._by_root[project]._search is not None
-
     def test_a_release_keeps_the_session_brought_up_to_date(
         self, tools: IshTools, project: Path, clock: Clock
     ) -> None:
@@ -207,17 +197,20 @@ class TestStatusPoll:
         assert tools.release_if_idle() is None
         assert tools._by_root[project]._search is None
 
-    def test_a_poll_starts_no_watch_and_no_refresh(
-        self, settings: Settings, project: Path
+    def test_a_poll_tells_the_daemon_of_no_use(
+        self, tools: IshTools, monkeypatch
     ) -> None:
-        tools = IshTools(replace(settings, refresh_seconds=30), project)
-        try:
-            tools._session_for(project).index()
-            self._status(tools)
-            assert tools._watched == {}
-            assert tools._asked == {}
-        finally:
-            tools.close()
+        daemon = daemon_of_the_test()
+        monkeypatch.setattr(bootstrap, "build_starter", _no_starter)
+        daemon.runs()
+        daemon.asked.clear()
+        assert "refreshing: no" in self._status(tools)
+        assert daemon.watched == daemon.asked == []
+        assert not daemon.starts
+
+
+def _no_starter(_settings: Settings) -> None:
+    pytest.fail("A poll makes no starter of a daemon.")
 
 
 class Recording(StubEmbedder):
@@ -233,13 +226,10 @@ class Recording(StubEmbedder):
 class TestTheFirstCallAfterARelease:
     """Verify the first call after a release embeds nothing on its way.
 
-    The release closed each session, and that reset the flag that the
-    session was brought up to date. The next search refreshed the tree
-    on the thread of the call, and the watch refreshed it again: 605 ms
-    with a fake embedder, minutes with a real one.
+    The embedding of a change takes minutes with a real model.
     """
 
-    def test_the_watch_embeds_what_changed_and_the_call_does_not(
+    def test_the_daemon_embeds_what_changed_and_the_call_does_not(
         self, settings: Settings, project: Path, clock: Clock, monkeypatch
     ) -> None:
         monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", Recording)
@@ -257,9 +247,11 @@ class TestTheFirstCallAfterARelease:
             _search(tools, project)
             caller = threading.current_thread().name
             assert caller not in Recording.threads
-            assert _until(lambda: "load_more_config" in _search(tools, project))
-            assert Recording.threads
-            assert all(name.startswith("ish-refresh") for name in Recording.threads)
+            assert Recording.threads == []
+            with Ish(project) as other:
+                other.index()
+            assert "load_more_config" in _search(tools, project)
+            assert Recording.threads == ["ish-local-daemon"]
         finally:
             tools.close()
 
@@ -317,106 +309,45 @@ class TestIdleThread:
             tools.close()
 
 
-class TestWatchFollowsTheCalls:
-    """Verify the watch walks no tree while nobody asks.
+class TestAnIdleServer:
+    """Verify a server that nobody asks does nothing."""
 
-    The watch of seven trees re-walked them every 30 s with no call, 9.9 s
-    of CPU in 10 idle minutes.
-    """
-
-    @pytest.fixture()
-    def rounds(self, monkeypatch) -> list[int]:
-        found: list[int] = []
-        monkeypatch.setattr(
-            bootstrap, "refresh_indexes", lambda *a, **k: found.append(1)
-        )
-        return found
-
-    @pytest.fixture()
-    def watching(self, settings: Settings, project: Path, clock: Clock):
-        made = IshTools(
-            replace(settings, refresh_seconds=1), project, clock=clock, trim=bool
-        )
-        made._session_for(project).index()
-        yield made
-        made.close()
-
-    def test_a_watch_with_no_call_since_its_round_waits(
-        self, watching: IshTools, project: Path, rounds: list[int]
-    ) -> None:
-        _search(watching, project)
-        assert _until(lambda: project in watching._dozing)
-        assert rounds == [1]
-
-    def test_a_call_wakes_a_waiting_watch(
-        self, watching: IshTools, project: Path, rounds: list[int]
-    ) -> None:
-        _search(watching, project)
-        assert _until(lambda: project in watching._dozing)
-        _search(watching, project)
-        assert _until(lambda: len(rounds) == 2)
-
-    def test_a_release_stops_the_watch(
-        self, watching: IshTools, project: Path, clock: Clock, rounds: list[int]
-    ) -> None:
-        _search(watching, project)
-        [thread] = watching._watchers
-        clock.now += 601
-        watching.release_if_idle()
-        assert watching._watched == {}
-        assert not thread.is_alive()
-        assert project in watching._dozing
-
-    def test_a_call_after_a_release_refreshes_at_once(
-        self, watching: IshTools, project: Path, clock: Clock, rounds: list[int]
-    ) -> None:
-        """A tree read after a long idle comes up to date behind the call."""
-        _search(watching, project)
-        clock.now += 601
-        watching.release_if_idle()
-        rounds.clear()
-        watching._settings = replace(watching._settings, refresh_seconds=3600)
-        _search(watching, project)
-        assert _until(lambda: rounds == [1])
-
-    def test_a_watch_a_release_stopped_opens_no_index(
-        self, watching: IshTools, project: Path
-    ) -> None:
-        """A round that outlived the release must not undo it."""
-        session = watching._session_for(project)
-        session.close()
-        watching._refresh_once(project)
-        assert session._search is None
-
-    def test_a_watch_that_only_answers_requests_never_waits_for_a_call(
-        self, tools: IshTools, project: Path, rounds: list[int]
-    ) -> None:
-        """With refresh_seconds 0, only refresh_index wakes the watch."""
-        tools.refresh({"path": str(project)})
-        assert _until(lambda: rounds == [1])
-        assert project not in tools._dozing
-
-    def test_a_release_keeps_the_request_that_met_a_held_index(
+    def test_it_holds_no_index_and_no_thread_but_the_one_that_waits(
         self, tools: IshTools, project: Path, clock: Clock, monkeypatch
     ) -> None:
-        """The next call then refreshes, with no interval too."""
-        rounds: list[int] = []
-
-        def passes(settings, root, on_progress, **_options) -> None:
-            rounds.append(1)
-            on_progress(Progress(HELD))
-
-        monkeypatch.setattr(bootstrap, "refresh_indexes", passes)
-        monkeypatch.setattr(refresh, "FIRST_LOOK_SECONDS", 3600)
-        monkeypatch.setattr(refresh, "LONGEST_LOOK_SECONDS", 3600)
-        with tools.calling():
-            tools.refresh({"path": str(project)})
-        assert _until(lambda: rounds == [1] and project not in tools._progress)
-        clock.now += 601
-        tools.release_if_idle()
-        assert "refreshing: no" in tools.index_status({"path": str(project)})
+        before = set(threading.enumerate())
         _search(tools, project)
-        assert _until(lambda: len(rounds) == 2)
+        session = tools._by_root[project]
+        clock.now += 601
+        assert _until(lambda: not tools._holding)
+        assert session._search is None
+        assert _until(lambda: _new_threads(before) == ["ish-idle"])
+
+    def test_the_next_call_tells_the_daemon_again(
+        self, tools: IshTools, project: Path, clock: Clock, monkeypatch
+    ) -> None:
+        """The daemon then refreshes a tree that nobody read for a while."""
+        now = [1000.0]
+        monkeypatch.setattr(api.time, "monotonic", lambda: now[0])
+        daemon = daemon_of_the_test()
+        _search(tools, project)
+        assert _until_told(1)
+        clock.now += 601
+        now[0] += 601
+        tools.release_if_idle()
+        assert daemon.watched == [[project]]
+        _search(tools, project)
+        assert _until_told(2)
+        assert daemon.watched == [[project]] * 2
+
+
+def _new_threads(before: set[threading.Thread]) -> list[str]:
+    return [t.name for t in threading.enumerate() if t not in before]
+
+
+def _until_told(uses: int) -> bool:
+    join_uses()
+    return len(daemon_of_the_test().watched) == uses
 
 
 class TestHeap:
@@ -467,44 +398,6 @@ class TestBlasThreads:
         assert "numpy" in sys.modules
 
 
-class TestAWatchThatOutlivesTheRelease:
-    """Verify the next watch of a tree waits for one a release could not stop."""
-
-    def test_two_rounds_of_one_tree_never_run_at_once(
-        self, settings: Settings, project: Path, clock: Clock, monkeypatch
-    ) -> None:
-        monkeypatch.setattr(server_module, "WATCH_STOP_SECONDS", 0.01)
-        held = threading.Event()
-        running: list[int] = []
-        most: list[int] = []
-
-        def slow(*args, **kwargs) -> None:
-            running.append(1)
-            most.append(len(running))
-            held.wait(5)
-            running.pop()
-
-        monkeypatch.setattr(bootstrap, "refresh_indexes", slow)
-        tools = IshTools(
-            replace(settings, refresh_seconds=3600), project, clock=clock, trim=bool
-        )
-        try:
-            tools._session_for(project).index()
-            tools.refresh({"path": str(project)})
-            assert _until(lambda: running == [1])
-            with tools._gate:
-                tools._release()
-            assert project in tools._stopped
-            _search(tools, project)
-            held.set()
-            assert _until(lambda: len(most) == 2)
-            assert max(most) == 1
-            assert _until(lambda: project not in tools._progress)
-        finally:
-            held.set()
-            tools.close()
-
-
 class TestGate:
     """Verify a call waits while a release runs."""
 
@@ -521,56 +414,3 @@ class TestGate:
             assert not entered.wait(0.05)
         thread.join(5)
         assert entered.is_set()
-
-
-class TestAWatchTakesTheIndexFromTheFiles:
-    """The host of a server gives it an environment, and each host another one."""
-
-    def test_a_variable_does_not_choose_the_model_of_the_index(
-        self, project: Path, monkeypatch, caplog
-    ) -> None:
-        config = project / ".ish" / "config.toml"
-        config.parent.mkdir()
-        config.write_text('model = "of-the-tree"\n')
-        monkeypatch.setenv("ISH_MODEL", "of-the-host")
-        built: list[str] = []
-
-        def build(settings: Settings) -> StubEmbedder:
-            built.append(settings.model)
-            return StubEmbedder()
-
-        monkeypatch.setattr(bootstrap, "build_embedder", build)
-        made = IshTools(load_settings(start=project), project)
-        made._builds.add(project)
-        made._refresh_once(project)
-        made._refresh_once(project)
-        assert built == ["of-the-tree", "of-the-tree"]
-        assert (
-            caplog.messages.count(
-                f"ISH_MODEL does not change a stored index. Set model in {config}."
-            )
-            == 1
-        )
-
-    def test_a_config_nobody_can_read_stops_no_other_tree(
-        self, tmp_path: Path, monkeypatch, caplog
-    ) -> None:
-        monkeypatch.setattr(bootstrap, "build_embedder", lambda s: StubEmbedder())
-        root = tmp_path.resolve() / "parent"
-        for name in ("a", "b", "c"):
-            (root / name).mkdir(parents=True)
-            (root / name / "one.py").write_text("def one():\n    pass\n")
-            bootstrap.refresh_indexes(
-                load_settings(start=root), root / name, create=True
-            )
-            (root / name / "two.py").write_text("def two():\n    pass\n")
-        config = root / "a" / "ish.toml"
-        config.write_text("max_chunks = = 3\n")
-        made = IshTools(load_settings(start=root), root)
-        for _round in range(2):
-            made._refresh_once(root)
-        catalog = bootstrap.catalog(Settings())
-        held = {n: bootstrap.count_index(catalog.path_for(root / n)) for n in "abc"}
-        assert held == {"a": 1, "b": 2, "c": 2}
-        (said,) = caplog.messages
-        assert said.startswith(f"Cannot refresh {root / 'a'}: Cannot parse {config}: ")
