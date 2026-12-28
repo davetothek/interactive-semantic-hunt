@@ -521,7 +521,8 @@ class TestThePrograms:
                 result = program.ask("tools/call", asked)["result"]
                 assert result["isError"] and result["content"][0]["text"]
             program.channel.send(f'{{"id": 1, "{secret}": ' + "1" * 5000 + "}")
-            program.next()
+            # A reader that cannot read the message knows no number to answer.
+            assert "error" in program.reply(None)
             program.call("stop")
             program.rest()
 
