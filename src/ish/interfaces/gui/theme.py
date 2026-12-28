@@ -44,6 +44,9 @@ ICONS = {"system": "brightness_auto", "dark": "dark_mode", "light": "light_mode"
 # The class of a block of highlighted code, which the syntax colors key on.
 CODE_CLASS = "ish-code"
 
+# The class of a block of code whose long lines wrap, each beside its number.
+WRAP_CLASS = "ish-wrap"
+
 # The class of a pane that scrolls a block of code, which the block fills.
 CODE_PANE = "ish-code-pane"
 
@@ -635,15 +638,34 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 /* Code reads at the line height that Pygments gives it. */
 pre {{ line-height: 125%; }}
 /* A pane of source that scrolls: the preview of Search and a source
-   card of Chat. A long line scrolls sideways and never wraps under the
-   line numbers. The block of code grows to the longest line and to the
-   height of the pane, so the background of a code style and each
-   marked line cover all that scrolls. */
+   card of Chat. A long line of code scrolls sideways and never wraps
+   under the line numbers. A copy holds no line number. The block of
+   code grows to the longest line and to the height of the pane, so the
+   background of a code style and each marked line cover all that
+   scrolls. */
 .{CODE_PANE} {{ display: flex; flex-direction: column; }}
 .{CODE_PANE} > .{CODE_CLASS} {{
   flex: 1 0 auto; width: max-content; min-width: 100%; max-width: none;
 }}
 .{CODE_PANE} .{CODE_CLASS} pre {{ white-space: pre; }}
+.{CODE_PANE} .{CODE_CLASS} .linenos {{
+  user-select: none; -webkit-user-select: none;
+}}
+/* A document in such a pane. Each line of the file wraps to the right of
+   its number, at a width that a person reads with ease. The number takes
+   the gutter of the pane, and the rows below it start after the gutter.
+   A number wider than the gutter stays on one row. */
+.{CODE_PANE} {{ --ish-gutter: 4.5em; }}
+.{CODE_PANE} > .{CODE_CLASS}.{WRAP_CLASS} {{ width: auto; }}
+.{CODE_PANE} .{CODE_CLASS}.{WRAP_CLASS} pre {{ white-space: pre-wrap; }}
+.{WRAP_CLASS} .ish-row {{
+  display: block; padding-left: var(--ish-gutter);
+  text-indent: calc(-1 * var(--ish-gutter)); max-width: calc(100ch + var(--ish-gutter));
+}}
+.{CODE_CLASS}.{WRAP_CLASS} .linenos {{
+  display: inline-block; box-sizing: border-box; width: var(--ish-gutter);
+  text-align: right; text-indent: 0; white-space: pre;
+}}
 .ish-answer table {{ border-collapse: collapse; margin: 0.5em 0; }}
 .ish-answer th, .ish-answer td {{
   border: 1px solid var(--ish-border); padding: 2px 8px; text-align: left;
@@ -1041,12 +1063,14 @@ body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
 }}
 .ish-title.ish-title-doc {{ font-family: {TEXT_FONT}; }}
 .ish-preview-code {{ overflow: auto; min-height: 0; }}
+.ish-preview-code {{ --ish-gutter: 56px; }}
 .ish-preview-code > .ish-hint {{ margin-top: 10px; }}
 .ish-preview-code .{CODE_CLASS} pre {{
   line-height: 22px; font-size: 13px; padding: 10px 0;
 }}
 .ish-preview-code .{CODE_CLASS} .linenos {{
-  display: inline-block; width: 56px; text-align: right; padding-right: 18px;
+  display: inline-block; width: var(--ish-gutter); text-align: right;
+  padding-right: 18px;
 }}
 /* The keys of Search at the right of the status line. */
 .ish-keybar {{ gap: 12px; font-size: 12px; color: var(--ish-muted); flex: 0 0 auto; }}
@@ -1244,6 +1268,38 @@ button.ish-cite:hover, .ish-cite.ish-on {{
   font-size: 15px; line-height: 1.5;
 }}
 .ish-composer-filters {{ width: 300px; flex: 0 1 300px; }}
+/* The question has two sizes, and a longer text scrolls inside each. The
+   small field grows with its text up to 8 lines. The large field has one
+   height with any text: about 40 % of the window, and less in a low window.
+   --ish-chat-room is what the chat and the parts around the field keep. */
+.ish-composer-box {{
+  --ish-chat-room: 420px;
+  --ish-question-large: max(52px, min(40vh, 100vh - var(--ish-chat-room)));
+  --ish-question-small: min(203px, var(--ish-question-large));
+}}
+.ish-composer-box.ish-vim {{ --ish-chat-room: 450px; }}
+.ish-composer-box .ish-question textarea {{
+  max-height: var(--ish-question-small); overflow-y: auto !important;
+}}
+.ish-composer-box.ish-large .ish-question textarea {{
+  height: var(--ish-question-large) !important; max-height: none; resize: none;
+}}
+/* The list of the commands takes its room from the large field: the height
+   of the list, its margin, and the gap of the box. In a low window the list
+   shrinks, so the chat stays readable and the box stays in the view. */
+.ish-composer-box.ish-large .ish-slash {{ max-height: 160px; }}
+.ish-composer-box.ish-large:not(.ish-vim[data-ish-mode=normal]):has(
+  .ish-slash:not(.hidden)) .ish-question textarea {{
+  height: max(52px, var(--ish-question-large) - 192px) !important;
+}}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-chat {{
+  flex: 1 1 0; min-height: 88px;
+}}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-composer-box {{ min-height: 0; }}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-composer-box > * {{ flex: none; }}
+.ish-chat-main:has(.ish-slash:not(.hidden)) .ish-composer-box > .ish-slash {{
+  flex: 0 1 auto;
+}}
 .ish-send-hint {{ flex: 0 1 auto; min-width: 0; }}
 @media (max-width: 1400px) {{ .ish-send-hint {{ display: none; }} }}
 .q-btn.ish-send {{ width: 36px; height: 36px; border-radius: 10px; }}
@@ -1387,12 +1443,19 @@ button.ish-cite:hover, .ish-cite.ish-on {{
 .ish-view {{ background: var(--ish-panel); color: var(--ish-text); }}
 .ish-view-head {{ padding: 12px 16px; border-bottom: 1px solid var(--ish-border); }}
 .ish-view-note {{ padding: 6px 16px; min-height: 28px; }}
+/* A long heading takes two rows at most, and never the room of a button. */
+.ish-view-title {{
+  flex: 0 1 auto; min-width: 0; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}}
 .ish-view-code {{ overflow: auto; min-height: 0; flex: 1 1 0; }}
+.ish-view-code {{ --ish-gutter: 64px; }}
 .ish-view-code .{CODE_CLASS} pre {{
   line-height: 22px; font-size: 13px; padding: 4px 0 24px; user-select: text;
 }}
 .ish-view-code .{CODE_CLASS} .linenos {{
-  display: inline-block; width: 64px; text-align: right; padding-right: 18px;
+  display: inline-block; width: var(--ish-gutter); text-align: right;
+  padding-right: 18px;
   user-select: none; -webkit-user-select: none;
 }}
 .ish-source-code {{

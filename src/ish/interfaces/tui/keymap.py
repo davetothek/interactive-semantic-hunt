@@ -39,10 +39,10 @@ NORMAL_GLYPH = "❮"
 class Modes:
     """The keymap of a window, and the mode of the field under ``vim``."""
 
-    def __init__(self, keymap: str) -> None:
+    def __init__(self, keymap: str, *, single: bool = True) -> None:
+        """Start in the insert mode. A *single* field holds one line."""
         self.keymap = keymap
-        # A field of the terminal holds one line.
-        self.state = Editing(single=True)
+        self.state = Editing(single=single)
         # The text and the cursor where the last pending key was typed.
         self._held = ("", 0)
 
@@ -77,7 +77,7 @@ class Modes:
     def use(self, keymap: str) -> None:
         """Change to *keymap*, in the insert mode."""
         self.keymap = keymap
-        self.state = Editing(single=True)
+        self.state = Editing(single=self.state.single)
 
     def press(
         self,

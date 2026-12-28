@@ -42,9 +42,7 @@ def complete(
     never destructive. With *served*, the gate of a server over HTTP,
     offer only a directory that the gate passes.
     """
-    head, _, word = text.rpartition(" ")
-    prefix = f"{head} " if head else ""
-
+    prefix, word = _last_word(text)
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
         candidates = _values_for(f"{key}:", settings, root, served)
@@ -68,7 +66,7 @@ def candidates(
     choosing between, or pressing the key looks like nothing happened.
     *served* is the gate of a server over HTTP, as ``complete()`` takes.
     """
-    _head, _, word = text.rpartition(" ")
+    _prefix, word = _last_word(text)
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
         offered = _values_for(f"{key}:", settings, root, served)
@@ -95,6 +93,19 @@ def values(
     if key not in KEYS:
         return []
     return list(_values_for(key, settings, root, served))
+
+
+def _last_word(text: str) -> tuple[str, str]:
+    """Return *text* up to its last word, and that word.
+
+    Any white space ends a word, because a question of a chat can have
+    more than one line. The first part keeps its white space. The word is
+    empty when *text* ends in white space.
+    """
+    words = text.rsplit(maxsplit=1)
+    if not words or text[-1].isspace():
+        return text, ""
+    return text[: -len(words[-1])], words[-1]
 
 
 def _values_for(

@@ -1149,6 +1149,19 @@ class Conversation:
         self._texts.clear()
         self._cited = []
 
+    def afresh(self) -> "Conversation":
+        """Return a new conversation that shares no history with this one.
+
+        Keep the filters, the pins, and the model, as ``new`` does. A
+        window that starts a new chat while this one replies goes on with
+        it, so the late reply ends in the chat that asked for it.
+        """
+        chat = self._chat
+        other = replace(self, filters=chat.filters, model=chat.model)
+        for chunk in chat.pins:
+            other.chat.pin(chunk)
+        return other
+
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text a reply of this chat read for *chunk*, or None."""
         return self._texts.get(chunk)

@@ -17,8 +17,10 @@ interface Element {
   focused: boolean;
   dataset: Record<string, string>;
   listeners: Map<string, (event: unknown) => void>;
+  querySelector(selector: string): unknown;
   addEventListener(name: string, listener: (event: unknown) => void): void;
   focus(): void;
+  blur(): void;
   setSelectionRange(start: number, end: number): void;
   setAttribute(name: string, value: string): void;
 }
@@ -34,6 +36,8 @@ function element(): Element {
     focused: false,
     dataset: {},
     listeners,
+    querySelector: () => null,
+    blur: () => undefined,
     addEventListener: (name, listener) => listeners.set(name, listener),
     focus() {
       this.focused = true;
@@ -51,20 +55,28 @@ function started() {
   const elements = new Map<string, Element>();
   const window = new Map<string, (event: unknown) => void>();
   const sent: Array<Record<string, unknown>> = [];
+  const bodyClasses = new Set<string>();
+  const doc = {
+    activeElement: null as unknown,
+    getElementById: (id: string) => {
+      if (!elements.has(id)) {
+        elements.set(id, element());
+      }
+      return elements.get(id);
+    },
+    addEventListener: () => undefined,
+    body: {
+      ...element(),
+      classList: {
+        toggle: (name: string, on: boolean) => void (on ? bodyClasses.add(name) : bodyClasses.delete(name)),
+      },
+    },
+  };
   vm.runInNewContext(script, {
     acquireVsCodeApi: () => ({
       postMessage: (message: Record<string, unknown>) => sent.push(JSON.parse(JSON.stringify(message))),
     }),
-    document: {
-      getElementById: (id: string) => {
-        if (!elements.has(id)) {
-          elements.set(id, element());
-        }
-        return elements.get(id);
-      },
-      addEventListener: () => undefined,
-      body: { ...element(), classList: { toggle: () => undefined } },
-    },
+    document: doc,
     window: { addEventListener: (name: string, listener: (event: unknown) => void) => window.set(name, listener) },
   });
   const question = elements.get("question") as Element;
@@ -88,7 +100,7 @@ function started() {
     }
     return elements.get(id) as Element;
   };
-  return { element: byId, question, slash, sent, type, press, reply, slashMouse, window };
+  return { element: byId, doc, bodyClasses, question, slash, sent, type, press, reply, slashMouse, window };
 }
 
 test("Tab on a filter word asks the server to finish it, and keeps the focus in the box", () => {
@@ -251,4 +263,125 @@ test("a command that shows the chat puts the cursor in the box", () => {
   const page = started();
   page.reply({ type: "focus" });
   assert.equal(page.question.focused, true);
+});
+
+test("the size of the field changes by a message alone, and the text and the cursor stay", () => {
+  const page = started();
+  const pressed: string[] = [];
+  page.element("large").setAttribute = (name, value) => void pressed.push(`${name}=${value}`);
+  page.type("why does it stop");
+  page.question.selectionStart = 3;
+  page.reply({ type: "large", large: true });
+  assert.ok(page.bodyClasses.has("ish-large"));
+  assert.equal(page.question.value, "why does it stop");
+  assert.equal(page.question.selectionStart, 3);
+  page.press("Enter");
+  assert.ok(page.bodyClasses.has("ish-large"), "a question that is sent keeps the size");
+  page.reply({ type: "large", large: false });
+  assert.ok(!page.bodyClasses.has("ish-large"));
+  assert.deepEqual(pressed, ["aria-pressed=true", "aria-pressed=false"]);
+});
+
+test("the button beside Send asks for the other size, and keeps the cursor in the box", () => {
+  const page = started();
+  page.element("large").listeners.get("click")?.({});
+  assert.deepEqual(page.sent.at(-1), { type: "large" });
+  assert.equal(page.question.focused, true);
+});
+
+test("ctrl+g in the box asks for the other size once, and VS Code does not get the key", () => {
+  const page = started();
+  page.type("why");
+  let stopped = 0;
+  const stopPropagation = () => void stopped++;
+  const event = page.press("g", { ctrlKey: true, stopPropagation });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(stopped, 1);
+  assert.deepEqual(page.sent, [{ type: "ready" }, { type: "large" }]);
+  assert.equal(page.question.value, "why");
+});
+
+test("g alone, and ctrl+g with one more modifier, change no size", () => {
+  const page = started();
+  for (const extra of [{}, { ctrlKey: true, shiftKey: true }, { ctrlKey: true, altKey: true }, { ctrlKey: true, metaKey: true }]) {
+    assert.equal(page.press("g", extra).defaultPrevented, false);
+  }
+  assert.deepEqual(page.sent, [{ type: "ready" }]);
+});
+
+test("Enter sends in the large field, and Shift+Enter is left to the field for a new line", () => {
+  const page = started();
+  page.reply({ type: "large", large: true });
+  page.type("one");
+  assert.equal(page.press("Enter", { shiftKey: true }).defaultPrevented, false);
+  assert.deepEqual(page.sent, [{ type: "ready" }]);
+  assert.equal(page.press("Enter").defaultPrevented, true);
+  assert.deepEqual(page.sent.at(-1), { type: "ask", text: "one", editing: false });
+});
+
+test("a list scrolls to its chosen row, which a large field leaves less room for", () => {
+  const page = started();
+  let scrolled = 0;
+  page.slash.querySelector = (selector) =>
+    selector === ".selected" ? { scrollIntoView: () => void scrolled++ } : null;
+  page.reply({ type: "turns", html: "", commands: [{ cmd: "/type", what: "Narrow" }, { cmd: "/more", what: "More" }] });
+  page.type("/");
+  page.press("ArrowDown");
+  assert.equal(scrolled, 2);
+});
+
+test("the large field and the answer share only the height that the small field leaves", () => {
+  const html = page("n");
+  // Neither the field nor the part around it starts from more than its small
+  // size, so a large field never overflows a view that holds the small one.
+  assert.match(html, /body\.ish-large #turns \{ flex: 4 1 0; \}/);
+  assert.match(html, /body\.ish-large #bottom \{ flex: 3 0 auto; display: flex; flex-direction: column; \}/);
+  assert.match(html, /body\.ish-large #ask \{ flex: 1 0 auto; \}/);
+  assert.match(html, /body\.ish-large :is\(#slash, #help\) \{ box-sizing: border-box; max-height: 30vh; overflow-y: auto; \}/);
+});
+
+test("F1, the key bar, and the button name ctrl+g", () => {
+  const html = page("n");
+  assert.ok(html.includes("<dt>ctrl+g</dt><dd>make the question field large, or small again</dd>"));
+  assert.ok(html.includes("<span><b>ctrl+g</b>large</span>"));
+  assert.match(html, /<button id="large" type="button" title="Make the question field large, or small again \(ctrl\+g\)"/);
+});
+
+test("a change of size brings the cursor of a box with the focus back into view", () => {
+  const page = started();
+  const calls: string[] = [];
+  page.question.blur = () => void calls.push("blur");
+  page.question.focus = () => void calls.push("focus");
+  page.reply({ type: "large", large: true });
+  assert.deepEqual(calls, [], "a box with no focus takes none");
+  page.doc.activeElement = page.question;
+  page.reply({ type: "large", large: false });
+  assert.deepEqual(calls, ["blur", "focus"]);
+});
+
+test("a change of size follows an answer that shows its end, and leaves another one alone", () => {
+  const page = started();
+  const turns = Object.assign(page.element("turns"), { scrollHeight: 1700, clientHeight: 420, scrollTop: 1280 });
+  // The large field takes height from the answer, so the end moves out of view.
+  const toggle = page.doc.body.classList.toggle;
+  page.doc.body.classList.toggle = (name, on) => {
+    toggle(name, on);
+    turns.clientHeight = on ? 160 : 420;
+  };
+  page.reply({ type: "large", large: true });
+  assert.equal(turns.scrollTop, 1700);
+  turns.scrollTop = 300;
+  page.reply({ type: "large", large: false });
+  assert.equal(turns.scrollTop, 300);
+});
+
+test("Tab finishes a filter word at the start of a line, and keeps the lines around it", () => {
+  const page = started();
+  page.type("why\ntype:co\nmore");
+  page.question.selectionStart = "why\ntype:co".length;
+  assert.equal(page.press("Tab").defaultPrevented, true);
+  assert.deepEqual(page.sent.at(-1), { type: "complete", text: "why\ntype:co" });
+  page.reply({ type: "completed", text: "why\ntype:co", completion: { text: "why\ntype:co", candidates: ["code", "config"] } });
+  page.press("Enter");
+  assert.equal(page.question.value, "why\ntype:code \nmore");
 });

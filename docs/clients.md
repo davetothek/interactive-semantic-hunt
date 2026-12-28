@@ -31,6 +31,7 @@ list with an empty query.
 | `:Ish lang {language} [query]` | search one language |
 | `:Ish type {type} [query]` | search one type: `code`, `doc`, `test`, or `config` |
 | `:Ish ask [question]` | ask a question and read the answer in a split |
+| `:Ish ask! [words]` | write [a longer question](#a-longer-question) in a floating window |
 | `:Ish index` | build or refresh the index of this tree |
 | `:Ish side [local\|server\|auto]` | say the side, or set it |
 | `:Ish clear` | take the mark of the last result away |
@@ -38,15 +39,18 @@ list with an empty query.
 A first word that is no subcommand is an error that names the subcommands.
 `:Ish search words` is the way to search for words. The command line
 completes the subcommands, the three sides after `side`, and the languages
-and types after `lang` and `type`.
+and types after `lang` and `type`. Once you start to type `ask`, it also
+offers `ask!`.
 
 `:'<,'>Ish search`, `:'<,'>Ish here`, and `:'<,'>Ish ask` take the selected
-text as the query or the question when no words follow. A selection of part
+text as the query or the question when no words follow. `:'<,'>Ish ask!`
+starts the window of a longer question with that text. A selection of part
 of a line gives that part, and a block selection gives the block. A selection
 of whole lines gives the lines as one text. This holds when the range is the
 marks of the last selection, however the command ran: typed, from a `<Cmd>`
 mapping, or from `vim.cmd`. A range that you type, such as `:2,3Ish ask`, gives
-those whole lines. `index` and `clear` take no word.
+those whole lines. `index` and `clear` take no word. Only `ask` takes `!`, and
+an `!` after another subcommand is an error.
 An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
 catches it. The command line completes the languages and types from
 `ish-complete --values`.
@@ -247,6 +251,28 @@ require('utils.ish_ask').ask('how is the watchdog configured',
     { cwd = 'docs/', args = { '--brief' } })
 ```
 
+#### A longer question
+
+`:Ish ask!` opens a floating window for a question of several lines. Words
+after it start the text. For a mapping, call
+`require('utils.ish_ask').ask(nil, { large = true })`. The window takes 60 %
+of the width and 40 % of the height of the editor. In a narrow terminal it
+is at least as wide as its footer. It holds a Markdown buffer, starts in the
+insert mode, and wraps long lines. The rules of Vim hold in it, so `Enter` in
+the insert mode gives a new line. The keys work in that buffer only:
+
+| key | what it does |
+|---|---|
+| `ctrl+s` | send the question, in the normal mode and the insert mode |
+| `Enter` | send the question, in the normal mode |
+| `q`, `Esc` | close the window and ask nothing, in the normal mode |
+
+The client chooses this tree or the server before the window opens. With no
+index and no server it first asks whether to build an index, and after a no
+the window does not open. So a question that you write always has a place to
+go. An empty question asks nothing. `ctrl+g` keeps the meaning that Neovim gives
+it.
+
 In the answer, `gf` opens the source the cursor points at in the window
 the question came from, so the answer stays in view. The module sets the
 key on the buffer of the answer, where no global mapping of the same key
@@ -281,11 +307,19 @@ VS Code the copy is an ordinary file, and a change of it does not reach the
 server. A question goes to this tree first, and when its documents do
 not cover it, the client offers to ask the server.
 
+Neovim asks each question of yes or no on the line of `vim.ui.input`. Type
+`y` or `yes` for a yes, in capitals or small letters, and press `Enter`.
+`n`, `no`, `Esc`, and any other text are a no. An empty `Enter` takes the
+answer that the prompt writes with a capital: `[Y]es, [N]o` asks the server,
+and `[y]es, [N]o` builds no index. Before the question about an index, a
+notice says what a build costs. The built-in message area shows it until you
+press a key. An answer that you type there counts.
+
 The client asks `index_exists` whether this tree has an index, which
 starts none. With no index and no server, or with `local` and no index,
 the client asks once before it builds one, because a large tree takes
 hours to embed. It keeps the answer for each tree until the editor starts
-again, and asks once whether a server answers. To build an index after a "Not now", run
+again, and asks once whether a server answers. To build an index after a no, run
 `:Ish index` in Neovim, `ish: Refresh the index` in
 VS Code, or `ish index` in a shell. A save refreshes only a tree that is searched here.
 

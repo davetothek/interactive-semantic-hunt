@@ -734,6 +734,7 @@ class Carried:
     list_lines: int | None = None
     short_lines: int | None = None
     grown: bool | None = None
+    large: bool = False
     grouped: bool | None = None
     preview: bool | None = None
 

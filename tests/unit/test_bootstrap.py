@@ -2914,6 +2914,13 @@ class TestWindowed:
             chunking_stamp(Settings()) + ":windows"
         )
 
+    def test_the_language_alone_names_a_document(self) -> None:
+        from ish.bootstrap import document_languages
+
+        found = document_languages(Settings())
+        assert {"markdown", "asciidoc", "pdf"} <= found
+        assert not {"python", "yaml", ""} & found
+
     def test_a_document_is_windowed_and_code_is_not(self) -> None:
         from ish.bootstrap import windowed
         from ish.settings import Settings

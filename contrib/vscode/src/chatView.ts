@@ -197,6 +197,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   private pendingFill: { text: string; editing: boolean; focus: boolean } | undefined;
   /** The keys of the box. */
   private keymap: KeymapName = "standard";
+  /** Whether the box is large. It holds for the life of the window. */
+  private large = false;
   /** Whether the box takes the focus once the page is ready. */
   private focusWanted = false;
   /**
@@ -249,6 +251,9 @@ export class ChatView implements vscode.WebviewViewProvider {
       case "remove":
         void this.remove(message.filter ?? "", message.value ?? "");
         return;
+      case "large":
+        this.toggleLarge();
+        return;
       case "side":
         void vscode.commands.executeCommand("ish.chatSide");
         return;
@@ -263,6 +268,10 @@ export class ChatView implements vscode.WebviewViewProvider {
       case "ready":
         this.ready = true;
         this.sendKeymap();
+        // A new page starts small.
+        if (this.large) {
+          this.sendSize();
+        }
         this.show(true);
         this.sendFill();
         this.sendFocus();
@@ -317,6 +326,19 @@ export class ChatView implements vscode.WebviewViewProvider {
       return;
     }
     void this.view.webview.postMessage({ type: "keymap", keymap: this.keymap });
+  }
+
+  /** Make the box large, or small again, now and when a page starts. */
+  toggleLarge(): void {
+    this.large = !this.large;
+    this.sendSize();
+  }
+
+  private sendSize(): void {
+    if (this.view === undefined || !this.ready) {
+      return;
+    }
+    void this.view.webview.postMessage({ type: "large", large: this.large });
   }
 
   /** Put the cursor in the box of the view, now or when its page is ready. */

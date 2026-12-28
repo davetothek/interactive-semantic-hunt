@@ -40,6 +40,7 @@ from ish.interfaces.format import CLOSEST_LEAD
 from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reread
+from ish.interfaces.vocabulary import LARGE_HELP
 from ish.settings import Settings
 from tests.config_files import of_the_user
 from tests.unit.interfaces import copy_rule
@@ -2051,6 +2052,435 @@ def composer_key(user: User, **key: Any) -> None:
 
 def slash_labels(window: app.Window) -> list[str]:
     return [s.label for s in window.chat_view._slash]
+
+
+class TestTheNewCommand:
+    """/new in the field does what its line in the list says, as ctrl+n does."""
+
+    def test_the_list_offers_new_and_enter_runs_it(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            view.question.set_value("/ne")
+            assert slash_labels(window) == ["/new"]
+            # Enter completes a part of a name, and runs the whole name.
+            composer_key(user, pick=True, enter=True, text="/ne")
+            assert view.question.value == "/new"
+            assert view.turns
+            composer_key(user, pick=True, enter=True, text="/new")
+            for _ in range(100):
+                if not view.turns:
+                    break
+                await asyncio.sleep(0.02)
+            assert view.turns == []
+            assert view.question.value == ""
+            assert view.conversation is not None
+            assert view.conversation.chat.last is None
+            assert session.asked == ["what resets?"]
+
+        simulate(session, test, tmp_path)
+
+    def test_new_keeps_the_model_and_the_filters(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                await sent(window, "/model haiku")
+                await sent(window, "/type code")
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/new")
+            assert view.turns == []
+            assert view.conversation is not None
+            assert view.conversation.chat.model == "haiku"
+            assert view.conversation.chat.filters.type == ("code",)
+            assert window.types == ["code"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_new_chat_ends_an_edit(self, tmp_path: Path) -> None:
+        """The next question went to edit(), which has no turn to change."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "what resets?")
+            with user:
+                await sent(window, "/edit")
+                view.new_chat()
+            assert not view.editing
+            await sent(window, "what counts?")
+            assert [t.question for t in view.turns] == ["what counts?"]
+
+        simulate(session, test, tmp_path)
+
+
+class TestAReplyThatEndsAfterItsChatLeft:
+    """An answer of the chat before landed in the new chat: head, sources, history."""
+
+    @staticmethod
+    def _held(session: FakeSession) -> tuple[threading.Event, threading.Event]:
+        """Hold the answer of each question that starts with "slow"."""
+        started, go = threading.Event(), threading.Event()
+        cite = citing(chunk("alpha"))
+
+        def answer(question: str, **kwargs: Any) -> Answer:
+            if "slow" in question.rsplit("Question: ", 1)[-1]:
+                started.set()
+                go.wait(10)
+                part = AnswerPart("Claim alpha.", (chunk("alpha"),))
+                kwargs["on_block"](AnswerBlock("prose", parts=(part,)))
+                if "fails" in question:
+                    raise RuntimeError("the model went away")
+            return cite(question)
+
+        session.answer = answer
+        return started, go
+
+    @pytest.mark.parametrize("way", ["/new", "ctrl+n", "side"])
+    def test_it_stays_out_of_the_new_chat(self, tmp_path: Path, way: str) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            followed: list[bool] = []
+            with user:
+                if way == "/new":
+                    await sent(window, "/new")
+                elif way == "ctrl+n":
+                    press(user, "n", ctrl=True)
+                else:
+                    view.forget(tree=False)
+            view.follow = lambda always=False: followed.append(always)  # type: ignore[method-assign]
+            go.set()
+            await late
+            assert view.turns == []
+            assert view._title == ""
+            assert followed == []
+            await user.should_not_see(marker="reply")
+            await user.should_not_see(marker="source")
+            # The store keeps the answer under the chat that asked for it.
+            [kept] = store.chats()
+            assert [t.question for t in kept.turns] == ["slow question"]
+            await user.should_see("slow question", marker="kept-chat")
+            # The new chat has no history of it, and an id of its own.
+            with user:
+                view.begin_edit()
+            assert not view.editing
+            await sent(window, "what counts?")
+            assert [t.question for t in view.turns] == ["what counts?"]
+            assert "slow" not in session.asked[-1]
+            assert len(store.chats()) == 2
+
+        simulate(session, test, tmp_path)
+
+    def test_one_that_fails_shows_nothing_and_logs_why(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        session = FakeSession()
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            late = asyncio.create_task(sent(window, "slow and fails"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+            go.set()
+            await late
+            await user.should_not_see(marker="reply")
+            assert view._failed_shown == []
+            assert "the model went away" in caplog.text
+
+        simulate(session, test, tmp_path)
+
+    def test_it_shows_in_its_own_chat_when_the_person_went_back(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+                [kept] = store.chats()
+                view.open_kept(kept)
+            assert [t.question for t in view.turns] == ["first?"]
+            go.set()
+            await late
+            assert [t.question for t in view.turns] == ["first?", "slow question"]
+
+        simulate(session, test, tmp_path)
+
+    def test_it_shows_in_its_own_chat_after_a_question_in_another_chat(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+            other = asyncio.create_task(sent(window, "in the other chat"))
+            await user.should_see("in the other chat", marker="asked")
+            with user:
+                [kept] = store.chats()
+                view.open_kept(kept)
+            assert [t.question for t in view.turns] == ["first?"]
+            go.set()
+            await asyncio.gather(late, other)
+            assert [t.question for t in view.turns] == ["first?", "slow question"]
+            # The other chat keeps its own answer.
+            assert sorted([t.question for t in c.turns] for c in store.chats()) == [
+                ["first?", "slow question"],
+                ["in the other chat"],
+            ]
+
+        simulate(session, test, tmp_path)
+
+    def test_it_replaces_no_question_that_waits_in_its_own_chat(
+        self, tmp_path: Path
+    ) -> None:
+        session, store = kept_chats(tmp_path)
+        started, go = self._held(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            await sent(window, "first?")
+            late = asyncio.create_task(sent(window, "slow question"))
+            await until(started.is_set, "the model was not asked")
+            with user:
+                view.new_chat()
+                [kept] = store.chats()
+                view.open_kept(kept)
+            next_ = asyncio.create_task(sent(window, "and then?"))
+            await asyncio.sleep(0)
+            go.set()
+            await asyncio.gather(late, next_)
+            assert [t.question for t in view.turns] == ["first?", "and then?"]
+            # The store lost no turn of the three.
+            [kept] = store.chats()
+            assert [t.question for t in kept.turns] == [
+                "first?",
+                "slow question",
+                "and then?",
+            ]
+
+        simulate(session, test, tmp_path)
+
+
+def rules(selector: str) -> list[str]:
+    """Return the body of each rule of the style sheet for *selector* alone."""
+    found = re.findall(rf"^{re.escape(selector)} \{{([^}}]*)\}}", theme.css(), re.M)
+    return [" ".join(body.split()) for body in found]
+
+
+def rule(selector: str) -> str:
+    """Return the body of the one rule of the style sheet for *selector*."""
+    [body] = rules(selector)
+    return body
+
+
+def large_key(user: User, window: app.Window) -> None:
+    """Send the event that ctrl+g sends from the page."""
+    layout = window.chat_view.keys.client.layout
+    UserInteraction(user, {layout}, None).trigger(chat.LARGE_EVENT)
+
+
+def is_large(window: app.Window) -> bool:
+    """Return True while the question shows large: the box, field, and button."""
+    view = window.chat_view
+    large = "ish-large" in view.composer_box.classes
+    # The field grows with its text only while it is small.
+    assert ("autogrow" in view.question.props) is not large
+    assert view.large_button.props["aria-pressed"] == str(large).lower()
+    return large
+
+
+class TestTheLargeQuestion:
+    """ctrl+g and a button give the question field a second, large size."""
+
+    def test_the_button_and_the_key_switch_and_keep_the_text(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("a draft\nof two lines")
+            assert not is_large(window)
+            button = view.large_button
+            assert button.props["aria-label"] == "Large question field"
+            await user.should_see(chat.LARGE_KEY, marker="toggle-large-tip")
+            user.find(marker="toggle-large").click()
+            assert is_large(window)
+            large_key(user, window)
+            assert not is_large(window)
+            large_key(user, window)
+            assert is_large(window)
+            assert view.question.value == "a draft\nof two lines"
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_size_stays_over_a_question_a_new_chat_and_a_new_side(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            large_key(user, window)
+            await sent(window, "what resets?")
+            assert is_large(window)
+            with user:
+                view.new_chat()
+                view.forget(tree=True)
+            assert is_large(window)
+            # It is no setting, so no file holds it.
+            assert not (tmp_path / "config.toml").exists()
+
+        simulate(session, test, tmp_path)
+
+    def test_the_key_does_nothing_outside_chat_or_over_a_dialog(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("search")
+            large_key(user, window)
+            assert not is_large(window)
+            window.tabs.set_value("chat")
+            with user:
+                window.chat_view.show_keys()
+            large_key(user, window)
+            assert not is_large(window)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_page_takes_the_key_before_the_browser(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            # key_script stops the search of the browser on the key.
+            script = home.key_script(
+                chat.LARGE_KEY, chat.LARGE_EVENT, scope=".ish-chat-view"
+            )
+            assert script in window.chat_view.keys.client.body_html
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_new_size_keeps_the_end_of_the_chat_in_view(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            followed: list[bool] = []
+            view.follow = lambda always=False: followed.append(always)  # type: ignore[method-assign]
+            with user:
+                view.toggle_large()
+            # It follows only a person who reads at the end.
+            assert followed == [False]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_click_on_the_button_leaves_the_focus_in_the_field(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            button = window.chat_view.large_button
+            scripts = {
+                each.type: each.js_handler for each in button._event_listeners.values()
+            }
+            assert "preventDefault()" in scripts["mousedown"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_long_text_scrolls_in_the_field_in_both_sizes(self) -> None:
+        small = rule(".ish-composer-box .ish-question textarea")
+        large = rule(".ish-composer-box.ish-large .ish-question textarea")
+        assert "max-height: var(--ish-question-small)" in small
+        assert "overflow-y: auto" in small
+        assert "height: var(--ish-question-large) !important" in large
+        assert "max-height: none" in large
+
+    def test_each_size_has_a_height_of_its_own(self) -> None:
+        """One cap for both left ctrl+g with no effect on a long text."""
+        # One rule sets the padding of the box, and the next one its sizes.
+        box = " ".join(rules(".ish-composer-box"))
+        assert (
+            "--ish-question-large: "
+            "max(52px, min(40vh, 100vh - var(--ish-chat-room)))" in box
+        )
+        assert "--ish-chat-room: 420px" in box
+        # Eight lines of 22.5px and 23px of padding, never above the large size.
+        assert "--ish-question-small: min(203px, var(--ish-question-large))" in box
+        # The keymap vim shows two more lines, which take room too.
+        assert "--ish-chat-room: 450px" in rule(".ish-composer-box.ish-vim")
+
+    def test_the_large_field_gives_the_list_of_the_commands_its_room(self) -> None:
+        """The list pushed the end of the box under the status line."""
+        field = rule(
+            ".ish-composer-box.ish-large:not(.ish-vim[data-ish-mode=normal]):has(\n"
+            "  .ish-slash:not(.hidden)) .ish-question textarea"
+        )
+        assert "height: max(52px, var(--ish-question-large) - 192px)" in field
+        assert "max-height: 160px" in rule(".ish-composer-box.ish-large .ish-slash")
+        # In a low window the list shrinks before the box leaves the view.
+        listing = ".ish-chat-main:has(.ish-slash:not(.hidden))"
+        assert rule(f"{listing} .ish-chat") == "flex: 1 1 0; min-height: 88px;"
+        assert rule(f"{listing} .ish-composer-box") == "min-height: 0;"
+        assert rule(f"{listing} .ish-composer-box > *") == "flex: none;"
+        assert rule(f"{listing} .ish-composer-box > .ish-slash") == "flex: 0 1 auto;"
+
+    def test_the_keys_of_chat_name_it(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            press(user, "?")
+            await user.should_see(chat.LARGE_KEY, marker="key-overlay")
+            await user.should_see(LARGE_HELP, marker="key-overlay")
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_the_palette_switches_it_and_focuses_the_question(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            actions = {a.title: a for a in window.palette_actions()}
+            larger = actions["Make the question field large"]
+            assert larger.detail == f"Also {chat.LARGE_KEY} in Chat"
+            focused: list[str] = []
+            window.chat_view.question.run_method = lambda name, *_a: focused.append(
+                name
+            )
+            larger.run()
+            assert window.tabs.value == "chat"
+            assert is_large(window)
+            assert focused == ["focus"]
+            actions = {a.title: a for a in window.palette_actions()}
+            assert "Make the question field small" in actions
+
+        simulate(FakeSession(), test, tmp_path)
 
 
 class TestTheListOfTheCommands:

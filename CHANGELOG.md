@@ -8,8 +8,45 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In the chat of the terminal, `ctrl+g` makes the question field large, and small
+  again. A large field takes about 40 % of the window, wraps its lines, and leaves the
+  answer its room, also while the list of the commands shows. The size stays after a
+  question, and for as long as the chat is open.
+- The question field of the chat of the terminal holds several lines in both sizes. A
+  backslash at the end of the line and Enter write a new line. Shift+Enter and alt+Enter
+  do too, in a terminal that sends them. Enter sends the question. A paste keeps the line
+  breaks inside it, and drops the ones at its end. A small field names the line that it
+  shows. In the normal mode of Vim, `j` and `k` move between the lines of the question,
+  and scroll the chat from the first or the last one.
+- In the Chat view of the window, `ctrl+g` or a button makes the question field large,
+  about 40 % of the height of the window, and small again. The small field grows
+  with its text up to about 8 lines. A longer text scrolls inside the field in both
+  sizes.
+- The Chat view of the window offers `/new` in the list of the commands. It starts a
+  new chat, as `ctrl+n` does.
+- In Neovim, `:Ish ask!` opens a floating window for a question of several
+  lines. `require('utils.ish_ask').ask(nil, { large = true })` does the same
+  from a mapping. `ctrl+s` sends the question. The client chooses this tree or
+  the server before the window opens, so no written question is lost.
+
+### Changed
+
+- In the window, a long line of a document wraps beside its number, in the preview of
+  Search, in a source card of Chat, and in the view of Read file. Each line keeps its
+  number. A line of code still scrolls sideways. In all three places, a copy of a
+  selection holds no line number.
+- Neovim asks its questions of yes or no as `[Y]es, [N]o`. A typed `y` or
+  `yes`, in capitals or small letters, is a yes. Before, the dialog ended at
+  the first letter, and the other letters of `yes` ran as commands. The
+  question about an index is one short line, after a notice of what a build
+  costs.
+
 ### Fixed
 
+- In the view of Read file, a long heading takes two rows at most and no longer covers
+  Open in editor and Copy lines. The pointer over the heading shows all of it.
 - In the window, a line number reads in every code style. A dark style such as
   `github-dark` in a light window drew the numbers of a result black on black, and a
   light style in a dark window drew them, and the plain text, white on white.
@@ -21,6 +58,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In the preview of the terminal, the number of a line that holds a word of the query
   reads in every theme that names its colors, and the number of a line outside the
   result stands back.
+- With the keymap `vim`, alt+Backspace in the normal mode edits neither the query of the
+  picker nor the question of the chat.
+- In the Chat view of the window, a new chat ends a `/edit` that waits. The next
+  question then asks as a new question.
+- In the Chat view of the window, a new chat that you start while an answer is on its
+  way gets no part of that answer. The answer ends in the chat that asked for it, and
+  the list of the kept chats shows it there. If you go back to that chat, the answer
+  shows when it comes.
+- A chat that you delete while an answer for it is on its way stays deleted.
+- In a low window, the list of the commands of the Chat view no longer pushes the
+  question field under the status line. The list shrinks, and scrolls.
+- The `complete_filter` tool completes a filter word after a line break or a tab, as it
+  does after a space. The Chat view of VS Code uses it for a question of several lines.
+- In Neovim, the answer window still showed "Waiting for the answer" when the
+  client offered to ask the server. It now shows the closest sources of this
+  tree before the offer.
 
 ## 0.30.1 - 2026-12-28
 

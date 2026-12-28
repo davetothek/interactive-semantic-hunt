@@ -123,9 +123,9 @@ active. The keys that edit the text are
 [those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim):
 motions, text objects such as `ciw`, counts, `y` and `p`, and `.`.
 A shortcut with Ctrl, Alt, or Cmd keeps its meaning, apart from
-`Ctrl+D` and `Ctrl+U`. A character that Option types on macOS, such as
-`[` on a Nordic keyboard, is a key like the others. The other keys act on
-the view:
+`Ctrl+D` and `Ctrl+U`, and `Ctrl+G` in the Chat view. A character that
+Option types on macOS, such as `[` on a Nordic keyboard, is a key like the
+others. The other keys act on the view:
 
 | key | the Search view | the Chat view |
 |---|---|---|
@@ -270,6 +270,19 @@ the source you opened last take the accent of that side: orange for
 this machine, teal for the server. The keys show below the field, and
 `F1` lists them all.
 
+`Enter` asks the question, and `Shift+Enter` starts a new line. `Ctrl+G`,
+also on a Mac, or the button beside Send, makes the question field large,
+and small again. The large field takes about 40 % of the height of the
+view, less in a short view. The text and the cursor stay. The size stays
+until you change it, as long as the window is open.
+
+`Ctrl+G` works while the cursor is in the question field, and VS Code does
+not get the key there. In the normal mode of Vim, the key also works after
+a click on an empty place of the view. In every other place, the key keeps
+its meaning in VS Code, such as `Go to Line`. You cannot give `Ctrl+G` in
+the field another meaning. To use one more key, bind `ish.largeQuestion`
+in `Preferences: Open Keyboard Shortcuts`.
+
 Each citation of a reply is a numbered chip. Point at a chip, or move
 the focus to it, and a card shows the name of the source, its file and
 line, the start of its text, and Open. A click on a chip, or on Open,
@@ -346,6 +359,7 @@ new one, and the view says so.
 | `ish: Open the chat` | show the Chat view |
 | `ish: Show or hide the chat` | take the Chat view out of the side bar, tab and all, or put it back |
 | `ish: New chat` | leave the chat of the view, and start a new one |
+| `ish: Make the question field large, or small again` | change the size of the question field of the Chat view |
 | `ish: Chats of this window` | show an earlier chat again |
 | `ish: Narrow the chat by type and label` | choose the filters of each question |
 | `ish: Choose where a search and a chat read` | choose the side of Search and Chat |

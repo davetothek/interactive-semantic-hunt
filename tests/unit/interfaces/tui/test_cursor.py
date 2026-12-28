@@ -17,13 +17,12 @@ from rich.cells import cell_len
 from textual import events
 from textual.app import App
 from textual.drivers.headless_driver import HeadlessDriver
-from textual.widgets import Input
 
 from ish.interfaces.places import Carried
 from ish.interfaces.tui.app import IshApp, ResultList
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.cursor import BEAM, DEFAULT, HIDE, SHOW, with_beam
-from ish.interfaces.tui.frame import ModalInput
+from ish.interfaces.tui.frame import Framed, ModalField, ModalInput
 from ish.settings import Settings
 from tests.unit.interfaces.tui.fakes import FakeSession, Session, _ready
 
@@ -122,9 +121,9 @@ def drive(app, body, size: tuple[int, int] = SIZE) -> None:
     run(whole())
 
 
-def after(app: App, text: str) -> tuple[int, int]:
+def after(app: Framed, text: str) -> tuple[int, int]:
     """Return the cell after *text*, from the start of the field."""
-    left, top, _width, _height = app.query_one(ModalInput).content_region
+    left, top, _width, _height = app.field.content_region
     return left + cell_len(text), top
 
 
@@ -309,7 +308,7 @@ class TestWhatTakesTheBeamAway:
             await pilot.pause()
             await pilot.pause()
             covering, _region = app.get_widget_at(*after(app, "x" * 25))
-            assert not isinstance(covering, Input)
+            assert not isinstance(covering, ModalField)
             assert terminal.beam is None
 
         drive(app, body, size=(40, 24))

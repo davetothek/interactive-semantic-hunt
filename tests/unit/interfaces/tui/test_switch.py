@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import OptionList, Static
 
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
@@ -35,7 +35,7 @@ from ish.interfaces.places import (
 )
 from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.chat import WAIT, ChatApp
-from ish.interfaces.tui.frame import StatusLine
+from ish.interfaces.tui.frame import ModalField, StatusLine
 from ish.interfaces.tui.screens import ConfirmScreen, PlacesScreen
 from tests.unit.interfaces.tui.fakes import Session, _until, ask, lines, replies
 
@@ -231,8 +231,8 @@ def told(app: Any) -> list[str]:
     return [str(note.message) for note in app._notifications]
 
 
-def field(app: Any) -> Input:
-    return app.query_one(app.FIELD, Input)
+def field(app: Any) -> ModalField:
+    return app.field
 
 
 async def line(app: Any, pilot: Any, text: str) -> None:

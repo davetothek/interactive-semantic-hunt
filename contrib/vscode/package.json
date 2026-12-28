@@ -95,6 +95,11 @@
         "icon": "$(add)"
       },
       {
+        "command": "ish.largeQuestion",
+        "title": "Make the question field large, or small again",
+        "category": "ish"
+      },
+      {
         "command": "ish.chatHistory",
         "title": "Chats of this window",
         "category": "ish",

@@ -28,6 +28,7 @@ from ish.interfaces.tui.frame import (
     side_part,
 )
 from ish.interfaces.tui.keymap import Modes
+from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.screens import (
     ChatsScreen,
     Choice,
@@ -411,7 +412,7 @@ class TestKeysThatComeTogether:
                 await self.burst(app, *keys)
                 for _ in range(3):
                     await pilot.pause()
-                value = app.query_one("#question", Input).value
+                value = app.query_one("#question", QuestionField).value
                 return type(app.screen).__name__, value, app.modes.normal
 
         return run(body())
@@ -475,7 +476,7 @@ class TestKeysThatComeTogether:
                 await self.burst(app, *"yes")
                 await pilot.pause()
                 await pilot.pause()
-                return type(app.screen).__name__, app.query_one("#question", Input)
+                return type(app.screen).__name__, app.field
 
         name, field = run(body())
         assert (name, field.value, answers) == ("Screen", "es", [True])

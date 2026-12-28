@@ -929,7 +929,7 @@ class SearchView:
         self.crumb.set_text("  /  ".join(shown.parts))
         self.title.set_text(symbol_of(chunk))
         # A doc names its section in the font of text, as the mockup does.
-        if self.kinds[index] == "doc":
+        if self.home.wraps(chunk):
             self.title.classes(add="ish-title-doc")
         else:
             self.title.classes(remove="ish-title-doc")

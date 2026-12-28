@@ -465,26 +465,64 @@ M.indexed = {}
 -- under way, and a no stands until Neovim starts again.
 M.build_answers = {}
 
+--- Ask *question*, which has the answers yes and no, and call *after* with
+--- the answer. The person types a whole word, so no letter of it reaches the
+--- buffer as a command. An empty Enter gives *default*. Esc and any other
+--- text are a no. The answer can come after this call returns.
+---
+--- An input UI can show the prompt in one short line, so *question* is one
+--- line. A longer *explanation* is a notice before it. The built-in message
+--- area shows a notice of several lines until a key, and a letter typed there
+--- is the first one of the answer.
+--- @param question string
+--- @param default boolean
+--- @param after fun(yes: boolean)
+--- @param explanation string|nil
+function M.confirm(question, default, after, explanation)
+  -- The person judges by what the windows hold now, and the built-in input
+  -- draws none of them. A redraw clears the messages, so it comes first.
+  vim.cmd.redraw()
+  if explanation then
+    vim.notify(explanation)
+  end
+  local answers = default and '[Y]es, [N]o' or '[y]es, [N]o'
+  vim.ui.input({ prompt = ('%s %s: '):format(question, answers) }, function(typed)
+    local word = typed and vim.trim(typed):lower()
+    if word == '' then
+      return after(default)
+    end
+    after(word == 'y' or word == 'yes')
+  end)
+end
+
 --- Ask before an index is built, because a large tree takes hours.
---- @return boolean build
-local function agree_to_build(cwd)
-  local answer = vim.fn.confirm(
-    ('ish has no index of %s. Build one now?\n'
+--- @param after fun(build: boolean)
+local function agree_to_build(cwd, after)
+  -- The last part of the path keeps the question short. The root has none.
+  local name = vim.fs.basename((cwd:gsub('(.)/+$', '%1')))
+  M.confirm(
+    ('Build an index of %s?'):format(name ~= '' and name or cwd),
+    false,
+    after,
+    ('ish has no index of %s.\n'
       .. 'It embeds about one chunk a second, so a large tree takes hours.\n'
-      .. 'ish asks once for each tree until Neovim starts again.'):format(cwd),
-    '&Build\n&Not now',
-    2
+      .. 'ish asks once for each tree until Neovim starts again.'):format(cwd)
   )
-  return answer == 1
 end
 M._agree_to_build = agree_to_build
 
--- The answer for *cwd*, asked the first time only.
-local function agreed(cwd)
-  if M.build_answers[cwd] == nil then
-    M.build_answers[cwd] = M._agree_to_build(cwd)
+-- Call *after* with the answer for *cwd*, asked the first time only. An
+-- answer that arrives while the question waits, as from `:Ish index`, stands.
+local function agreed(cwd, after)
+  if M.build_answers[cwd] ~= nil then
+    return after(M.build_answers[cwd])
   end
-  return M.build_answers[cwd]
+  M._agree_to_build(cwd, function(build)
+    if M.build_answers[cwd] == nil then
+      M.build_answers[cwd] = build
+    end
+    after(M.build_answers[cwd])
+  end)
 end
 
 -- Whether a server is set and answers, asked once a session. With no
@@ -518,10 +556,12 @@ function M.choose(cwd, mode, callback)
     callback({ use_local = use_local, use_remote = use_remote })
   end
   local function build_or_stop()
-    if agreed(cwd) then
-      return chosen(true, false)
-    end
-    callback(nil)
+    agreed(cwd, function(build)
+      if build then
+        return chosen(true, false)
+      end
+      callback(nil)
+    end)
   end
 
   if mode == 'remote' then

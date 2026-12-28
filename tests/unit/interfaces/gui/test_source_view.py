@@ -982,3 +982,135 @@ class TestAMessageInPlaceOfASource:
             assert shown(user, "view-note") == "deck.pptx is gone."
 
         simulate(session, test, tmp_path)
+
+
+class TestALineOfADocumentWraps:
+    """A paragraph on one line ran 3,771 px past the edge of the view."""
+
+    PROSE = "# Rules\n\n" + "Close the guard first. " * 30 + "\nThen start.\n"
+
+    def session(self, kind: str) -> FakeSession:
+        session = reading(self.PROSE)
+        session.kind_of = lambda _chunk: kind  # type: ignore[method-assign]
+        session.preview = lambda _chunk, _sent=None: self.PROSE  # type: ignore[method-assign]
+        return session
+
+    @pytest.mark.parametrize(("kind", "wraps"), [("doc", True), ("code", False)])
+    def test_the_kind_of_the_source_decides_in_search_and_in_the_view(
+        self, kind: str, wraps: bool, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            code = await read_beta(user, window, session)
+            for html in (code, window.search_view.preview.content):
+                assert (f'class="ish-code {theme.WRAP_CLASS}"' in html) is wraps
+                assert html.count('<span class="ish-row">') == (4 if wraps else 0)
+
+        session = self.session(kind)
+        simulate(session, test, tmp_path)
+
+    @pytest.mark.parametrize("kind", ["test", ""])
+    @pytest.mark.parametrize(
+        ("language", "wraps"), [("markdown", True), ("python", False), ("", False)]
+    )
+    def test_the_language_says_it_where_the_type_does_not(
+        self, kind: str, language: str, wraps: bool, tmp_path: Path
+    ) -> None:
+        """A specification in ``specs/`` has the type of a test."""
+
+        async def test(_user: User, window: app.Window) -> None:
+            chunk = replace(session._chunks[0], language=language)
+            assert window.wraps(chunk) is wraps
+
+        session = self.session(kind)
+        simulate(session, test, tmp_path)
+
+    def test_the_window_loads_the_parsers_once_for_the_same_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[object] = []
+
+        def languages(settings: Settings) -> frozenset[str]:
+            asked.append(settings)
+            return frozenset({"markdown"})
+
+        async def test(_user: User, window: app.Window) -> None:
+            monkeypatch.setattr(app.bootstrap, "document_languages", languages)
+            first = session.settings
+            prose = replace(session._chunks[0], language="markdown")
+            assert window.wraps(prose) and window.wraps(prose)
+            session.settings = replace(first, limit=7)
+            assert window.wraps(prose)
+            assert asked == [first, session.settings]
+
+        session = self.session("test")
+        simulate(session, test, tmp_path)
+
+    def test_a_line_that_wraps_keeps_its_number_its_mark_and_its_text(self) -> None:
+        plain_rows = rows(app.code_html(self.PROSE, "markdown", 5, [3], [3]))
+        wrapped = app.code_html(self.PROSE, "markdown", 5, [3], [3], wrap=True)
+        assert rows(wrapped) == plain_rows
+        assert [number for number, _mark, _text in rows(wrapped)] == [5, 6, 7, 8]
+
+    def test_a_text_read_again_and_a_message_wrap_too(self) -> None:
+        assert theme.WRAP_CLASS in app.marked_code("a\n", "text", 1, wrap=True)
+        said = app.marked_code("a\n", "text", 1, source=False, wrap=True)
+        assert theme.WRAP_CLASS in said
+
+    def test_the_sheet_wraps_a_document_and_scrolls_code(self) -> None:
+        sheet = theme.css()
+        pane = f".{theme.CODE_PANE} .{theme.CODE_CLASS}"
+        assert f"{pane} pre {{ white-space: pre; }}" in sheet
+        assert f"{pane}.{theme.WRAP_CLASS} pre {{ white-space: pre-wrap; }}" in sheet
+
+    def test_a_number_wider_than_the_gutter_stays_on_one_row(self) -> None:
+        selector = f"\n.{theme.CODE_CLASS}.{theme.WRAP_CLASS} .linenos {{"
+        rule = theme.css().split(selector, 1)[1].split("}", 1)[0]
+        assert "white-space: pre;" in rule
+
+    def test_a_copy_holds_no_line_number(self) -> None:
+        selector = f"\n.{theme.CODE_PANE} .{theme.CODE_CLASS} .linenos {{"
+        rule = theme.css().split(selector, 1)[1].split("}", 1)[0]
+        assert "user-select: none;" in rule
+
+    def test_a_high_paragraph_leaves_the_mark_in_view(self) -> None:
+        assert "box.clientHeight / 4" in source_view.SCROLL_SCRIPT
+
+
+class TestALongHeading:
+    """A long heading ran over Open in editor and Copy lines."""
+
+    NAME = "Rules for the workshop > " + "Duties of the person in charge " * 8
+
+    def test_the_heading_gives_way_and_the_buttons_do_not(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await read_beta(user, window, session)
+            (title,) = user.find(marker="view-title").elements
+            assert "ish-view-title" in title.classes
+            assert title.props["title"] == title.text
+            assert title.parent_slot is not None
+            assert "w-full" in title.parent_slot.parent.classes
+            for marker in ("view-lines", "view-edit", "view-copy", "view-close"):
+                (part,) = user.find(marker=marker).elements
+                assert "shrink-0" in part.classes, marker
+
+        session = reading(SMALL)
+        session._chunks = [replace(c, symbol=self.NAME) for c in session._chunks]
+        simulate(session, test, tmp_path)
+
+    def test_the_heading_has_two_rows_at_most(self) -> None:
+        rule = theme.css().split(".ish-view-title {", 1)[1].split("}", 1)[0]
+        assert "-webkit-line-clamp: 2" in rule
+        assert "min-width: 0" in rule
+
+    @pytest.mark.parametrize(("kind", "text_font"), [("doc", True), ("code", False)])
+    def test_a_document_has_its_heading_in_the_font_of_text(
+        self, kind: str, text_font: bool, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await read_beta(user, window, session)
+            (title,) = user.find(marker="view-title").elements
+            assert ("ish-title-doc" in title.classes) is text_font
+
+        session = reading(SMALL)
+        session.kind_of = lambda _chunk: kind  # type: ignore[method-assign]
+        simulate(session, test, tmp_path)

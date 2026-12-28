@@ -484,6 +484,17 @@ def context_window(settings: Settings) -> int | None:
     return settings.context_tokens
 
 
+def document_languages(settings: Settings) -> frozenset[str]:
+    """Return each language that holds documents, such as Markdown.
+
+    The language alone decides, so a document in a directory of tests is a
+    document too. The ``type:`` filter reads its path first.
+    """
+    return frozenset(
+        name for name, held in categories(all_parsers(settings)).items() if held == DOC
+    )
+
+
 def windowed(settings: Settings) -> Callable[[Chunk], bool]:
     """Return which chunks get a vector for each window of a few lines.
 
@@ -496,9 +507,7 @@ def windowed(settings: Settings) -> Callable[[Chunk], bool]:
     """
     if not settings.doc_windows:
         return _no_windows
-    documents = frozenset(
-        name for name, held in categories(all_parsers(settings)).items() if held == DOC
-    )
+    documents = document_languages(settings)
 
     def is_document(chunk: Chunk) -> bool:
         return chunk.language in documents
