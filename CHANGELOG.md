@@ -8,6 +8,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In the chat of the terminal, `ctrl+g` makes the question field large, and small
+  again. A large field takes about 40 % of the window, wraps its lines, and leaves the
+  answer its room, also while the list of the commands shows. The size stays after a
+  question, and for as long as the chat is open.
+- The question field of the chat of the terminal holds several lines in both sizes. A
+  backslash at the end of the line and Enter write a new line. Shift+Enter and alt+Enter
+  do too, in a terminal that sends them. Enter sends the question. A paste keeps the line
+  breaks inside it, and drops the ones at its end. A small field names the line that it
+  shows. In the normal mode of Vim, `j` and `k` move between the lines of the question,
+  and scroll the chat from the first or the last one.
+
 ### Changed
 
 - In the window, a long line of a document wraps beside its number, in the preview of
@@ -30,6 +43,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In the preview of the terminal, the number of a line that holds a word of the query
   reads in every theme that names its colors, and the number of a line outside the
   result stands back.
+- With the keymap `vim`, alt+Backspace in the normal mode edits neither the query of the
+  picker nor the question of the chat.
 
 ## 0.30.1 - 2026-12-28
 

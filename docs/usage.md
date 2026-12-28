@@ -537,7 +537,12 @@ columns. From the top, it shows:
   sources each answer cited, and shows their lines read again, as the
   Chat view of the window does.
 - The Ask box: the question field. Its border names the filters of the
-  chat.
+  chat. A small field shows one line of the question, and its border names
+  that line when there are more. `ctrl+g` makes the field large. It then
+  takes about 40 % of the window and wraps its lines. A short window keeps
+  the field small, so the answer has room. While the list of the commands
+  shows, the field gives rows to it. The size stays until you change it, or
+  until the chat ends.
 - A key bar.
 
 At 120 columns and more, the sources stand beside the chat, at half the
@@ -557,6 +562,9 @@ them, for a new reply and for a reply of a kept chat.
 |---|---|
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
 | Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode of the keymap `vim`, and ctrl+q otherwise |
+| ctrl+g | make the question field large, or small again. Enter sends the question in both sizes |
+| `\` then Enter, Shift+Enter, alt+Enter | a new line in the question. The backslash works in every terminal, at the end of a line |
+| up, down | move between the lines of the question. While the list of the commands shows, move in that list |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
@@ -580,6 +588,13 @@ them, for a new reply and for a reply of a kept chat.
 Esc on the list of sources or the filters gives the focus back to the
 question. With the keymap `vim` the chat has a normal mode too. See
 [Use the keys of Vim](#use-the-keys-of-vim).
+
+To write a question of several lines, type a backslash at the end of the
+line and press Enter. The backslash becomes a new line. Shift+Enter and
+alt+Enter write a new line only in a terminal that has the kitty keyboard
+protocol. Another terminal sends Shift+Enter as Enter, and alt+Enter as
+Escape and Enter, so both send the question there. A paste keeps the
+line breaks inside it, and drops the ones at its end.
 
 On macOS the alt keys need "Option as Meta" in the terminal: "Use
 Option as Meta key" in Terminal, or "Esc+" for the Option key in iTerm2.
@@ -1394,7 +1409,7 @@ A count goes before a key, an operator, or a motion: `3w`, `2dd`, `d2w`.
 text has fewer lines.
 
 The register holds one text. It stays in the field, and never goes to
-the clipboard. In a field of one line, such as the ones of the terminal,
+the clipboard. In a field of one line, such as the query of the picker,
 `p` of a whole line puts it at the end of the text.
 
 There is no visual mode, named register, mark, macro, or redo. A sent
@@ -1430,7 +1445,7 @@ for example, ticks a filter.
 
 | key | the picker | the chat |
 |---|---|---|
-| `j`, `k` | move the highlight | scroll the chat a line |
+| `j`, `k` | move the highlight | move a line of the question, and scroll the chat from its first or last line |
 | `gg`, `G` | the first or the last result | the start or the end of the chat |
 | `ctrl+d`, `ctrl+u` | move half a page | scroll half a page |
 | `J`, `K` | move the preview half its height | mark the next or the previous source |

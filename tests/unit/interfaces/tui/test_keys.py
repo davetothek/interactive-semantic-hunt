@@ -23,6 +23,7 @@ from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import AskThis, IshApp, ResultList
 from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
 from ish.interfaces.tui.frame import VIM_KEYS
+from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import number_colors
 from ish.settings import Settings
@@ -492,7 +493,7 @@ class TestTheVimKeysOfTheChat:
                     "o open  ^y copy  enter ask  ? keys  ^s more sources"
                 )
                 await pilot.press("x", "w")
-                assert app.query_one("#question", Input).value == ""
+                assert app.query_one("#question", QuestionField).value == ""
 
         run(body())
 
@@ -614,7 +615,7 @@ class TestTheVimKeysOfTheChat:
                 await chat_normal(app, pilot)
                 await pilot.press(key, "w")
                 await pilot.pause()
-                return app.modes.normal, app.query_one("#question", Input).value
+                return app.modes.normal, app.query_one("#question", QuestionField).value
 
         assert run(body()) == (False, "w")
 
@@ -645,7 +646,7 @@ class TestTheVimKeysOfTheChat:
                 app.query_one(away).focus()
                 await pilot.press("escape")
                 await pilot.pause()
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 assert (field.has_focus, app.modes.normal, app._exit) == (
                     True,
                     True,
@@ -665,7 +666,7 @@ class TestTheVimKeysOfTheChat:
             app = ChatApp(vim_session())
             async with app.run_test(size=(80, 30)) as pilot:
                 await ask(app, pilot, "why?", 1)
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 field.value = "/edit"
                 await pilot.press("enter")
                 assert app.editing
@@ -704,7 +705,7 @@ class TestTheStandardKeysOfTheChat:
                 app.action_cancel_edit()
                 assert len(app._notifications) == said
                 await pilot.press("j")
-                return app.query_one("#question", Input).value
+                return app.query_one("#question", QuestionField).value
 
         assert run(body()) == "j"
 
@@ -714,7 +715,7 @@ class TestTheStandardKeysOfTheChat:
             async with app.run_test(size=(80, 30)) as pilot:
                 await ask(app, pilot, "why?", 1)
                 await ask(app, pilot, "and then?", 2)
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 field.value = "keep"
                 field.cursor_position = 0
                 await pilot.press("ctrl+k")
@@ -751,7 +752,7 @@ class TestTheStandardKeysOfTheChat:
             app = ChatApp(Session())
             async with app.run_test(size=(80, 30)) as pilot:
                 await ask(app, pilot, "why?", 1)
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 field.value = "/edit"
                 await pilot.press("enter")
                 await ask(app, pilot, "what resets the board?", 1)
@@ -884,6 +885,20 @@ class TestTheNormalModeEditsNothing:
         # Esc leaves the cursor on the last letter, and no key moves it on.
         assert run(body()) == ("ab", 1, False)
 
+    def test_a_key_with_alt_deletes_no_word(self) -> None:
+        """alt+backspace is a key of the field, and no key of the window."""
+        app = vim_picker()
+
+        async def body():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await _ready(app, pilot)
+                field = app.query_one(Input)
+                await pilot.press(*"one two", "escape", "0")
+                await pilot.press("alt+backspace", "alt+delete")
+                return field.value, field.cursor_position
+
+        assert run(body()) == ("one two", 0)
+
     def test_a_paste_types_only_in_the_insert_mode(self) -> None:
         from textual import events
 
@@ -966,10 +981,10 @@ class TestEscAwayFromTheQuery:
             app = ChatApp(Session())
             async with app.run_test(size=(80, 30)) as pilot:
                 await pilot.press("ctrl+f")
-                assert not app.query_one("#question", Input).has_focus
+                assert not app.query_one("#question", QuestionField).has_focus
                 await pilot.press("escape")
                 await pilot.pause()
-                return app.query_one("#question", Input).has_focus, app._exit
+                return app.query_one("#question", QuestionField).has_focus, app._exit
 
         assert run(body()) == (True, False)
 
@@ -1054,7 +1069,7 @@ class TestTheNormalModeActsAwayFromTheField:
                 assert app.focused.id == how[1:]
                 await pilot.press(key, "w")
                 await pilot.pause()
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 return field.has_focus, app.modes.normal, field.value
 
         assert run(body()) == (True, False, "w")
@@ -1131,7 +1146,7 @@ class TestTheNormalModeActsAwayFromTheField:
                 bottom = messages.scroll_y
                 await pilot.press("g", "escape", "g")
                 await pilot.pause()
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 return bottom - messages.scroll_y, app.modes.pending, field.has_focus
 
         assert run(body()) == (0, "g", True)
@@ -1163,7 +1178,7 @@ class TestTheFocusOutOfTheFieldStartsTheNormalMode:
                 seen.append(bottom - messages.scroll_y)
                 await pilot.press("i", "x")
                 await pilot.pause()
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 return [*seen, app.modes.normal, field.has_focus, field.value]
 
         assert run(body()) == [True, "❮", 1, False, True, "x"]
@@ -1219,7 +1234,9 @@ class TestTheFocusOutOfTheFieldStartsTheNormalMode:
                 await pilot.pause()
                 await pilot.press("escape")
                 await pilot.pause()
-                return app.modes.normal, app.query_one("#question", Input).has_focus
+                return app.modes.normal, app.query_one(
+                    "#question", QuestionField
+                ).has_focus
 
         assert run(body()) == (False, True)
 
@@ -1237,7 +1254,7 @@ class TestATerminalThatLosesTheFocusKeepsTheMode:
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             await pilot.press(*keys)
-            field = app.query_one(app.FIELD, Input)
+            field = app.field
             for event in (events.AppBlur(), events.AppFocus()):
                 app.post_message(event)
                 await pilot.pause()
@@ -1866,7 +1883,7 @@ class TestAskFromTheSearch:
                 first = (
                     [str(w.content) for w in app.query(".question")],
                     [str(w.content) for w in app.query(".aside")],
-                    app.query_one("#question", Input).value,
+                    app.query_one("#question", QuestionField).value,
                 )
                 await refresh.call("on_step", Progress(EMBED, done=0, total=40))
                 await pilot.pause()
@@ -1895,7 +1912,7 @@ class TestAskFromTheSearch:
                 await _until(lambda: bool(session.asked))
                 await pilot.pause()
                 return (
-                    app.query_one("#question", Input).value,
+                    app.query_one("#question", QuestionField).value,
                     [q for q, _brief in session.asked],
                     [str(w.content) for w in app.query(".question")],
                 )
@@ -2404,7 +2421,7 @@ class TestTheNormalModeEditsTheText:
                 await pilot.pause()
                 await pilot.press("escape", "u")
                 await pilot.pause()
-                return app.query_one("#question", Input).value
+                return app.query_one("#question", QuestionField).value
 
         assert run(body()) == ""
 
@@ -2427,7 +2444,7 @@ class TestTheUndoFitsTheText:
 
         async def body():
             async with app.run_test() as pilot:
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 await pilot.press(*"first", "enter")
                 await answered(app, pilot)
                 await pilot.press(*"old", "escape", "x", "A")
@@ -2457,7 +2474,7 @@ class TestTheUndoFitsTheText:
                 app.action_cancel_edit()
                 await pilot.press("u")
                 await pilot.pause()
-                return app.query_one("#question", Input).value
+                return app.query_one("#question", QuestionField).value
 
         assert run(body()) == ""
 
@@ -2467,7 +2484,7 @@ class TestTheUndoFitsTheText:
 
         async def body():
             async with app.run_test() as pilot:
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 await pilot.press("slash", "r", "e", "t", "tab")
                 await pilot.pause()
                 taken = field.value
@@ -2491,7 +2508,7 @@ class TestTheUndoFitsTheText:
                 app.action_new_chat()
                 await pilot.press("u")
                 await pilot.pause()
-                return app.query_one("#question", Input).value
+                return app.query_one("#question", QuestionField).value
 
         assert run(body()) == "a"
 

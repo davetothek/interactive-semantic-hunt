@@ -5,7 +5,8 @@ model. The Chat box holds each question and its reply, with each citation
 ``[n]`` in the accent. The Sources box lists the sources of each reply
 under its question, a few rows at the start, and ``ctrl+s`` grows the
 list and shows the marked source below it. The Ask box holds the
-question field, and a key bar ends the window. From 120 columns the
+question field, and a key bar ends the window. ``ctrl+g`` makes the
+question field large, and small again. From 120 columns the
 replies and the sources stand side by side, the list starts tall, and the
 marked source shows below it. A click on a source, or on a citation of a
 reply, shows that source. The chat is the ``Conversation`` the GUI holds too.
@@ -67,11 +68,11 @@ from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import (
     Collapsible,
-    Input,
     Markdown,
     OptionList,
     SelectionList,
     Static,
+    TextArea,
 )
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
@@ -161,7 +162,6 @@ from ish.interfaces.tui.frame import (
     WIDE,
     Edge,
     Framed,
-    ModalInput,
     NormalKeys,
     ResultList,
     Run,
@@ -173,6 +173,7 @@ from ish.interfaces.tui.frame import (
     side_part,
     top_of,
 )
+from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.rows import (
     Row,
     command_line,
@@ -183,8 +184,12 @@ from ish.interfaces.tui.rows import (
 from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
+    LARGE_BAR,
+    LARGE_HELP,
+    LARGE_KEY,
     Index,
     Shared,
+    bar_key,
     index_words,
     shared_bar,
     state_of,
@@ -255,12 +260,28 @@ LIST_BOUNDS = (SHORT_LINES, 40)
 # border of that pane included.
 PANE_ROWS = 5
 
+# The rows of a small question field with its border, and the share of the
+# window that a large one takes, in percent.
+FIELD_ROWS = 3
+LARGE_PERCENT = 40
+
+# The most rows of the list of the commands with its border, and the fewest,
+# which show one command.
+SLASH_ROWS = 10
+SLASH_LEAST = 3
+
+# The rows that the replies and the sources keep beside a large question
+# field: PANE_ROWS for the replies, and one source in its border.
+KEPT_ROWS = PANE_ROWS + 3
 
 # The keys the chat answers under each keymap, for F1.
 CHAT_KEYS = (
     ("/", "the commands, at the start of the question; enter runs one"),
-    ("up, down", "move in the list of the commands"),
+    ("up, down", "move in the list of the commands, or by line in the question"),
     ("tab, enter", "take the marked command, or its value"),
+    (LARGE_KEY, LARGE_HELP),
+    ("\\ then enter", "a new line in the question, in every terminal"),
+    ("shift+enter", "the same, as alt+enter, where the terminal sends them"),
     ("tab", "move between the question and the sources"),
     ("ctrl+j, ctrl+k", "mark the next or the previous source"),
     ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
@@ -280,7 +301,7 @@ CHAT_STANDARD_KEYS = (
     ("ctrl+l then up, down", "mark the next or the previous chat"),
 )
 CHAT_VIM_KEYS = (
-    ("j, k", "scroll the chat a line"),
+    ("j, k", "by line in the question, then scroll the chat"),
     ("ctrl+l then j, k", "mark the next or the previous chat"),
     ("gg, G", "the start or the end of the chat"),
     ("ctrl+d, ctrl+u", "scroll the chat half a page"),
@@ -440,10 +461,10 @@ class ChatApp(Framed[Switch | None]):
         background-tint: $background 0%;
     }
     #filters-box { height: auto; }
+    .field.large TextArea { height: 1fr; scrollbar-size-vertical: 1; }
     #slash {
         display: none;
         height: auto;
-        max-height: 10;
         border: round $accent;
         border-title-color: $accent;
         padding: 0;
@@ -484,6 +505,7 @@ class ChatApp(Framed[Switch | None]):
     )
 
     FIELD = "#question"
+    SINGLE = False
     PREVIEW = "#preview"
     SECOND = "#side"
     STACK_PERCENT = 66
@@ -501,6 +523,7 @@ class ChatApp(Framed[Switch | None]):
         ("ctrl+s", "toggle_sources", "Sources"),
         ("ctrl+f", "filters", "Filters"),
         ("ctrl+l", "chats", "Chats"),
+        (LARGE_KEY, "large", LARGE_HELP),
         # Priority, because the question field deletes to its end with
         # ctrl+k. A terminal sends ctrl+j as a line feed, which Textual
         # reads as ctrl+j, and Enter as a carriage return.
@@ -626,6 +649,8 @@ class ChatApp(Framed[Switch | None]):
         # Whether ctrl+s made the list tall or short. None follows the
         # width: tall when wide, short when narrow.
         self.grown = carried.grown
+        # Whether ctrl+g made the question field large.
+        self.large = carried.large
         # The wait of a click on a source for a second click.
         self._showing: Timer | None = None
         # The first question of the chat, which names it, and the Markdown
@@ -683,7 +708,7 @@ class ChatApp(Framed[Switch | None]):
         yield ResultList(id="slash")
         with Horizontal(id="ask-box", classes="field"):
             yield Static(self.modes.glyph, id="prompt")
-            yield ModalInput(placeholder=PLACEHOLDER, id="question")
+            yield QuestionField(placeholder=PLACEHOLDER, id="question")
         yield Static("", id="keys")
 
     async def on_mount(self) -> None:
@@ -698,9 +723,8 @@ class ChatApp(Framed[Switch | None]):
         self.query_one("#ask-box").border_title = "Ask"
         self.query_one("#slash").border_title = "Commands"
         self.query_one("#filters-box").display = False
-        field = self.query_one("#question", Input)
         self.write_field(self.carried.text)
-        field.focus()
+        self.field.focus()
         self.show_side()
         # Keep the end of the chat in view as a reply grows. A scroll of the
         # person lets go of it, and a scroll back to the end takes it again.
@@ -762,14 +786,66 @@ class ChatApp(Framed[Switch | None]):
         """
         return not self._wide and self.tall
 
+    def _field_rows(self) -> int:
+        """Return the rows of the question field with its border.
+
+        A large field leaves ``KEPT_ROWS`` to the panes, and the open list of
+        the commands its rows. A short window has no room for a large one.
+        """
+        if not self.large:
+            return FIELD_ROWS
+        room = self._height - (FRAME_ROWS - FIELD_ROWS) - KEPT_ROWS
+        most = room - self._slash_rows()
+        return max(FIELD_ROWS, min(self._height * LARGE_PERCENT // 100, most))
+
+    def _slash_most(self) -> int:
+        """Return the most rows of the list of the commands with its border.
+
+        When ctrl+g made the field large, the list leaves ``KEPT_ROWS`` to the
+        panes too. It shows one command at least.
+        """
+        if not self.large:
+            return SLASH_ROWS
+        room = self._height - FRAME_ROWS - KEPT_ROWS
+        return max(SLASH_LEAST, min(SLASH_ROWS, room))
+
+    def _slash_rows(self) -> int:
+        """Return the rows that a large field gives to the commands. Closed, none."""
+        if not self.large or not self._slash:
+            return 0
+        return min(len(self._slash) + 2, self._slash_most())
+
+    def _pane_rows(self) -> int:
+        """Return the rows that the field, and its commands, leave to the panes."""
+        frame_rows = FRAME_ROWS - FIELD_ROWS
+        return self._height - frame_rows - self._field_rows() - self._slash_rows()
+
+    def _crowded(self) -> bool:
+        """Return True when the sources give up rows, so the replies keep theirs."""
+        return self._field_rows() > FIELD_ROWS or self._slash_rows() > 0
+
     def lay_panes(self) -> None:
-        """Lay out the sources, the rows of their list, and the marked source.
+        """Lay out the question field, the sources, and the marked source.
 
         A list with a size that the person set keeps it. Any other list is
-        as tall as its rows, up to the size that ish gives.
+        as tall as its rows, up to the size that ish gives. Below the
+        replies, the sources leave them their rows when the field is large.
+        The open list of the commands takes its rows from a large field.
         """
         super().lay_panes()
-        self.query_one("#side").set_class(self.tall, "grown")
+        rows = self._field_rows()
+        large = rows > FIELD_ROWS
+        box = self.query_one("#ask-box")
+        box.styles.height = rows
+        box.set_class(large, "large")
+        self.query_one(QuestionField).soft_wrap = large
+        self._show_ask_border()
+        side = self.query_one("#side")
+        # One source in its border takes three rows.
+        most = max(3, self._pane_rows() - PANE_ROWS)
+        side.styles.max_height = most if self._crowded() and not self._wide else None
+        self.query_one("#slash").styles.max_height = self._slash_most()
+        side.set_class(self.tall, "grown")
         styles = self.query_one("#sources", OptionList).styles
         styles.max_height = self._list_rows()
         styles.height = None if self._set_rows() is None else self._list_rows()
@@ -784,9 +860,10 @@ class ChatApp(Framed[Switch | None]):
         if rows is None:
             short = max(SHORT_LINES, self._height // SHORT_SHARE)
             rows = LIST_LINES if self.tall else short
-        room: float = self._height - FRAME_ROWS
+        room: float = self._pane_rows()
         if self.shares_rows():
-            room = room * self.stack_percent / 100
+            most = room - PANE_ROWS if self._crowded() else room
+            room = min(room * self.stack_percent / 100, most)
         # The border of the list takes two rows.
         return max(1, min(rows, int(room) - PANE_ROWS - 2))
 
@@ -1005,6 +1082,7 @@ class ChatApp(Framed[Switch | None]):
                 ("j/k", "scroll"),
                 ("J/K", "sources"),
                 ("yy", "copy answer"),
+                (bar_key(LARGE_KEY), LARGE_BAR),
                 ("i", "insert"),
                 ("q", "quit"),
             ]
@@ -1015,6 +1093,7 @@ class ChatApp(Framed[Switch | None]):
                 *size,
                 ("^l", "chats"),
                 ("^n", "new"),
+                (bar_key(LARGE_KEY), LARGE_BAR),
                 ("^t", "theme"),
             ]
             back = 0
@@ -1101,9 +1180,22 @@ class ChatApp(Framed[Switch | None]):
         self.query_one("#filters-box", Collapsible).title = as_text(
             filters_line(chat.filters, chat.pins)
         )
-        words = steering_words(chat.filters, chat.pins)
+        self._show_ask_border()
+
+    def _show_ask_border(self) -> None:
+        """Name the line that a small field shows, the filters, the pins, and Enter."""
+        chat = self.conversation.chat
+        field = self.query_one(QuestionField)
+        count = field.document.line_count
+        row = field.cursor_location[0] + 1
+        hidden = count > 1 and not field.soft_wrap
+        words = (
+            f"line {row} of {count}" if hidden else "",
+            steering_words(chat.filters, chat.pins),
+            "↵ send",
+        )
         self.query_one("#ask-box").border_subtitle = Content(
-            f"{words} · ↵ send" if words else "↵ send"
+            " · ".join(filter(None, words))
         )
 
     def _tick_filters(self) -> None:
@@ -1142,6 +1234,11 @@ class ChatApp(Framed[Switch | None]):
         """Give the list of sources *change* more rows than it shows, or fewer."""
         self.set_list(self._shown_rows() + change)
 
+    def action_large(self) -> None:
+        """Make the question field large, or small again."""
+        self.large = not self.large
+        self.lay_panes()
+
     def action_filters(self) -> None:
         """Show the filters, and move to the list of types, or fold them away."""
         box = self.query_one("#filters-box", Collapsible)
@@ -1154,10 +1251,14 @@ class ChatApp(Framed[Switch | None]):
     # The list of the commands
     # ------------------------------------------------------------------
 
-    def on_input_changed(self, event: Input.Changed) -> None:
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
         """Show the commands that the question starts, as the person types."""
-        if event.input.id == "question":
-            self.show_slash(event.value)
+        self._show_ask_border()
+        self.show_slash(self.field.value)
+
+    def on_text_area_selection_changed(self, event: TextArea.SelectionChanged) -> None:
+        """Name the line that a small field shows, as the cursor moves."""
+        self._show_ask_border()
 
     def show_slash(self, line: str) -> None:
         """List the commands, or the values of one, that *line* starts.
@@ -1173,7 +1274,9 @@ class ChatApp(Framed[Switch | None]):
         if line.startswith("/model ") and not self._models_asked:
             self._models_asked = True
             self.run_worker(self._load_models(), group="models")
-        self._slash = found
+        before, self._slash = self._slash_rows(), found
+        if self._slash_rows() != before:
+            self.lay_panes()
         listed = self.query_one("#slash", OptionList)
         listed.clear_options()
         listed.add_options(
@@ -1193,11 +1296,11 @@ class ChatApp(Framed[Switch | None]):
             self.notify(f"Cannot name the models: {exc}", severity="warning")
             return
         self._values[MODELS] = list(names)
-        self.show_slash(self.query_one("#question", Input).value)
+        self.show_slash(self.field.value)
 
     def _slash_open(self) -> bool:
         """Return True while the list of the commands shows for the question field."""
-        return bool(self._slash) and self.focused is self.query_one("#question", Input)
+        return bool(self._slash) and self.focused is self.field
 
     def action_slash(self, step: int) -> None:
         """Mark the next or the previous line of the list, and stop at its ends."""
@@ -1218,7 +1321,7 @@ class ChatApp(Framed[Switch | None]):
         """
         if not self._slash_open():
             raise SkipAction()
-        field = self.query_one("#question", Input)
+        field = self.query_one(QuestionField)
         marked = self.query_one("#slash", OptionList).highlighted
         text, send = picked(
             field.value,
@@ -1233,19 +1336,19 @@ class ChatApp(Framed[Switch | None]):
         self.show_slash(text)
         if send:
             self.show_slash("")
-            await field.action_submit()
+            field.action_submit()
 
     def action_slash_close(self) -> None:
         """Close the list of the commands, and keep the mode of the field."""
         if not self._slash_open():
             raise SkipAction()
-        self._closed_for = self.query_one("#question", Input).value
+        self._closed_for = self.field.value
         self.show_slash(self._closed_for)
 
     def show_mode(self) -> None:
         """Show the mode, and the list of the commands in the insert mode alone."""
         super().show_mode()
-        self.show_slash(self.query_one("#question", Input).value)
+        self.show_slash(self.field.value)
 
     def action_interrupt(self) -> None:
         """End the chat as Ctrl-C ends a program, with the exit code 130."""
@@ -1270,7 +1373,7 @@ class ChatApp(Framed[Switch | None]):
         if self.modes.vim and (away or not self.modes.normal):
             self.action_normal()
         elif away:
-            self.query_one("#question", Input).focus()
+            self.field.focus()
         elif not edited:
             self.show_quit_key()
 
@@ -1292,7 +1395,7 @@ class ChatApp(Framed[Switch | None]):
         key = "q" if self.modes.normal else "ctrl+q"
         self.notify(QUIT_KEY.format(key), timeout=QUIT_KEY_SECONDS)
 
-    async def on_input_submitted(self, event: Input.Submitted) -> None:
+    async def on_question_field_submitted(self, event: QuestionField.Submitted) -> None:
         """Ask the question, or run the command, of the field.
 
         The reply runs as a worker, so the window goes on handling a
@@ -1316,11 +1419,11 @@ class ChatApp(Framed[Switch | None]):
         if command_of(line)[0] in PLACES:
             # A line that the chat refuses stays, so the person can change it.
             if self.change_place(*command_of(line)):
-                event.input.value = ""
+                event.field.value = ""
                 self.modes.sent()
                 self.editing = False
             return
-        event.input.value = ""
+        event.field.value = ""
         self.modes.sent()
         editing, self.editing = self.editing, False
         conversation = self.conversation
@@ -1429,6 +1532,7 @@ class ChatApp(Framed[Switch | None]):
             list_lines=self.list_lines,
             short_lines=self.short_lines,
             grown=self.grown,
+            large=self.large,
         )
 
     def readers(self) -> tuple[Joinable, ...]:
@@ -1880,7 +1984,7 @@ class ChatApp(Framed[Switch | None]):
             return
         self.conversation.new()
         # A draft stays, and u no longer reaches the chat before.
-        field = self.query_one("#question", Input)
+        field = self.field
         self.modes.filled(field.value, field.cursor_position)
         self._question, self._waiting = "", None
         self._turns().remove_children()

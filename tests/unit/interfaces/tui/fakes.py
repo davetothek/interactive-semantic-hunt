@@ -14,7 +14,6 @@ from pathlib import Path
 
 from rich.style import Style
 from textual.widgets import (
-    Input,
     Markdown,
     OptionList,
     Static,
@@ -43,6 +42,7 @@ from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import StatusLine
+from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.theme import NO_TEXT
 from ish.settings import Settings
 
@@ -395,7 +395,7 @@ async def open_marked(app: ChatApp) -> None:
 
 async def ask(app: ChatApp, pilot, line: str, replies: int) -> None:
     """Type *line*, and wait until the chat shows *replies* replies."""
-    field = app.query_one("#question", Input)
+    field = app.query_one("#question", QuestionField)
     for _ in range(200):
         if not app.answering:
             break
