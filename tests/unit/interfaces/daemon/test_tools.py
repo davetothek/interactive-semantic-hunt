@@ -94,9 +94,16 @@ class TestWatch:
                 """A state of the round can come late."""
         assert {method for method, _params in program.told} <= {messages.STATE}
 
-    def test_a_round_that_ends_in_the_tick_of_the_watch_is_told(self) -> None:
-        """The clock of Windows stands still for some milliseconds."""
+    @pytest.mark.parametrize("known", [None, 5.0])
+    def test_a_round_that_ends_in_the_tick_of_the_watch_is_told(
+        self, known: float | None
+    ) -> None:
+        """The clock of Windows stands still for some milliseconds.
+
+        An end that the daemon knew before the watch is no news, also in that tick.
+        """
         made = Talking()
+        made.board.post(TreeState(ONE, checked=known))
         control = tools.Control(made.keeping, made.board, RECORD)
         sent: queue.SimpleQueue[tools.Message] = queue.SimpleQueue()
         calls = tools.ControlTools(control, sent.put, wall=lambda: 5.0)
@@ -105,12 +112,13 @@ class TestWatch:
         line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": watch}
         assert calls.server().handle_line(json.dumps(line)) is not None
         calls.replied()
+        news = (3,) if known else (1, 3)
         # An end before the watch is no news. The next one is, and only once.
         for number, checked in enumerate((4.9, 5.0, 5.0, 6.0)):
             made.board.post(TreeState(ONE, checked=checked, done=number))
             told = sent.get(timeout=SOON)
             assert told["params"]["state"]["done"] == number
-            if number in (1, 3):
+            if number in news:
                 ended = sent.get(timeout=SOON)
                 assert ended["method"] == messages.REFRESHED
                 assert ended["params"]["checked"] == checked
