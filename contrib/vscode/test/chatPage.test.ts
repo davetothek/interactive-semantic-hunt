@@ -374,3 +374,14 @@ test("a change of size follows an answer that shows its end, and leaves another 
   page.reply({ type: "large", large: false });
   assert.equal(turns.scrollTop, 300);
 });
+
+test("Tab finishes a filter word at the start of a line, and keeps the lines around it", () => {
+  const page = started();
+  page.type("why\ntype:co\nmore");
+  page.question.selectionStart = "why\ntype:co".length;
+  assert.equal(page.press("Tab").defaultPrevented, true);
+  assert.deepEqual(page.sent.at(-1), { type: "complete", text: "why\ntype:co" });
+  page.reply({ type: "completed", text: "why\ntype:co", completion: { text: "why\ntype:co", candidates: ["code", "config"] } });
+  page.press("Enter");
+  assert.equal(page.question.value, "why\ntype:code \nmore");
+});

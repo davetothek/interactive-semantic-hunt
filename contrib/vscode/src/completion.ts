@@ -15,10 +15,12 @@ const WORDS = ["lang:", "type:", "label:", "under:"];
 /** The filters a query may carry, as the page of the Chat view gets them. */
 export const KEYS: readonly string[] = WORDS;
 
-/** The last word of *text*, which is what completion works on. */
+/**
+ * The last word of *text*, which is what completion works on. Any white
+ * space ends a word, because a question can have more than one line.
+ */
 export function lastWord(text: string): string {
-  const at = text.lastIndexOf(" ");
-  return at < 0 ? text : text.slice(at + 1);
+  return text.split(/\s/).pop() ?? "";
 }
 
 /**

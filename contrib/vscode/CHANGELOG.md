@@ -24,6 +24,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   source, as a result of a search does. Before, it opened a copy of its lines alone.
 - With `ish.preview` off, a click on a result of the Search view opens the file.
   Before, the click did nothing, and only a double click or `Enter` opened it.
+- In the Chat view, `Tab` completes a filter word at the start of a new line. Before,
+  the cursor left the question field. This needs an ish that is newer than 0.30.1.
 
 ## 0.11.0 - 2026-12-28
 

@@ -8,6 +8,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- `Tab` completes a filter word after a line break or a tab, as it does after a space.
+  Before, a filter word at the start of a new line of a question did not complete.
+
 ## 0.30.1 - 2026-12-28
 
 ### Fixed

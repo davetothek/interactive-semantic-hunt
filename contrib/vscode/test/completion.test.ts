@@ -19,6 +19,15 @@ test("the last word follows the last space", () => {
   assert.equal(lastWord("state machine "), "");
 });
 
+test("any white space starts a word, and stays before a candidate", () => {
+  for (const space of ["\n", "\t", "\n\n", "\u00a0", " \n "]) {
+    assert.equal(lastWord(`why${space}type:co`), "type:co");
+    assert.equal(lastWord(`why${space}`), "");
+    assert.equal(isFilterWord(`why${space}type:co`), true);
+    assert.equal(takeCandidate(`why${space}type:co`, "code"), `why${space}type:code `);
+  }
+});
+
 test("a prefix of a key is a filter word", () => {
   assert.equal(isFilterWord("t"), true);
   assert.equal(isFilterWord("state machine un"), true);
