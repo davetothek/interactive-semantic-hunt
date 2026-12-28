@@ -71,13 +71,12 @@ PLACES = {"parent": (), "tree": ("a",), "below": ("a", "sub")}
         ("parent", "stored", 1),
         ("tree", "stored", 0),
         ("below", "stored", 1),
-        *[(place, "keepers", 1) for place in PLACES],
         *[(place, "reads_beside", 1) for place in PLACES],
         *[(place, "_indexes", 1) for place in PLACES],
-        # stored(), keepers(), build_search(), build_stores(), and _indexes()
-        # share one listing.
+        # stored(), build_search(), build_stores(), and _indexes() share one
+        # listing.
         *[(place, "status", 1) for place in PLACES],
-        # stored(), keepers(), build_search(), and build_stores() share one.
+        # stored(), build_search(), and build_stores() share one.
         *[(place, "search", 1) for place in PLACES],
     ],
 )
@@ -181,15 +180,13 @@ def test_a_warm_session_lists_the_catalog_no_more_than_this(
             lambda: ish.search("tree"),
             lambda: ish.search("tree"),
             ish.status,
-            # The command line asks beside its search, which lists for itself.
-            ish.kept_by,
         ):
             listings.clear()
             call()
             counts.append(len(listings))
     # The first search builds the search of the session. A later search,
     # and a search of what is stored, the path of a keystroke, reuse it.
-    assert counts == [1, 0, 0, 1, 0]
+    assert counts == [1, 0, 0, 1]
 
 
 class TestAnIndexBuiltAgainIsRead:

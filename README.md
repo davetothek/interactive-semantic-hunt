@@ -207,8 +207,8 @@ tree you cloned would choose where your token goes. Set it in
   config files and their order, keeping generated code out, the model's
   context window.
 - [Index](https://davetothek.github.io/interactive-semantic-hunt/indexing/):
-  where the index lives, federation, worktrees, `ish daemon`, and
-  `ish service`.
+  where the index lives, federation, worktrees, and `ish daemon`, in a
+  terminal or as a service.
 - [Extend](https://davetothek.github.io/interactive-semantic-hunt/extending/):
   add a language or an embedding backend.
 

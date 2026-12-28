@@ -661,21 +661,14 @@ class TestService:
 
     def test_install_starts_the_service_with_the_path_of_the_shell(self) -> None:
         manager = Manager()
-        target = Service(manager, lambda: [Path("/srv/fw")], {"PATH": "/usr/bin"})
+        target = Service(manager, {"PATH": "/usr/bin"})
         assert target.install() == [
             "Installed. The service starts now, and at each login."
         ]
         assert manager.calls == [("install", "/usr/bin")]
 
-    def test_install_refuses_with_no_tree_to_keep(self) -> None:
-        """A service with no tree kept the home directory."""
-        manager = Manager()
-        with pytest.raises(InstallError, match="ish watch PATH"):
-            Service(manager, lambda: [], {}).install()
-        assert manager.calls == []
-
     def test_a_refusal_of_the_system_says_why(self) -> None:
-        target = Service(Manager(fail="systemctl failed"), lambda: [Path("/x")], {})
+        target = Service(Manager(fail="systemctl failed"), {})
         with pytest.raises(InstallError, match="systemctl failed"):
             target.install()
         with pytest.raises(InstallError, match="systemctl failed"):

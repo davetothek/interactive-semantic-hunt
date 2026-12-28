@@ -654,9 +654,9 @@ ish.example.com   Team server · signed in as sam until 2026-05-01 09:00
 ```
 
 The list holds the open tree, the 8 trees you opened last with this
-list, with `/tree`, or in `ish gui`, the trees of `watch_trees`, and the
-trees that `ish daemon` keeps now. The server comes last, when `remote` in your
-user config file or `ISH_REMOTE` names one. With [several
+list, with `/tree`, or in `ish gui`, and the trees of `watch_trees`. The
+server comes last, when `remote` in your user config file or `ISH_REMOTE`
+names one. With [several
 servers](#give-each-server-a-name), each one has a row with its name.
 
 | key | in the list |
@@ -2091,7 +2091,7 @@ language model and asks it nothing. It lists what each package of
 so a script can run it. The Health card in Trees of `ish gui` shows
 the same checks. When one command of ish fixes a finding with no prompt,
 Health shows a button that runs it, and then checks again: `ish
-update`, `ish index PATH`, `ish setup embedding`, `ish service start`,
+update`, `ish index PATH`, `ish setup embedding`, `ish daemon restart`,
 `ish install service`, or `ish install CLIENT`. A fix that needs a
 password or a choice, such as a sign-in or an answer model, stays a
 line of text.
@@ -2135,7 +2135,8 @@ SIGTERM does not end `ish update` in the middle. When the terminal closes, the t
 ends. ish then does the same as after each update that fails, so run `ish update`
 again. When the tool was replacing files at that moment, the install can be broken,
 and then no daemon starts. Install ish again in that case. After SIGKILL, the
-daemon can stay stopped. When a service is installed, run `ish service start` then.
+daemon can stay stopped. The next program that needs it starts one, and so does
+`ish daemon restart`.
 
 After any other update, such as with `uv tool upgrade`, a
 daemon that runs ends within about 30 seconds, and says so. A service on Linux and

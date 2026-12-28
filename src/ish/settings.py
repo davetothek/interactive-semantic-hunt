@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tomllib
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
@@ -2042,7 +2043,7 @@ def _file_options(path: Path) -> Mapping[str, Any]:
     be read is still an error, because ignoring it would silently drop
     the settings it holds.
     """
-    if path.exists() and not path.is_file():
+    if not may_be_config(path):
         return {}
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -2204,9 +2205,24 @@ def _read_named(path: Path) -> dict[str, Any]:
     looks for on its own. The caller named this one, so silence would
     hide a typed path and apply defaults instead.
     """
-    if not path.is_file():
+    if not may_be_config(path):
         raise ConfigError(f"Cannot read {path}: there is no such config file")
     return _read_toml(path)
+
+
+def may_be_config(path: Path) -> bool:
+    """Return whether a config file is at *path*, or can be there.
+
+    A folder that does not open can hold one. Say yes then, so the read of the
+    file fails and names it. A file passed over in silence would let ish index
+    the tree with other options than the ones it asks for.
+    """
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def config_names(directory: Path) -> tuple[Path, ...]:
@@ -2226,7 +2242,7 @@ def user_config_path() -> Path:
     """Return the user-level config path, in the config directory of ``paths``."""
     directory = config_dir()
     for candidate in (directory / CONFIG_BASENAME, directory / CONFIG_FILENAME):
-        if candidate.is_file():
+        if may_be_config(candidate):
             return candidate
     return directory / CONFIG_BASENAME
 
@@ -2262,7 +2278,7 @@ def include_root(start: Path, include: Sequence[str]) -> Path | None:
     """
     for directory in [start, *start.parents]:
         for candidate in config_names(directory):
-            if candidate.is_file():
+            if may_be_config(candidate):
                 named = _file_options(candidate).get("include")
                 if named is not None:
                     return directory if tuple(named) == tuple(include) else None
@@ -2281,7 +2297,7 @@ def project_configs(start: Path) -> list[Path]:
     found: list[Path] = []
     for directory in [start, *start.parents]:
         for candidate in config_names(directory):
-            if candidate.is_file():
+            if may_be_config(candidate):
                 found.append(candidate)
                 break
     found.reverse()

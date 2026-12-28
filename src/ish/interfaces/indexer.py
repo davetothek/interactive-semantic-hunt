@@ -1,13 +1,13 @@
 """Refresh one index at a time for the program that started this process.
 
-``ish-daemon`` starts it as ``python -P -m ish.interfaces.indexer``. An index
+The ish daemon starts it as ``python -P -m ish.interfaces.indexer``. An index
 run loads parsers and vectors, and Python keeps most of that memory. So the
-process leaves after a refresh that changed an index, and the server stays
+process leaves after a refresh that changed an index, and the daemon stays
 small. It stays after a refresh that changed nothing, because a start costs
 more than such a refresh.
 
 It reads each request from its standard input. The port gives the form of the
-lines. It leaves when that input closes, so it does not outlive the server: an
+lines. It leaves when that input closes, so it does not outlive the daemon: an
 interrupt ends a refresh, and after ``GRACE_SECONDS`` the process ends itself. A
 parser that lets no other thread run delays both, and only a kill ends the
 process then. Each file that the refresh wrote stays, and the system frees the
@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from pathlib import Path
 from queue import Empty, SimpleQueue
 
@@ -46,6 +46,7 @@ from ish.interfaces.log import message_of, on_one_line, setup_logging
 from ish.interfaces.log_file import problem_for_a_person, without_text
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
+from ish.paths import folder_gone
 from ish.settings import ConfigError, Settings, load_settings
 
 log = logging.getLogger("ish.indexer")
@@ -60,7 +61,7 @@ Send = Callable[[lines.Line], None]
 
 
 def settings_of(tree: Path) -> Settings:
-    """Return the settings that the server keeps *tree* with.
+    """Return the settings that the daemon keeps *tree* with.
 
     A file of the tree that nobody can read must not stop the other trees.
     Leave out the files of the tree then. Each refresh reads them again, and
@@ -70,18 +71,6 @@ def settings_of(tree: Path) -> Settings:
         return load_settings(start=tree)
     except ConfigError:
         return load_settings(projects=False)
-
-
-def _to_leave(settings: Settings, trees: Collection[Path]) -> dict[Path, str]:
-    """Return each of *trees* whose index this ish must not write, and why.
-
-    A look that fails stops no plan. The refresh of the index finds the reason.
-    """
-    try:
-        return bootstrap.indexes_to_leave(settings, lambda entry: entry.tree in trees)
-    except Exception as exc:
-        log.warning("Cannot tell which indexes to leave: %s", exc)
-        return {}
 
 
 class InProcess:
@@ -108,15 +97,15 @@ class InProcess:
         path: Path,
         *,
         create: bool = False,
-        checkouts: bool = False,
+        watched: bool = False,
         stops: Stops = never,
     ) -> Plan | None:
         """Return what a refresh of *path* means, or None when nothing is there.
 
-        A path of the watch list, which has *checkouts*, must be a directory.
+        A path of the watch list, which is *watched*, must be a directory.
         """
         settings = settings_of(path)
-        there = path.is_dir() or (path.is_file() and not checkouts)
+        there = not folder_gone(path) or (path.is_file() and not watched)
         # The directory of a source comes with its first index.
         if not there and path not in bootstrap.source_roots(settings):
             return None
@@ -124,10 +113,9 @@ class InProcess:
         trees, identities = bootstrap.plan_refresh(
             settings,
             resolved,
-            checkouts=checkouts,
             create=create,
             # A program that wants the indexes below names each of them.
-            whole=not checkouts,
+            whole=not watched,
         )
         catalog = bootstrap.catalog(settings)
         return Plan(
@@ -143,7 +131,6 @@ class InProcess:
             ),
             identity=bootstrap.repository_identity(resolved),
             interval=settings.refresh_seconds,
-            left=_to_leave(settings, trees),
         )
 
     def refresh(
@@ -231,7 +218,7 @@ class _Sender(logging.Handler):
         self._shown = shown
 
     def send(self, line: lines.Line) -> None:
-        """Write *line*. Nobody reads it once the server is gone."""
+        """Write *line*. Nobody reads it once the daemon is gone."""
         data = memoryview(json.dumps(line).encode() + b"\n")
         self.acquire()
         try:
@@ -337,13 +324,13 @@ def _answer(request: lines.Line, indexer: Indexer, send: Send) -> lines.Line:
             plan = indexer.plan(
                 Path(request["plan"]),
                 create=request["create"],
-                checkouts=request["checkouts"],
+                watched=request["watched"],
             )
             return lines.plan_answer(plan)
         indexer.refresh(
             lines.job_of(request), lambda step: send(lines.step_event(step))
         )
-    except Exception as exc:  # noqa: BLE001 - the server reports it
+    except Exception as exc:  # noqa: BLE001 - the daemon reports it
         return lines.problem_answer(problem_for_a_person(exc))
     return {}
 
@@ -357,7 +344,7 @@ def main(
     """
     parser = argparse.ArgumentParser(
         prog=f"python -m {bootstrap.INDEXER}",
-        description="Refresh indexes for ish-daemon, which starts this program.",
+        description="Refresh indexes for the ish daemon, which starts this program.",
     )
     parser.add_argument("-v", "--verbose", action="count", default=0)
     parser.add_argument(
@@ -369,7 +356,7 @@ def main(
     given, taken = _own_streams(*streams)
     sender = _Sender(taken, without_text if args.for_a_file else on_one_line)
     setup_logging(args.verbose, handler=sender)
-    # The systemd manager sends SIGTERM to the server and to this process.
+    # The systemd manager sends SIGTERM to the daemon and to this process.
     with terminated_as_interrupt():
         requests = _Requests(given)
         try:

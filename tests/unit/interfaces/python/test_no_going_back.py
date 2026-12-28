@@ -10,7 +10,6 @@ import os
 import shlex
 import sqlite3
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -35,7 +34,7 @@ from ish.application.ports.vector_store import (
 )
 from ish.application.progress import LEFT, Progress
 from ish.application.refresh import NotRefreshed
-from ish.interfaces import doctor, heartbeat
+from ish.interfaces import doctor
 from ish.interfaces.cli.main import main
 from ish.interfaces.mcp.server import UNREAD_INDEX, IshTools
 from ish.interfaces.python.api import Ish
@@ -265,11 +264,11 @@ class TestTheFilesThatANewerIshDivided:
             assert [keeper.refresh() for _ in range(3)] == [False] * 3
         said = [r.levelno for r in caplog.records if r.message == told_of(divided)]
         assert said == [logging.WARNING, logging.INFO, logging.INFO]
-        status = keeper.status()
-        assert status.incomplete
-        # The rounds of this server are no check of it.
+        assert keeper.left() == {divided: told_of(divided)}
+        # The rounds of this daemon are no check of it.
         catalog = bootstrap.catalog(Settings())
-        assert status.last_finished == catalog.checked(catalog.path_for(divided))
+        (state,) = keeper.states()
+        assert state.checked == catalog.checked(catalog.path_for(divided))
         assert held(divided) == before
 
     def test_a_person_who_asks_takes_it(self, divided, capsys) -> None:
@@ -340,13 +339,12 @@ class TestTheFilesThatANewerIshDivided:
         assert text.endswith(f"or run: ish --refresh --reindex {tree}")
 
 
-class TestAServerThatLeavesTheIndex:
-    """The client of a newer ish left each refresh to a server that made none."""
+class TestADaemonThatLeavesTheIndex:
+    """An older one goes on beside a program of a newer ish."""
 
     @pytest.fixture()
     def older(self, divided, monkeypatch) -> KeptPaths:
-        """A live server of this ish, which another program asks as a newer one."""
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
+        """A daemon of this ish, beside a program of a newer one."""
         keeper = KeptPaths(divided)
         with another_process():
             assert keeper.refresh() is False
@@ -357,8 +355,6 @@ class TestAServerThatLeavesTheIndex:
     def test_a_newer_client_refreshes_the_index(self, divided, older, folder) -> None:
         (divided / "sub").mkdir()
         with Ish(divided / folder) as ish:
-            assert ish.kept_by() is None
-            assert ish.keepers().unkept
             # The refresh of a folder is one of its owner.
             assert ish.index() == 2
         with Ish(divided) as ish:
@@ -367,35 +363,15 @@ class TestAServerThatLeavesTheIndex:
     def test_a_client_of_the_same_release_says_why(
         self, divided, older, monkeypatch, capsys
     ) -> None:
-        """It ended with exit 0, and named the server that keeps the tree."""
+        """It ended with exit 0."""
         monkeypatch.setattr(bootstrap, "CHUNKING_VERSION", str(int(NEWER) - 1))
         assert main(["index", str(divided)]) == 1
         assert told_of(divided) in capsys.readouterr().err
 
-    def test_the_status_says_so_before_an_earlier_tree_embeds(
-        self, tmp_path, divided, monkeypatch
-    ) -> None:
-        """A client left the index to the server until the round reached it."""
-        write(tmp_path / "earlier", "one")
-        seen = []
-
-        class Embeds(StubEmbedder):
-            def embed_documents(self, texts):
-                seen.append(keeper.status())
-                return super().embed_documents(texts)
-
-        with Ish(tmp_path / "earlier") as ish:
-            ish.index()
-        write(tmp_path / "earlier", "two")
-        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Embeds())
-        keeper = KeptPaths(tmp_path)
-        assert keeper.refresh() is False
-        assert seen[0] is not None and seen[0].left == {divided: told_of(divided)}
-
     def test_the_next_round_names_an_index_that_a_newer_ish_took_after_its_visit(
         self, tmp_path, tree, monkeypatch
     ) -> None:
-        """The status is right after each round of the index."""
+        """The state is right after each round of the index."""
         later = tmp_path / "zzz"
         write(later, "one")
         with Ish(later) as ish:
@@ -413,38 +389,22 @@ class TestAServerThatLeavesTheIndex:
         keeper = KeptPaths(tmp_path)
         assert keeper.refresh() is True
         assert keeper.refresh() is False
-        assert keeper.status().left == {tree: told_of(tree)}
+        assert keeper.left() == {tree: told_of(tree)}
 
     @pytest.mark.parametrize("newer", ["divided", "written"])
-    def test_a_server_says_so_as_it_starts(self, request, tmp_path, newer) -> None:
-        """The first round of a second tree waits for the round of the first."""
+    def test_a_round_says_so(self, request, tmp_path, newer) -> None:
         tree = request.getfixturevalue(newer)
         why = told_of(tree) if newer == "divided" else too_new(tree)
         keeper = KeptPaths(tmp_path)
-        keeper.plan()
-        try:
-            status = keeper.status()
-        finally:
-            keeper.close()
-        assert status is not None and status.left == {tree: why}
+        assert keeper.refresh() is False
+        assert keeper.left() == {tree: why}
 
-    def test_a_server_of_a_folder_names_the_index_above_it(
-        self, divided, monkeypatch
-    ) -> None:
+    def test_a_round_of_a_folder_names_the_index_above_it(self, divided) -> None:
         """The refresh of the folder visits that index, and must not write it."""
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
         (divided / "sub").mkdir()
         keeper = KeptPaths(divided / "sub")
-        keeper.plan()
-        try:
-            assert keeper.status().left == {divided: told_of(divided)}
-            monkeypatch.setattr(bootstrap, "CHUNKING_VERSION", NEWER)
-            with Ish(divided / "sub") as ish:
-                assert ish.kept_by() is None
-                assert ish.kept_by(leaving=True) is not None
-                assert ish.keepers().unkept == [divided]
-        finally:
-            keeper.close()
+        assert keeper.refresh() is False
+        assert keeper.left() == {divided: told_of(divided)}
 
     def test_a_config_that_nobody_can_read_hides_no_other_index(
         self, tmp_path, divided
@@ -457,74 +417,12 @@ class TestAServerThatLeavesTheIndex:
         (broken / ".ish" / "config.toml").write_text("limit = [")
         keeper = KeptPaths(tmp_path)
         assert keeper.refresh() is False
-        assert keeper.status().left == {divided: told_of(divided)}
+        assert keeper.left() == {divided: told_of(divided)}
 
-    def test_a_look_that_fails_stops_no_server(
-        self, divided, monkeypatch, caplog
-    ) -> None:
-        """The visit of the index still finds the reason."""
-
-        def fail(*_given) -> None:
-            raise OSError("no such disk")
-
-        monkeypatch.setattr(bootstrap, "indexes_to_leave", fail)
-        keeper = KeptPaths(divided)
-        with caplog.at_level(logging.INFO, logger="ish"):
-            assert keeper.refresh() is False
-        assert keeper.status().left == {divided: told_of(divided)}
-        assert "no such disk" in caplog.text
-
-    def test_a_second_tree_of_the_repository_keeps_no_index_that_the_first_leaves(
-        self, tmp_path, divided, monkeypatch
-    ) -> None:
-        """Each server of a repository reaches every index of it."""
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-        write(tmp_path / "other", "alone")
-        keepers = [
-            KeptPaths(divided),
-            KeptPaths(tmp_path / "other"),
-        ]
-        assert [keeper.refresh() for keeper in keepers] == [False, False]
-        monkeypatch.setattr(bootstrap, "CHUNKING_VERSION", NEWER)
-        with Ish(divided) as ish:
-            assert ish.kept_by() is None
-            assert ish.refresh() == 2
-        # A server of the newer ish keeps the index again.
-        for keeper in keepers:
-            keeper.refresh()
-        with Ish(divided) as ish:
-            assert ish.kept_by() is not None
-
-    def test_the_catalog_is_read_once_for_all_trees(
-        self, tmp_path, divided, older, monkeypatch
-    ) -> None:
-        """A search of a parent read each index once more for each index."""
-        for name in ("one", "two", "three"):
-            write(tmp_path / name, name)
-            with Ish(tmp_path / name) as ish:
-                ish.index()
-        status = replace(older.status(), tree=tmp_path)
-        heartbeat.write(heartbeat.status_for(tmp_path), status)
-        listed = []
-        entries = IndexCatalog.entries
-
-        def counted(catalog: IndexCatalog):
-            listed.append(1)
-            return entries(catalog)
-
-        monkeypatch.setattr(IndexCatalog, "entries", counted)
-        with Ish(tmp_path) as ish:
-            found = ish.keepers()
-            assert found.unkept == [divided]
-            assert len(found.kept) == 3
-            assert len(listed) == 1
-
-    def test_a_server_that_takes_the_index_again_keeps_it(self, divided, older) -> None:
-        """The server is of the newer ish after an update and a restart."""
+    def test_a_daemon_that_takes_the_index_again_keeps_it(self, older) -> None:
+        """The daemon is of the newer ish after an update and a restart."""
         assert older.refresh() is True
-        with Ish(divided) as ish:
-            assert ish.kept_by() is not None
+        assert older.left() == {}
 
     def test_the_build_of_a_parent_names_what_the_daemon_leaves(
         self, tmp_path, divided, capsys

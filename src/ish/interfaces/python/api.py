@@ -51,6 +51,7 @@ from ish.application.files import (
 )
 from ish.application.filters import Filters, parse_query
 from ish.application.freshness import (
+    HEARD_SECONDS,
     Freshness,
     Heard,
     State,
@@ -72,6 +73,7 @@ from ish.application.ports.daemon import (
     Absence,
     Daemon,
     NoDaemon,
+    Phase,
     Problem,
     ProblemKind,
     StateCallback,
@@ -100,7 +102,7 @@ from ish.domain.address import shown_url
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import decode, lines_of, split_lines
-from ish.interfaces import completion, heartbeat
+from ish.interfaces import completion
 from ish.interfaces.installed import version
 from ish.interfaces.python.session import Reach, Reread
 from ish.settings import (
@@ -430,6 +432,8 @@ class Ish:
         self._told = -math.inf
         self._telling: threading.Thread | None = None
         self._heard: Heard | None = None
+        # When a tree with no index can ask the daemon again who builds it.
+        self._deaf_until = 0.0
         # The clients of the daemon that a call uses now.
         self._daemons: set[Daemon] = set()
         # Whether a program beside the daemon wrote the index at the last
@@ -649,8 +653,7 @@ class Ish:
         """Return the repository and the checkout this tree is in, asked once.
 
         Asking git costs a process start, and the answer decides which
-        indexes a search reads and whether a server's refresh reaches
-        this tree. A tree on a server is in no repository of this
+        indexes a search reads. A tree on a server is in no repository of this
         machine, so git is not asked about it.
         """
         if self._identity is None and self.files.virtual(self.path):
@@ -889,77 +892,6 @@ class Ish:
     # ------------------------------------------------------------------
     # Indexing
     # ------------------------------------------------------------------
-
-    @_one_listing
-    def kept_by(self, *, leaving: bool = False) -> heartbeat.Status | None:
-        """Return the status of the `ish-daemon` that keeps this tree current.
-
-        None when no live server's refresh reaches this path, or when it
-        leaves the index of this path as it is. With *leaving*, return that
-        server too, because it builds the index again once it is forgotten. The
-        status names what the server is doing, so an interface can say
-        when the index is still catching up. Ask ``keepers()`` for the
-        trees below the path.
-        """
-        repository = None
-        if not self._given.no_cache:
-            # A search asks here outside its own listing of the catalog.
-            entry = bootstrap.catalog(self._given).entry(self.owner)
-            repository = stored.refreshed_with(entry, self.identity)
-        # The key is the path as it resolves now, which can differ from the
-        # path of the session once a link takes the place of the folder.
-        found = self._keepers_of({self.path: repository}, leaving=leaving)
-        (server,) = found.servers.values()
-        return server
-
-    @_one_listing
-    def keepers(self) -> heartbeat.Keepers:
-        """Return the live server that keeps each tree a search of this path reads.
-
-        Take each stored tree a search reads, or this tree when none is
-        stored. A parent of several trees is kept when a server keeps
-        each of them, though no server keeps the parent itself. Every
-        caller that asks who keeps a tree asks here.
-        """
-        federate = self._given.federate and not self._given.no_cache
-        entries = [] if self._given.no_cache else self._entries()
-        trees = stored.stored_trees(
-            entries, self.path, self.identity, self._index_files, federate=federate
-        )
-        found = self._keepers_of(trees)
-        above = [tree for tree in trees if tree in self.path.parents]
-        if above and not found.kept:
-            # A server that runs on this folder refreshes the index above it.
-            return replace(found, servers={above[0]: self.kept_by()})
-        return found
-
-    def _index_of(self, tree: Path) -> Path:
-        """Return the tree whose index holds *tree*, one that ``keepers()`` names.
-
-        That is the owner for the path of the session. Each other one has an
-        index of its own.
-        """
-        return self.owner if tree == self.path.resolve() else tree
-
-    def _keepers_of(
-        self, trees: Mapping[Path, Path | None], *, leaving: bool = False
-    ) -> heartbeat.Keepers:
-        """Return the live server that keeps the index of each of *trees* here.
-
-        ``kept_by()`` and ``keepers()`` both ask here, so every caller
-        gets one answer. An index in memory belongs to this session
-        alone. A server writes only stored indexes, so none keeps it.
-        """
-        if self._given.no_cache:
-            alone = dict.fromkeys(tree.resolve() for tree in trees)
-            return heartbeat.Keepers(alone, in_memory=True)
-        return heartbeat.keepers(
-            trees,
-            index=bootstrap.index_dir(self._given),
-            default_index=bootstrap.index_dir(replace(self._given, cache_dir="")),
-            index_of=self._index_of,
-            leaving=leaving,
-        )
 
     def forget(self) -> dict[Path, list[Path]]:
         """Remove the stored index of every tree at or under the path.
@@ -1556,19 +1488,45 @@ class Ish:
         above it. An indexed source beside the tree is not an index of
         the tree, so a search that reads only such a source still gets
         the text. A run that keeps no index on disk always has one.
-        Say when an ``ish-daemon`` builds the index now.
+        Say when the ish daemon builds the index now.
         """
         if self._has_index():
             return None
-        on_a_server = self._on_a_server
-        server = None if on_a_server else self.kept_by()
-        if server is None:
-            return no_index(self.path, on_a_server=on_a_server)
-        # A daemon builds the index of a path of its list, and no other one
-        # below that path or in another checkout.
-        holds = server.tree == self.path or server.tree in self.path.parents
-        building = holds and not stored.below(self._entries(), server.tree)
-        return no_index(self.path, building=building)
+        if self._on_a_server:
+            return no_index(self.path, on_a_server=True)
+        return no_index(self.path, building=self._built_now())
+
+    def _built_now(self) -> bool:
+        """Return True while a daemon that runs builds an index that holds this tree.
+
+        Start no daemon. Ask none whose record says that no program can call it.
+        After one that gives no answer, ask none for a time, because a window asks
+        this again and again, and each such call waits.
+        """
+        if time.time() < self._deaf_until:
+            return False
+        # Import here, because a search of a tree with an index does not need it.
+        from ish.application.ports.channel import Unreachable
+
+        with suppress(Unreachable):
+            record = bootstrap.read_daemon()
+            if record is not None and record.obstacle is not None:
+                return False
+        try:
+            with closing(bootstrap.build_daemon(self._given)) as daemon:
+                states = daemon.status().trees
+        except NoDaemon as exc:
+            if exc.kind is not Absence.NONE:
+                self._deaf_until = time.time() + HEARD_SECONDS
+            return False
+        checkouts = (None, self.identity[1])
+        return any(
+            state.phase is not Phase.IDLE
+            and state.checked is None
+            and self.path.is_relative_to(state.tree)
+            and bootstrap.repository_identity(state.tree)[1] in checkouts
+            for state in states
+        )
 
     @_one_listing
     def checks(self) -> dict[Path, float | None]:
@@ -1706,7 +1664,7 @@ class Ish:
             self._index_files,
             federate=self._given.federate,
         )
-        return own.keys() <= left
+        return left.issuperset(own)
 
     def _unread_now(self) -> Sequence[StoreUnreadable]:
         """Return why a search leaves out each index that this ish cannot read.

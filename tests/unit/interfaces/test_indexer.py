@@ -1,4 +1,4 @@
-"""Test the program that refreshes one index at a time for ``ish-daemon``.
+"""Test the program that refreshes one index at a time for the ish daemon.
 
 The program runs in the process of the test, on pipes. The tests under
 ``tests/integration`` run it as a process.
@@ -58,7 +58,7 @@ def log_again() -> Iterator[None]:
 
 
 def plan(tree: Path) -> lines.Line:
-    return lines.plan_request(tree, create=True, checkouts=False)
+    return lines.plan_request(tree, create=True, watched=False)
 
 
 def refresh(tree: Path) -> lines.Line:
@@ -212,7 +212,7 @@ class TestTheProgram:
         with pytest.raises(SystemExit) as left:
             runpy.run_module(bootstrap.INDEXER, run_name="__main__")
         assert left.value.code == 0
-        assert "ish-daemon" in capsys.readouterr().out
+        assert "for the ish daemon" in capsys.readouterr().out
 
 
 class TestTheParses:
@@ -405,6 +405,44 @@ class TestInProcess:
         assert steps[-1].left_out
         assert made.changed is False
 
+    def test_a_folder_that_does_not_open_stops_its_own_index_alone(
+        self, tree: Path
+    ) -> None:
+        inner = tree / "closed" / "inner"
+        (inner / ".ish").mkdir(parents=True)
+        (inner / ".ish" / "config.toml").write_text("refresh_seconds = 9\n")
+        (inner / "b.py").write_text("def b():\n    pass\n")
+        made = InProcess()
+        for path in (inner, tree):
+            made.refresh(Job(Owner(path), create=True), lambda _step: None)
+        inner.parent.chmod(0o000)
+        try:
+            for path, trees in ((tree, {tree, inner}), (inner, {inner})):
+                found = made.plan(path, create=True, watched=True)
+                assert found is not None
+                assert {owner.tree for owner in found.owners} == trees
+            made.refresh(Job(Owner(tree)), lambda _step: None)
+            steps: list[Progress] = []
+            made.refresh(Job(Owner(inner)), steps.append)
+            assert "Cannot read" in steps[-1].left[inner]
+        finally:
+            inner.parent.chmod(0o700)
+
+    def test_a_config_that_does_not_open_is_a_config(self, tree: Path) -> None:
+        """A folder with a config is a tree, not only a folder of indexes."""
+        inner = tree / "inner"
+        inner.mkdir()
+        InProcess().refresh(Job(Owner(inner), create=True), lambda _step: None)
+        config = tree / ".ish"
+        config.mkdir()
+        config.chmod(0o000)
+        try:
+            found = InProcess().plan(tree, create=True, watched=True)
+        finally:
+            config.chmod(0o700)
+        assert found is not None
+        assert {owner.tree for owner in found.owners} == {tree, inner}
+
     def test_it_passes_an_index_by_that_another_program_writes(
         self, tree: Path
     ) -> None:
@@ -435,7 +473,7 @@ class TestInProcess:
         found = made.plan(tree / "inner" / "..", create=True)
         assert found is not None
         assert (found.tree, found.identity) == (tree, (tree / ".git", tree))
-        assert (found.interval, found.left) == (7.0, {})
+        assert found.interval == 7.0
         assert {owner.tree: owner.interval for owner in found.owners} == {
             tree: 7.0,
             inner: 9.0,
@@ -453,7 +491,7 @@ class TestInProcess:
         assert [(owner.tree, owner.checked) for owner in found.owners] == [(tree, None)]
 
     def test_a_path_that_is_no_directory_has_no_plan(self, tree: Path) -> None:
-        assert InProcess().plan(tree / "a.py", create=True, checkouts=True) is None
+        assert InProcess().plan(tree / "a.py", create=True, watched=True) is None
         assert InProcess().plan(tree / "gone", create=True) is None
 
     def test_a_file_that_a_program_names_is_a_tree(self, tree: Path) -> None:
@@ -470,7 +508,7 @@ class TestInProcess:
         ("asks", "whole"),
         [
             ({"create": True}, True),
-            ({"create": True, "checkouts": True}, False),
+            ({"create": True, "watched": True}, False),
             ({}, False),
         ],
         ids=["index", "list", "use"],
@@ -594,15 +632,17 @@ class TestInProcess:
 def test_a_log_in_a_file_gets_no_text_of_an_error(
     child: Child, tree: Path, monkeypatch, line: list[str]
 ) -> None:
-    def fails(*_given) -> None:
-        raise ValueError("hunter2")
+    def warns(*_given) -> tuple[None, None]:
+        logging.getLogger("ish").warning("Cannot ask git: %s", ValueError("hunter2"))
+        return None, None
 
-    monkeypatch.setattr(indexer.bootstrap, "indexes_to_leave", fails)
-    child.ask(plan(tree))
-    child.close()
+    monkeypatch.setattr(indexer.bootstrap, "repository_identity", warns)
+    take(monkeypatch, 1)
+    child.ask(plan(tree), plan(tree))
     _code, events = child.run(*line)
+    child.close()
     said = json.dumps(events)
-    assert "Cannot tell which indexes to leave: " in said
+    assert "Cannot ask git: " in said
     assert ("hunter2" in said) is not bool(line)
 
 

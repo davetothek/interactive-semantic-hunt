@@ -76,14 +76,6 @@ class TestCalls:
             with pytest.raises(ServiceError, match="failed: \N{REPLACEMENT CHARACTER}"):
                 manager.start()
 
-    def test_a_manager_of_no_system_does_nothing(self) -> None:
-        base = Manager(System())
-        for step in (base.uninstall, base.start, base.stop, base.state):
-            with pytest.raises(NotImplementedError):
-                step()
-        with pytest.raises(NotImplementedError):
-            base.install("")
-
 
 class TestSystemd:
     def test_install_writes_the_unit_and_enables_it(self, home: Path) -> None:
@@ -119,13 +111,12 @@ class TestSystemd:
         stopped = Systemd(System({"is-active": (3, "inactive\n")}), home)
         assert stopped.state() == ServiceState(True, False, False)
 
-    def test_start_stop_and_restart(self, home: Path) -> None:
+    def test_start_and_restart(self, home: Path) -> None:
         system = System()
         manager = Systemd(system, home)
         manager.start()
-        manager.stop()
         manager.restart()
-        assert [c[2] for c in system.calls] == ["start", "stop", "restart"]
+        assert [c[2] for c in system.calls] == ["start", "restart"]
 
     def test_the_home_config_is_the_default(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
@@ -151,13 +142,12 @@ class TestLaunchd:
         system = System({"print": (0, "state = running\n")})
         manager = Launchd(system, home)
         manager.start()
-        manager.stop()
         manager.restart()
         assert manager.state() == ServiceState(False, True, True)
         manager.install("")
         manager.uninstall()
         assert not manager.plist.exists()
-        assert [c[1] for c in system.calls[:3]] == ["kickstart", "kill", "kickstart"]
+        assert [c[1] for c in system.calls[:2]] == ["kickstart", "kickstart"]
 
 
 class TestTaskScheduler:
@@ -172,8 +162,8 @@ class TestTaskScheduler:
     def test_the_steps_and_the_state(self) -> None:
         system = System({"/Query": (0, "Status: Running\n")})
         manager = TaskScheduler(system)
-        manager.stop()
         manager.restart()
+        assert [call[1] for call in system.calls] == ["/End", "/Run"]
         manager.uninstall()
         assert manager.state() == ServiceState(True, True, True)
         assert TaskScheduler(System({"/Query": (1, "")})).state() == (

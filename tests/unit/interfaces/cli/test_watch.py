@@ -1,17 +1,24 @@
 """Test ish watch and ish unwatch, on a terminal."""
 
-import time
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from ish import bootstrap
-from ish.interfaces import heartbeat
+from ish.application.freshness import no_daemon
+from ish.application.ports.daemon import (
+    Absence,
+    NoDaemon,
+    Phase,
+    Problem,
+    ProblemKind,
+    TreeState,
+)
 from ish.interfaces.cli import run
 from ish.interfaces.cli.watch import FORGET, HOW_TO_START, NO_PATH
-from ish.interfaces.service import TAKES_IT, watched
+from ish.interfaces.daemon_control import NO_WORD, TAKES_IT, watched
 from ish.settings import user_config_path
+from tests.aged import daemon_of_the_test
 
 
 @pytest.fixture()
@@ -28,18 +35,6 @@ def daemon_lock():
     assert lock.take()
     yield lock
     lock.free()
-
-
-@pytest.fixture()
-def keeps(monkeypatch) -> Callable[[Path], None]:
-    """Write the status file of a live daemon that keeps a path."""
-    monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-
-    def keep(tree: Path) -> None:
-        status = heartbeat.Status(tree=tree, pid=7, updated=time.time())
-        heartbeat.write(heartbeat.status_for(tree), status)
-
-    return keep
 
 
 class TestAChange:
@@ -77,7 +72,7 @@ class TestAChange:
         capsys.readouterr()
         assert run(["watch"]) == 0
         said = capsys.readouterr().out
-        assert said == f"{fw}  no folder is at this path now\n"
+        assert said == f"{fw}  Folder is gone\n"
         assert run(["unwatch", str(fw)]) == 0
         assert watched() == []
 
@@ -128,30 +123,52 @@ class TestTheList:
         assert run(["watch"]) == 0
         assert capsys.readouterr() == (f"{NO_PATH}\n", "")
 
-    def test_each_path_has_its_state(
-        self, fw: Path, capsys, keeps: Callable[[Path], None]
+    def test_each_path_has_the_state_that_the_daemon_gives(
+        self, fw: Path, capsys, monkeypatch
     ) -> None:
-        trees = [fw, fw / "inner", fw.parent / "specs"]
+        trees = [fw, fw / "inner", fw.parent / "specs", fw.parent / "new"]
         for tree in trees[1:]:
             tree.mkdir()
         run(["watch", *map(str, trees)])
         capsys.readouterr()
-        keeps(fw)
+        daemon = daemon_of_the_test()
+        daemon.runs()
+        now = 1_800_000_000.0
+        monkeypatch.setattr("ish.interfaces.cli.watch.time.time", lambda: now)
+        broken = Problem(ProblemKind.LEFT, {"said": "A newer ish wrote it."})
+        for state in (
+            TreeState(fw, checked=now - 40),
+            TreeState(trees[2], Phase.IDLE, problem=broken),
+        ):
+            daemon.says[state.tree] = state
         assert run(["watch"]) == 0
         said = capsys.readouterr()
-        assert said.out.splitlines() == [
-            f"{fw}  ish-daemon 7, waiting",
-            f"{fw / 'inner'}  inside {fw}, which ish-daemon keeps",
-            f"{fw.parent / 'specs'}  not kept current",
-        ]
-        assert said.err == f"{HOW_TO_START}\n"
+        lines = dict(line.split("  ", 1) for line in said.out.splitlines())
+        assert list(lines) == [str(tree) for tree in trees]
+        assert "40 s ago" in lines[str(fw)]
+        assert lines[str(fw / "inner")].endswith(f": {lines[str(fw)]}")
+        assert "A newer ish wrote it." in lines[str(trees[2])]
+        assert lines[str(trees[3])] == NO_WORD
+        assert said.err == ""
 
-    @pytest.mark.usefixtures("daemon_lock")
-    def test_with_a_daemon_it_says_no_way_to_start_one(self, fw: Path, capsys) -> None:
+    @pytest.mark.parametrize(
+        ("absent", "said"),
+        [
+            (NoDaemon(Absence.NONE), HOW_TO_START),
+            (NoDaemon(Absence.SILENT), no_daemon(NoDaemon(Absence.SILENT))),
+        ],
+        ids=["none", "silent"],
+    )
+    def test_with_no_answer_it_says_why_and_starts_no_daemon(
+        self, fw: Path, capsys, absent: NoDaemon, said: str
+    ) -> None:
         run(["watch", str(fw)])
         capsys.readouterr()
+        daemon = daemon_of_the_test()
+        daemon.absent = absent
         assert run(["watch"]) == 0
-        assert capsys.readouterr().err == ""
+        assert capsys.readouterr() == (f"{fw}  {NO_WORD}\n", f"{said}\n")
+        assert not daemon.starts
 
     def test_the_old_option_says_what_to_write(self, fw: Path, capsys) -> None:
         """A file with serve_trees names no path, and the daemon keeps nothing."""

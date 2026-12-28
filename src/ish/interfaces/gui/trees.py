@@ -59,6 +59,7 @@ from ish.interfaces.vocabulary import (
     signs_in_at,
 )
 from ish.interfaces.worker import DaemonWorker, in_thread
+from ish.paths import folder_gone
 from ish.settings import MCP_TOKEN_ENV_VAR
 
 # How often the window asks the daemon what it does. The answer is short, so a tick
@@ -290,7 +291,7 @@ class TreesView:
         def look() -> tuple[set[Path], set[Path]]:
             stamp = self._stamp()
             written = {t for t in (path, *others) if self._was_written(t, heard, stamp)}
-            return {t for t in others if t.is_dir()}, written
+            return {t for t in others if not folder_gone(t)}, written
 
         there, written = await self._reader.submit(loop, look)
         if self._unread is not None:
@@ -405,7 +406,6 @@ class TreesView:
         self._listed = listed(
             [str(home.session.path), *home.trees],
             self.daemon.watched,
-            [],
         )
         self.render_rows()
         await self._read_again(self._others())
@@ -425,7 +425,7 @@ class TreesView:
         stamp = self._stamp()
         for tree in trees:
             own = self.home.session.index_exists(tree)
-            if not tree.is_dir():
+            if folder_gone(tree):
                 found[tree] = Read(own=own, gone=True)
                 continue
             try:
@@ -509,7 +509,7 @@ class TreesView:
     def render_rows(self) -> None:
         """Show one row for each tree: its name, its pill, and its switch."""
         path = self.home.session.path
-        trees = listed([str(path), *self.home.trees], self._listed, [])
+        trees = listed([str(path), *self.home.trees], self._listed)
         self.count.set_text(f"{len(trees)} tree{'' if len(trees) == 1 else 's'}")
         self.rows.clear()
         self._boxes = {}

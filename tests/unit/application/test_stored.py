@@ -104,9 +104,6 @@ class FakeCatalog:
             for at, chunk in self.chunks
         )
 
-    def entry(self, tree: Path) -> IndexEntry | None:
-        raise AssertionError("no rule of a tree asks this")
-
     def mark(self, index: Path) -> str | None:
         raise AssertionError("no rule of a tree asks this")
 
@@ -559,29 +556,24 @@ class TestStoredTrees:
     def test_with_federation_off_the_tree_alone(self) -> None:
         entries = [at(REPO / "a", repository=GIT)]
         found = stored_trees(entries, REPO, (GIT, REPO), Files(), federate=False)
-        assert found == {REPO: GIT}
+        assert found == [REPO]
 
-    def test_each_stored_tree_below_with_its_repository(self) -> None:
+    def test_each_stored_tree_below(self) -> None:
         entries = [at(REPO / "a", repository=GIT), at(REPO / "b")]
         found = stored_trees(entries, REPO, (None, None), Files(), federate=True)
-        assert found == {REPO / "a": GIT, REPO / "b": None}
+        assert found == [REPO / "a", REPO / "b"]
 
     def test_nothing_stored_is_the_tree_itself(self) -> None:
         found = stored_trees([], REPO, (GIT, None), Files(), federate=True)
-        assert found == {REPO: GIT}
+        assert found == [REPO]
 
     def test_a_folder_of_an_indexed_tree_is_that_tree(self) -> None:
         above = at(REPO, repository=GIT)
-        found = stored_trees([above], REPO / "src", (GIT, None), Files(), federate=True)
-        assert found == {REPO: GIT}
-
-    def test_the_index_and_not_the_folder_names_the_repository(self) -> None:
-        """A server of the repository never refreshes the plain folder above it."""
         for federate in (True, False):
             found = stored_trees(
-                [at(REPO)], REPO / "src", (GIT, None), Files(), federate=federate
+                [above], REPO / "src", (GIT, None), Files(), federate=federate
             )
-            assert found == {REPO: None}
+            assert found == [REPO]
 
 
 class TestSourcesBeside:

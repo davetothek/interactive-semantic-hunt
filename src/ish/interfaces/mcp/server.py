@@ -2525,13 +2525,11 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
     root = Path.cwd()
     # stdout carries the protocol, so every log line must go to stderr.
     setup_logging(color=False)
-    settings = load_settings(start=root)
-    setup_logging(verbosity=settings.verbosity, color=False)
-
-    if args.http:
-        _warn_of_a_tree_that_sets_sign_in(root)
     try:
+        settings = load_settings(start=root)
+        setup_logging(verbosity=settings.verbosity, color=False)
         if args.http:
+            _warn_of_a_tree_that_sets_sign_in(root)
             address = _address(args.http)
             access = bootstrap.build_access(settings)
             trusted = _trusted(settings.trusted_proxy)
@@ -2550,7 +2548,7 @@ def main(argv: list[str] | None = None, prog: str = "ish-mcp") -> int:
         tools = IshTools(settings, root, over_http=bool(args.http))
         # The instructions name the files that the index leaves out.
         decided = Ish(root, settings=settings).settings
-    except ValueError as exc:
+    except (ConfigError, ValueError) as exc:
         log.error("%s", exc)
         log.debug("Traceback:", exc_info=True)
         return 1

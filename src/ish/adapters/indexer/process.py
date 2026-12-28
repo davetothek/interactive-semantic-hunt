@@ -166,11 +166,11 @@ class ChildIndexer:
         path: Path,
         *,
         create: bool = False,
-        checkouts: bool = False,
+        watched: bool = False,
         stops: Stops = never,
     ) -> Plan | None:
         """Return what a refresh of *path* means, or None when it is no directory."""
-        request = lines.plan_request(path, create=create, checkouts=checkouts)
+        request = lines.plan_request(path, create=create, watched=watched)
         answer = self._ask(
             request, ("plan", path), PLAN_SECONDS, lambda _step: None, stops
         )

@@ -105,7 +105,7 @@ link = "https://wiki.example.com/handbook/{path}"
 An extension is code, so ish loads only the packages that you name. A
 config file in a tree cannot name one. `ish doctor` lists what each
 package gives, or why it did not load. Start a resident program, such as
-`ish-mcp` or `ish-daemon`, again after you install or update a package.
+`ish mcp` or `ish daemon`, again after you install or update a package.
 The next refresh that reaches a file then reads it again when a package with
 a parser came, went, or has another version. When you change a parser and
 keep its version, run `ish index --reindex`.

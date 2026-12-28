@@ -8,6 +8,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Update from 0.29.0
+
+1. Run `ish uninstall service` before the update when `ish service` is installed. The
+   server of the old release then ends, and no longer holds an index.
+2. Update ish. The daemon reads the config files alone. So rename `serve_trees` to
+   `watch_trees` in `~/.config/ish/config.toml`, or run `ish watch PATH` for each
+   folder. Move each `ISH_*` variable about the content of an index, such as
+   `ISH_EXCLUDE`, to a config file. `ish doctor` names these variables.
+3. Run `ish install service` to start the daemon at each login. Without it, the first
+   program that needs the daemon starts one.
+4. Start each program that runs `ish mcp` again once, such as an editor or an agent.
+
 ### Added
 
 - `ish gui --browser` prints the address of the window on stderr once the
@@ -32,14 +44,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   removes them, and `ish watch` shows each one with what the daemon does with it.
   A daemon that runs takes a change within 30 seconds. The switch Watch of the window does the same.
   Before, a change started the service again, which ended a refresh.
-- `ish daemon status` shows the daemon that runs and the state of each index,
-  `ish daemon stop` ends it, also when it does not answer, and
-  `ish daemon restart` ends it and starts another one in the background, through
-  the service when it is installed. They work for each daemon, whoever started it.
-  On Windows, ish ends no daemon that does not answer, and says how you can.
+- `ish daemon status` shows the daemon that runs and the state of each index. It
+  says when the service starts an older ish than this one, and how to change that.
+  `ish daemon stop` ends the daemon, also one of another version or one that does not
+  answer. `ish daemon restart` ends it and starts another one in the background,
+  through the service when it is installed. They work for each daemon, whoever
+  started it. On Windows, ish ends no daemon that does not answer, and says how you
+  can.
 - `daemon = "never"` lets ish start no daemon in the background. ish still uses
-  one that runs. A config file in a tree cannot set it. ish starts none either
-  for a value that it does not know, such as `false`, and says so.
+  one that runs, and `ish daemon restart` still starts an installed service. A config
+  file in a tree cannot set it. ish starts none either for a value that it does not
+  know, such as `false`, and says so.
 - A program of yours can call `ish daemon` over a private socket on Linux and
   macOS, and over a named pipe with a key on Windows. A call asks for a refresh
   with its progress, for the state of an index, or for the end of the daemon. When
@@ -47,16 +62,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   log of the daemon says so once, and the daemon goes on.
 - `ish daemon` ends by itself after an update of ish, and when the config names
   another `cache_dir`. The exit code is 75, so systemd and launchd start it again.
-  In a terminal and on Windows, start it again yourself. One line says why it
-  ended.
+  In a terminal and on Windows, the next program that needs it starts one. One line
+  says why it ended.
 - `ish update` ends the daemon first, lets no program start one during the update,
   and then starts the service, or a daemon in the background when one ran before.
   It does so after an update that fails too. SIGTERM does not end the update in the
   middle. With
   `daemon = "never"` and no service, it leaves the daemon alone. That daemon ends by
   itself after an update that works, and you start the next one.
-- `ish daemon status` says when the service starts an older ish than this one, and
-  how to change that. `ish daemon stop` ends a daemon of each version.
 - `ish daemon --detached` writes the log to `daemon.log` in the state directory,
   for a program that starts the daemon and leaves. For an error that ish did not
   raise, the file shows the type, the place, and the reason of the system.
@@ -153,13 +166,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `Ish.index()` replaces `Ish.refresh_all()`, and returns the number of chunks. It
   raises `NotRefreshed` when the index of the path stays as it is.
 - `watch_trees` replaces `serve_trees`, and `ISH_WATCH_TREES` replaces
-  `ISH_SERVE_TREES`. Write the new name in your config file, or run
-  `ish watch PATH` for each folder. ish warns of the old name as an unknown
-  option and reads no path from it. `ish daemon` then keeps no tree for you, and
-  each client refreshes the index itself.
-- `ish watch PATH` and `ish unwatch PATH` replace `ish service add` and
-  `ish service remove`. To search for one of these two words, use
-  `ish search watch` or `ish -- watch`.
+  `ISH_SERVE_TREES`. ish warns of the old name as an unknown option and reads no path
+  from it. `ish daemon` then refreshes only the indexes that a program uses.
+- A path of `watch_trees` means its own trees alone. Before, the server also refreshed
+  every other checkout of the repository. A worktree now gets a refresh while a
+  program uses it, or when you watch it too. It still shares the vectors of the
+  repository, so it embeds only the texts that differ.
 - `ish daemon` replaces `ish serve`, and `ish-daemon` replaces `ish-serve`. It
   keeps the trees that `watch_trees` names, and takes no tree on its line. What
   to run in place of each old command:
@@ -167,9 +179,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
     run `ISH_WATCH_TREES=PATH ish daemon`.
   - `ish serve --once PATH`: `ish index PATH`.
   - the service: `ish install service`, once after the update. The service of
-    an earlier release ends with an error until then, and each client refreshes
-    what it reads. The command removes the old service and installs the new one,
-    which has the name `ish-daemon`.
+    an earlier release ends with an error until then. The command removes the old
+    service and installs the new one, which has the name `ish-daemon`. It also does
+    so with no path in `watch_trees`.
 - `ish daemon` with no path in `watch_trees` says how to add one, and waits for a
   path or for a program that calls it. It ends an hour after its last use.
   `ish doctor` names such a daemon too.
@@ -177,15 +189,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   client that asks for a refresh ends the wait. Before, it tried again on each
   interval.
 - `ish daemon` keeps a tree in its list when its folder is gone, and looks again.
-  Its status goes, so each client refreshes itself. Before, the server dropped
-  the tree, or did not start.
+  Before, the server dropped the tree, or did not start.
 - One `ish daemon` runs for each data directory of a user, and a second one exits.
-  On a disk that has no file locks, a second one that starts before the first has
-  written a status file runs too.
+  On a disk that has no file locks, a second one warns and runs too.
 - `ish daemon` refreshes each index on the `refresh_seconds` of its own tree.
-  Before, one interval held for every index below a path of the list. The last
-  refresh that `ish service` and the window show is the one of the
-  index that waits longest.
+  Before, one interval held for every index below a path of the list.
 - `ish daemon` refreshes each index in a child process, which leaves after a
   refresh that changed an index. An idle `ish daemon` holds about 30 MB of
   memory. `ish serve` held 90 after the first index of this repository. ctrl+c
@@ -238,19 +246,35 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   and a search still answers from the index. Before, an old `ish mcp` or
   `ish serve` and a new one read every file of the index again in turn. Update
   the older one, or take the index with `ish index --reindex PATH`. This release is
-  the first with the rule, so start each `ish mcp` again after
-  the update.
+  the first with the rule. `ish daemon status`, `ish doctor`, and each client say
+  why the daemon leaves an index.
 - No search makes, changes, or drops a table, or writes a matrix file. An index with
   the tables of an older ish answers no search. The search says so, and the
   `ish daemon` converts the index, so search again a moment later. A search of several
   indexes leaves it out with a warning. Before, the search converted it itself.
 
+### Removed
+
+- `ish service`, which is a search for that word now. What to run in place of each
+  old command:
+  - `ish service`: `ish watch` for the paths, and `ish install` for the service.
+  - `ish service add PATH` and `ish service remove PATH`: `ish watch PATH` and
+    `ish unwatch PATH`. To search for one of these two new words, use
+    `ish search watch` or `ish -- watch`.
+  - `ish service start` and `ish service restart`: `ish daemon restart`.
+  - `ish service stop`: `ish daemon stop`.
+  - `ish service refresh`: `ish index PATH`.
+- The status file of each tree in the run-time directory. The daemon gives its state
+  to each program that asks. A file of an older release stays there and does no harm.
+
 ### Fixed
 
+- A search finds a file while another program writes its rows again, such as in
+  `ish index --reindex`. Before, one search at that moment could miss it.
 - `ish daemon` builds the index of a worktree that `watch_trees` names, also when
   another checkout of its repository has an index, and when the worktree is inside
   that checkout.
-- `ish service`, `ish install`, and the Service card of the window go on when
+- `ish install` and the Daemon card of the window go on when
   the service program of the system prints a byte that does not decode. Before,
   such a byte ended the command with a traceback.
 - ctrl+c in the walk of a tree always ends `ish index`. Before, the run could go
@@ -274,15 +298,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A refresh after a change of `model` or `embedder` embeds each stored chunk
   with the new model. Before, a search by meaning missed each unchanged file
   until `ish index --reindex`.
-- `--refresh`, `ish daemon`, and the refresh of `ish mcp` no longer empty the
+- `--refresh` and `ish daemon` do not empty the
   index of a source that the user config file does not name. Before, a refresh
   of a directory that holds the index directory, such as the home directory,
   did so.
 - A search finds each chunk after another checkout of the repository embeds its
   text. Before, a search during that work saved a matrix file without the
   chunk, and later searches by meaning missed it.
-- An `ish daemon` that leaves an index names it in its status, and each client
-  then refreshes that index itself. `ish doctor` gives the reason.
 - ish keeps the files of a package of `extensions` in an index when the package
   is not installed. Before, two installs, one without the package, removed and
   added its files in turn. ish now leaves such an index and names the package.
@@ -300,9 +322,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   files that git ignores there from the index of the folder. The next refresh of
   the folder added them again.
 - A new file of a repository inside an indexed plain folder joins the results
-  while `ish daemon` runs on another worktree of that repository. Before, that
-  server counted as the one that refreshes the folder, and it never did. A
-  server that runs on the repository itself now refreshes the folder too.
+  after the next search of it. Before, a server on another worktree of that
+  repository counted as the one that refreshes the folder, and it never did.
 - The errors of the `llama.cpp` and `st` backends name the config file to set
   `embedder` and `model` in. They named flags. The Settings view no longer says
   that a variable wins for an option that only the config files decide.
@@ -310,6 +331,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   as a wrong regular expression in `exclude`, stops the refresh of its own tree
   alone. Before, `--refresh`, `ish serve`, and `ish mcp` refreshed no tree after
   it, and `ish serve` did not start.
+- A config file in a folder that does not open is an error that names the file, on
+  each release of Python. On 3.14 ish passed over the file in silence, and took other
+  options for the tree. On 3.12 and 3.13 some programs, such as `ish mcp` and
+  `ish doctor`, ended with a traceback.
+- `ish mcp` and `ish gui` say in one line which config file does not read. They ended
+  with a traceback.
+- The Settings view and the other places that write an option no longer put a new
+  file in place of a link to a config file that ish cannot look at.
 
 ## 0.29.0 - 2026-12-26
 

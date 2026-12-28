@@ -111,7 +111,6 @@ class TestWhatAnIndexHolds:
     def test_an_index_that_cannot_be_read(self, tmp_path: Path) -> None:
         """Nobody can say that such an index holds nothing of a folder."""
         catalog = IndexCatalog(tmp_path)
-        assert catalog.entry(tmp_path / "t") is None
         assert not catalog.holds(tmp_path / "t", tmp_path / "t" / "a.md")
         assert catalog.holds_below(tmp_path / "t", tmp_path / "t")
 
@@ -202,14 +201,6 @@ class TestEntries:
         assert entry.tree == tmp_path / "p"
         assert entry.repository is None
         assert entry.checkout is None
-
-    def test_the_index_of_one_tree(self, tmp_path: Path) -> None:
-        catalog, tree = IndexCatalog(tmp_path), (tmp_path / "p").resolve()
-        _index(tmp_path, catalog.path_for(tree).stem, tree)
-        _index(tmp_path, "other", tmp_path / "q")
-        found = catalog.entry(tree)
-        assert found in catalog.entries()
-        assert found is not None and found.tree == tree
 
     def test_entries_below_a_path(self, tmp_path: Path) -> None:
         _index(tmp_path, "in", tmp_path / "p" / "q")

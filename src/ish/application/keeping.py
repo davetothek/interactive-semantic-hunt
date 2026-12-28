@@ -1,11 +1,10 @@
 """Keep the indexes of a list of paths current, with a few indexers.
 
-A path can mean several indexes: those below it, the one above it, and those
-of the other checkouts of its repository. So each path has a plan, which the
-``Indexer`` makes again on the interval of the path. An index that is new
-below the path then joins. The rounds of the indexes have a schedule of their
-own. Each plan and each round runs on one ``Indexer``, and ``Slots`` decides
-which work gets the next one that is free.
+A path can mean several indexes: those below it, or the one above it. So each
+path has a plan, which the ``Indexer`` makes again on the interval of the path.
+An index that is new below the path then joins. The rounds of the indexes have a
+schedule of their own. Each plan and each round runs on one ``Indexer``, and
+``Slots`` decides which work gets the next one that is free.
 
 A program can use the index of a tree that no path means. That tree has a plan of
 its own while the use lasts, which gives that index alone. The plan says whether
@@ -138,8 +137,8 @@ class Keeping:
     check of an index comes from another program, so its age needs *wall*.
 
     Work that *start* runs uses one of *indexers*, and no other work uses that
-    one meanwhile. Any thread can call ``ask()``, ``plans()``, ``states()``,
-    ``use()``, ``end_use()``, ``refresh()``, and ``end()``.
+    one meanwhile. Any thread can call ``states()``, ``use()``, ``end_use()``,
+    ``refresh()``, and ``end()``.
     """
 
     def __init__(
@@ -234,10 +233,6 @@ class Keeping:
         self._asked.add(path)
         self._paths.ask(path)
         self._wake.set()
-
-    def plans(self) -> Mapping[Path, Plan]:
-        """Return the last plan of each path, without a path that is no directory."""
-        return self._plans
 
     def states(self, trees: Sequence[Path] | None = None) -> list[TreeState]:
         """Return the state of each of *trees*, or of each index with work.
@@ -535,7 +530,7 @@ class Keeping:
         self._launch(
             work,
             lambda indexer: indexer.plan(
-                path, create=True, checkouts=True, stops=lambda: self._must_stop(work)
+                path, create=True, watched=True, stops=lambda: self._must_stop(work)
             ),
             lambda plan, error: self._planned(work, begun, asked, plan, error),
         )
@@ -560,8 +555,8 @@ class Keeping:
             slow = isinstance(error, IndexerStopped)
             why = SLOW_PLAN if slow else text_of(problem)
             log.warning("Cannot refresh %s: %s", path, why)
-            # A plan on a dead disk hangs, or stops for other work before that. A
-            # path with no plan has no status file, so no client can ask for it. It
+            # A plan on a dead disk hangs, or stops for other work before that. With
+            # no plan, no program learns of an index below the path. So such a path
             # gets no long rest. Where no kill ends the child, each try then leaves
             # one more process, up to about 47 in a day.
             hangs = slow or problem.kind is ProblemKind.HANGS
@@ -692,15 +687,15 @@ class Keeping:
 
         The outer path keeps each index below it, so the inner one gets no plan
         again. Another checkout of the same repository stays, because the plan of
-        the outer one names it only once it has an index. Compare the resolved
-        trees, because a link inside a tree can lead out of it.
+        the outer one does not name it. Compare the resolved trees, because a link
+        inside a tree can lead out of it.
         """
         inner = {
             path
             for path, plan in plans.items()
             if any(
                 outer.tree in plan.tree.parents
-                and not _are_checkouts(outer.identity, plan.identity)
+                and not are_checkouts(outer.identity, plan.identity)
                 for outer in plans.values()
             )
         }
@@ -848,7 +843,6 @@ class Keeping:
         else:
             self._indexes.failed(begun, rest)
             self._ending.failed(self._clock())
-        self._correct(tree, problem is None, left)
         ended = [
             r for r in self._requests if r.rounds.get(tree, math.inf) <= begun.number
         ]
@@ -902,28 +896,12 @@ class Keeping:
         does not hold a small one.
         """
         nobody = (None, None)
-        return _are_checkouts(
+        return are_checkouts(
             self._identities.get(one, nobody), self._identities.get(other, nobody)
         )
 
-    def _correct(self, tree: Path, refreshed: bool, left: Progress | None) -> None:
-        """Say in each plan of *tree* what its round found of an index to leave.
 
-        A newer ish can take an index after the plan, and a person can give one
-        back. A client reads the plan to know which index it must refresh itself.
-        """
-        found = {} if left is None or left.stage != LEFT else left.left
-        plans = dict(self._plans)
-        for path, plan in self._plans.items():
-            if any(owner.tree == tree for owner in plan.owners):
-                named = {**plan.left, **found}
-                if refreshed:
-                    named.pop(tree, None)
-                plans[path] = replace(plan, left=named)
-        self._plans = plans
-
-
-def _are_checkouts(one: RepositoryCheckout, other: RepositoryCheckout) -> bool:
+def are_checkouts(one: RepositoryCheckout, other: RepositoryCheckout) -> bool:
     """Return True for two checkouts of one repository."""
     return one[0] is not None and one[0] == other[0] and one[1] != other[1]
 

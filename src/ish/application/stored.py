@@ -163,18 +163,6 @@ def recorded_scope(
     return identity_of(entry.tree)
 
 
-def refreshed_with(
-    entry: IndexEntry | None, identity: RepositoryCheckout
-) -> Path | None:
-    """Return the repository whose server also refreshes the index of *entry*.
-
-    A server refreshes each index that records its repository. The owner of a
-    path can be a plain folder above a repository, and its index records none.
-    With no index, take the repository of *identity*, which a build records.
-    """
-    return identity[0] if entry is None else entry.repository
-
-
 def indexes_for(
     entries: Sequence[IndexEntry], path: Path, identity: RepositoryCheckout
 ) -> list[IndexEntry]:
@@ -292,22 +280,17 @@ def stored_trees(
     files: Files,
     *,
     federate: bool,
-) -> dict[Path, Path | None]:
-    """Return each stored tree a search of *root* reads, with its repository.
+) -> list[Path]:
+    """Return each stored tree a search of *root* reads.
 
-    Take the stored indexes a search of *root* reads. With none, take the
-    ``owner()`` of *root*, whose index a search reads or a build writes. A
-    caller asks which of them a server keeps current. With *federate*
-    off, a search reads the owner alone.
+    With none, return the ``owner()`` of *root*, whose index a search reads or a
+    build writes. With *federate* off, a search reads the owner alone.
     """
     resolved = root.resolve()
-    top = owner(entries, resolved, identity, files, federate=federate)
-    entry = next((e for e in entries if e.tree == top), None)
-    own = {top: refreshed_with(entry, identity)}
+    own = [owner(entries, resolved, identity, files, federate=federate)]
     if not federate:
         return own
-    found = {e.tree: e.repository for e in indexes_for(entries, resolved, identity)}
-    return found or own
+    return [e.tree for e in indexes_for(entries, resolved, identity)] or own
 
 
 def sources_beside(

@@ -70,7 +70,6 @@ from ish.interfaces import (
 )
 from ish.interfaces import daemon_control as control
 from ish.interfaces import install as installs
-from ish.interfaces import service as services
 from ish.interfaces import setup as setups
 from ish.interfaces.copies import Opening
 from ish.interfaces.gui import app, chat, daemon, home, search, source_view, theme
@@ -2921,13 +2920,11 @@ class TestTrees:
 
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
+            # The window starts a refresh of its own, and a second one waits for it.
+            await until(lambda: not session.refreshing, "Never ended.", THREAD_SECONDS)
             assert session.indexed == 0
             user.find(marker="tree-refresh").click()
-            for _ in range(40):
-                if session.indexed == 1:
-                    break
-                await asyncio.sleep(0.05)
-            assert session.indexed == 1
+            await until(lambda: session.indexed == 1, "Never done.", THREAD_SECONDS)
             await user.should_see("2 chunks", marker="status", retries=20)
 
         simulate(session, test, tmp_path)
@@ -3335,14 +3332,14 @@ class TestSetup:
         )
 
     def test_a_target_that_refuses_says_why(self, tmp_path: Path) -> None:
-        service = FakeTarget("service", fail="Add a folder first: ish watch PATH")
+        service = FakeTarget("service", fail="no systemd")
 
         async def test(user: User, window: app.Window) -> None:
             await window.setup_view.show_setup()
             window.setup_view._setup_said["service"] = ["what an earlier step said"]
             with user:
                 await window.setup_view.setup_action(service)
-            await user.should_see("Add a folder first")
+            await user.should_see("no systemd")
             await user.should_see("not installed", marker="setup-state-service")
             await user.should_not_see(marker="setup-said-service")
 
@@ -3603,19 +3600,13 @@ class TestDaemonCard:
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
-    @pytest.mark.parametrize("why", ["tree", "system"])
-    def test_a_refused_install_puts_the_switch_back(self, home: Path, why: str) -> None:
-        """A service with no tree kept the home directory of the user."""
+    def test_a_refused_install_puts_the_switch_back(self, home: Path) -> None:
         manager = FakeService(fail="no systemd")
-        said = "Add a folder first"
-        if why == "system":
-            bootstrap.build_watch_list().add(home / "fw")
-            said = "no systemd"
 
         async def test(user: User, window: app.Window) -> None:
             card = await self.shown(user, window)
             user.find(marker="daemon-login").click()
-            await user.should_see(said, retries=100)
+            await user.should_see("no systemd", retries=100)
             await until(lambda: not card.login.value, "the switch stayed on")
             assert manager.calls == []
 
@@ -3640,7 +3631,7 @@ class TestDaemonCard:
             raise ConfigError("line 3 is no TOML")
 
         async def test(user: User, window: app.Window) -> None:
-            monkeypatch.setattr(services, "watched", broken)
+            monkeypatch.setattr(control, "watched", broken)
             card = await self.shown(user, window)
             assert "line 3 is no TOML" in card.login.text
             assert not card.login.enabled
@@ -3684,15 +3675,15 @@ class TestDaemonCard:
             await user.should_see("No tree yet")
             user.find(marker="watch-this").click()
             # The daemon reads the list again by itself.
-            await user.should_see(services.TAKES_IT, retries=100)
-            assert services.watched() == [home / "fw"]
+            await user.should_see(control.TAKES_IT, retries=100)
+            assert control.watched() == [home / "fw"]
             assert local.stopped == []
             await until(lambda: card.watched == [home / "fw"], "never listed")
             before = session.indexed
             user.find(marker="watched-refresh").click()
             await until(lambda: session.indexed > before, "never refreshed")
             user.find(marker="watched-remove").click()
-            await until(lambda: not services.watched(), "never removed")
+            await until(lambda: not control.watched(), "never removed")
 
         simulate(session, test, home)
         lock.free()
@@ -3711,7 +3702,7 @@ class TestDaemonCard:
                 assert calls == expected
                 await window.trees_view.watch(home / "fw", False)
                 await window.trees_view.watch(home / "gone", True)
-            assert services.watched() == []
+            assert control.watched() == []
             # A path that goes needs no daemon, and neither does one refused.
             assert calls == expected
 
@@ -3730,12 +3721,12 @@ class TestDaemonCard:
             with user:
                 await window.trees_view.watch(home / "fw", True)
             await user.should_see("no systemd")
-            assert services.watched() == [home / "fw"]
+            assert control.watched() == [home / "fw"]
 
         simulate(FakeSession(), test, home)
 
     @pytest.mark.parametrize(
-        ("folder", "said"), [("fw", services.TAKES_IT), ("gone", "is no folder")]
+        ("folder", "said"), [("fw", control.TAKES_IT), ("gone", "is no folder")]
     )
     def test_a_change_from_a_row_that_a_tick_deletes_is_told(
         self, home: Path, folder: str, said: str
@@ -3774,7 +3765,7 @@ class TestDaemonCard:
             card.watch_path.set_value(str(home / "fw"))
             with user:
                 await card._watch_typed()
-            assert services.watched() == [home / "fw"]
+            assert control.watched() == [home / "fw"]
 
         simulate(FakeSession(), test, home)
 
@@ -3787,8 +3778,8 @@ class TestDaemonCard:
         async def test(user: User, window: app.Window) -> None:
             await self.shown(user, window)
             user.find(marker="watch-browse").click()
-            await until(lambda: bool(services.watched()), "never added")
-            assert services.watched() == [home / "fw"]
+            await until(lambda: bool(control.watched()), "never added")
+            assert control.watched() == [home / "fw"]
             with user:
                 await window.trees_view.daemon._watch_browse()
 
@@ -4258,29 +4249,29 @@ class TestRepair:
         simulate(FakeSession(), test, tmp_path, checks=checks, repair=repair)
 
     def test_a_repair_that_fails_says_so(self, tmp_path: Path) -> None:
-        checks, _runs = self.checks(("service", "start"))
+        checks, _runs = self.checks(("daemon", "restart"))
 
         async def test(user: User, window: app.Window) -> None:
             window.tabs.set_value("trees")
-            await user.should_see("ish service start", retries=50)
+            await user.should_see("ish daemon restart", retries=50)
             user.find(marker="health-repair").click()
-            await user.should_see("ish service start failed", retries=50)
+            await user.should_see("ish daemon restart failed", retries=50)
 
         simulate(
             FakeSession(), test, tmp_path, checks=checks, repair=lambda words: False
         )
 
     def test_a_repair_that_raises_says_so(self, tmp_path: Path) -> None:
-        checks, _runs = self.checks(("service", "start"))
+        checks, _runs = self.checks(("daemon", "restart"))
 
         def repair(words) -> bool:
             raise RuntimeError("gone")
 
         async def test(user: User, window: app.Window) -> None:
             window.tabs.set_value("trees")
-            await user.should_see("ish service start", retries=50)
+            await user.should_see("ish daemon restart", retries=50)
             user.find(marker="health-repair").click()
-            await user.should_see("ish service start failed", retries=50)
+            await user.should_see("ish daemon restart failed", retries=50)
 
         simulate(FakeSession(), test, tmp_path, checks=checks, repair=repair)
 
@@ -5485,13 +5476,13 @@ class TestTreeRows:
             assert [s.value for s in switches] == [False, False]
             with user:
                 await window.trees_view.watch(trees["kept"], True)
-            assert services.watched() == [trees["kept"]]
+            assert control.watched() == [trees["kept"]]
             switches = sorted(user.find(marker="watch").elements, key=lambda e: e.id)
             assert [s.value for s in switches] == [False, True]
             assert window.settings_view._texts["watch_trees"] == str(trees["kept"])
             with user:
                 await window.trees_view.watch(trees["kept"], False)
-            assert services.watched() == []
+            assert control.watched() == []
 
         simulate(
             FakeSession(),
@@ -5761,6 +5752,30 @@ class TestTreeRows:
             await user.should_see("No index", marker="fresh")
 
         simulate(FakeSession(), test, tmp_path, open_session=self.opener(trees, made))
+
+    def test_a_folder_that_does_not_open_is_not_gone(self, tmp_path: Path) -> None:
+        inner = tmp_path / "closed" / "inner"
+        inner.mkdir(parents=True)
+        gui_state.save(
+            tmp_path / "state" / "gui.json", gui_state.State(trees=[str(inner)])
+        )
+
+        def open_session(path: Path) -> FakeSession:
+            raise ConfigError("Cannot read the config")
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.trees_view
+            for look in (view.show_trees, view.tick):
+                await look()
+                assert not view._reads[inner].gone
+                assert view._reads[inner].unread == "Cannot read the config"
+
+        inner.parent.chmod(0o000)
+        try:
+            simulate(FakeSession(), test, tmp_path, open_session=open_session)
+        finally:
+            inner.parent.chmod(0o700)
 
     def test_a_tree_that_cannot_be_read_waits_for_trees_to_show_again(
         self, tmp_path: Path, trees: dict[str, Path]
@@ -6575,10 +6590,10 @@ class TestRemoveATree:
             window.tabs.set_value("trees")
             with user:
                 await window.trees_view.watch(other, True)
-            assert services.watched() == [other]
+            assert control.watched() == [other]
             with user:
                 await window.trees_view.remove_tree(other)
-            assert services.watched() == []
+            assert control.watched() == []
             assert str(other) not in window.trees
 
         simulate(FakeSession(), test, tmp_path, open_session=open_session)
@@ -6815,14 +6830,14 @@ class TestRemoveATree:
             window.tabs.set_value("trees")
             with user:
                 await window.trees_view.watch(other, True)
-            assert services.watched() == [other]
+            assert control.watched() == [other]
             with monkeypatch.context() as patch, user:
                 patch.setattr(bootstrap, "build_watch_list", refuse)
                 await window.trees_view.remove_tree(other)
             await user.should_see("The config directory is read-only.")
             await user.should_see(f"{other.name} stays in the list")
             await user.should_not_see(f"Removed {other.name} from the list.")
-            assert services.watched() == [other]
+            assert control.watched() == [other]
 
         simulate(FakeSession(), test, tmp_path, open_session=lambda _t: FakeSession())
 
@@ -6840,11 +6855,11 @@ class TestRemoveATree:
             daemon_says(TreeState(other, checked=time.time()))
             with user:
                 await view.watch(other, True)
-            await user.should_see(services.TAKES_IT)
+            await user.should_see(control.TAKES_IT)
             with user:
                 await view.remove_tree(other)
             await user.should_see("Removed other from the list.")
-            assert services.watched() == []
+            assert control.watched() == []
             await view.show_trees()
             assert other not in view._listed
 

@@ -53,7 +53,7 @@ class TestTheStateOfAnIndex:
 
     def test_an_index_that_a_server_builds_asks_for_no_second_build(self) -> None:
         assert no_index(TREE, building=True) == (
-            f"{TREE} has no index yet. ish-daemon is building it."
+            f"{TREE} has no index yet. The ish daemon builds it now."
         )
 
     def test_a_refresh_that_runs(self) -> None:

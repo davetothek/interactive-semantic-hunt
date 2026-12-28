@@ -1,11 +1,11 @@
 """Name the directory where the processes of one user share files while they run.
 
-``ish-daemon`` writes its status file there, and a search leaves the marker
-there that holds a document batch back. The directory follows the XDG
-rule: ``$XDG_RUNTIME_DIR/ish``, or a directory of the user under the
-temporary directory when no runtime directory is set. Windows has no
-user ID to name that directory by, so it uses ``run`` in the data
-directory of the user.
+The socket of ``ish daemon`` is there, and the private copy of a source that a
+person opens. A search leaves the marker there that holds a document batch back.
+The directory follows the XDG rule: ``$XDG_RUNTIME_DIR/ish``, or a directory of
+the user under the temporary directory when no runtime directory is set. Windows
+has no user ID to name that directory by, so it uses ``run`` in the data directory
+of the user.
 """
 
 import os

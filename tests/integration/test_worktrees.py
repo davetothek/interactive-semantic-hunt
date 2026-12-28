@@ -12,13 +12,17 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ish import bootstrap
-from ish.interfaces import heartbeat
+from ish.application.board import Board
+from ish.application.keeping import Keeping
+from ish.application.ports.indexer import Plan
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
+from tests.local_daemon import TestIndexer, at_once
 
 
 class CountingBackend:
@@ -79,6 +83,12 @@ def checkouts(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Settings]:
 def index(path: Path, settings: Settings) -> int:
     with Ish(path, settings=settings) as ish:
         return ish.index()
+
+
+def held(path: Path, settings: Settings) -> int:
+    """Return the count of the stored index, with no refresh."""
+    with Ish(path, settings=settings) as ish:
+        return ish.held()
 
 
 class TestASecondCheckoutCostsWhatItDiffersBy:
@@ -159,10 +169,20 @@ def beside(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Settings]:
     return main, worktree, settings
 
 
+class EachMinute(TestIndexer):
+    """Plan a round of each index every minute."""
+
+    def plan(self, path: Path, **asks: Any) -> Plan | None:
+        made = super().plan(path, **asks)
+        assert made is not None
+        owners = (replace(owner, interval=60.0) for owner in made.owners)
+        return replace(made, owners=tuple(owners))
+
+
 class TestAWorktreeBesideTheCheckout:
     """Verify nothing depends on the worktree sitting inside the main tree.
 
-    Sharing, scoping, and the server are keyed by what git reports of
+    Sharing and scoping are keyed by what git reports of
     the repository, never by where the worktree is on disk.
     """
 
@@ -185,38 +205,37 @@ class TestAWorktreeBesideTheCheckout:
             assert found
             assert all(worktree in chunk.path.parents for chunk, _ in found)
 
-    def test_one_refresh_visits_both_checkouts_when_asked(self, beside) -> None:
-        """This is what lets one server keep a repository current."""
+    def test_a_watched_checkout_means_its_own_trees_alone(self, beside) -> None:
+        """A worktree gets a refresh while a program uses it, or when it is watched."""
         main, worktree, settings = beside
         index(main, settings)
         index(worktree, settings)
-        overrides = {"cache_dir": settings.cache_dir, "git": False}
-        alone = bootstrap.refresh_indexes(
-            settings, main, overrides=overrides, create=True
+        for tree in (main, worktree):
+            (tree / "src" / "new.py").write_text("def new():\n    return 5\n")
+        embedded = len(CountingBackend.embedded)
+        now, began = [0.0], time.time()
+        keeping = Keeping(
+            [EachMinute(settings)],
+            Board(),
+            bootstrap.build_watch_list(),
+            clock=lambda: now[0],
+            wall=lambda: began + now[0],
+            start=at_once,
         )
-        assert alone == [main.resolve()]
-        both = bootstrap.refresh_indexes(
-            settings, main, overrides=overrides, checkouts=True, create=True
-        )
-        assert both == sorted([main.resolve(), worktree.resolve()])
 
-    def test_the_worktree_trusts_the_server_of_the_main_tree(self, beside) -> None:
-        main, worktree, settings = beside
-        repository, _checkout = bootstrap.repository_identity(main)
-        heartbeat.write(
-            heartbeat.status_for(main),
-            heartbeat.Status(
-                tree=main.resolve(),
-                pid=4242,
-                updated=time.time(),
-                repository=repository,
-                checkout=main.resolve(),
-                # The server of the main tree writes the index directory
-                # the worktree reads.
-                index=Path(settings.cache_dir).resolve(),
-            ),
-        )
-        with Ish(worktree, settings=settings) as ish:
-            kept = ish.kept_by()
-        assert kept is not None
-        assert kept.tree == main.resolve()
+        def work() -> list[Path]:
+            now[0] += 60
+            while keeping.turn():
+                pass
+            return [state.tree for state in keeping.states()]
+
+        assert bootstrap.build_watch_list().add(main)
+        keeping.keep([main])
+        assert work() == work() == [main.resolve()]
+        assert (held(main, settings), held(worktree, settings)) == (4, 3)
+        assert len(CountingBackend.embedded) == embedded + 1
+        keeping.use([worktree])
+        assert set(work()) == {main.resolve(), worktree.resolve()}
+        assert held(worktree, settings) == 4
+        # The vector comes from the store that the repository shares.
+        assert len(CountingBackend.embedded) == embedded + 1

@@ -40,8 +40,9 @@ class TaskScheduler(Manager):
     def start(self) -> None:
         self._call(["schtasks", "/Run", "/TN", NAME])
 
-    def stop(self) -> None:
+    def restart(self) -> None:
         self._call(["schtasks", "/End", "/TN", NAME])
+        self.start()
 
     def state(self) -> ServiceState:
         said = self._call(

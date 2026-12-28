@@ -133,11 +133,11 @@ class TestAUse:
         assert kept.state(ANY).problem is not None
 
     def test_no_plan_of_a_path_holds_it(self, kept: Kept) -> None:
-        """A status file for each of these plans would claim a kept tree."""
+        """The watch list does not name it, so its rounds end with its use."""
         kept.indexer.plans[ANY] = indexed()
         kept.keeping.use([ANY])
         kept.work()
-        assert kept.keeping.plans() == {}
+        assert kept.keeping._plans == {}
         assert kept.keeping.states() == [TreeState(ANY, checked=CHECKED)]
 
     def test_a_program_that_listens_hears_of_the_last_check(self, kept: Kept) -> None:
@@ -508,7 +508,7 @@ class TestAChangeOfTheList:
         two.work()
         # It has no path now, and the program still gets its rounds.
         assert two.after(30) == [ONE]
-        assert two.keeping.plans() == {}
+        assert two.keeping._plans == {}
 
     def test_a_plan_of_a_path_that_left_gives_no_index(self, two: Kept) -> None:
         def planned(*_given, **_more) -> Plan:
@@ -520,7 +520,7 @@ class TestAChangeOfTheList:
         two.indexer.plan = planned
         two.keeping.keep([ONE])
         two.keeping.turn()
-        assert two.keeping.plans() == {}
+        assert two.keeping._plans == {}
 
 
 class TestTheLoop:

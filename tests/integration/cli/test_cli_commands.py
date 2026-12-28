@@ -250,19 +250,14 @@ class TestIndex:
         assert main(["index", "--cache-dir", str(cache)]) == 0
         assert capsys.readouterr().err.splitlines()[-1].endswith("holds 2 chunks.")
 
-    def test_a_tree_that_a_daemon_keeps_shows_the_count_after_the_run(
-        self, project: Path, monkeypatch, capsys
-    ) -> None:
+    def test_a_run_shows_the_count_after_it(self, project: Path, capsys) -> None:
         """It showed the count from before the daemon read the edits."""
-        from ish.interfaces import heartbeat
-        from ish.interfaces.python.api import Ish
-
-        kept = MagicMock(spec=heartbeat.Status)
-        kept.pid, kept.tree, kept.refreshing = 4242, project, "Embedding 3 of 9"
-        monkeypatch.setattr(Ish, "kept_by", lambda self: kept)
-        assert main(["index", "--cache-dir", str(project / "idx")]) == 0
+        words = ["index", "--cache-dir", str(project / "idx")]
+        assert main(words) == 0
+        (project / "late.py").write_text("def late():\n    pass\n")
+        assert main(words) == 0
         said = capsys.readouterr().err.splitlines()
-        assert said[-1] == f"The index of {project} holds 2 chunks."
+        assert said[-1] == f"The index of {project} holds 3 chunks."
 
     def test_a_search_for_the_word_index_says_search(
         self, project: Path, capsys
@@ -270,7 +265,7 @@ class TestIndex:
         assert main(["index", "--cache-dir", str(project / "idx")]) == 0
         capsys.readouterr()
         assert main(["search", "index", "--cache-dir", str(project / "idx")]) == 0
-        assert "ish-daemon" not in capsys.readouterr().err
+        assert "ish daemon" not in capsys.readouterr().err
 
 
 class TestIndexOfOneChunk:
@@ -770,8 +765,8 @@ class TestRefreshBuilds:
         assert asked == [True]
 
 
-class TestRefreshBesideAServer:
-    """ish --refresh asked a server to refresh, and searched before it did."""
+class TestRefreshOfAParent:
+    """ish --refresh asked for a refresh, and searched before it was done."""
 
     @pytest.fixture()
     def parent(self, project: Path) -> tuple[Path, list[str]]:
@@ -783,17 +778,6 @@ class TestRefreshBesideAServer:
             (tree / f"{name}.md").write_text(f"# {name}\n\nText of {name}.\n")
             assert main(["index", str(tree), *flags]) == 0
         return project.resolve(), flags
-
-    @staticmethod
-    def _keep(tree: Path, cache: Path) -> None:
-        import time
-
-        from ish.interfaces import heartbeat
-
-        status = heartbeat.Status(
-            tree=tree, pid=4242, updated=time.time(), index=cache.resolve()
-        )
-        heartbeat.write(heartbeat.status_for(tree), status)
 
     @staticmethod
     def _visits(monkeypatch) -> list[Path]:
@@ -810,39 +794,21 @@ class TestRefreshBesideAServer:
         )
         return visited
 
-    def test_a_kept_tree_is_refreshed_before_the_line_goes_on(
+    def test_a_tree_is_refreshed_before_the_line_goes_on(
         self, parent, monkeypatch, caplog
     ) -> None:
-        from ish.interfaces import heartbeat
-
         root, flags = parent
-        self._keep(root / "a", root / "idx")
         visited = self._visits(monkeypatch)
         with caplog.at_level("WARNING"):
             assert main(["--refresh", str(root / "a"), *flags]) == 0
-        assert root / "a" in visited
-        assert not heartbeat.nudge_for(root / "a").exists()
+        assert visited == [root / "a"]
         assert _warnings(caplog) == []
 
-    def test_a_tree_no_server_keeps_is_refreshed(self, parent, monkeypatch) -> None:
-        from ish.interfaces import heartbeat
-
+    def test_a_parent_refreshes_each_tree_below(self, parent, monkeypatch) -> None:
         root, flags = parent
-        visited = self._visits(monkeypatch)
-        assert main(["--refresh", str(root / "b"), *flags]) == 0
-        assert root / "b" in visited
-        assert not heartbeat.nudge_for(root / "b").exists()
-
-    def test_a_parent_of_one_of_each_refreshes_both(self, parent, monkeypatch) -> None:
-        from ish.interfaces import heartbeat
-
-        root, flags = parent
-        self._keep(root / "a", root / "idx")
         visited = self._visits(monkeypatch)
         assert main(["--refresh", str(root), *flags]) == 0
-        assert root / "b" in visited
-        assert root / "a" in visited
-        assert not heartbeat.nudge_for(root / "a").exists()
+        assert visited == [root / "a", root / "b"]
 
 
 class TestASearchWithAFailingEmbedder:

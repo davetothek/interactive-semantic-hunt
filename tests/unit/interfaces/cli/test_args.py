@@ -236,7 +236,7 @@ class TestHelpSections:
             "uninstall",
             "watch",
             "unwatch",
-            "service",
+            "daemon",
             "doctor",
             "remote",
         ):

@@ -20,6 +20,7 @@ says where the files go.
 """
 
 import os
+import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -100,3 +101,17 @@ def _home(env: Mapping[str, str]) -> Path:
         if env.get(name):
             return Path(env[name])
     return Path.home()
+
+
+def folder_gone(path: Path) -> bool:
+    """Return whether no folder is at *path*.
+
+    An error such as one of permission means "cannot tell". The folder counts as
+    there then, so nothing hides or drops its index.
+    """
+    try:
+        return not stat.S_ISDIR(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False

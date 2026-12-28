@@ -23,7 +23,7 @@ from ish.interfaces.log import resolve_color, setup_logging
 from ish.interfaces.plain import plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.threads import cap_blas_threads
-from ish.settings import user_config_path
+from ish.settings import ConfigError, user_config_path
 
 log = logging.getLogger("ish.cli")
 
@@ -225,10 +225,15 @@ def main(
         log.error("Cannot use port %d: %s. Give another --port.", args.port, reason)
         return 1
     cap_blas_threads()
-    # The first call keeps the version of this program, before an update changes it
-    # on the disk. Refresh then asks for a daemon of the version that runs here.
-    bootstrap.build_daemon().close()
-    with Ish(tree) as session:
+    try:
+        # The first call keeps the version of this program, before an update changes
+        # it on the disk. Refresh then asks for a daemon of the version that runs here.
+        bootstrap.build_daemon().close()
+        opened = Ish(tree)
+    except ConfigError as exc:
+        log.error("%s", exc)
+        return 1
+    with opened as session:
         app.run(session, config_path=user_config_path(), native=native, port=args.port)
     return 0
 

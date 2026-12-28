@@ -6,7 +6,7 @@ means visiting each tree in turn, each with a search of its own.
 """
 
 import logging
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 
@@ -29,7 +29,7 @@ from ish.application.progress import (
     ProgressCallback,
 )
 from ish.application.search import Search, again_when_replaced
-from ish.application.stored import covered_by, covering, indexes_for, named_trees
+from ish.application.stored import covered_by, covering, indexes_for
 from ish.domain.address import words_of
 
 log = logging.getLogger(__name__)
@@ -39,14 +39,14 @@ log = logging.getLogger(__name__)
 OpenSearch = Callable[[Path, RepositoryCheckout | None], Search]
 
 FIRST_LOOK_SECONDS = 1.0
-"""How soon a server looks again at an index that another program refreshes."""
+"""How soon the ish daemon looks again at an index that another program refreshes."""
 
 LONGEST_LOOK_SECONDS = 30.0
 """How long it waits at most between two looks, with no interval of its own."""
 
 # Why the last refresh left each of these trees out: an index that did not
 # lock, that this ish must not divide or cannot read, a config that ish cannot
-# use, or a model that is not there. A server that refreshes every half minute
+# use, or a model that is not there. A program that refreshes every half minute
 # warns once, until the tree refreshes again.
 _LEFT_OUT: dict[Path, str] = {}
 
@@ -106,7 +106,6 @@ def plan(
     identity_of: Callable[[Path], RepositoryCheckout],
     has_own_config: Callable[[Path], bool],
     *,
-    checkouts: bool,
     create: bool,
     whole: bool = False,
     unnamed: Callable[[Path], bool] = lambda _tree: False,
@@ -119,10 +118,9 @@ def plan(
     file of its own. An index that such a folder has already is one more
     owner. Visit it for itself.
 
-    Visit every stored index a search of *resolved* reads. With
-    *checkouts*, visit the indexes of every other checkout of the
-    repository of *resolved* as well, wherever on disk they are. One
-    server then keeps a repository current, its worktrees included.
+    Visit every stored index a search of *resolved* reads. No index of another
+    checkout of the same repository is one of them. A person names a worktree
+    for itself.
 
     Visit each place of the ``sources`` option next, and the tree of
     each source on a server last, because a search reads each of them
@@ -131,11 +129,11 @@ def plan(
 
     Visit only the indexes that are stored, unless *create* asks: a tree
     with no index is not visited otherwise. With *create*, add the owner
-    of *resolved* when nothing below it is stored, also when another
-    checkout is, or when *resolved* has a config file of its own: such a
-    tree is a tree, not a folder of indexes. With no index above it, it
-    gets an index of its own beside those below it. With *whole* too, add the
-    owner in each case. A search that reads no index below needs that one.
+    of *resolved* when nothing below it is stored, or when *resolved* has a
+    config file of its own: such a tree is a tree, not a folder of indexes.
+    With no index above it, it gets an index of its own beside those below it.
+    With *whole* too, add the owner in each case. A search that reads no index
+    below needs that one.
 
     *unnamed* tells the tree of a source that the user file does not name.
     Take such a tree as not stored, so it does not count as an index below
@@ -149,13 +147,6 @@ def plan(
     identity = identity_of(resolved)
     entries = indexes_for(known, resolved, identity)
     below = any(files.mount_of(e.tree) is None for e in entries)
-    if checkouts and identity[0] is not None:
-        visited = {e.tree for e in entries}
-        entries += [
-            e
-            for e in known
-            if e.present and e.repository == identity[0] and e.tree not in visited
-        ]
     identities = {e.tree: (e.repository, e.checkout) for e in entries}
     local = sorted(t for t in identities if files.mount_of(t) is None)
 
@@ -176,7 +167,6 @@ def plan(
     ):
         local = sorted({owner, *local})
     elif not below and owner != resolved:
-        # An index of another checkout is no index of this folder.
         local = sorted({owner, *local})
     places, roots = files.places, files.roots
     if not create:
@@ -194,15 +184,12 @@ def refresh_trees(
     files: Files,
     open_search: OpenSearch,
     on_progress: ProgressCallback | None = None,
-    kept: Collection[Path] = (),
     *,
     wait: bool = False,
 ) -> list[Path]:
     """Bring the index of each of *trees* up to date, in order. Return those refreshed.
 
-    Visit no tree of *kept*: another process keeps it current, and a
-    second walk beside it would embed the same files again. A server
-    that is down, one that sends more than the memory holds, or an index
+    A server that is down, one that sends more than the memory holds, or an index
     another process fills, stops the tree of that server alone, and the
     other trees still come up to date. A place that is not there, an index
     that does not lock, that this ish must not divide, or that it cannot read,
@@ -219,10 +206,6 @@ def refresh_trees(
     each reason that does not go by itself, and again only after a refresh of
     that tree.
     """
-    left = [tree for tree in trees if tree in kept]
-    if left:
-        log.info("ish-daemon keeps %s current. Leaving them out.", named_trees(left))
-        trees = [tree for tree in trees if tree not in kept]
     refreshed: list[Path] = []
     for number, tree in enumerate(trees, start=1):
         report = placed(on_progress or _nothing, tree, number, len(trees))
@@ -369,7 +352,7 @@ def _not_ours(exc: IndexLeft | StoreUnreadable) -> Progress:
 
 
 def next_look(last: float | None, interval: float) -> float:
-    """Return the seconds until a server looks again at an index it passed by.
+    """Return the seconds until the next look at an index that a refresh passed by.
 
     Look soon after the first time, and wait twice as long as the *last*
     time after that. Never wait longer than *interval*, the time between

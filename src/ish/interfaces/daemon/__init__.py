@@ -1,10 +1,9 @@
-"""Keep the indexes of the paths of ``watch_trees`` current, for every client.
+"""Keep the indexes of the user current, for every client. This is ``ish daemon``.
 
-``ish`` brings the index up to date in front of every answer, and the MCP server
-does so on a thread of its own. One tree with an editor, an agent, and a shell
-gets three processes walking the same files and embedding the same text, and
-nothing runs at all until one of them asks. ``ish daemon`` is the one process
-that fills the index. It answers no search.
+It is the one program that refreshes a stored index. It keeps the paths of
+``watch_trees`` current, and each index while a client uses it. So an editor, an
+agent, and a shell on one tree do not each walk the same files and embed the same
+text. It answers no search. Every client reads the index itself.
 
 ``Keeping`` reads the list again while it runs, so ``ish watch`` needs no new
 start. It decides what runs now. The work runs in at most ``CHILDREN`` child
@@ -14,12 +13,8 @@ a refresh runs, and touches no path of a tree itself. The embedding backend serv
 one request at a time, so a second child does not embed faster. It keeps the small
 trees current while the first one works for hours.
 
-Every client reads the index itself. It finds the status file that
-``StatusFiles`` keeps written, and leaves the refreshing to the daemon. With no
-daemon, each client refreshes what it reads.
-
-A program can also call the daemon over a private socket, or over a pipe on
-Windows, for a refresh or for the state of an index. ``Entrance`` keeps it open, and
+A client calls the daemon over a private socket, or over a pipe on Windows, for a
+refresh or for the state of an index. ``Entrance`` keeps it open, and
 ``Serving`` answers each program through ``ControlTools``. A daemon that no program
 can call keeps its trees.
 
@@ -52,14 +47,12 @@ from ish.application.ports.channel import (
 )
 from ish.application.ports.daemon import StopReason
 from ish.application.problems import problem_of, text_of
-from ish.interfaces.daemon._files import StatusFiles, running_beside
 from ish.interfaces.daemon.serving import Entrance, Serving
 from ish.interfaces.installed import replaced, version
 from ish.interfaces.log import setup_logging
 from ish.interfaces.log_file import LogFile, all_to, said_of
 from ish.interfaces.plain import plain_line
 from ish.interfaces.signals import terminated_as_interrupt
-from ish.paths import on_windows
 from ish.settings import ConfigError, load_settings
 
 log = logging.getLogger("ish.daemon")
@@ -111,36 +104,12 @@ ENDS: Mapping[StopReason, End] = {
 }
 
 
-def _ended(take: Callable[[float], bool], pid: int) -> bool:
-    """Return True when *pid* is a daemon of Windows that left its status behind.
-
-    Nobody can ask there whether a process runs. Only the holder of the lock writes
-    the record, so a daemon that the record names is gone when *take* gets the lock.
-    """
-    if not on_windows():
-        return False
-    with contextlib.suppress(Unreachable):
-        record = bootstrap.read_daemon()
-        return record is not None and record.pid == pid and take(LOCK_SECONDS)
-    return False
-
-
-def _refused(index: Path, take: Callable[[float], bool]) -> str | None:
-    """Return why another program keeps the indexes in *index*, or None.
+def _refused(take: Callable[[float], bool]) -> str | None:
+    """Return why this daemon must not run beside another program, or None.
 
     *take* takes the lock of the daemon within some seconds, or returns False. The
-    caller frees it, also after a refusal.
-
-    A status file names a program that takes no lock, such as an ``ish-serve``
-    of an earlier release. A daemon that starts now has no status file yet, so
-    the lock alone lets one of two start.
+    caller frees it, also after a refusal. The lock alone lets one of two start.
     """
-    other = running_beside(index, partial(_ended, take))
-    if other is not None:
-        return (
-            f"The process {other.pid} keeps {other.tree} current, and one program "
-            "keeps all trees. To use this one, stop that process first."
-        )
     try:
         if take(LOCK_SECONDS):
             return None
@@ -261,9 +230,8 @@ def main(
     verbosity = max(settings.verbosity, args.verbose)
     setup_logging(verbosity=verbosity, color=False)
     place = bootstrap.index_dir(settings)
-    index = place.resolve()
     lock = bootstrap.build_daemon_lock()
-    refused = _refused(index, lock.take)
+    refused = _refused(lock.take)
     if refused is not None:
         lock.free()
         print(plain_line(f"{prog}: {refused}"), file=sys.stderr)
@@ -273,7 +241,7 @@ def main(
         pid=os.getpid(),
         version=version(),
         prefix=sys.prefix,
-        index=index,
+        index=place.resolve(),
         started=time.time(),
         started_by="host" if args.detached else started_by,
     )
@@ -302,8 +270,7 @@ def main(
             if not paths:
                 # A program that starts the daemon needs no path.
                 log.log(logging.INFO if args.detached else logging.WARNING, NO_PATH)
-            files = StatusFiles(keeping, board, index)
-            return _live(keeping, paths, files, entrance, serving)
+            return _live(keeping, paths, entrance, serving)
         except Exception as exc:  # noqa: BLE001 - the text can hold a secret
             # The log closes next, so no hook of Python can write this line.
             log.error("The ish daemon ends: %s", text_of(problem_of(exc)))
@@ -313,7 +280,6 @@ def main(
 def _live(
     keeping: Keeping,
     paths: Sequence[Path],
-    files: StatusFiles,
     entrance: Entrance,
     serving: Serving,
 ) -> int:
@@ -327,7 +293,7 @@ def _live(
             log.info("Stopping")
         serving.leave(reason)
 
-    # SIGTERM leaves as an interrupt does, so the status files go too.
+    # SIGTERM leaves as an interrupt does, so each child stops too.
     with terminated_as_interrupt():
         try:
             # The last one here ends first. A second ctrl+c can end the wait for the
@@ -335,8 +301,6 @@ def _live(
             with contextlib.ExitStack() as ends:
                 ends.callback(serving.close)
                 ends.callback(entrance.close)
-                ends.callback(files.close)
-                files.start()
                 keeping.keep(paths)
                 entrance.open()
                 log.info("Keeping %d paths current", len(paths))

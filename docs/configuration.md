@@ -188,7 +188,7 @@ revision = "main"
   names as `HEAD`.
 - Every search reads the index of each tree beside its own, and filters
   its results the same way.
-- `ish --refresh` and `ish-daemon` bring each tree up to date after the
+- `ish --refresh` and the ish daemon bring each tree up to date after the
   trees of this machine. A server that cannot be reached stops its own
   tree, and the run goes on. A search never asks a server.
 - ish reads each file into memory. Nothing of the text is written to
@@ -224,7 +224,7 @@ path = "~/work/board"
   `revision` and no `link`.
 - Every search reads its index beside its own, as it reads a tree on a
   server. A search of a directory inside it reads only that part.
-- `ish --refresh` and `ish-daemon` bring it up to date, after the trees
+- `ish --refresh` and the ish daemon bring it up to date, after the trees
   of this machine and before the trees on a server. A directory that is
   gone is left out with a warning.
 - The line and text output name a file of it as `hwe/board/src/a.c`.
@@ -701,7 +701,7 @@ defaults
 | config, user parsers, login tokens | `$XDG_CONFIG_HOME/ish`, else `~/.config/ish` | `%APPDATA%\ish` |
 | indexes, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
 | what a program remembers, the log of `ish daemon --detached` | `$XDG_STATE_HOME/ish`, else `~/.local/state/ish` | `%LOCALAPPDATA%\ish\state` |
-| status of `ish-daemon`, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
+| the socket of the ish daemon, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
 
 - An XDG variable that you set wins on every system, Windows too.
 - macOS uses the XDG paths, as uv, gh, and git do.
@@ -731,6 +731,11 @@ above it rather than replacing it — a subtree can set `limit = 5` for itself
 and still inherit the `type_patterns` the repository above it set. A folder
 inside an indexed tree is an exception for the options that
 [decide what an index holds](#options-that-decide-what-an-index-holds).
+
+ish looks for a config file in each folder above the tree, up to the root of the
+disk. A file there that ish cannot read, or a `.ish` folder that does not open, stops
+ish for each tree below it. The error names the path. Let your user read it, or
+remove it. `--config` does not pass over it.
 
 Set any option from the environment with the `ISH_` prefix, for example
 `ISH_LIMIT=20` or `ISH_TYPE=code,doc`.
@@ -802,10 +807,10 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
   variable, or a named file says. Its index stays as it is until the user file
   names the source. A search in the directory of the source still reads that
   index. `ish --forget` removes it.
-- A config file that ish cannot read, such as one with a syntax error, stops the
-  refresh of its own tree. So does a value that ish cannot use, such as a wrong
-  regular expression in `exclude`, and an embedding model that is not on the
-  machine. `--refresh` and `ish daemon` name the tree in one warning
+- A config file that ish cannot read, such as one with a syntax error or one in a
+  folder that does not open, stops the refresh of its own tree. So does a value
+  that ish cannot use, such as a wrong regular expression in `exclude`, and an
+  embedding model that is not on the machine. `--refresh` and `ish daemon` name the tree in one warning
   and refresh the other trees.
 
 ## Read more of each chunk

@@ -27,7 +27,6 @@ PROGRAMS = (
     "uninstall",
     "watch",
     "unwatch",
-    "service",
     "setup",
     "doctor",
     "update",
@@ -40,12 +39,12 @@ PROGRAMS = (
 def run(argv: list[str] | None = None) -> int:
     """Run the program the first word names. Return an exit code.
 
-    ``mcp``, ``daemon``, ``complete``, ``gui``, ``doctor``, and ``service``
-    are programs of their own, which ``ish-mcp``, ``ish-daemon``,
-    ``ish-complete``, and ``ish-gui`` also start. ``watch`` and ``unwatch``
-    choose the paths of ``ish daemon``. ``install`` and
-    ``uninstall`` set up what works beside ish. ``update`` installs a
-    newer ish. ``remote`` is the program that reads the tree of a server.
+    ``mcp``, ``daemon``, ``complete``, ``gui``, and ``doctor`` are programs of
+    their own, which ``ish-mcp``, ``ish-daemon``, ``ish-complete``, and
+    ``ish-gui`` also start. ``watch`` and ``unwatch`` choose the paths of
+    ``ish daemon``. ``install`` and ``uninstall`` set up what works beside ish.
+    ``update`` installs a newer ish. ``remote`` is the program that reads the
+    tree of a server.
     Every other line goes to the search program. The name is not
     ``main``, because that is the module of the search program in this
     package.
@@ -92,10 +91,6 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.cli import watch
 
         return watch.main(words[1:], remove=command == "unwatch")
-    if command == "service":
-        from ish.interfaces.cli import service
-
-        return service.main(words[1:])
     if command in ("install", "uninstall"):
         from ish.interfaces.cli import install
 

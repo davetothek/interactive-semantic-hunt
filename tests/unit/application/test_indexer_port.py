@@ -44,7 +44,6 @@ def test_a_job(job: Job) -> None:
             (Owner(TREE), Owner(TREE / "sub", (TREE / ".git", None), 30.0, 1.5)),
             identity=(TREE / ".git", TREE),
             interval=2.5,
-            left={TREE / "sub": "why"},
         ),
     ],
 )

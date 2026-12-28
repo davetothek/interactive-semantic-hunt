@@ -1,19 +1,19 @@
 """Test ish-mcp with its index in memory, which no daemon refreshes."""
 
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from ish import bootstrap
+from ish.application.ports.daemon import Phase, TreeState
 from ish.application.progress import READ, Progress
-from ish.interfaces import heartbeat
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 from tests.aged import daemon_of_the_test, join_uses
+from tests.local_daemon import LocalDaemon
 from tests.unit.interfaces.mcp.test_mcp_idle import Clock
 from tests.unit.interfaces.mcp.test_mcp_server import StubEmbedder
 
@@ -45,28 +45,24 @@ def tools(project: Path, tmp_path_factory, clock: Clock, monkeypatch):
     made.close()
 
 
-class TestAnIndexInMemoryBesideAServer:
-    """The server left an index in memory to an ish-daemon that cannot fill it."""
+class TestAnIndexInMemoryBesideADaemon:
+    """The server left an index in memory to a daemon that cannot fill it."""
 
     @pytest.fixture()
-    def kept(self, project: Path, tools: IshTools) -> heartbeat.Status:
-        status = heartbeat.Status(
-            tree=project.resolve(),
-            pid=4242,
-            updated=time.time(),
-            refreshing="Embedded 8 of 16 chunks",
-            index=Path(tools._settings.cache_dir).resolve(),
-        )
-        heartbeat.write(heartbeat.status_for(project), status)
-        return status
+    def kept(self, project: Path) -> LocalDaemon:
+        """A daemon that refreshes the stored index of this tree now."""
+        tree, daemon = project.resolve(), daemon_of_the_test()
+        daemon.runs()
+        daemon.says[tree] = TreeState(tree, Phase.REFRESHING)
+        return daemon
 
-    def test_a_search_finds_and_the_status_names_no_server(
+    def test_a_search_finds_and_the_status_names_no_daemon(
         self, tools: IshTools, project: Path, kept
     ) -> None:
         found = tools.search({"query": "config", "path": str(project)})
         assert "load_config" in found
         shown = tools.index_status({"path": str(project)})
-        assert "kept by" not in shown
+        assert "ish daemon" not in shown
         assert "refreshing: no" in shown
 
     def test_a_look_after_the_interval_brings_an_edit_into_view(
@@ -92,7 +88,7 @@ class TestAnIndexInMemoryBesideAServer:
     ) -> None:
         said = tools.refresh({"path": str(project)})
         assert said == f"Refreshing {project.resolve()} in the background."
-        assert not heartbeat.nudge_for(project).exists()
+        assert kept.asked == kept.watched == []
 
 
 def test_the_status_counts_an_edit_that_keeps_the_number_of_chunks(

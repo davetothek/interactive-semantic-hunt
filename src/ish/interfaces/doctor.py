@@ -56,6 +56,7 @@ from ish.settings import (
     Settings,
     index_settings,
     load_settings,
+    may_be_config,
     note_unheeded,
     option_names,
     project_configs,
@@ -207,6 +208,10 @@ def check_version(
     return report
 
 
+# The cure for a config file that does not open.
+UNREADABLE = "Let your user read the file and open its folder."
+
+
 def check_config(start: Path) -> list[Check]:
     """Check that each config file reads, and name each key it does not know.
 
@@ -216,11 +221,14 @@ def check_config(start: Path) -> list[Check]:
     known = set(option_names())
     found: list[Check] = []
     for path in [user_config_path(), *project_configs(start)]:
-        if not path.is_file():
+        if not may_be_config(path):
             continue
         try:
             raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        except OSError as exc:
+            found.append(Check("Config", FAIL, f"{path}: {exc}", UNREADABLE))
+            continue
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             found.append(Check("Config", FAIL, f"{path}: {exc}", "Fix the TOML."))
             continue
         unknown = sorted(set(raw) - known)
@@ -238,7 +246,9 @@ def check_config(start: Path) -> list[Check]:
     try:
         load_settings(start=start)
     except ConfigError as exc:
-        found.append(Check("Config", FAIL, str(exc), "Fix the value it names."))
+        unread = isinstance(exc.__cause__, OSError)
+        fix = UNREADABLE if unread else "Fix the value it names."
+        found.append(Check("Config", FAIL, str(exc), fix))
     return found or [Check("Config", INFO, "No config file. ish uses its defaults.")]
 
 
@@ -844,10 +854,10 @@ def check_service(manager: Any = None, old: str | None = None) -> list[Check]:
                 "Service",
                 WARN if trees else INFO,
                 f"The service is installed and stopped, {named}.",
-                "Run: ish service start"
+                "Run: ish daemon restart"
                 if trees
-                else "Run: ish watch PATH, then ish service start",
-                ("service", "start") if trees else (),
+                else "Run: ish watch PATH, then ish daemon restart",
+                ("daemon", "restart") if trees else (),
             )
         ]
     return [

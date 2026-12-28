@@ -125,6 +125,18 @@ class TestConfig:
         checks = doctor.check_config(home)
         assert [c.level for c in checks] == [doctor.FAIL, doctor.FAIL]
 
+    def test_a_file_in_a_folder_that_does_not_open_fails(self, home: Path) -> None:
+        folder = home / ".ish"
+        folder.mkdir()
+        folder.chmod(0o000)
+        try:
+            checks = doctor.check_config(home)
+        finally:
+            folder.chmod(0o700)
+        assert [c.level for c in checks] == [doctor.FAIL, doctor.FAIL]
+        assert all("Permission denied" in c.detail for c in checks)
+        assert {c.fix for c in checks} == {doctor.UNREADABLE}
+
     def test_a_value_an_option_cannot_hold_fails(self, home: Path) -> None:
         (home / "ish.toml").write_text("tui_limit = 'many'\n")
         checks = doctor.check_config(home)
@@ -1158,7 +1170,7 @@ class TestService:
         monkeypatch.setenv("ISH_WATCH_TREES", "/a")
         (check,) = doctor.check_service(self.Manager(ServiceState(True, True, False)))
         assert check.level == doctor.WARN
-        assert check.fix == "Run: ish service start"
+        assert check.fix == "Run: ish daemon restart"
 
     def test_a_service_of_an_older_ish_says_what_to_run(self, home: Path) -> None:
         manager = self.Manager(ServiceState(True, True, True))
@@ -1394,12 +1406,12 @@ class TestRepair:
         assert empty.repair == broken.repair == ("index", "/fw")
         assert disabled.repair == ("install", "service")
         assert stopped.repair == ()
-        assert stopped.fix == "Run: ish watch PATH, then ish service start"
+        assert stopped.fix == "Run: ish watch PATH, then ish daemon restart"
         monkeypatch.setenv("ISH_WATCH_TREES", str(home))
         (stopped,) = doctor.check_service(
             TestService.Manager(ServiceState(True, True, False))
         )
-        assert stopped.repair == ("service", "start")
+        assert stopped.repair == ("daemon", "restart")
         assert old.repair == ("install", "nvim")
 
     def test_a_fix_that_needs_a_person_has_no_repair(self, home: Path) -> None:

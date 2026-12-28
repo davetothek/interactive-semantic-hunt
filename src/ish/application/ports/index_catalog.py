@@ -25,9 +25,8 @@ class IndexEntry:
     a worktree made for one branch and deleted with it, and a search
     must not answer from it, nor a preview try to open its files.
     ``newer`` says that a newer ish wrote the index, so no store of this
-    ish opens it. ``chunking`` is the chunking stamp that its files were read
-    under, or empty. ``mark`` tells when to open an index again that this ish
-    could not read. It changes once another program repairs the index or builds
+    ish opens it. ``mark`` tells when to open an index again that this ish could
+    not read. It changes once another program repairs the index or builds
     it again, and with each write to an index that this ish reads. It stays while a
     newer ish writes to an index of its own.
     """
@@ -38,7 +37,6 @@ class IndexEntry:
     checkout: Path | None = None
     present: bool = True
     newer: bool = False
-    chunking: str = ""
     mark: str = ""
 
 
@@ -48,13 +46,6 @@ class IndexCatalog(Protocol):
 
     def entries(self) -> list[IndexEntry]:
         """Return every stored index, those whose tree is gone included."""
-        ...
-
-    def entry(self, tree: Path) -> IndexEntry | None:
-        """Return the stored index of *tree*, or None when it has none.
-
-        Read no other index, so the cost does not grow with their number.
-        """
         ...
 
     def mark(self, index: Path) -> str | None:

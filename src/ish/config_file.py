@@ -18,16 +18,16 @@ import tomlkit
 from tomlkit.exceptions import ParseError
 from tomlkit.items import Array
 
-from ish.settings import ConfigError, option_value, set_above_the_user
+from ish.settings import ConfigError, may_be_config, option_value, set_above_the_user
 
 
 def _document(path: Path) -> tomlkit.TOMLDocument:
     """Read *path* as a document tomlkit can change, or start an empty one."""
-    if not path.is_file():
+    if not may_be_config(path):
         return tomlkit.document()
     try:
         return tomlkit.parse(path.read_text(encoding="utf-8"))
-    except ParseError as exc:
+    except (OSError, UnicodeDecodeError, ParseError) as exc:
         raise ConfigError(f"Cannot read {path}: {exc}") from exc
 
 
@@ -83,7 +83,7 @@ def _read_back(document: tomlkit.TOMLDocument, name: str) -> Any:
 
 def remove(path: Path, name: str) -> None:
     """Remove option *name* from the file at *path*, so its default applies."""
-    if not path.is_file():
+    if not may_be_config(path):
         return
     document = _document(path)
     if name in document:
