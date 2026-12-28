@@ -34,6 +34,7 @@ from pygments.util import ClassNotFound
 
 from ish import bootstrap
 from ish.application import named_servers
+from ish.application.categories import DOC
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.preview import Whole, is_source
 from ish.domain.chunk import Chunk
@@ -127,13 +128,16 @@ class _MarkedLines(HtmlFormatter):
     """Write a line of the result in a span of ``ish-mark``, and a hit in ``ish-lit``.
 
     The two sets are numbers of lines, and the first line is 1. A line of
-    both sets sits in an ``ish-lit`` span inside the ``ish-mark`` span.
+    both sets sits in an ``ish-lit`` span inside the ``ish-mark`` span. With
+    *rows*, each line sits in an ``ish-row`` span around them.
     """
 
     def __init__(
-        self, marked: Sequence[int], lit: Sequence[int], **options: Any
+        self, marked: Sequence[int], lit: Sequence[int], *, rows: bool, **options: Any
     ) -> None:
-        super().__init__(hl_lines=[*marked, *lit], **options)
+        # Pygments calls ``_highlight_lines`` only when it has a line to mark.
+        super().__init__(hl_lines=[*marked, *lit, *([1] if rows else [])], **options)
+        self._rows = rows
         self._marked = frozenset(marked)
         self._lit = frozenset(lit)
 
@@ -144,6 +148,8 @@ class _MarkedLines(HtmlFormatter):
                 value = f'<span class="ish-lit">{value}</span>'
             if number in self._marked:
                 value = f'<span class="ish-mark">{value}</span>'
+            if self._rows:
+                value = f'<span class="ish-row">{value}</span>'
             yield 1, value
 
 
@@ -153,6 +159,7 @@ def code_html(
     start_line: int,
     marked: Sequence[int] = (),
     lit: Sequence[int] = (),
+    wrap: bool = False,
 ) -> str:
     """Return *code* as highlighted HTML, its lines numbered from *start_line*.
 
@@ -161,6 +168,9 @@ def code_html(
     of the theme, so the HTML is the same in both modes. The number of
     each line of *marked* is bold, and of each line of *lit* in the accent
     color. Both count the first line of *code* as 1.
+
+    With *wrap*, a line wraps beside its number. It stays one line of the
+    source, so its number, its mark, and a copy of it stay true.
     """
     # Pygments counts a line as the lines of the parsers do only when it
     # keeps the blank lines at the start (``stripnl``) and splits at LF
@@ -175,26 +185,33 @@ def code_html(
     formatter = _MarkedLines(
         list(marked),
         list(lit),
+        rows=wrap,
         linenos="inline",
         linenostart=start_line,
-        cssclass=theme.CODE_CLASS,
+        cssclass=f"{theme.CODE_CLASS} {theme.WRAP_CLASS}" if wrap else theme.CODE_CLASS,
     )
     return highlight(code, lexer, formatter)
 
 
 def marked_code(
-    code: str, language: str, start_line: int, query: str = "", *, source: bool = True
+    code: str,
+    language: str,
+    start_line: int,
+    query: str = "",
+    *,
+    source: bool = True,
+    wrap: bool = False,
 ) -> str:
     """Return *code*, the lines of one result, as HTML with its marks.
 
     The number of each line is bold. The lines that hold a word of *query*
     have it in the accent color. A *code* that is a message in place of
-    the source gets no mark.
+    the source gets no mark. With *wrap*, a line wraps beside its number.
     """
     if not source:
-        return code_html(code, language, start_line)
+        return code_html(code, language, start_line, wrap=wrap)
     marked, lit = whole_marks(code, 1, query)
-    return code_html(code, language, start_line, marked, sorted(lit))
+    return code_html(code, language, start_line, marked, sorted(lit), wrap)
 
 
 class Window:
@@ -656,11 +673,28 @@ class Window:
         shown = is_source(
             chunk, code, sent, self.session.encodings_of(chunk.path), self.session.files
         )
-        return marked_code(code, chunk.language, chunk.start_line, query, source=shown)
+        return marked_code(
+            code,
+            chunk.language,
+            chunk.start_line,
+            query,
+            source=shown,
+            wrap=self.wraps(chunk),
+        )
+
+    def wraps(self, chunk: Chunk) -> bool:
+        """Return True when a long line of *chunk* wraps in the window.
+
+        A line of a document is a paragraph, which a person reads whole. A line
+        of code scrolls sideways, because its shape says something.
+        """
+        return self.source.kind_of(chunk) == DOC
 
     def code_html(self, chunk: Chunk, text: str) -> str:
         """Return *text*, the lines of *chunk*, as HTML in the code colors."""
-        return marked_code(text, chunk.language, chunk.start_line)
+        return marked_code(
+            text, chunk.language, chunk.start_line, wrap=self.wraps(chunk)
+        )
 
     def marked_html(
         self,
@@ -669,13 +703,14 @@ class Window:
         first: int,
         marked: Sequence[int],
         lit: Sequence[int] = (),
+        wrap: bool = False,
     ) -> str:
         """Return *text* as code HTML from line *first*, with *marked* lines set.
 
         The number of each line of *marked* is bold, and of each line of
-        *lit* in the accent color.
+        *lit* in the accent color. With *wrap*, a line wraps beside its number.
         """
-        return code_html(text, language, first, marked, lit)
+        return code_html(text, language, first, marked, lit, wrap)
 
     async def read(self, where: Callable[[], Any]) -> Any:
         """Run *where* on the thread of the lists, and return what it gives."""

@@ -279,6 +279,10 @@ class Home(Protocol):
         """Run *where* on the thread of the lists, and return what it gives."""
         ...
 
+    def wraps(self, chunk: Chunk) -> bool:
+        """Return True when a long line of *chunk* wraps in the window."""
+        ...
+
     def marked_html(
         self,
         text: str,
@@ -286,6 +290,7 @@ class Home(Protocol):
         first: int,
         marked: Sequence[int],
         lit: Sequence[int] = (),
+        wrap: bool = False,
     ) -> str:
         """Return *text* as code HTML from line *first*, with *marked* lines set.
 

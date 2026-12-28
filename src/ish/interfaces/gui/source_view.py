@@ -8,7 +8,8 @@ The view shows the whole text of the file that the session reads, so it
 shows what Open would open. A file of a tree on a server reads from the
 server, which can take seconds, so the read runs off the loop of the
 window and the view says that it reads. The text starts at the first
-line of the result. The numbers of the lines of the result stay bold, and
+line of the result. A line of a document wraps beside its number, and a
+line of code scrolls sideways. The numbers of the lines of the result stay bold, and
 those of the hits keep the accent color. The view copies a text as soon
 as the mouse selects it, and says so. The copy holds no line number.
 
@@ -23,6 +24,7 @@ The text of a file reaches the page only as HTML that Pygments escapes.
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from nicegui import background_tasks, ui
@@ -98,13 +100,14 @@ SELECT_SCRIPT = """(event) => {
 
 # Scroll the first marked line to the top of the box that holds the code,
 # with ``LINES_ABOVE`` lines of the file above it when the file has them.
+# A paragraph that wraps is high, so they take a quarter of the box at most.
 # The delay lets the page draw the new text first.
 SCROLL_SCRIPT = """
 setTimeout(() => {
   const box = getHtmlElement(ID);
   const line = box && box.querySelector(".ish-mark");
   if (line) {
-    const above = ABOVE * line.offsetHeight;
+    const above = Math.min(ABOVE * line.offsetHeight, box.clientHeight / 4);
     box.scrollTop = Math.max(0, line.offsetTop - box.offsetTop - above);
   }
 }, 60);
@@ -201,6 +204,9 @@ class SourceView:
         home = self.home
         session = home.session
         shown = display_path(chunk.path, session.path, session.files)
+        name = symbol_of(chunk)
+        # A document names its section in the font of text, as Search does.
+        look = "ish-title ish-title-doc" if home.wraps(chunk) else "ish-title"
         with (
             ui.dialog().props("maximized") as dialog,
             ui.card().classes("ish-view w-full h-full no-wrap gap-0").mark("view"),
@@ -208,24 +214,26 @@ class SourceView:
             with ui.row().classes("w-full items-center no-wrap gap-3 ish-view-head"):
                 with ui.column().classes("gap-0 min-w-0 grow"):
                     ui.label(str(shown)).classes("ish-crumb ish-line").mark("view-path")
-                    with ui.row().classes("items-baseline no-wrap gap-3"):
-                        ui.label(symbol_of(chunk)).classes("ish-title ish-line")
+                    with ui.row().classes("w-full items-baseline no-wrap gap-3"):
+                        title = ui.label(name).classes(f"{look} ish-view-title")
+                        title.props["title"] = name
+                        title.mark("view-title")
                         ui.label(f"lines {lines_label(chunk)}").classes(
-                            "ish-muted text-xs"
+                            "ish-muted text-xs shrink-0"
                         ).mark("view-lines")
                 button = ui.button(OPEN_IN_EDITOR, on_click=edit).props(
                     "outline no-caps"
                 )
-                button.mark("view-edit")
+                button.classes("shrink-0").mark("view-edit")
                 lines = [""]
                 copy = ui.button(
                     "Copy lines", on_click=lambda: home.copy(lines[0], COPIED)
                 )
-                copy.props("outline no-caps").mark("view-copy")
+                copy.props("outline no-caps").classes("shrink-0").mark("view-copy")
                 copy.disable()
                 ui.button(icon="close", on_click=dialog.close).props(
                     "flat round dense aria-label=Close"
-                ).mark("view-close")
+                ).classes("shrink-0").mark("view-close")
             with ui.row().classes("w-full items-center no-wrap gap-2 ish-view-note"):
                 spinner = ui.spinner(size="sm")
                 note = ui.label(READING).classes("ish-muted text-xs").mark("view-note")
@@ -279,7 +287,7 @@ class SourceView:
         the loop of the window only sets the finished HTML.
         """
         button, copy, lines = buttons
-        marked_html = self.home.marked_html
+        marked_html = partial(self.home.marked_html, wrap=self.home.wraps(chunk))
         note, credit = labels
         credit_of = self.home.source.credit_of
         credits: list[str] = []

@@ -8,6 +8,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- In the window, a long line of a document wraps beside its number, in the preview of
+  Search, in a source card of Chat, and in the view of Read file. Each line keeps its
+  number, and a copy gives the text of the file. A line of code still scrolls sideways.
+
+### Fixed
+
+- In the view of Read file, a long heading takes two rows at most and no longer covers
+  Open in editor and Copy lines. The pointer over the heading shows all of it.
+
 ## 0.30.1 - 2026-12-28
 
 ### Fixed
