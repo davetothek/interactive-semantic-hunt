@@ -691,6 +691,8 @@ ${PAGE_KEYS_SCRIPT}
     if (row === null) { return; }
     select(Number(row.dataset.index));
     query.focus();
+    // The second click of a double click opens nothing more.
+    if (clickOpens && event.detail > 1) { return; }
     // With no preview, a click that only moved the highlight would show nothing.
     vscode.postMessage(
       clickOpens

@@ -411,7 +411,7 @@
     "build": "tsc -p ./ && node scripts/assets.js",
     "vscode:prepublish": "npm run build",
     "watch": "node scripts/assets.js && tsc -watch -p ./",
-    "test": "node --test \"out/test/**/*.test.js\"",
+    "test": "node --test --test-timeout=60000 \"out/test/**/*.test.js\"",
     "check": "npm run build && npm test",
     "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
   },

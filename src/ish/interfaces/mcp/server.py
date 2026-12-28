@@ -2221,7 +2221,7 @@ def described(
     """Return one source as data: where it is, what it is, and its link.
 
     With *copy*, add ``copy``: a file of this machine that holds the text
-    the server sent, which a client opens in place of the page of the
+    the server sent, which a client reads in place of the page of the
     server. A browser does not hold the token that page asks for.
     """
     entry: dict[str, Any] = {} if number is None else {"n": number}

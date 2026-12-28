@@ -1252,6 +1252,14 @@ class TestSources:
             "text": "def load_config():\n    return {}\n",
         }
 
+    def test_a_chunk_with_no_name_gives_none(
+        self, tools: IshTools, project: Path, stub_backend
+    ) -> None:
+        """The client builds the chunk again, and shows a marker of its own."""
+        (project / "timer.cpp").write_text("enum { TIMER_A, TIMER_B };\n")
+        reply = self._sources(tools, query="timer", lang=["cpp"])
+        assert [source["symbol"] for source in reply["sources"]] == [None]
+
     def test_the_chunks_come_in_the_order_a_search_ranks_them(
         self, tools: IshTools, project: Path, stub_backend
     ) -> None:

@@ -9,6 +9,7 @@ import * as path from "node:path";
 
 import * as vscode from "vscode";
 
+import { Latest } from "./find";
 import type { EditorMarks } from "./markEditors";
 import { locator } from "./pick";
 import type { Result } from "./results";
@@ -34,10 +35,39 @@ export interface OpenHost {
 interface Place {
   uri: vscode.Uri;
   lines?: { first: number; last: number };
+  /** Why a copy holds the source alone, or an empty text. */
+  note: string;
+}
+
+/** Which open is the newest one. The window has one, whatever view asks. */
+const opens = new Latest();
+
+/** The file that the last preview showed. */
+let previewed: string | undefined;
+
+/** The file of the active editor, or undefined when there is none. */
+function activeFile(): string | undefined {
+  return vscode.window.activeTextEditor?.document.uri.toString();
+}
+
+/**
+ * Return what says whether the person went to another file since this
+ * call. A preview changes the active editor too, and that does not count.
+ */
+function watchMove(): () => boolean {
+  const before = activeFile();
+  return () => {
+    const now = activeFile();
+    return now !== before && now !== previewed;
+  };
 }
 
 function placeOfCopy(copy: Copy): Place {
-  return { uri: vscode.Uri.file(copy.file), lines: { first: copy.first, last: copy.last } };
+  return {
+    uri: vscode.Uri.file(copy.file),
+    lines: { first: copy.first, last: copy.last },
+    note: copy.note,
+  };
 }
 
 /**
@@ -47,8 +77,12 @@ function placeOfCopy(copy: Copy): Place {
 function placeHere({ root, source }: Listed): Place {
   const uri = vscode.Uri.file(path.resolve(root, source.path));
   return source.startLine === undefined
-    ? { uri }
-    : { uri, lines: { first: source.startLine, last: source.endLine ?? source.startLine } };
+    ? { uri, note: "" }
+    : {
+        uri,
+        lines: { first: source.startLine, last: source.endLine ?? source.startLine },
+        note: "",
+      };
 }
 
 /** The place to preview, or undefined when a newer preview took its turn. */
@@ -57,13 +91,7 @@ async function placeToLook(listed: Listed, { copies }: OpenHost): Promise<Place 
     return placeHere(listed);
   }
   const copy = await copies.look(listed.root, listed.source, listed.query);
-  if (copy === undefined) {
-    return undefined;
-  }
-  if (copy.note !== "") {
-    vscode.window.setStatusBarMessage(`ish: ${copy.note}`, 4000);
-  }
-  return placeOfCopy(copy);
+  return copy === undefined ? undefined : placeOfCopy(copy);
 }
 
 /** The place to open. Say in the status bar that the server is asked. */
@@ -73,11 +101,7 @@ async function placeToOpen(listed: Listed, { copies }: OpenHost): Promise<Place>
   }
   const asked = copies.want(listed.root, listed.source, listed.query);
   vscode.window.setStatusBarMessage(`ish: reading ${listed.source.path} from the server`, asked);
-  const copy = await asked;
-  if (copy.note !== "") {
-    void vscode.window.showInformationMessage(`ish: ${copy.note}`);
-  }
-  return placeOfCopy(copy);
+  return placeOfCopy(await asked);
 }
 
 /**
@@ -108,9 +132,10 @@ async function showLines(
  * The index stores where a chunk is, never what it says, so the file is
  * read fresh, and the next preview takes the same editor. Mark the lines
  * in the overview ruler or, with *selected*, select them. A source of
- * this machine with no lines shows nothing, and so does one that
- * *current* says is no longer the highlighted one. Say in the status bar
- * why a source does not show.
+ * this machine with no lines shows nothing. So does one that *current*
+ * says is no longer the highlighted one, and one that arrives after the
+ * person went to another file. Say in the status bar why a source does
+ * not show.
  */
 export async function previewSource(
   listed: Listed,
@@ -118,11 +143,16 @@ export async function previewSource(
   current: () => boolean,
   selected = false,
 ): Promise<boolean> {
+  const moved = watchMove();
   try {
     const place = await placeToLook(listed, host);
-    if (place?.lines === undefined || !current()) {
+    if (place?.lines === undefined || !current() || moved()) {
       return false;
     }
+    if (place.note !== "") {
+      vscode.window.setStatusBarMessage(`ish: ${place.note}`, 4000);
+    }
+    previewed = place.uri.toString();
     const options = { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Active };
     const editor = await showLines(place.uri, place.lines, options, selected);
     if (!selected && current()) {
@@ -142,6 +172,9 @@ export async function previewSource(
  * Mark its lines until the next source opens or the file changes, and
  * leave no selection that a key would replace. Say in a warning why a
  * source does not open.
+ *
+ * A source of the server takes a moment to arrive. It opens nothing when
+ * a newer open started, or when the person went to another file.
  */
 export async function openSource(
   listed: Listed,
@@ -149,8 +182,21 @@ export async function openSource(
   column: vscode.ViewColumn = vscode.ViewColumn.Active,
 ): Promise<void> {
   const options = { preview: false, viewColumn: column };
+  const current = opens.next();
+  const moved = watchMove();
   try {
-    const { uri, lines } = await placeToOpen(listed, host);
+    const { uri, lines, note } = await placeToOpen(listed, host);
+    if (!current()) {
+      return;
+    }
+    if (moved()) {
+      const why = "you went to another file before it arrived";
+      vscode.window.setStatusBarMessage(`ish: did not open ${listed.source.path}: ${why}`, 4000);
+      return;
+    }
+    if (note !== "") {
+      void vscode.window.showInformationMessage(`ish: ${note}`);
+    }
     if (lines === undefined) {
       // A page or a slide has no lines to mark. The system opens it.
       await vscode.commands.executeCommand("vscode.open", uri, options);

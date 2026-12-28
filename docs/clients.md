@@ -273,9 +273,12 @@ Both editor clients choose where a search and a question go. Set it with
 With both, the picker lists this tree first and the server after, and marks
 each line of the server: `[server]` in Neovim, and `· server` at the end of
 the separator of each file in VS Code. Two indexes score on two scales, so the lists stay apart. In
-both, a line of the server opens the source that the server holds, from a
-private copy, by the rules of
-[a result of a server in Neovim](#a-result-of-a-server-in-neovim). A question goes to this tree first, and when its documents do
+both, a line of the server opens the source that the server holds, from a private
+copy, whole or as the text of its result, as
+[a result of a server in Neovim](#a-result-of-a-server-in-neovim) does. In
+both, a source that arrives after you went to another file opens nothing. In
+VS Code the copy is an ordinary file, and a change of it does not reach the
+server. A question goes to this tree first, and when its documents do
 not cover it, the client offers to ask the server.
 
 The client asks `index_exists` whether this tree has an index, which

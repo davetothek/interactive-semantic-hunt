@@ -670,7 +670,12 @@ class TestService:
     def test_the_service_takes_over_from_a_daemon_that_runs(self, monkeypatch) -> None:
         """The new service found the daemon of the window, and ended at once."""
         manager = Manager()
-        monkeypatch.setattr(daemon_control, "other_daemon_runs", lambda: True)
+
+        def asked() -> bool:
+            manager.calls.append(("other daemon?",))
+            return True
+
+        monkeypatch.setattr(daemon_control, "other_daemon_runs", asked)
 
         def restart(say) -> None:
             manager.calls.append(("restart",))
@@ -681,8 +686,13 @@ class TestService:
             "Installed. The service starts now, and at each login.",
             "Stopped the ish daemon.",
         ]
-        # The restart starts the daemon through the service, so install that first.
-        assert manager.calls == [("install", "/usr/bin"), ("restart",)]
+        # Ask before the install, which starts a daemon of its own. The restart starts
+        # the daemon through the service, so it comes after the install.
+        assert manager.calls == [
+            ("other daemon?",),
+            ("install", "/usr/bin"),
+            ("restart",),
+        ]
 
     def test_a_daemon_that_does_not_end_leaves_the_service_installed(
         self, monkeypatch

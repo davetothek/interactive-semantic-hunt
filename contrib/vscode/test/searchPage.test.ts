@@ -359,8 +359,10 @@ test("with the preview off, a click opens the result, and a double click opens i
   row.dataset = { index: "1" };
   const target = { closest: () => row };
   const before = page.sent.length;
-  page.get("list").listeners.get("click")?.({ target });
-  page.get("list").listeners.get("dblclick")?.({ target });
+  // A browser sends both clicks of a double click before the double click.
+  page.get("list").listeners.get("click")?.({ target, detail: 1 });
+  page.get("list").listeners.get("click")?.({ target, detail: 2 });
+  page.get("list").listeners.get("dblclick")?.({ target, detail: 2 });
   assert.deepEqual(page.sent.slice(before), [{ type: "open", how: "here", index: 1, version: 4 }]);
   // The arrows still only move the highlight.
   page.press("ArrowDown");
