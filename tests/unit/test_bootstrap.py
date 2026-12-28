@@ -4026,9 +4026,10 @@ class TestTheStartOfTheDaemon:
 
     @pytest.mark.parametrize("value", ["false", '"Never"', '"off"', "0"])
     def test_a_word_that_ish_does_not_know_starts_none(
-        self, build_starter, did, value: str
+        self, build_starter, did, monkeypatch, value: str
     ) -> None:
         """A person who writes ``daemon = false`` wants no daemon."""
+        monkeypatch.delenv("ISH_DAEMON")
         user_config_path().parent.mkdir(parents=True, exist_ok=True)
         user_config_path().write_text(f"daemon = {value}")
         with pytest.raises(ConfigError, match="It takes auto or never"):

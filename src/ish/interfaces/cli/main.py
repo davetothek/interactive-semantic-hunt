@@ -17,8 +17,10 @@ from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
 from ish.application.answer import FOLLOWING, Answer, AnswerStep
-from ish.application.ports.vector_store import LockFailed, StoreUnreadable
-from ish.application.refresh import told
+from ish.application.division import IndexLeft
+from ish.application.ports.daemon import NoDaemon
+from ish.application.ports.vector_store import LockFailed, StoreBusy, StoreUnreadable
+from ish.application.refresh import NotRefreshed, told
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli import actions
@@ -681,56 +683,62 @@ def _print_selection(chunk: Chunk, now: Opened) -> int:
     return 0
 
 
+def _refresh_all(ish: Ish) -> int:
+    """Refresh each index of the path behind the progress line. Return the chunks."""
+    cap_blas_threads()
+    line = ProgressLine()
+    try:
+        return ish.index(on_progress=line.show)
+    finally:
+        line.clear()
+
+
 def _run_index(args: CliArgs) -> int:
     """Build or refresh the index of the path, and say how many chunks it holds.
 
-    Name ``ish-daemon`` when it keeps the tree. It does the work then, and
-    the count is what it has stored so far. For a folder inside an indexed
-    tree, say which tree holds its files, or that the index leaves them out.
-    A folder with indexes below it alone gets none of its own, so say that
-    this run refreshed nothing.
+    For a folder inside an indexed tree, say which tree holds its files, or
+    that the index leaves them out. A folder with indexes below it alone gets
+    none of its own, so say which ones this run refreshed.
     """
-    cap_blas_threads()
-    line = ProgressLine()
-    with Ish(args.path, settings=args.settings, flags=args.overrides) as ish:
-        held = ish.index(on_progress=line.show)
-        line.clear()
-        kept = ish.kept_by()
+    # The count reads the indexes after their refresh, as --refresh says.
+    settings = replace(args.settings, refresh=True)
+    with Ish(args.path, settings=settings, flags=args.overrides) as ish:
+        held = _refresh_all(ish)
         owner, below, left_out = ish.owner, ish.read_below(), ish.left_out()
     _say_left_out(left_out)
     if owner != ish.path and left_out is None:
         shown = plain_line(f"The index of {owner} holds {ish.path}.")
         print(shown, file=sys.stderr)
     chunks = f"{held} chunk" if held == 1 else f"{held} chunks"
-    if kept is not None:
-        doing = f", {kept.refreshing}" if kept.refreshing else ""
-        print(
-            plain_line(
-                f"ish-daemon {kept.pid} keeps {kept.tree} current{doing}. "
-                f"The index holds {chunks}."
-            ),
-            file=sys.stderr,
-        )
-        for tree in kept.left:
-            if args.path.resolve() in tree.parents:
-                log.warning(
-                    "ish-daemon %d leaves the index of %s as it is. "
-                    "Run: ish --refresh %s",
-                    kept.pid,
-                    tree,
-                    tree,
-                )
-        return 0
     said = f"The index of {owner} holds {chunks}."
     if below:
         indexes = "1 index" if len(below) == 1 else f"{len(below)} indexes"
         said = (
-            f"{owner} has no index of its own, so ish index refreshed nothing. "
-            f"A search of it reads the {indexes} below it, with {chunks}. "
-            f"To refresh what it reads, run: ish --refresh {owner}"
+            f"{owner} has no index of its own. A search of it reads the {indexes} "
+            f"below it, with {chunks}."
         )
     print(plain_line(said), file=sys.stderr)
     return 0
+
+
+def _refresh_first(args: CliArgs) -> bool:
+    """Do what ``--refresh`` asks before the rest of the line.
+
+    Return False when the index stays as it is, and warn. The rest of the line
+    still reads it. With no daemon and no ``--here``, stop the line.
+    """
+    with Ish(args.path, settings=args.settings, flags=args.overrides) as ish:
+        try:
+            _refresh_all(ish)
+        except IndexLeft as exc:
+            log.log(logging.INFO if told(exc) else logging.WARNING, "%s", exc)
+        except NotRefreshed as exc:
+            if isinstance(exc.__cause__, NoDaemon):
+                raise
+            log.log(logging.INFO if exc.said else logging.WARNING, "%s", exc)
+        else:
+            return True
+    return False
 
 
 def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -> int:
@@ -830,7 +838,7 @@ def _run_forget(args: CliArgs) -> int:
     """
     try:
         removed = Ish(args.path, settings=args.settings).forget()
-    except (LookupError, LockFailed) as exc:
+    except (LookupError, LockFailed, StoreBusy) as exc:
         log.error("%s", exc)
         return 1
     for tree, files in removed.items():
@@ -925,14 +933,9 @@ def main(argv: list[str] | None = None) -> int:
             log.error("Path does not exist: %s", args.path)
             return 1
         args = replace(args, path=located)
-        if args.settings.refresh:
-            cap_blas_threads()
-            line = ProgressLine()
-            with Ish(args.path, settings=args.settings, flags=args.overrides) as ish:
-                ish.refresh_all(line.show)
-            line.clear()
         if args.command == INDEX:
             return _run_index(args)
+        refreshed = not args.settings.refresh or _refresh_first(args)
         if args.command == CHAT:
             return _run_chat(args)
         if args.command == LIST and args.listed != LISTED[0]:
@@ -943,10 +946,13 @@ def main(argv: list[str] | None = None) -> int:
             return _run_query(args)
         if args.interactive:
             return _run_tui(args)
-        return _run_scan(args)
-    except StoreUnreadable as exc:
+        # A line that only lists files can be there for its refresh alone.
+        return _run_scan(args) or int(not refreshed)
+    except (IndexLeft, StoreUnreadable) as exc:
         # The refresh of this line can have said it.
         log.log(logging.INFO if told(exc) else logging.ERROR, "%s", exc)
+    except NotRefreshed as exc:
+        log.log(logging.INFO if exc.said else logging.ERROR, "%s", exc)
     except Exception as exc:
         log.error("%s", exc)
         log.debug("Traceback:", exc_info=True)

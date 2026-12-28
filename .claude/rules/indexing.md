@@ -195,7 +195,7 @@ paths:
   `sqlite/_lock.py`, the one place that locks. The store in memory locks
   nothing.
 - A held lock raises `StoreBusy`. Only a caller that passes `wait` waits:
-  `Ish.index()`, `Ish.refresh_all()`, `Ish.forget()`, and `Ish.sweep()`.
+  `Ish.index()`, `Ish.forget()`, and `Ish.sweep()`.
   The window calls `Ish.index(wait=False)`. Every other
   refresh leaves the index out, logs the text of the error at INFO, and
   reads what is stored. It is no failed refresh.

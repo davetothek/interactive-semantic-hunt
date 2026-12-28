@@ -9,6 +9,7 @@ from ish.application import refresh
 from ish.application.division import IndexLeft
 from ish.application.files import Files
 from ish.application.ports.embedder import ModelUnavailable
+from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.vector_store import (
     LockFailed,
@@ -23,6 +24,7 @@ from ish.application.refresh import (
     Misconfigured,
     next_look,
     plan,
+    refresh_tree,
     refresh_trees,
 )
 from ish.application.search import OPENS
@@ -210,6 +212,30 @@ class TestPlan:
             create=False,
         )
         assert trees == [BASE.parent.parent, SPECS]
+
+    @pytest.mark.parametrize(
+        ("above", "create", "visited"),
+        [
+            ([], True, [REPO, REPO / "a"]),
+            ([], False, [REPO / "a"]),
+            ([REPO.parent], True, [REPO.parent, REPO / "a"]),
+        ],
+        ids=["build", "read", "above"],
+    )
+    def test_the_whole_folder_needs_the_index_of_its_owner(
+        self, above: list[Path], create: bool, visited: list[Path]
+    ) -> None:
+        trees, _ = plan(
+            FakeCatalog(*map(at, above), at(REPO / "a")),
+            REPO,
+            Files(),
+            Asked(),
+            no_config,
+            checkouts=False,
+            create=create,
+            whole=True,
+        )
+        assert trees == visited
 
     def test_a_folder_that_has_an_index_keeps_it(self) -> None:
         trees, _ = plan(
@@ -423,7 +449,8 @@ class TestRefreshTrees:
             done = refresh_trees(trees, {}, Files(), opener, steps.append)
             assert done == [REPO / "b"]
         assert _left_out(steps) == [(REPO / "a", FAILED)] * 2
-        assert not any(step.left for step in steps)
+        whys = [step.left for step in steps if step.left]
+        assert whys == [{REPO / "a": "The index a is damaged."}] * 2
         assert caplog.text.count("The index a is damaged.") == 1
 
     def test_the_folders_of_one_index_warn_once(self, caplog) -> None:
@@ -459,6 +486,15 @@ class TestRefreshTrees:
         assert _left_out(steps) == [(SPECS, FAILED), (BASE / "sys", FAILED)]
         assert caplog.text.count("Cannot refresh svn+https://") == 2
         assert opener.searches[BASE / "sys"].closed
+
+    def test_the_reason_holds_no_password(self) -> None:
+        """The program that asked for the refresh shows the reason to a person."""
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        opener = Opener(specs=OSError("No reply of https://me:hunter2@host/repo"))
+        steps: list[Progress] = []
+        refresh_trees([SPECS], {}, files, opener, steps.append)
+        (why,) = [step.left for step in steps if step.left_out]
+        assert why == {SPECS: "No reply of https://host/repo"}
 
     def test_a_server_that_fills_the_memory_stops_its_tree_alone(self, caplog) -> None:
         """A MemoryError ended the refresh, so no tree after it came up to date."""
@@ -537,6 +573,32 @@ class TestRefreshTrees:
         with pytest.raises(ModelUnavailable, match="no such model"):
             refresh_trees([REPO / "a"], {}, Files(), opener)
         assert opener.searches[REPO / "a"].closed
+
+    @pytest.mark.parametrize(
+        "error",
+        [FileSourceError("down"), ModelUnavailable("gone")],
+        ids=["server", "model"],
+    )
+    def test_a_caller_with_one_tree_gets_the_error_itself(
+        self, error: Exception
+    ) -> None:
+        """The type says that a model or a server failed. A step holds a text alone."""
+        files = Files({SPECS: FakeSource()}, base=BASE)
+        opener = Opener(specs=error)
+
+        def visit(*raises: type[Exception]) -> Progress | None:
+            return refresh_tree(
+                SPECS,
+                files,
+                lambda: opener(SPECS, None),
+                lambda _step: None,
+                raises=raises,
+            )
+
+        with pytest.raises(type(error)):
+            visit(ModelUnavailable, FileSourceError)
+        left = visit()
+        assert left is not None and left.stage == FAILED
 
     def test_an_index_that_does_not_lock_warns_once_until_it_locks(
         self, caplog

@@ -426,7 +426,7 @@ class TestAFailure:
         kept.leaves(ONE, Progress(LEFT, left={ONE: "a newer ish"}))
         kept.work()
         assert kept.state().problem == Problem(
-            ProblemKind.OTHER, {"said": "a newer ish"}
+            ProblemKind.LEFT, {"said": "a newer ish"}
         )
         assert kept.state().checked is None
 

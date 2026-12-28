@@ -22,11 +22,19 @@ chunks it holds:
 ish index project/docs
 ```
 
+The [ish daemon](#keep-the-index-current) does the work, and `ish index` shows its
+progress. It [starts a daemon](#when-ish-starts-the-daemon) when none runs.
+
 In a folder of a tree that has an index, `ish index` brings the index of that
 tree up to date. The folder gets no index of its own. When that index holds
-nothing of the folder, `ish index` says so. In a folder with no index and with
-indexes below it, `ish index` refreshes nothing and names `ish --refresh`, which
-refreshes the indexes below.
+nothing of the folder, `ish index` says so. A folder with no index and with
+indexes below it gets none either. `ish index` there refreshes the indexes below.
+With `--no-federate`, a search reads no index below its path, so `ish index` then
+also builds the index of the folder.
+
+`ish index` refreshes each index at or below the path, and each place and tree of
+`sources`. It warns of each one that stays as it is. The exit code is 1 when the
+index of the path stays as it is, or when no index got a refresh.
 
 Each index records the tree it was built from, so searching a directory also
 searches every index below it. Index the parts of a large project separately and
@@ -52,6 +60,35 @@ only the index of the exact path.
 A search needs no right to write the directory of the index. A search of the tree
 itself tries to refresh the index first. When it may not write there, it warns,
 and answers from what is stored. `ish index` stops with an error.
+
+### Who does the work
+
+| Command | Where the refresh runs |
+|---|---|
+| `ish index PATH`, `ish --refresh`, Refresh and Build in the window, `Ish.index()` | in the ish daemon |
+| `ish index --here PATH`, `Ish.index(here=True)` | in the process of the command |
+| each command with `--no-cache` | in the process of the command, and the index stays in memory |
+
+Ctrl+c ends `ish index`, and not the refresh in the daemon. The command says so and
+exits with 130. The next `ish index` of the tree shows the rest of the work. To
+stop the refresh too, run `ish daemon stop`. Each file that it wrote stays.
+
+When the daemon dies during the work, ish starts another one and asks again, once.
+After a second time it ends with an error that names the log of the daemon.
+
+When no daemon can start, such as with `daemon = "never"`, `ish index` ends with
+exit 1 and names `ish index --here`. ish refuses `--here` while a daemon answers
+that writes the same index directory.
+
+The daemon reads the config files alone. ish names each option of the line or of the
+environment that does not reach it, such as `--ollama-host`. The daemon keeps the
+[environment that it started with](#when-ish-starts-the-daemon), such as
+`OLLAMA_HOST`. After you correct such a variable, run `ish daemon restart`. With the
+service, set `ollama_host` in your config file.
+
+The daemon writes the warnings of a run about files, such as one that it cannot
+parse, to its log, which `ish daemon status` names. To see them on the terminal, run
+`ish index --here`.
 
 ## How old an index is
 
@@ -94,7 +131,7 @@ writes it. Only one program writes it. The others do one of these:
 | The picker, a chat, the window | It reads what is stored at once. Behind that, it looks again each second, and refreshes when the other program ends. The status line says that it waits. |
 | `ish-mcp`, `ish-daemon` | It leaves the index out of that round and refreshes the others. It looks again after 1 s, then after 2 s, 4 s, and so on, up to `refresh_seconds`, or 30 s when that is 0. `index_status` of `ish-mcp` says that it waits. |
 | Refresh in the window | It waits behind the window and says so, and then refreshes the index. The window stays in use. To open another tree ends the wait of the open tree. To open, remove, or delete a tree of the list ends the wait of that tree. |
-| `ish index`, `ish --refresh` | It waits, says so, and then refreshes the index. When a `--forget` came first, it builds the index again. |
+| `ish index`, `ish --refresh` | It asks the daemon, which refreshes an index once for all who ask. When a program beside the daemon writes the index, it waits, says so, and asks again. When a `--forget` came first, it builds the index again. |
 | `ish --forget`, `ish --sweep` | It waits, says so, and then does its work. `--sweep` waits for each index of the repository. The first refresh of a new index of the repository waits for a sweep. |
 | Delete the index in the window | It deletes nothing and says who writes the index. |
 
@@ -152,9 +189,8 @@ start it again.
 
 To give the files of an index to the older ish all the same, run
 `ish index --reindex PATH` with it. The newer ish then divides them again on its
-next refresh. For a tree on a server, run `ish --refresh --reindex PATH`. The
-command leaves the work to an `ish-daemon` that keeps the tree. So stop an
-`ish-daemon` of the newer ish first. `--reindex` does not take an index that
+next refresh. While a daemon of the newer ish runs, it does the work, and divides
+the files as the newer ish does. So stop it first. `--reindex` does not take an index that
 needs a package, and cannot take one whose tables are too new. To use the older
 ish there, delete the index with `ish --forget PATH`, and build it again with
 `ish index PATH`.
@@ -213,9 +249,9 @@ restart. The daemon refreshes a new path as soon as a child is free, and keeps t
 others as they are. It stops a refresh that only a removed path needs. With an empty list it says how to add a path, waits for one, and
 [ends after an hour with no use](#when-the-daemon-ends-by-itself).
 
-To delete an index too, wait until the daemon has read the list after
-`ish unwatch PATH`, then run `ish --forget PATH`. Before that, the daemon can build
-the deleted index again.
+To delete an index too, run `ish --forget PATH` after `ish unwatch PATH`.
+`--forget` refuses the index of a path in the list, because the daemon builds it
+again. It tells a daemon that runs to stop its use of the index, and then deletes it.
 
 The list is `watch_trees` in the config file of the user. You can write it there
 yourself, and `ish watch` keeps your comments. The exception is a comment line
@@ -243,9 +279,7 @@ paths, and `ish watch PATH` and `ish unwatch PATH` change nothing and say so. A
 daemon with the variable keeps those paths until it stops.
 
 To refresh a tree once, such as in a cron job or a hook, run `ish index PATH`.
-To refresh each index below a path too, and its trees on a server, run
-`ish --refresh PATH`. Both wait for another program that refreshes the index.
-While a daemon keeps the tree, they ask the daemon and do not wait.
+It returns after the refresh, also when the daemon keeps the tree.
 
 One daemon keeps all trees, with
 [at most two refreshes at a time](#long-refreshes-and-files-that-stop-one). A second `ish daemon` of
@@ -278,14 +312,11 @@ index to the daemon, so such an index can miss your last edits. The last refresh
 that `ish service` and `ish doctor` show is the one of the index that waits
 longest.
 
-The daemon builds no new index below a path, and none for a new worktree. While
-it keeps the path, `ish index` leaves such a folder to the daemon and builds none
-either. To add one, stop the daemon, build the index, and start the daemon again:
+The daemon builds no new index below a path by itself, and none for a new worktree.
+To add one, run `ish index` there. The daemon builds it, and keeps it with the others:
 
 ```sh
-ish service stop
 ish index ~/src/specs/new
-ish service start
 ```
 
 The daemon refreshes each index in a child process. The child leaves after a
@@ -337,8 +368,9 @@ when each new version of one file ends the parser.
 
 ### When ish starts the daemon
 
-`ish daemon restart` starts the daemon in the background, also when none runs. No
-search and no window starts one. When the [service](#run-it-as-a-service) is
+`ish index`, `ish --refresh`, and Refresh and Build in the window start the daemon
+in the background when none runs. So does `ish daemon restart`. No search starts
+one. When the [service](#run-it-as-a-service) is
 installed, ish asks the system to start it. Without a service, or when the system
 does not start it, ish starts the daemon as a process of its own. That daemon
 outlives the terminal and the program that started it. On Windows a program can put
@@ -385,8 +417,8 @@ seconds stays, and the program names its process. With `daemon = "never"`, ish
 replaces none. `ish daemon status` and `ish daemon stop` replace none either, and
 `stop` ends a daemon of each version.
 
-No search and no window calls the daemon yet, so today no command of ish replaces a
-daemon in this way.
+`ish index`, `ish --refresh`, and Refresh and Build in the window call the daemon
+in this way. A search calls no daemon.
 
 A checkout of the source counts as the version that its last install wrote. Two
 checkouts with one version use the daemon that runs, whichever started it. To run

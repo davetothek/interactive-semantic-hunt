@@ -172,6 +172,28 @@ class TestAUse:
         assert beside == [[]]
 
 
+def test_a_tree_that_a_request_waits_for_is_one_of_the_states(kept: Kept) -> None:
+    """No plan means it yet, so ``ish daemon status`` did not show it."""
+    for tree in (ANY, TWO):
+        kept.indexer.plans[tree] = indexed(tree)
+    seen: list[list[TreeState]] = []
+
+    def during(_on_step) -> None:
+        kept.keeping.refresh([TWO])
+        kept.keeping.turn()
+        seen.append(kept.keeping.states())
+        seen.append(kept.keeping.states([TWO]))
+
+    kept.indexer.refreshes[ANY] = during
+    kept.keeping.refresh([ANY])
+    kept.work()
+    phases = [[(state.tree, state.phase) for state in states] for states in seen]
+    waits = (TWO, Phase.WAITING)
+    assert phases == [[(ANY, Phase.REFRESHING), waits], [waits]]
+    ends = [(state.tree, state.phase) for state in kept.keeping.states()]
+    assert ends == [(ANY, Phase.IDLE), (TWO, Phase.IDLE)]
+
+
 class TestTheEndOfAUse:
     def test_it_ends_the_rounds(self, kept: Kept) -> None:
         kept.indexer.plans[ANY] = indexed()

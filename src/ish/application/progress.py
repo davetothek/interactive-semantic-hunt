@@ -24,6 +24,8 @@ REFRESH = "refresh"
 """Starting on one tree of several."""
 WAIT = "wait"
 """Waiting for another program that writes the index."""
+QUEUED = "queued"
+"""Waiting for the daemon, which plans the refresh or does other work first."""
 HELD = "held"
 """Left an index as it is, because another program writes it."""
 FAILED = "failed"
@@ -39,8 +41,8 @@ class Progress:
     *done* and *total* count the unit the stage works in: files while
     reading, chunks while embedding. *tree* names the tree being
     refreshed when several are, with its position among them. *left* maps
-    the tree of each index that this ish must not write to the reason, for
-    the stage ``LEFT``. That tree can lie above *tree*.
+    the tree of each index that the refresh left as it is to the reason. For
+    the stage ``LEFT``, that tree can lie above *tree*.
     """
 
     stage: str
@@ -70,6 +72,8 @@ class Progress:
             )
         if self.stage in (WAIT, HELD):
             parts.append("Waiting for another ish program")
+        elif self.stage == QUEUED:
+            parts.append("Waiting for the ish daemon")
         elif self.stage == FAILED:
             parts.append("Cannot refresh the index")
         elif self.stage == LEFT:

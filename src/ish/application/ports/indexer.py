@@ -178,7 +178,9 @@ class Indexer(Protocol):
         """Return what a refresh of *path* means, or None when it is no directory.
 
         *create* and *checkouts* have the meaning that they have for
-        ``application.refresh.plan()``.
+        ``application.refresh.plan()``. Without *checkouts*, a program named *path*
+        itself. It can then be a file, and it gets an index of its own with
+        *create*, also beside the indexes below it.
         """
         ...
 

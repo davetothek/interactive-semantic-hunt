@@ -123,10 +123,10 @@ class TestASearchOfAParent:
         with Ish(parent) as ish:
             assert names(ish.search("one")) == {"one", "two"}
             write(tree, "three")
-            other("ish.index()")
+            other("ish.index(here=True)")
             assert names(ish.search("one")) == {"one", "two", "three"}
             (tree / "one.py").unlink()
-            other("ish.index(); ish.sweep()")
+            other("ish.index(here=True); ish.sweep()")
             assert names(ish.search("one")) == {"two", "three"}
             with closing(sqlite3.connect(index_of(tree))) as db:
                 db.execute("VACUUM")
@@ -134,7 +134,7 @@ class TestASearchOfAParent:
             other("ish.forget()")
             assert names(ish.search("one")) == {"two"}
             write(tree, "four")
-            other("ish.index()")
+            other("ish.index(here=True)")
             assert names(ish.search("one")) == {"two", "three", "four"}
 
     def test_an_index_that_names_no_tree_yet_is_read_once_it_does(self, parent) -> None:
@@ -222,7 +222,7 @@ class TestASearchOfAParent:
         matrix = index.with_name(index.name + MATRIX_SUFFIX)
         with Ish(parent / "one") as ish:
             write(parent / "one", "three")
-            assert ish.index() == 2
+            assert ish.refresh() == 2
             matrix.unlink()
             # A new index takes the search of the session out of use.
             (parent / "other").mkdir()
@@ -366,7 +366,7 @@ class TestARefreshThatMayNotWrite:
             with read_only(index_of(tree).parent):
                 assert names(ish.search("one")) == {"one"}
                 with pytest.raises(StoreUnwritable):
-                    ish.index()
+                    ish.index(here=True)
                 assert names(ish.search("one")) == {"one"}
             assert ish.index() == 2
             assert names(ish.search("one")) == {"one", "later"}
@@ -462,7 +462,7 @@ class TestARefreshThatMayNotWrite:
         write(tree / "sub", "deep")
         with read_only(index_of(tree).parent), Ish(tree / "sub") as ish:
             with pytest.raises(StoreUnwritable):
-                ish.index()
+                ish.index(here=True)
 
     def test_a_folder_reads_what_its_index_run_wrote(self, tree) -> None:
         """The run opens the index of the whole tree, beside the open search."""

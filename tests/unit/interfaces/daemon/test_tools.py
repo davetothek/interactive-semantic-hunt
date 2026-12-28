@@ -56,12 +56,12 @@ class TestWatch:
         talking.indexer.refreshes[ONE] = lambda on_step: on_step(left)
         program = talking.program()
         program.call("watch", trees=[str(ONE)])
-        problem = {"tree": str(ONE), "kind": "other", "text": "Cannot."}
+        problem = {"tree": str(ONE), "kind": "left", "text": "Cannot."}
         assert program.until(messages.PROBLEM) == problem
         # The reply tells another program of it.
         other = talking.program()
         (told,) = other.call("watch", trees=[str(ONE)])["trees"]
-        assert told["problem"] == {"kind": "other", "text": "Cannot."}
+        assert told["problem"] == {"kind": "left", "text": "Cannot."}
         for number in (1, 2):
             (state,) = talking.board.states([ONE])
             talking.board.post(replace(state, done=number))
@@ -258,6 +258,32 @@ class TestIndex:
         assert (state["checked"], state["problem"]) == (None, None)
         assert held.began.wait(SOON)
         held.goes_on.set()
+
+    @pytest.mark.parametrize(("seconds", "times"), [(SOON * 2, 1), (0.0, 3)])
+    def test_a_tree_waits_until_its_plan(
+        self, talking: Talking, monkeypatch, seconds: float, times: int
+    ) -> None:
+        """A program with no word could not tell that the daemon had its call.
+
+        The first word comes at once, and each later one says the same.
+        """
+        monkeypatch.setattr(tools, "PROGRESS_SECONDS", seconds)
+        talking.knows(ONE)
+        goes_on, plan = threading.Event(), talking.indexer.plan
+
+        def held(*given, **named):
+            assert goes_on.wait(SOON)
+            return plan(*given, **named)
+
+        monkeypatch.setattr(talking.indexer, "plan", held)
+        program = talking.program()
+        number = program.start("index", trees=[str(ONE)])
+        for _again in range(times):
+            state = state_of(program.until(messages.PROGRESS)["_meta"]["state"])
+            assert (state.tree, state.phase) == (ONE, Phase.WAITING)
+        goes_on.set()
+        (end,) = program.reply(number)["result"]["_meta"]["trees"]
+        assert (state_of(end).phase, state_of(end).problem) == (Phase.IDLE, None)
 
     def test_it_is_never_silent_for_long(self, talking: Talking, monkeypatch) -> None:
         monkeypatch.setattr(tools, "PROGRESS_SECONDS", 0.0)

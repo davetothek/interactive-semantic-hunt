@@ -121,7 +121,7 @@ def test_a_session_keeps_one_daemon_for_its_refreshes_and_its_queries(
 ) -> None:
     """A refresh reads the config files again, and the caller chose the daemon."""
     with Ish(tree, ollama_host=other.address) as session:
-        session.refresh_all()
+        session.index(here=True)
         assert other.asked == ["/api/embed"]
         session.search("first")
     assert other.asked == ["/api/embed", "/api/embed"]

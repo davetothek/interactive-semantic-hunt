@@ -100,12 +100,28 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   a line, or no fragment, is a text, which opens in a buffer, and any
   other fragment is a document, which goes to `vim.ui.open`. It keeps
   no list of extensions.
-- `Ish.index()` refreshes no tree on a server. Only `refresh_all()` and
-  `ish-daemon` ask a server.
+- `Ish.index()` alone refreshes an index because a person asked: `ish index`,
+  `--refresh`, and Refresh and Build of the window. The daemon does the work, for
+  each index at or below the path and for each source. With `here`, the
+  process does it, and never while a daemon answers that writes the same indexes.
+  `following.refreshed()` turns the states of the daemon into the steps of
+  `Progress`, and asks again while another program writes an index. The stage
+  `QUEUED` is a wait for the daemon, and `WAIT` is one for that program. An `index`
+  call gets its first message at once and one at least each 5 s. So ctrl+c and
+  the stop of a window know that the daemon has the work, and wait for no round.
+- `Ish.index()` raises the reason of the index of its path, and warns of the
+  others. A command that catches it prints one line. When a warning said it
+  before, the command prints none. The text names `ish daemon restart` for the
+  kinds `EMBEDDER` and `SOURCE` alone. `problem_of()` takes the kind from the type
+  of the error, so `refresh_index()` raises the error of a model or a server.
+- Before the files of an index go, `Ish.forget()` and `Ish.forget_own()` end its
+  use in the daemon. They refuse the index of a path in `watch_trees`.
+- A program that stays open makes its first call of `build_daemon()` as it starts,
+  so an update of the disk does not change its version. `ish gui` does so.
 - A read builds no index and writes no file for a tree with no index.
   Only `ish index`, `--refresh`, `ish-daemon`, the Refresh of the GUI,
-  and the `refresh_index` tool build one, through `Ish.index()`,
-  `Ish.refresh_all()`, or `bootstrap.refresh_indexes()`. A read calls
+  and the `refresh_index` tool build one, through `Ish.index()`
+  or `bootstrap.refresh_indexes()`. A read calls
   `Ish.refresh()`, which refreshes a stored index alone.
 - A read of a tree with no index shows the text of `Ish.no_index()`,
   which `application.freshness.no_index()` writes. No interface writes a
@@ -613,10 +629,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   does not wait for the round to reach the index.
 - The warning of a search of several indexes names only the trees that
   no server keeps, and stays quiet when every tree is kept.
-- A refresh nudges the server of each kept tree through
-  `Keepers.nudge()`, says so, and refreshes only the other trees:
-  `Ish.index()`, `Ish.refresh_all()` for `--refresh`, the
-  `refresh_index` tool, and the Refresh of the GUI. A read nudges
+- The `refresh_index` tool nudges the server of each kept tree through
+  `Keepers.nudge()`, says so, and refreshes only the other trees. `Ish.index()`
+  asks the daemon over its channel, and nudges nobody. A read nudges
   nothing. `IshTools` starts a watch thread only when a tree below the
   root is not kept, and each round skips the kept trees. The tree status
   of the GUI shows the same answer. `ish-daemon` nudges nobody. Editor clients know

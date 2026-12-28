@@ -10,7 +10,6 @@ import os
 import shlex
 import sqlite3
 import subprocess
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -35,6 +34,7 @@ from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 from tests.config_files import of_the_user
 from tests.kept_paths import KeptPaths
+from tests.local_daemon import another_process
 from tests.paused_refresh import StubEmbedder
 from tests.unit.application.fake_source import FakeSource
 from tests.unit.packages import forget_packages
@@ -221,6 +221,14 @@ class TestTheFilesThatANewerIshDivided:
         assert capsys.readouterr().err.count(told_of(divided)) == 1
         assert held(divided) == before
 
+    def test_a_search_goes_on_after_a_refresh_that_must_not_run(
+        self, divided, capsys
+    ) -> None:
+        assert main(["--refresh", "first", str(divided)]) == 0
+        shown = capsys.readouterr()
+        assert "first" in shown.out
+        assert shown.err.count(told_of(divided)) == 1
+
     def test_a_marked_build_that_must_not_run_is_no_failed_refresh(
         self, divided
     ) -> None:
@@ -332,20 +340,19 @@ class TestAServerThatLeavesTheIndex:
         """A live server of this ish, which another program asks as a newer one."""
         monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
         keeper = KeptPaths(divided)
-        assert keeper.refresh() is False
+        with another_process():
+            assert keeper.refresh() is False
         monkeypatch.setattr(bootstrap, "CHUNKING_VERSION", NEWER)
         return keeper
 
     @pytest.mark.parametrize("folder", ["", "sub"])
-    def test_a_newer_client_refreshes_the_index_itself(
-        self, divided, older, folder
-    ) -> None:
+    def test_a_newer_client_refreshes_the_index(self, divided, older, folder) -> None:
         (divided / "sub").mkdir()
         with Ish(divided / folder) as ish:
             assert ish.kept_by() is None
             assert ish.keepers().unkept
             # The refresh of a folder is one of its owner.
-            assert ish.refresh_all() == [divided]
+            assert ish.index() == 2
         with Ish(divided) as ish:
             assert names(ish.search("second")) == {"first", "second"}
 
@@ -511,21 +518,16 @@ class TestAServerThatLeavesTheIndex:
         with Ish(divided) as ish:
             assert ish.kept_by() is not None
 
-    def test_the_build_of_a_parent_names_what_the_server_leaves(
-        self, tmp_path, divided, monkeypatch, capsys
+    def test_the_build_of_a_parent_names_what_the_daemon_leaves(
+        self, tmp_path, divided, capsys
     ) -> None:
-        monkeypatch.setattr(heartbeat, "alive", lambda pid: True)
-        status = heartbeat.Status(
-            tree=tmp_path, pid=7, updated=time.time(), left={divided: "why"}
-        )
-        heartbeat.write(
-            heartbeat.status_for(tmp_path),
-            replace(status, index=bootstrap.index_dir(Settings())),
-        )
+        assert main(["index", str(tmp_path)]) == 1
+        assert capsys.readouterr().err.count(told_of(divided)) == 1
+        write(tmp_path / "other", "alone")
+        with Ish(tmp_path / "other") as ish:
+            ish.index()
         assert main(["index", str(tmp_path)]) == 0
-        said = capsys.readouterr().err
-        assert f"ish-daemon 7 leaves the index of {divided} as it is." in said
-        assert f"Run: ish --refresh {divided}" in said
+        assert capsys.readouterr().err.count(told_of(divided)) == 1
         assert main(["index", str(divided)]) == 1
 
     def test_the_doctor_names_the_reason_and_the_restart(self, divided, older) -> None:

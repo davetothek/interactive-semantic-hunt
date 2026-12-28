@@ -61,7 +61,7 @@ that concerns your machine, and not the one tree, is yours too:
 | option | what the tree would choose |
 |---|---|
 | `editor`, `claude_command` | the program that ish starts |
-| `forget`, `sweep`, `refresh`, `reindex` | to delete an index, or to embed it again, on a plain query |
+| `forget`, `sweep`, `refresh`, `reindex`, `here` | to delete an index, to embed it again, or to pass by the ish daemon, on a plain query |
 | `remote`, `remotes`, `sources`, `source_include`, `source_exclude`, `source_about`, `source_credit` | the server that gets your token or your credentials, what ish reads from it, and what ish says of it |
 | `prompt_dir`, `answer_notes`, `rerank_notes` | what the model is told |
 | `language_model`, `allowed_language_models`, `answer_model`, `rerank_model`, `check_model`, `claude_fallback_model` | the model that gets the text of the tree |
@@ -771,8 +771,8 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
   rules of the repository then hide no file from that index.
 - A folder with no index of its own can have indexes both above and below it. A
   search of the folder reads the ones below, unless `federate = false`. `ish
-  index` there refreshes nothing and says so. `ish --refresh FOLDER` refreshes
-  the indexes below.
+  index` there refreshes the indexes below, and says so. With `federate = false`, it
+  also builds an index of the folder.
 - A folder that has an index of its own from an earlier release keeps it. Its own
   config files decide it, and a refresh of either tree leaves the other as it
   is. A search of the tree above reads each text with the config files of the

@@ -309,6 +309,7 @@ class TestTheRealDaemon:
         self, real, build_starter, monkeypatch, capsys
     ) -> None:
         monkeypatch.setattr(bootstrap, "build_starter", build_starter)
+        monkeypatch.delenv("ISH_DAEMON")
         assert program.main(["restart"]) == 0
         first = real().pid
         said = f"An ish daemon runs now (process {first}). See: ish daemon status\n"

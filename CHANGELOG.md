@@ -55,9 +55,35 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `checked`, and the warning of a search over several indexes gives the age of
   the oldest. An index with no such time shows `not on record`. `Ish.checks()`
   gives the times to a Python program.
+- `ish index --here` and `Ish.index(here=True)` refresh the index in their own
+  process. ish refuses that while a daemon answers that writes the same indexes.
 
 ### Changed
 
+- `ish index`, `ish --refresh`, and Refresh and Build in the window run in the
+  `ish daemon`, and start one when none runs. They show its progress. Ctrl+c ends
+  the command alone, and the daemon goes on. When no daemon can start, they name
+  `ish index --here`. In a script or a container that wants no daemon, run
+  `ish index --here`.
+- `ish index PATH` does what `ish --refresh PATH` does: it refreshes each index at or
+  below the path, and each place and tree of `sources`. It waits for the refresh of a
+  tree that a daemon keeps, and gives the count after it. Before, it asked the
+  daemon and gave the old count. With `--no-federate`, both also build the index of a
+  folder that has indexes below it.
+- `ish index` and `--refresh` give the reason of an index that stays as it is. The
+  exit code is 1 when that is the index of the path, or when no index got a
+  refresh. When the daemon cannot use the model, or cannot read a tree on a server,
+  they also name `ish daemon restart`, because the daemon keeps the environment that
+  it started with. `--refresh` before a search warns, and the search goes on.
+- The log of the daemon has the warnings of a run about files, such as one that no
+  parser can read. `ish index --here` shows them on the terminal.
+- `--ollama-host`, `--ollama-pull`, and their variables do not reach the daemon.
+  `ish index` and `--refresh` say so, and name the config file of the user.
+- `ish --forget`, and the delete of an index in the window, refuse a path that
+  `ish watch` lists, and name `ish unwatch`. For any other index they end its use in
+  the daemon first.
+- `Ish.index()` replaces `Ish.refresh_all()`, and returns the number of chunks. It
+  raises `NotRefreshed` when the index of the path stays as it is.
 - `watch_trees` replaces `serve_trees`, and `ISH_WATCH_TREES` replaces
   `ISH_SERVE_TREES`. Write the new name in your config file, or run
   `ish watch PATH` for each folder. ish warns of the old name as an unknown
@@ -71,8 +97,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   to run in place of each old command:
   - `ish serve PATH`: `ish watch PATH` once, then `ish daemon`. A container can
     run `ISH_WATCH_TREES=PATH ish daemon`.
-  - `ish serve --once PATH`: `ish index PATH`, or `ish --refresh PATH` for each
-    index below it and its trees on a server.
+  - `ish serve --once PATH`: `ish index PATH`.
   - the service: `ish install service`, once after the update. The service of
     an earlier release ends with an error until then, and each client refreshes
     what it reads. The command removes the old service and installs the new one,
@@ -134,8 +159,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   reads the index of the tree above.
 - A model that this machine cannot get stops the refresh of its own tree alone,
   in a refresh of several trees.
-- `ish index` in a folder with no index, and with indexes below it, says that it
-  refreshed nothing. Before, it gave the count of the indexes below alone.
 - A search with `--refresh` reads what that refresh stored, and refreshes
   nothing itself. A chat that you open from the picker still refreshes the tree.
 - ish names an unknown option of a config file once in a process. Before,

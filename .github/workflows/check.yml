@@ -101,6 +101,7 @@ jobs:
         run: >-
           uv run --python 3.12 pytest --no-cov -v
           tests/integration/test_daemon_commands.py
+          tests/integration/test_index_by_daemon.py
         timeout-minutes: 10
 
       - name: Run the installed commands
