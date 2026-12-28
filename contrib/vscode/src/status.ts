@@ -61,6 +61,14 @@ export function statusView(state: IndexState | undefined, side: string): StatusV
       level: "ok",
     };
   }
+  if (!state.chunks && state.leftOut !== undefined) {
+    // The tree has an index, and this ish cannot read it as it is.
+    return {
+      text: `$(warning) ish · index not read · ${side}`,
+      tooltip: `ish: ${state.leftOut} ${CLICK}`,
+      level: "warn",
+    };
+  }
   if (!state.chunks) {
     return {
       text: `$(warning) ish · no index · ${side}`,

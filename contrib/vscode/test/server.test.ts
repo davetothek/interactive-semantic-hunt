@@ -338,6 +338,11 @@ test("an idle status has no refreshing field", () => {
   assert.deepEqual(state, { chunks: 7 });
 });
 
+test("a status says why a search leaves an index out", () => {
+  const text = "Index for x\n  refreshing: no\n  left out : An older ish wrote it.\n  chunks   : 0\n";
+  assert.deepEqual(parseStatus(text), { chunks: 0, leftOut: "An older ish wrote it." });
+});
+
 test("a status with nothing readable is empty", () => {
   assert.deepEqual(parseStatus("garbage"), {});
 });

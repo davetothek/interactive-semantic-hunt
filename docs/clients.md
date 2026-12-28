@@ -575,8 +575,8 @@ next minute, each poll gives the same `problem` and asks nobody. That time ends 
 when a `refresh_index` gets an answer or another daemon starts.
 
 `chunks   :` does not count an index with the tables of an older ish, and a line
-`left out :` says why. The status bar of VS Code can then say that the tree has no
-index. A search or a `refresh_index` has the daemon convert the index.
+`left out :` says why. The status bar of VS Code shows that text. A search or a
+`refresh_index` has the daemon convert the index.
 
 With `no_cache`, the index is in the memory of the server, and no daemon reads
 it. A call then looks for changed files first, when the last look is older than
