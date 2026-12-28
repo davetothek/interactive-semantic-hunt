@@ -17,7 +17,6 @@ from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import (
     Collapsible,
-    Input,
     Markdown,
     OptionList,
     SelectionList,
@@ -47,6 +46,7 @@ from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
 from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
+from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.source import Source
 from ish.settings import EditorOfTheLine, Settings, user_config_path
 from tests.unit.interfaces import copy_rule
@@ -176,11 +176,11 @@ class TestCommands:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
-                app.query_one("#question", Input).value = "/later"
+                app.query_one("#question", QuestionField).value = "/later"
                 await pilot.press("enter")
-                app.query_one("#question", Input).value = "  "
+                app.query_one("#question", QuestionField).value = "  "
                 await pilot.press("enter")
-                app.query_one("#question", Input).value = "/new"
+                app.query_one("#question", QuestionField).value = "/new"
                 await pilot.press("enter")
                 await pilot.pause()
                 assert replies(app) == []
@@ -194,7 +194,7 @@ class TestCommands:
         async def body() -> None:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
-                app.query_one("#question", Input).value = typed
+                app.query_one("#question", QuestionField).value = typed
                 await pilot.press("enter")
                 await pilot.pause()
             assert app.return_code == 0
@@ -204,7 +204,7 @@ class TestCommands:
 
 async def typed(app: ChatApp, pilot, line: str) -> None:
     """Send *line*, a command that writes no reply, and let the window settle."""
-    app.query_one("#question", Input).value = line
+    app.query_one("#question", QuestionField).value = line
     await pilot.press("enter")
     await pilot.pause()
 
@@ -301,7 +301,7 @@ class TestSteering:
                 session.failure = RuntimeError("The server is down.")
                 await ask(app, pilot, "secnd", 2)
                 await typed(app, pilot, "/edit")
-                assert app.query_one("#question", Input).value == "secnd"
+                assert app.query_one("#question", QuestionField).value == "secnd"
                 await ask(app, pilot, "second", 2)
                 await pilot.pause()
                 assert [t.question for t in app.conversation.chat.turns] == [
@@ -329,7 +329,7 @@ class TestSteering:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "what does the watchdog doo", 1)
                 await typed(app, pilot, "/edit")
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 assert field.value == "what does the watchdog doo"
                 assert app.editing
                 await ask(app, pilot, "what does the watchdog do", 1)
@@ -351,7 +351,7 @@ class TestSteering:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 await typed(app, pilot, "/edit")
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 if cancel == "enter":
                     field.value = ""
                 await pilot.press(cancel)
@@ -382,7 +382,7 @@ class TestSteering:
             async with app.run_test() as pilot:
                 await typed(app, pilot, "/edit")
                 assert not app.editing
-                assert app.query_one("#question", Input).value == ""
+                assert app.query_one("#question", QuestionField).value == ""
 
         run(body)
 
@@ -834,7 +834,7 @@ class TestOpen:
                     await asyncio.sleep(0.01)
                 # The read waits, and the chat still takes a key.
                 await pilot.press("x")
-                assert app.query_one("#question", Input).value == "x"
+                assert app.query_one("#question", QuestionField).value == "x"
                 assert editor.calls == []
                 go.set()
                 await app.workers.wait_for_complete(
@@ -1523,7 +1523,7 @@ class TestTheWindowWhileAnAnswerGathers:
         async def body() -> None:
             app = ChatApp(session)
             async with app.run_test(size=(100, 30)) as pilot:
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 field.value = "why?"
                 await pilot.press("enter")
                 await pilot.pause()
@@ -1559,14 +1559,14 @@ class TestTheWindowWhileAnAnswerGathers:
         run(body)
 
     def test_ctrl_c_with_text_selected_copies_it_and_the_chat_goes_on(self) -> None:
-        from textual.widgets.input import Selection
+        from textual.widgets.text_area import Selection
 
         async def body() -> None:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 field.value = "watchdog"
-                field.selection = Selection(0, 5)
+                field.selection = Selection((0, 0), (0, 5))
                 await pilot.press("ctrl+c")
                 await pilot.pause()
                 assert app.is_running
@@ -1582,9 +1582,9 @@ class TestTheWindowWhileAnAnswerGathers:
         async def body() -> None:
             app = ChatApp(session)
             async with app.run_test() as pilot:
-                app.query_one("#question", Input).value = "why?"
+                app.query_one("#question", QuestionField).value = "why?"
                 await pilot.press("enter")
-                app.query_one("#question", Input).value = "/quit"
+                app.query_one("#question", QuestionField).value = "/quit"
                 await pilot.press("enter")
                 await pilot.pause()
             gate.set()
@@ -1605,19 +1605,19 @@ class TestKeptChats:
             app = ChatApp(session)
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
-                app.query_one("#question", Input).value = "/chats"
+                app.query_one("#question", QuestionField).value = "/chats"
                 await pilot.press("enter")
                 await pilot.pause()
                 assert any(
                     "1 question  why?" in line for line in lines(app, ".question")
                 )
-                app.query_one("#question", Input).value = "/resume 1"
+                app.query_one("#question", QuestionField).value = "/resume 1"
                 await pilot.press("enter")
                 await pilot.pause()
                 assert len(replies(app)) == 1
                 assert app.conversation.chat is not None
                 assert app.conversation.chat.id == store.chats()[0].id
-                app.query_one("#question", Input).value = "/resume 7"
+                app.query_one("#question", QuestionField).value = "/resume 7"
                 await pilot.press("enter")
                 await pilot.pause()
 
@@ -1648,7 +1648,7 @@ class TestKeptChats:
                 assert replies(app) == [reply_text(kept.turns[0].answer)]
                 assert "why?" in lines(app, ".question")
                 assert session.asked == []
-                app.query_one("#question", Input).value = "/more"
+                app.query_one("#question", QuestionField).value = "/more"
                 await pilot.press("enter")
                 for _ in range(100):
                     if "Ask a question to go on" in replies(app)[-1]:
@@ -1756,7 +1756,7 @@ class TestKeptChats:
         async def body() -> None:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
-                app.query_one("#question", Input).value = "/chats"
+                app.query_one("#question", QuestionField).value = "/chats"
                 await pilot.press("enter")
                 await pilot.pause()
                 assert "No chat of this tree is kept." in lines(app, ".question")
@@ -1821,7 +1821,7 @@ class TestCopyOfAReopenedChat:
             async with app.run_test(size=(120, 30)) as pilot:
                 if how == "/resume":
                     for line in ("/chats", "/resume 1"):
-                        app.query_one("#question", Input).value = line
+                        app.query_one("#question", QuestionField).value = line
                         await pilot.press("enter")
                         await pilot.pause()
                 elif how == "ctrl+l":
@@ -1893,7 +1893,7 @@ class TestTheStepsOfAReply:
         async def body() -> None:
             app = ChatApp(session)
             async with app.run_test() as pilot:
-                app.query_one("#question", Input).value = "why?"
+                app.query_one("#question", QuestionField).value = "why?"
                 await pilot.press("enter")
                 for _ in range(50):
                     await asyncio.sleep(0.05)
@@ -2715,7 +2715,7 @@ class TestTheListOfTheCommands:
                 await pilot.pause()
                 await pilot.press("slash", "t", "y")
                 await pilot.press("tab")
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 assert field.value == "/type "
                 assert field.has_focus
                 for _ in range(100):
@@ -2741,7 +2741,7 @@ class TestTheListOfTheCommands:
             app = ChatApp(Session())
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 await pilot.press("slash", "enter")
                 assert field.value == "/more"
                 field.value = ""
@@ -2814,7 +2814,7 @@ class TestTheListOfTheCommands:
                 await pilot.press("slash", "r")
                 await pilot.press("escape")
                 assert slashed(app) == []
-                field = app.query_one("#question", Input)
+                field = app.query_one("#question", QuestionField)
                 assert field.value == "/r"
                 assert field.has_focus
                 await pilot.press("e")
@@ -2853,10 +2853,10 @@ class TestTheListOfTheCommands:
             async with app.run_test() as pilot:
                 await ask(app, pilot, "why?", 1)
                 await pilot.press("up", "down")
-                assert app.query_one("#question", Input).value == ""
+                assert app.query_one("#question", QuestionField).value == ""
                 await pilot.press("tab")
                 # Tab moves the focus to the sources, as before.
-                assert not app.query_one("#question", Input).has_focus
+                assert not app.query_one("#question", QuestionField).has_focus
 
         run(body)
 
@@ -3119,7 +3119,7 @@ class TestTheChatStartsBeforeTheRefresh:
                 await ask(app, pilot, "what resets the board?", 1)
                 (reply,) = replies(app)
                 assert reply.endswith(f"> {REFRESHING}")
-                assert app.query_one("#question", Input).has_focus
+                assert app.query_one("#question", QuestionField).has_focus
 
         run(body)
 

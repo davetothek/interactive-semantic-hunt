@@ -134,7 +134,7 @@ Screen:ansi > .screen--selection {
 .field.server #prompt {
     color: $secondary;
 }
-.field Input, .field Input:focus {
+.field Input, .field Input:focus, .field TextArea, .field TextArea:focus {
     width: 1fr;
     height: 1;
     border: none;
@@ -334,30 +334,66 @@ def passes(key: str) -> bool:
     return key in PASSING or key.startswith("alt+") or function_key
 
 
-class ModalInput(Input):
-    """The query or the question field, which reads the normal mode of Vim.
+# The widget that a field adds the normal mode to, such as Input.
+_FIELD: Any = object
+
+
+class ModalField(_FIELD):
+    """What the query and the question field add to the widget that holds the text.
 
     In the insert mode, and under the keymap ``standard``, the field
-    types each key as an Input does. In the normal mode a key is a
+    types each key as its widget does. In the normal mode a key is a
     command: the field edits its text or runs its action, and types nothing. A key of
     ``PASSING``, such as an arrow or Enter, goes on to the bindings of
     the window, and the field drops every other key.
 
-    The field selects no text when it takes the focus. The next key
-    after a list closes adds to the typed text and does not replace it.
-
     The block that Textual draws is the cursor of the normal mode and of
     ``standard``. In the insert mode of ``vim`` the field draws none,
     because the cursor of the terminal shows there as a beam.
+
+    The window reads and writes ``value``, the text, and
+    ``cursor_position``, which counts its characters. ``beam_offset`` is the
+    cell of the screen where the next character goes.
+
+    A plain class, because Textual takes the CSS of a widget from the first
+    of its bases that is a widget.
+    """
+
+    def _beam(self) -> bool:
+        """Return True while the cursor of the field is a beam, not a block."""
+        return isinstance(self.app, Framed) and self.app.modes.inserts
+
+    def _normal(self) -> "Framed | None":
+        """Return the window while it is in the normal mode, or None."""
+        return in_normal_mode(self.app)
+
+    async def _on_key(self, event: events.Key) -> None:
+        app = self._normal()
+        if app is not None:
+            await app.read_normal(event, field=True)
+        if event.key == "enter":
+            # Enter goes on to the binding that sends. A widget of several
+            # lines types it, unless this prevents it.
+            event.prevent_default()
+
+    def on_paste(self, event: events.Paste) -> None:
+        # Textual calls the handler of the widget after this one, unless the
+        # normal mode prevents it.
+        event.stop()
+        if self._normal() is not None:
+            event.prevent_default()
+
+
+class ModalInput(ModalField, Input):
+    """A field of one line, such as the query of the picker.
+
+    The field selects no text when it takes the focus. The next key
+    after a list closes adds to the typed text and does not replace it.
     """
 
     def on_mount(self) -> None:
         """Keep the typed text apart from a selection at each focus."""
         self.select_on_focus = False
-
-    def _beam(self) -> bool:
-        """Return True while the cursor of the field is a beam, not a block."""
-        return isinstance(self.app, Framed) and self.app.modes.inserts
 
     def get_component_rich_style(
         self, *names: str, partial: bool = False, default: Style | None = None
@@ -384,22 +420,6 @@ class ModalInput(Input):
         typed = Text(self.value[: self.cursor_position])
         typed.expand_tabs()
         return Offset(left + typed.cell_len - self.scroll_offset.x, top)
-
-    def _normal(self) -> "Framed | None":
-        """Return the window while it is in the normal mode, or None."""
-        return in_normal_mode(self.app)
-
-    async def _on_key(self, event: events.Key) -> None:
-        app = self._normal()
-        if app is not None:
-            await app.read_normal(event, field=True)
-
-    def _on_paste(self, event: events.Paste) -> None:
-        # Textual calls the handler of Input after this one, unless the
-        # normal mode prevents it.
-        if self._normal() is not None:
-            event.stop()
-            event.prevent_default()
 
 
 @dataclass(frozen=True)
@@ -487,8 +507,10 @@ class Framed[R](App[R]):
     STANDARD_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
     VIM_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
 
-    # The field of the window, and the pane of its preview.
+    # The field of the window, whether it holds one line, and the pane of
+    # its preview.
     FIELD: ClassVar[str] = ""
+    SINGLE: ClassVar[bool] = True
     PREVIEW: ClassVar[str] = ""
 
     # The second pane, beside the first one or below it, and its share of
@@ -526,7 +548,7 @@ class Framed[R](App[R]):
         self._settings = settings
         # The settings that hold the keymap options, which F2 changes.
         self._keymaps = settings
-        self.modes = Modes(keymap_of(settings, "tui"))
+        self.modes = Modes(keymap_of(settings, "tui"), single=self.SINGLE)
         self.modes.normal = carried.normal and self.modes.vim
         self.kind_style = settings.tui_kind_style
         # The two options of the start. The window reads them as it
@@ -605,6 +627,13 @@ class Framed[R](App[R]):
         else:
             loop.call_soon_threadsafe(self.exit)
 
+    @property
+    def field(self) -> ModalField:
+        """Return the field of the window."""
+        field = self.query_one(self.FIELD)
+        assert isinstance(field, ModalField)
+        return field
+
     # ------------------------------------------------------------------
     # The cursor of the terminal
     # ------------------------------------------------------------------
@@ -620,7 +649,7 @@ class Framed[R](App[R]):
         no focus, behind a screen, or under a notice gets none.
         """
         field = self.focused
-        if not self.modes.inserts or not isinstance(field, ModalInput):
+        if not self.modes.inserts or not isinstance(field, ModalField):
             return False
         try:
             return self.get_widget_at(*field.beam_offset)[0] is field
@@ -636,7 +665,7 @@ class Framed[R](App[R]):
         of the beam again at each read.
         """
         field = self.focused
-        if isinstance(field, ModalInput) and self.shows_beam():
+        if isinstance(field, ModalField) and self.shows_beam():
             return field.beam_offset
         return self._cursor_position
 
@@ -774,7 +803,7 @@ class Framed[R](App[R]):
     def carry(self, opened: Opened) -> Carried:
         """Return what the next window gets from this one. *opened* is its place."""
         return Carried(
-            text=self.query_one(self.FIELD, Input).value,
+            text=self.field.value,
             theme=self.theme,
             normal=self.modes.normal,
             side_percent=self.side_percent,
@@ -1146,7 +1175,7 @@ class Framed[R](App[R]):
         a character. Another widget gets each key that is no command, such
         as Space of a filter.
         """
-        line = self.query_one(self.FIELD, Input)
+        line = self.field
         step = self.modes.press(
             event.key, event.character, line.value, line.cursor_position, typing=field
         )
@@ -1167,10 +1196,10 @@ class Framed[R](App[R]):
 
         ``u`` then starts from this text.
         """
-        line = self.query_one(self.FIELD, Input)
+        line = self.field
         line.value = text
         line.cursor_position = len(text)
-        self.modes.filled(text, len(text))
+        self.modes.filled(line.value, line.cursor_position)
 
     def on_mouse_down(self, event: events.MouseDown) -> None:
         """Drop the pending key, because a click ends the chord."""
@@ -1183,7 +1212,7 @@ class Framed[R](App[R]):
     def action_insert(self) -> None:
         """Go back to the field, in the insert mode, from any widget."""
         self.modes.normal = False
-        self.query_one(self.FIELD, Input).focus()
+        self.field.focus()
         self.show_mode()
 
     def action_normal(self) -> None:
@@ -1192,7 +1221,7 @@ class Framed[R](App[R]):
         The field takes the focus from a list or the filters. Esc there
         also cancels the first key of a chord, as Esc in the field does.
         """
-        line = self.query_one(self.FIELD, Input)
+        line = self.field
         if self.modes.normal:
             self.modes.pending = ""
         else:
@@ -1209,7 +1238,7 @@ class Framed[R](App[R]):
         the normal mode, and each letter is a command. Decide after the
         focus moved, so a screen of F1 or F2 keeps the mode of the window.
         """
-        if self.modes.vim and isinstance(event.widget, ModalInput):
+        if self.modes.vim and isinstance(event.widget, ModalField):
             self.modes.pending = ""
             self.call_after_refresh(self._left_the_field)
 
@@ -1226,17 +1255,20 @@ class Framed[R](App[R]):
             return
         if not self.away_from_the_field():
             return
-        self.modes.pause(self.query_one(self.FIELD, Input).value)
+        self.modes.pause(self.field.value)
         self.show_mode()
 
     def away_from_the_field(self) -> bool:
         """Return True when a widget other than the field has the focus."""
-        return self.focused is not self.query_one(self.FIELD, Input)
+        return self.focused is not self.field
 
     def show_mode(self) -> None:
         """Show the mode in the prompt, the cursor, the status line, and the key bar."""
         self.query_one("#prompt", Static).update(self.modes.glyph)
-        self.query_one(self.FIELD, ModalInput).refresh()
+        field = self.field
+        # A field can keep the lines that it drew in the other mode.
+        field.notify_style_update()
+        field.refresh()
         self.show_status()
         self.show_keys()
 

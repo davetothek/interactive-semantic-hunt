@@ -1,0 +1,597 @@
+"""Test the question field of the chat: its two sizes, its lines, and its keys."""
+
+import asyncio
+from typing import Any
+
+import pytest
+from textual import events
+from textual.app import ComposeResult
+from textual.containers import Horizontal, VerticalScroll
+from textual.widgets import OptionList, Static
+
+from ish.interfaces.places import Carried
+from ish.interfaces.tui.chat import FIELD_ROWS, PANE_ROWS, ChatApp
+from ish.interfaces.tui.frame import FRAME_CSS, Framed, ModalInput
+from ish.interfaces.tui.question import QuestionField
+from ish.interfaces.vocabulary import LARGE_BAR, LARGE_HELP, LARGE_KEY
+from ish.settings import Settings
+from tests.unit.interfaces.tui.fakes import Session, ask, lines, replies
+from tests.unit.interfaces.tui.test_cursor import drive, terminal
+
+# The fixture of the cursor tests, which pytest finds by its name here.
+__all__ = ["terminal"]
+
+STANDARD = Settings()
+VIM = Settings(tui_keymap="vim")
+SIZE = (80, 30)
+
+
+def chat(settings: Settings = STANDARD, **options: Any) -> ChatApp:
+    session = Session()
+    session.settings = settings
+    return ChatApp(session, **options)
+
+
+def run(app: ChatApp, body, size: tuple[int, int] = SIZE) -> None:
+    """Run *body* on *app*. The suite has no asyncio plugin."""
+
+    async def whole() -> None:
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            await body(pilot)
+
+    asyncio.run(whole())
+
+
+def question(app: ChatApp) -> QuestionField:
+    return app.query_one("#question", QuestionField)
+
+
+def rows_of(app: ChatApp, selector: str) -> int:
+    return app.query_one(selector).region.height
+
+
+def state(app: ChatApp) -> tuple[str, int, bool]:
+    """Return what a change of the size keeps: the text, the cursor, the mode."""
+    return question(app).value, question(app).cursor_position, app.modes.normal
+
+
+def border(app: ChatApp) -> str:
+    return str(app.query_one("#ask-box").border_subtitle)
+
+
+def drawn(app: ChatApp, row: int = 0) -> str:
+    return question(app).render_line(row).text.rstrip()
+
+
+class TestTheSizeOfTheField:
+    def test_ctrl_g_makes_it_large_and_small_again(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            assert rows_of(app, "#ask-box") == FIELD_ROWS
+            assert rows_of(app, "#question") == 1
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            # 40 % of 30 rows, with the border.
+            assert rows_of(app, "#ask-box") == 12
+            assert rows_of(app, "#question") == 10
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            assert rows_of(app, "#ask-box") == FIELD_ROWS
+
+        run(app, body)
+
+    @pytest.mark.parametrize("settings", [STANDARD, VIM])
+    def test_the_text_the_cursor_and_the_mode_stay(self, settings) -> None:
+        app = chat(settings)
+
+        async def body(pilot) -> None:
+            await pilot.press(*"one", "shift+enter", *"two")
+            await pilot.press("escape" if app.modes.vim else "left")
+            before = state(app)
+            assert before == ("one\ntwo", 6, app.modes.vim)
+            for _ in range(2):
+                await pilot.press(LARGE_KEY)
+                await pilot.pause()
+                assert state(app) == before
+                assert question(app).has_focus
+
+        run(app, body)
+
+    def test_it_stays_large_after_a_question(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press(LARGE_KEY)
+            await ask(app, pilot, "why?", 1)
+            await pilot.pause()
+            assert question(app).value == ""
+            assert rows_of(app, "#ask-box") == 12
+
+        run(app, body)
+
+    def test_it_follows_the_height_of_the_window(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press(LARGE_KEY)
+            await pilot.resize_terminal(80, 50)
+            await pilot.pause()
+            assert rows_of(app, "#ask-box") == 20
+
+        run(app, body)
+
+    @pytest.mark.parametrize("width", [80, 140])
+    @pytest.mark.parametrize("grown", [False, True])
+    @pytest.mark.parametrize("height", [14, 16, 20, 24, 40, 60])
+    def test_the_answer_keeps_three_rows_of_text(self, width, grown, height) -> None:
+        """A tall list of sources took two thirds of what a large field left."""
+        app = chat(carried=Carried(grown=grown, stack_percent=80))
+
+        async def body(pilot) -> None:
+            await ask(app, pilot, "why?", 1)
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            assert app.query_one("#messages").size.height >= 3
+            assert app.query_one("#sources").size.height >= 1
+            assert app.query_one("#keys").region.bottom == height
+
+        run(app, body, size=(width, height))
+
+    def test_a_tall_list_of_sources_leaves_the_source_its_rows(self) -> None:
+        carried = Carried(grown=True, stack_percent=80, list_lines=40, large=True)
+        app = chat(carried=carried)
+
+        async def body(pilot) -> None:
+            await ask(app, pilot, "why?", 1)
+            await pilot.pause()
+            assert rows_of(app, "#preview") == PANE_ROWS
+
+        run(app, body)
+
+    def test_a_short_window_has_no_room_for_a_large_one(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            assert rows_of(app, "#ask-box") == FIELD_ROWS
+            assert not app.query_one("#ask-box").has_class("large")
+
+        run(app, body, size=(80, 12))
+
+    def test_the_end_of_the_chat_stays_in_view(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            for count in range(4):
+                await ask(app, pilot, f"question {count}?", count + 1)
+            messages = app.query_one("#messages", VerticalScroll)
+            for _ in range(2):
+                await pilot.press(LARGE_KEY)
+                await pilot.pause()
+                await pilot.pause()
+                assert messages.max_scroll_y > 0
+                assert messages.scroll_y == messages.max_scroll_y
+
+        run(app, body)
+
+    def test_the_next_chat_of_the_window_gets_the_size(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press(LARGE_KEY)
+            opened: Any = type("Opened", (), {"place": app.place})
+            assert app.carry(opened).large
+            await pilot.press(LARGE_KEY)
+            assert not app.carry(opened).large
+
+        run(app, body)
+
+        carried = chat(carried=Carried(large=True))
+
+        async def second(pilot) -> None:
+            assert rows_of(carried, "#ask-box") == 12
+
+        run(carried, second)
+
+    @pytest.mark.parametrize("settings", [STANDARD, VIM])
+    def test_the_key_bar_and_f1_name_the_key(self, settings) -> None:
+        app = chat(settings)
+
+        async def body(pilot) -> None:
+            await pilot.press("escape")
+            await pilot.pause()
+            assert f"^g {LARGE_BAR}" in str(app.query_one("#keys", Static).content)
+            await pilot.press("f1")
+            await pilot.pause()
+            listed = str(app.screen.query_one("#key-list", Static).content)
+            assert LARGE_KEY in listed
+            assert LARGE_HELP in listed
+
+        run(app, body, size=(160, 30))
+
+
+class TestANewLine:
+    @pytest.mark.parametrize("large", [False, True])
+    @pytest.mark.parametrize("key", ["shift+enter", "alt+enter"])
+    def test_a_key_writes_one_and_enter_sends_all(self, large, key) -> None:
+        app = chat(carried=Carried(large=large))
+
+        async def body(pilot) -> None:
+            await pilot.press(*"ab", key, *"cd", "left", key)
+            assert state(app) == ("ab\nc\nd", 5, False)
+            await pilot.press("enter")
+            await pilot.pause()
+            assert question(app).value == ""
+            assert lines(app, ".question")[0] == "ab\nc\nd"
+
+        run(app, body)
+
+    @pytest.mark.parametrize("large", [False, True])
+    def test_a_backslash_at_the_end_of_the_line_and_enter_write_one(
+        self, large
+    ) -> None:
+        app = chat(carried=Carried(large=large))
+
+        async def body(pilot) -> None:
+            await pilot.press(*"ab", "backslash", "enter", *"cd")
+            assert state(app) == ("ab\ncd", 5, False)
+            # The end of a line that is not the last one counts too.
+            question(app).value = "ab\\\ncd"
+            question(app).cursor_position = 3
+            await pilot.press("enter")
+            assert state(app) == ("ab\n\ncd", 3, False)
+            assert not app.answering
+
+        run(app, body)
+
+    def test_a_backslash_elsewhere_goes_with_the_question(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            question(app).value = "a\\b"
+            question(app).cursor_position = 2
+            await pilot.press("enter")
+            await pilot.pause()
+            assert lines(app, ".question")[0] == "a\\b"
+
+        run(app, body)
+
+    def test_the_normal_mode_of_vim_writes_none(self) -> None:
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            await pilot.press("a", "backslash", "escape", "alt+enter", "shift+enter")
+            assert state(app) == ("a\\", 1, True)
+            await pilot.press("enter")
+            await pilot.pause()
+            assert lines(app, ".question")[0] == "a\\"
+
+        run(app, body)
+
+    def test_enter_of_the_normal_mode_at_the_end_of_the_line_sends(self) -> None:
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            await pilot.press("a", "backslash", "escape")
+            # A click can put the cursor after the last character.
+            question(app).cursor_position = 2
+            await pilot.press("enter")
+            await pilot.pause()
+            assert lines(app, ".question")[0] == "a\\"
+
+        run(app, body)
+
+    def test_an_edit_gives_the_lines_back(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await ask(app, pilot, "one\ntwo", 1)
+            await ask(app, pilot, "/edit", 1)
+            assert app.editing
+            assert state(app) == ("one\ntwo", 7, False)
+            await ask(app, pilot, "one\nthree", 1)
+            assert len(replies(app)) == 1
+
+        run(app, body)
+
+
+class TestMovingBetweenLines:
+    def test_up_and_down_move_by_line_and_stop_at_the_ends(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            field = question(app)
+            field.value = "one\ntwo\nthree"
+            field.cursor_position = 5
+            seen = []
+            for key in ("up", "up", "down", "down", "down"):
+                await pilot.press(key)
+                seen.append(field.cursor_position)
+            assert seen == [1, 1, 5, 9, 9]
+            await pilot.press("shift+down")
+            assert field.selected_text == "hree"
+            await pilot.press("up", "up", "shift+up")
+            assert field.selected_text == "one"
+
+        run(app, body)
+
+    def test_up_and_down_move_the_open_list_of_the_commands_first(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press("slash", "down")
+            await pilot.pause()
+            assert app.query_one("#slash", OptionList).highlighted == 1
+            assert state(app) == ("/", 1, False)
+
+        run(app, body)
+
+    def test_a_large_field_moves_by_the_rows_that_it_wraps(self) -> None:
+        app = chat(carried=Carried(large=True))
+
+        async def body(pilot) -> None:
+            field = question(app)
+            field.value = "word " * 30
+            field.cursor_position = 0
+            await pilot.pause()
+            await pilot.press("down")
+            assert 0 < field.cursor_position < 80
+            assert drawn(app, 1).startswith("word")
+
+        run(app, body)
+
+    def test_j_k_dd_and_p_of_vim_act_on_lines(self) -> None:
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            question(app).value = "one\ntwo\nthree"
+            question(app).cursor_position = 0
+            await pilot.press("escape", "j")
+            assert state(app) == ("one\ntwo\nthree", 4, True)
+            await pilot.press("d", "d")
+            assert state(app) == ("one\nthree", 4, True)
+            await pilot.press("k", "p")
+            assert state(app) == ("one\ntwo\nthree", 4, True)
+            await pilot.press("u")
+            assert state(app)[0] == "one\nthree"
+
+        run(app, body)
+
+    def test_the_field_keeps_its_lines_after_the_keymap_changes(self) -> None:
+        """A change of the keymap on F2 keeps how many lines the field holds."""
+        app = chat()
+
+        async def body(pilot) -> None:
+            app.take_option("tui_keymap", "vim")
+            await pilot.press(*"one", "escape", "Y", "p")
+            assert state(app) == ("one\none", 4, True)
+
+        run(app, body)
+
+    def test_a_small_field_names_the_line_it_shows(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            assert border(app) == "↵ send"
+            await pilot.press(*"one", "shift+enter", *"two")
+            await pilot.pause()
+            assert drawn(app) == "two"
+            assert border(app) == "line 2 of 2 · ↵ send"
+            await pilot.press("up")
+            await pilot.pause()
+            assert drawn(app) == "one"
+            assert border(app) == "line 1 of 2 · ↵ send"
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            assert (drawn(app), drawn(app, 1)) == ("one", "two")
+            assert border(app) == "↵ send"
+
+        run(app, body)
+
+
+class TestTheTextOfTheField:
+    def test_a_paste_keeps_its_lines(self) -> None:
+        """A terminal sends a line break of a paste as a carriage return."""
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press("a")
+            question(app).post_message(events.Paste("b\rc\r\nd\n"))
+            await pilot.pause()
+            assert state(app) == ("ab\nc\nd\n", 7, False)
+
+        run(app, body)
+
+    def test_a_write_keeps_the_cursor_and_the_view(self) -> None:
+        """An edit of the normal mode writes the text again, and the view jumped."""
+        app = chat(VIM, carried=Carried(large=True))
+
+        async def body(pilot) -> None:
+            field = question(app)
+            app.write_field("\n".join(f"line {n}" for n in range(40)))
+            await pilot.pause()
+            await pilot.press("escape", *"6k")
+            await pilot.pause()
+            top = field.scroll_offset.y
+            assert top > 0
+            await pilot.press("x")
+            await pilot.pause()
+            assert field.scroll_offset.y == top
+            assert field.cursor_location[0] == 33
+            field.value = "short"
+            assert field.cursor_position == 5
+            field.cursor_position = -1
+            assert field.cursor_position == 0
+
+        run(app, body)
+
+    @pytest.mark.parametrize("settings", [STANDARD, VIM])
+    def test_the_cursor_stays_in_view_in_both_sizes(self, settings) -> None:
+        app = chat(settings)
+
+        async def body(pilot) -> None:
+            field = question(app)
+            app.write_field("word " * 200 + "end")
+            for _ in range(3):
+                await pilot.pause()
+                await pilot.pause()
+                shown = "".join(field.render_line(y).text for y in range(field.size[1]))
+                assert "end" in shown
+                await pilot.press(LARGE_KEY)
+
+        run(app, body)
+
+    @pytest.mark.parametrize("large", [False, True])
+    def test_a_resize_of_the_terminal_keeps_the_cursor_in_view(self, large) -> None:
+        app = chat(carried=Carried(large=large))
+
+        async def body(pilot) -> None:
+            app.write_field("one\n" * 30 + "word " * 14 + "end")
+            await pilot.pause()
+            await pilot.resize_terminal(60, 20)
+            await pilot.pause()
+            await pilot.pause()
+            field = question(app)
+            shown = [field.render_line(y).text for y in range(field.size.height)]
+            assert "end" in "".join(shown)
+
+        run(app, body)
+
+    def test_words_move_and_delete_as_in_the_query_field(self) -> None:
+        """The two fields give one place for each key that goes by word."""
+        text = "what is foo.bar(x)?  done"
+        keys = ("ctrl+left", "ctrl+left", "ctrl+w", "home", "ctrl+right", "ctrl+right")
+        seen: dict[str, list[tuple[str, int]]] = {}
+
+        class Both(Framed[None]):
+            CSS = FRAME_CSS
+            FIELD = "#line"
+
+            def compose(self) -> ComposeResult:
+                yield Horizontal(ModalInput(id="line"), classes="field")
+                yield Horizontal(QuestionField(placeholder="", id="many"))
+
+        async def body() -> None:
+            from pathlib import Path
+
+            app = Both(STANDARD, Path("."))
+            async with app.run_test(size=SIZE) as pilot:
+                for name in ("line", "many"):
+                    field: Any = app.query_one(f"#{name}")
+                    field.focus()
+                    field.value = text
+                    field.cursor_position = len(text)
+                    seen[name] = []
+                    for key in keys:
+                        await pilot.press(key)
+                        seen[name].append((field.value, field.cursor_position))
+
+        asyncio.run(body())
+        assert seen["line"] == seen["many"]
+        assert seen["many"][2][0] != text
+
+    def test_a_key_by_word_goes_on_to_the_next_line(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            field = question(app)
+            field.value = "one\ntwo"
+            field.cursor_position = 4
+            await pilot.press("ctrl+left")
+            assert field.cursor_position == 3
+            await pilot.press("ctrl+right")
+            assert field.cursor_position == 4
+            await pilot.press("ctrl+right")
+            assert field.cursor_position == 7
+
+        run(app, body)
+
+    def test_ctrl_x_cuts_the_selected_text_alone(self) -> None:
+        app = chat()
+
+        async def body(pilot) -> None:
+            await pilot.press(*"keep", "ctrl+x")
+            assert question(app).value == "keep"
+            await pilot.press("shift+left", "ctrl+x")
+            assert question(app).value == "kee"
+            assert app.clipboard == "p"
+            await pilot.press("ctrl+shift+a", "ctrl+x")
+            assert question(app).value == ""
+
+        run(app, body)
+
+
+class TestTheLookOfTheField:
+    @pytest.mark.parametrize(
+        "theme", ["ish-paper", "ish-ink", "textual-light", "ansi-dark"]
+    )
+    def test_the_colors_are_those_of_the_query_field(self, theme) -> None:
+        class Both(ChatApp):
+            def compose(self) -> ComposeResult:
+                yield from super().compose()
+                yield Horizontal(ModalInput(id="line"), classes="field")
+
+        session = Session()
+        app = Both(session, theme=theme)
+
+        async def body(pilot) -> None:
+            many, line = question(app), app.query_one("#line", ModalInput)
+            line.focus()
+            await pilot.pause()
+            styles = [line.rich_style]
+            many.focus()
+            await pilot.pause()
+            styles.append(many.rich_style)
+            assert styles[0] == styles[1]
+            for part in ("cursor", "placeholder", "selection"):
+                one = line.get_component_rich_style(f"input--{part}")
+                other = many.get_component_rich_style(f"text-area--{part}")
+                assert one == other, part
+
+        run(app, body)
+
+    def test_the_block_goes_and_comes_with_the_mode(self) -> None:
+        """The field keeps the lines that it drew, so a new mode drops them."""
+        app = chat(VIM)
+
+        async def body(pilot) -> None:
+            await pilot.press(*"abc")
+            field = question(app)
+            field.cursor_blink = False
+
+            def backgrounds() -> int:
+                cells = field.render_lines(field.size.region)[0]
+                return len({s.style.bgcolor for s in cells if s.style is not None})
+
+            assert backgrounds() == 1
+            await pilot.press("escape")
+            await pilot.pause()
+            assert backgrounds() == 2
+            await pilot.press("i")
+            await pilot.pause()
+            assert backgrounds() == 1
+
+        run(app, body)
+
+    def test_the_beam_stands_in_the_row_of_the_cursor(self, terminal) -> None:
+        app = chat(VIM, carried=Carried(large=True))
+
+        async def body(pilot) -> None:
+            left, top, _width, _height = question(app).content_region
+            await pilot.press(*"日本", "shift+enter", "tab", *"ab")
+            question(app).value = "日本\nab"
+            question(app).cursor_position = 5
+            await pilot.pause()
+            assert terminal.beam == (left + 2, top + 1)
+            await pilot.press("up")
+            await pilot.pause()
+            assert terminal.beam == (left + 2, top)
+            await pilot.press(LARGE_KEY)
+            await pilot.pause()
+            await pilot.pause()
+            assert terminal.beam == tuple(question(app).content_region.offset + (2, 0))
+
+        drive(app, body)

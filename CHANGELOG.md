@@ -8,6 +8,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In the chat of the terminal, `ctrl+g` makes the question field large, and small
+  again. A large field takes about 40 % of the window, wraps its lines, and leaves the
+  answer its room. The size stays after a question, and for as long as the chat is open.
+- The question field of the chat of the terminal holds several lines in both sizes. A
+  backslash at the end of the line and Enter write a new line. Shift+Enter and alt+Enter
+  do too, in a terminal that sends them. Enter sends the question. A paste keeps its
+  lines, and a small field names the line that it shows.
+
 ## 0.30.1 - 2026-12-28
 
 ### Fixed
