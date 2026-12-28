@@ -6,7 +6,6 @@ again. The steps come from ``interfaces/setup.py`` and the targets from
 """
 
 import asyncio
-import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,7 @@ from nicegui import ui
 from ish.interfaces import doctor
 from ish.interfaces import install as installs
 from ish.interfaces import setup as setups
-from ish.interfaces.gui.home import Home
+from ish.interfaces.gui.home import Home, tilde
 
 # The icon of a target of the view, by whether it is installed and
 # whether it is current and in use.
@@ -26,6 +25,9 @@ SETUP_ICONS = {
     (False, True): "radio_button_unchecked",
     (False, False): "radio_button_unchecked",
 }
+
+# What the view calls a target whose name says it only on a command line.
+TITLES = {"service": "Start at login"}
 
 
 class SetupView:
@@ -170,15 +172,15 @@ class SetupView:
                 f"ish-level-{doctor.OK if state.settled else doctor.INFO} text-xl"
             )
             with ui.column().classes("grow gap-0 min-w-0"):
-                ui.label(name).classes("font-medium")
+                ui.label(TITLES.get(name, name)).classes("font-medium")
                 ui.label(target.summary).classes("ish-muted text-sm")
-                ui.label(_tilde(state.said())).classes("text-sm").mark(
+                ui.label(tilde(state.said())).classes("text-sm").mark(
                     f"setup-state-{name}"
                 )
                 said = self._setup_said.get(name)
                 if said:
                     # The lines hold a path or a command to copy as it is.
-                    ui.label(_tilde("\n".join(said))).classes("text-sm ish-said").mark(
+                    ui.label(tilde("\n".join(said))).classes("text-sm ish-said").mark(
                         f"setup-said-{name}"
                     )
             if not state.settled:
@@ -205,8 +207,3 @@ class SetupView:
             self._setup_said.pop(target.name, None)
             ui.notify(str(exc), type="negative", multi_line=True)
         await self.show_setup()
-
-
-def _tilde(text: str) -> str:
-    """Return *text* with each path of the home directory written from ``~``."""
-    return text.replace(f"{Path.home()}{os.sep}", f"~{os.sep}")

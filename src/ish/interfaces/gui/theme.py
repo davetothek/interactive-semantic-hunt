@@ -651,6 +651,9 @@ body .q-tab-panels {{ background: transparent; }}
    button shows its text in the text color. */
 .text-{BUTTON_TEXT} {{ color: var(--ish-text); }}
 body .q-btn--outline {{ background: var(--ish-panel); }}
+/* Quasar leaves no room beside the text of a dense button, and a border then
+   touches it. */
+body .q-btn--outline.q-btn--dense {{ padding: 2px 10px; }}
 .q-btn--outline:before {{ border-color: var(--ish-border); }}
 .q-btn--outline:hover:before {{ border-color: var(--ish-muted); }}
 /* The one filled button of a row is dark on a light page, and light on
@@ -703,6 +706,11 @@ body .q-field__native::placeholder, body .q-field__input::placeholder {{
 .ish-tree-row {{ border-top: 1px solid var(--ish-divider); }}
 .ish-tree-row .q-toggle__inner--truthy {{ color: var(--ish-text); }}
 .ish-fresh {{ width: 260px; max-width: 100%; flex: 0 1 auto; }}
+@media (min-width: 1100px) {{ .ish-fresh {{ width: 380px; }} }}
+/* One width in each row, so the pills of the rows stand below each other. */
+.ish-tree-actions {{ min-width: 13.5rem; }}
+/* A card that has no room for its text goes to the next line. */
+.ish-cards > .ish-card {{ min-width: 15rem; }}
 .ish-tree-main {{ flex: 1 1 14rem; }}
 /* The name of a tree: a button the keyboard reaches, in the size of a title. */
 .q-btn.ish-tree-name, .ish-tree-name {{

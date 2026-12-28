@@ -19,8 +19,8 @@ from ish.adapters.starter import detached
 from ish.application.ports.daemon import NoDaemon
 from ish.application.ports.service_manager import ServiceState
 from ish.application.progress import EMBED, Progress
+from ish.interfaces import daemon_control as control
 from ish.interfaces.busy import ProgressLine
-from ish.interfaces.cli import daemon as program
 from ish.interfaces.cli import main as cli
 from ish.interfaces.cli import run
 from ish.interfaces.python.api import Ish
@@ -60,7 +60,7 @@ def programs(
     )
     for limit in ("START_SECONDS", "FIND_SECONDS", "HANDSHAKE_SECONDS", "CALL_SECONDS"):
         monkeypatch.setattr(mcp, limit, float(SOON))
-    monkeypatch.setattr(program, "STOP_SECONDS", float(SOON))
+    monkeypatch.setattr(control, "STOP_SECONDS", float(SOON))
     waits: list = []
     begin = detached.threading.Thread.start
 
@@ -71,7 +71,7 @@ def programs(
 
     monkeypatch.setattr(detached.threading.Thread, "start", kept)
     yield
-    program.end_daemon()
+    control.end_daemon()
     for wait in waits:
         wait.join(SOON)
     assert not any(wait.is_alive() for wait in waits)

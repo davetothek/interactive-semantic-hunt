@@ -28,8 +28,8 @@ class Index(StrEnum):
     """The state of the index of a tree, with the one text that names it.
 
     ``WAITING`` is an index whose refresh by the daemon comes later.
-    ``UP_TO_DATE`` is an index that a refresh just finished or that a live
-    server keeps. ``INDEXED`` is an index that exists, and that is old. ``LEFT``
+    ``UP_TO_DATE`` is an index that a refresh just finished, or that somebody checked
+    a short time ago. ``INDEXED`` is an index that exists, and that is old. ``LEFT``
     is an index that this ish must not write, and that a search still reads.
     """
 
@@ -105,6 +105,11 @@ _IN_WORDS = {
 }
 
 
+def words_of(state: State) -> str:
+    """Return the text of an index that is *state*, in lower case."""
+    return index_words(_IN_WORDS[state])
+
+
 def state_in_daemon(state: TreeState) -> Index:
     """Return the state of an index that the daemon keeps, as *state* gives it.
 
@@ -126,7 +131,12 @@ def words_of_freshness(state: State) -> Index:
 
 
 def index_line(state: TreeState, words: Index, now: float) -> str:
-    """Return one index as a line: its state, its last check, and its problem.
+    """Return one index as a line: its tree, then ``state_line()``."""
+    return f"{processes.shown(state.tree)}  {state_line(state, words, now)}"
+
+
+def state_line(state: TreeState, words: Index, now: float) -> str:
+    """Return the state of one index, its last check, and its problem.
 
     *words* name the state, because only the caller knows whether a daemon runs.
     """
@@ -137,8 +147,7 @@ def index_line(state: TreeState, words: Index, now: float) -> str:
     if state.behind:
         ahead = [Path(processes.shown(tree)) for tree in state.behind]
         said += f" for {named_trees(ahead)}"
-    line = f"{processes.shown(state.tree)}  {said}, "
-    line += f"last check {last_check([state.checked], now)}"
+    line = f"{said}, last check {last_check([state.checked], now)}"
     if state.problem is not None:
         line += f". The last refresh failed: {text_of(state.problem)}"
     return line

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from ish import bootstrap
+from ish.application.ports.service_manager import ServiceState
 from ish.interfaces import updates
 from ish.interfaces.installed import Installed
 from ish.interfaces.updates import Update
@@ -213,6 +215,34 @@ class TestAvailable:
 
 
 class TestApply:
+    @pytest.fixture(autouse=True)
+    def service(self, monkeypatch) -> None:
+        """Keep each test off the service manager of the system."""
+
+        class Service:
+            def state(self) -> ServiceState:
+                return ServiceState(False, False, False)
+
+        monkeypatch.setattr(bootstrap, "build_service_manager", Service)
+
+    @pytest.mark.parametrize("taken", [False, True])
+    def test_no_daemon_runs_meanwhile(self, taken: bool, caplog) -> None:
+        """A window and ``ish update`` both call it, so both hold the lock."""
+        lock = bootstrap.build_daemon_lock()
+        assert not taken or lock.take()
+        held: list[bool] = []
+
+        def run(words, check, cwd):
+            held.append(bootstrap.build_daemon_lock().taken())
+            return subprocess.CompletedProcess(words, 0)
+
+        said: list[str] = []
+        found = Update("1", "2", ("pipx",))
+        assert updates.apply(found, run, say=said.append, warn=said.append)
+        lock.free()
+        assert held == [True]
+        assert bool(said) is taken
+
     def test_it_runs_the_command_and_says_whether_it_worked(self) -> None:
         ran: list = []
 

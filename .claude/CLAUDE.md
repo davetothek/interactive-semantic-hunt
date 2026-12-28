@@ -304,13 +304,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/service.py` | The paths of `watch_trees`: what the daemon does with each one, and whether a daemon runs |
 | Interface | `src/ish/interfaces/cli/service.py` | `ish service` entry point |
 | Interface | `src/ish/interfaces/cli/daemon.py` | `ish daemon` entry point: with no word the daemon itself, else `status`, `stop`, or `restart` of the one that runs |
+| Interface | `src/ish/interfaces/daemon_control.py` | End, start, restart, and describe the daemon, for `ish daemon` and the Daemon card, and hold its lock during an update |
 | Interface | `src/ish/interfaces/cli/watch.py` | `ish watch` and `ish unwatch` entry point |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI, each with an end in time |
 | Interface | `src/ish/interfaces/processes.py` | The processes of ish that stay, for `ish doctor`: each `ish-mcp`, the daemon, and its indexer, and whether a pid is an ish daemon of the user: from `/proc` on Linux, from `ps` on macOS |
 | Interface | `src/ish/interfaces/installed.py` | The version of ish, whether the disk holds another one now, and the tool that installed it: uv, pipx, mise, or another |
 | Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
-| Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and the update command of the tool that installed ish |
-| Interface | `src/ish/interfaces/cli/update.py` | `ish update` entry point. It ends the daemon, holds its lock during the update, and starts one again |
+| Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and `apply()`, the update with the tool that installed ish, while no daemon runs |
+| Interface | `src/ish/interfaces/cli/update.py` | `ish update` entry point |
 | Interface | `src/ish/interfaces/cli/doctor.py` | `ish doctor` entry point |
 | Interface | `src/ish/interfaces/setup.py` | The steps of `ish setup`: search, answers, and a server, each with its choices |
 | Interface | `src/ish/interfaces/cli/setup.py` | `ish setup` entry point, and the offer of a step when a command finds its setting missing |
@@ -327,8 +328,9 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query with its filters as chips, the switch of the side, the results by file with facets of their types, a preview that marks the hits, the keys of the picker, and the queries searched last |
 | Interface | `src/ish/interfaces/gui/source_view.py` | The source view that Search and Chat share: the whole file of a result in a dialog, read as `Session.whole()` gives it, in a bounded part around the result, with its lines marked |
 | Interface | `src/ish/interfaces/gui/chat.py` | The Chat view, the one place of the window that asks: the kept chats, the chat with a chip for each citation, and the sources of one answer |
-| Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the cards, each tree of this machine with how fresh it is and whether it is kept, and the sign-in to the server |
-| Interface | `src/ish/interfaces/gui/service.py` | The Service card of Trees: ish daemon as a service of the user, and the trees it keeps |
+| Interface | `src/ish/interfaces/gui/trees.py` | The Trees view: the cards, each tree of this machine with its pill and its switch Watch, and the sign-in to the server |
+| Interface | `src/ish/interfaces/gui/pill.py` | `pill_of()`, the pill of a tree: the decision of `freshness_of()` from the last read of the tree and what the daemon said, in the words of `vocabulary.py` |
+| Interface | `src/ish/interfaces/gui/daemon.py` | The Daemon card of Trees: what the daemon does, its start and its end, the start at login, and the trees that ish watches |
 | Interface | `src/ish/interfaces/gui/setup.py` | The Setup flow: the steps of `ish setup`, and the targets of `ish install` |
 | Interface | `src/ish/interfaces/gui/health.py` | The Embedder and Health cards of Trees: the checks of `ish doctor`, and the fix of a finding |
 | Interface | `src/ish/interfaces/gui/palette.py` | The command palette on `ctrl+k`, `cmd+k` on macOS: the actions of the window by group, found by the start of a word with no case or accent, each run through the function the window already uses |

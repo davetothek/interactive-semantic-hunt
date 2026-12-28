@@ -368,7 +368,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 
 ## Service
 
-- `ish service` and the Service card of the GUI manage one service,
+- `ish service`, and the switch Start at login of the GUI through
+  `interfaces/install.py`, manage one service,
   `ish-daemon`, through the `ServiceManager` of
   `bootstrap.build_service_manager()`. It runs the package
   `interfaces/daemon/`, which keeps `watch_trees`. No step needs the rights of an
@@ -376,8 +377,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - `ish watch`, `ish unwatch`, and the window change `watch_trees` through
   the `WatchList` of `bootstrap.build_watch_list()` alone. It refuses a
   change while a variable or a named config file sets the option. No change
-  restarts a daemon that runs. A path that the window adds starts an
-  installed service that is stopped, when no daemon runs. `src/ish/interfaces/service.py` says what keeps
+  restarts a daemon that runs. When no daemon runs, a path
+  that the window adds starts one. `src/ish/interfaces/service.py` says what keeps
   each path, and whether a daemon runs.
 - Whether the service is installed comes from the system. Whether a
   server runs comes from the status files.
@@ -440,13 +441,14 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the head and the body of the reply.
 - Run an update only when a person asks: `ish update`, or the button of
   the window. Show the command before it runs.
-- `ish update` holds the lock of the daemon while the tool runs, so no program
-  starts a daemon from an install that is half new. It builds the starter and the
+- `updates.apply()` holds the lock of the daemon while the tool runs, through
+  `no_daemon_meanwhile()`. `ish update` and the button of the window call it. So no
+  program starts a daemon from an install that is half new. It builds the starter and the
   service manager before the tool changes the files. It starts a daemon again on
   each way out when one ran before. A fault of the daemon never stops an update. With
   `daemon = "never"` and no service, nothing starts the next daemon, so it leaves the
   one that runs alone.
-- `ish update` runs under `not_terminated()` of `interfaces/signals.py`, not under
+- `updates.apply()` runs under `not_terminated()` of `interfaces/signals.py`, not under
   `terminated_as_interrupt()`. An interrupt makes `subprocess.run` kill the tool, and
   that leaves a broken install. Do not ignore SIGHUP there, because the tool takes
   that over, and then dies at its first write to the closed terminal, in the middle
@@ -472,6 +474,16 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `build`, on a thread of its own, for the open tree and for a row of Trees.
   `TreesView.stop_refresh()` ends it when the person opens another tree, and
   when the person opens, removes, or deletes the tree of the row.
+- `pill_of()` of `gui/pill.py` alone decides what the window shows of an index. It
+  takes the state from `freshness_of()`, and its words from
+  `interfaces/vocabulary.py`. No view writes a text of its own about an index.
+- A row of Trees names no command for a terminal where the window has a button. It
+  says nothing of a daemon that does not answer. The Daemon card says that once.
+- The window calls the daemon on a thread, never on the loop. A tick asks for its
+  status alone, which is no use of an index and starts no round. It also compares
+  the time of the last check beside each index, so a refresh that no daemon did shows.
+- A tick writes a new age into the label of the row. A row that a tick draws again
+  closes the menu that the person opened.
 - NiceGUI, pywebview, and tomlkit load only in `ish gui`. A search must
   not import them. `tests/unit/interfaces/cli/test_run.py` checks it in a
   fresh interpreter.
@@ -647,7 +659,10 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   answer, and `no_daemon()` of `application/freshness.py` alone writes their
   texts. `state_in_daemon()` of `interfaces/vocabulary.py` alone chooses the word
   for an index of the daemon.
-- `end_daemon()` of `interfaces/cli/daemon.py` alone sends a signal to a daemon. It
+- `src/ish/interfaces/daemon_control.py` alone ends, starts, and restarts the
+  daemon for a person. `ish daemon` and the Daemon card of the GUI call it, and
+  neither writes a text of its own for a failure.
+- `end_daemon()` of `interfaces/daemon_control.py` alone sends a signal to a daemon. It
   asks the daemon first, and asks `processes.daemon_has()` before each signal,
   because another program can have the pid by then. It is False for each process of
   Windows, so ish sends no signal there. It also ends a daemon that
@@ -672,7 +687,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - The list can change while a round runs. Work that no path of the list needs
   after the change stops, and nothing owes it. A round that goes on can build an
   index that a person deleted.
-- `Ish.keepers()` alone tells the Trees view who keeps a tree. It gives the live server
+- `Ish.keepers()` tells from the status files who keeps a tree. It gives the live server
   of each stored tree that a search of the path reads, or of the path
   itself when none is stored, through `heartbeat.keepers()`. A parent is
   kept when a server keeps each tree below it, though no server keeps
@@ -686,9 +701,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   the stamp of each index that it means, through
   `bootstrap.indexes_to_leave()`, and each round corrects it. A client then
   does not wait for the round to reach the index.
-- `Ish.index()` and `Ish.ask_index()`
-  ask the daemon over its channel, and nudge nobody. A read nudges
-  nothing. `ish-daemon` nudges nobody. Editor clients know
+- `Ish.index()` and `Ish.ask_index()` ask the daemon over its channel, and nudge
+  nobody. A read nudges nothing. `ish-daemon` nudges nobody. Editor clients know
   nothing of the status file.
 - `ish-mcp` serves stdio by default. `ish-mcp --http HOST:PORT` serves the
   same tools over MCP Streamable HTTP at `/mcp`. Each request carries a

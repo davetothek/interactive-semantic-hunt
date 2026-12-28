@@ -239,12 +239,11 @@ class LocalDaemon:
 
     def status(self, trees: Sequence[Path] | None = None) -> DaemonState:
         self._answer()
-        if trees is not None and self.state is None:
-            here = Path("/ish")
-            said = tuple(self._said_of(trees))
-            return DaemonState("1", 42, here, 0.0, "person", here, None, said)
-        assert self.state is not None
-        return self.state
+        if self.state is not None:
+            return self.state
+        here = Path("/ish")
+        said = tuple(self.says.values() if trees is None else self._said_of(trees))
+        return DaemonState("1", 42, here, 0.0, "person", here, None, said)
 
     def stop(self, reason: StopReason) -> None:
         self._answer()

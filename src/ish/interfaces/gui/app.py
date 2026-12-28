@@ -15,6 +15,7 @@ query is answered from what the index already holds.
 """
 
 import asyncio
+import functools
 import logging
 import multiprocessing
 import os
@@ -53,11 +54,12 @@ from ish.interfaces.gui.home import (
     View,
 )
 from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
+from ish.interfaces.gui.pill import UNREAD, Pill
 from ish.interfaces.gui.search import RECENT_QUERIES, SearchView
 from ish.interfaces.gui.settings import SettingsView
 from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.source_view import SourceView
-from ish.interfaces.gui.trees import TICK_SECONDS, UNREAD, Fresh, TreesView
+from ish.interfaces.gui.trees import TICK_SECONDS, TreesView
 from ish.interfaces.icons import ICON
 from ish.interfaces.places import (
     PLACE_CELLS,
@@ -311,7 +313,13 @@ class Window:
         self._find_update = find_update or (
             lambda: updates.available(settings.check_updates)
         )
-        self._apply_update = apply_update or updates.apply
+        # What the update said of the ish daemon, which ends for its time.
+        self._update_said: list[str] = []
+        self._apply_update = apply_update or functools.partial(
+            updates.apply,
+            say=self._update_said.append,
+            warn=self._update_said.append,
+        )
         self._updater = DaemonWorker("ish-gui-update")
         self.update: updates.Update | None = None
         self.native = native
@@ -458,7 +466,7 @@ class Window:
                 .tooltip("Open Trees")
                 .mark("fresh-pill")
             )
-            self._fresh_shown: Fresh | None = None
+            self._fresh_shown: Pill | None = None
             self.show_fresh(UNREAD)
             # The tree the views read, and a menu that opens another. The
             # path keeps its end, so the name of the tree shows.
@@ -503,8 +511,8 @@ class Window:
             ui.timer(0, self.setup_view.show_setup, once=True)
         elif self.view == "trees":
             ui.timer(0, self.trees_view.opened, once=True)
-        # The status files of the servers, read on every tick, whatever
-        # view shows, so the pill follows a refresh of a server.
+        # Ask the daemon on every tick, whatever view shows, so the pill
+        # follows a refresh of the daemon.
         ui.timer(TICK_SECONDS, self.trees_view.tick)
 
     def filters_row(self, view: str) -> None:
@@ -980,6 +988,9 @@ class Window:
         except Exception as exc:
             done = False
             log.warning("The update of ish failed: %s", exc)
+        for line in self._update_said:
+            ui.notify(line, multi_line=True)
+        self._update_said.clear()
         if not done:
             ui.notify(
                 f"The update failed. Run it by hand: {found.line()}",
@@ -1149,7 +1160,7 @@ class Window:
                 "Show the status of each tree",
                 lambda: self.tabs.set_value("trees"),
                 "monitor_heart",
-                words="trees fresh health service",
+                words="trees fresh health daemon watch",
             ),
             *self._panel_actions(),
             # ctrl+n moves the mark in the palette, so its key shows as
@@ -1196,10 +1207,10 @@ class Window:
         the trees opened last, then the trees that ``watch_trees`` names.
         """
         settings = self.server_settings
-        kept = [Path(t).expanduser() for t in settings.watch_trees]
+        watched = [Path(t).expanduser() for t in settings.watch_trees]
         actions = []
         shown = places.Place(settings.remote if self.remote_on else self.session.place)
-        trees = places.listed(self.trees, kept, [])
+        trees = places.listed(self.trees, watched, [])
         for row in places.rows(trees, self.servers, shown):
             place = row.place
             if place.host is not None:
@@ -1554,7 +1565,7 @@ class Window:
         elif self.status.text == self._found_text:
             self.status.set_text("")
 
-    def show_fresh(self, fresh: Fresh) -> None:
+    def show_fresh(self, fresh: Pill) -> None:
         """Show in the status line how fresh the index of the open tree is.
 
         A tick gives the same freshness most of the time, and draws nothing.

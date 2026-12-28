@@ -16,6 +16,7 @@ window.
 """
 
 import json
+import logging
 import sys
 import time
 from collections.abc import Callable, Mapping
@@ -35,6 +36,9 @@ from ish.interfaces.installed import (
     typed,
     version,
 )
+from ish.interfaces.signals import not_terminated
+
+log = logging.getLogger(__name__)
 
 # Where PyPI says the newest version of ish, in ``info.version``.
 PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
@@ -193,18 +197,32 @@ def notice(update: Update) -> str:
     )
 
 
-def apply(update: Update, run: Run | None = None) -> bool:
+def apply(
+    update: Update,
+    run: Run | None = None,
+    *,
+    say: Callable[[str], object] = log.info,
+    warn: Callable[[str], object] = log.warning,
+) -> bool:
     """Run the command of *update*, and show its output. Return True when it worked.
 
-    Run it outside every tree. pipx starts pip with ``python -m``, which
+    End the ish daemon first, and hold its lock meanwhile, so no program starts one
+    from an install that is half new. A daemon that ran before runs again after the
+    update, also when the update fails. *say* and *warn* get each line about it.
+
+    Run the command outside every tree. pipx starts pip with ``python -m``, which
     looks for pip in the working directory first.
     """
     if not update.command:
         return False
-    try:
-        done = (run or programs.run)(
-            list(update.command), check=False, cwd=programs.outside_every_tree()
-        )
-        return done.returncode == 0
-    except OSError:
-        return False
+    # ``ish --version`` imports this module, and reads no index.
+    from ish.interfaces.daemon_control import no_daemon_meanwhile
+
+    with not_terminated(), no_daemon_meanwhile(say, warn):
+        try:
+            done = (run or programs.run)(
+                list(update.command), check=False, cwd=programs.outside_every_tree()
+            )
+            return done.returncode == 0
+        except OSError:
+            return False

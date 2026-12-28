@@ -447,14 +447,15 @@ class TestNoDaemonThatAnswers:
                 {},
                 "A program holds the lock of the ish daemon, and no daemon answers. "
                 "ish update holds it until the update ends. When a daemon holds it, "
-                "end that one where you started it, or run: ish service stop",
+                "end that one where you started it. When the service runs it, run: ish "
+                "uninstall service",
             ),
             (
                 Absence.UNREACHABLE,
                 {"obstacle": "denied", "path": "/d/daemon.json"},
                 "An ish daemon runs, and this program cannot reach it, because the "
                 "system does not allow the use of /d/daemon.json. End it where you "
-                "started it, or run: ish service stop",
+                "started it. When the service runs it, run: ish uninstall service",
             ),
             (
                 Absence.SILENT,

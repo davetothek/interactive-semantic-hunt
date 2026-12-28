@@ -772,7 +772,7 @@ class TestTheEmptyQuery:
             assert view.empty_shown
             await user.should_see("lang:python bet", marker="recent-query")
             await user.should_see("open", marker="empty-tree")
-            await user.should_see("kept current", marker="empty-tree")
+            await user.should_see("watched", marker="empty-tree")
             await user.should_see("Type to search", marker="preview")
             trees = user.find(marker="empty-tree").elements
             assert [b.enabled for b in sorted(trees, key=lambda b: b.id)] == [

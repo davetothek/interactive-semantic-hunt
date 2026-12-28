@@ -1332,6 +1332,11 @@ class Ish:
             thread.join(seconds)
 
     @property
+    def heard(self) -> Heard | None:
+        """Return what the daemon said last to this session, or None."""
+        return self._heard
+
+    @property
     def in_the_daemon(self) -> Mapping[Path, TreeState]:
         """Return what the daemon said last of each index, empty with no answer."""
         return {} if self._heard is None else self._heard.states

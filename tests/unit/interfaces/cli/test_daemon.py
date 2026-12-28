@@ -24,6 +24,7 @@ from ish.application.ports.daemon import (
     TreeState,
 )
 from ish.application.ports.service_manager import ServiceError
+from ish.interfaces import daemon_control as control
 from ish.interfaces import processes
 from ish.interfaces.cli import daemon as program
 from ish.interfaces.cli import run
@@ -86,7 +87,7 @@ def held(local, monkeypatch) -> Iterator[Callable[..., None]]:
     """Let a daemon run: a record, and the lock until a ``stop`` call frees it."""
     lock = bootstrap.build_daemon_lock()
     for limit in ("STOP_SECONDS", "TERM_SECONDS", "KILL_SECONDS"):
-        monkeypatch.setattr(program, limit, 0.0)
+        monkeypatch.setattr(control, limit, 0.0)
 
     def runs(
         started_by: StartedBy = "person", pid: int = 42, index: str = "/data/ish"
@@ -110,7 +111,7 @@ def signals(monkeypatch) -> list[tuple[int, str]]:
     def kill(pid: int, number: int) -> None:
         sent.append((pid, signal.Signals(number).name))
 
-    monkeypatch.setattr(program.os, "kill", kill)
+    monkeypatch.setattr(control.os, "kill", kill)
     monkeypatch.setattr(processes, "daemon_has", lambda pid: True)
     return sent
 
@@ -276,7 +277,7 @@ class TestStop:
             # It ended by itself just before the signal.
             raise ProcessLookupError
 
-        monkeypatch.setattr(program.os, "kill", ends)
+        monkeypatch.setattr(control.os, "kill", ends)
         assert run(["daemon", "stop"]) == 0
         assert signals == [(42, "SIGTERM")]
         assert "No call ended it, so ish sent SIGTERM." in (capsys.readouterr().out)
@@ -294,7 +295,7 @@ class TestStop:
     @posix
     @pytest.mark.parametrize(
         ("absent", "first"),
-        [(None, program.STOP_SECONDS), (NoDaemon(Absence.SILENT), 0.0)],
+        [(None, control.STOP_SECONDS), (NoDaemon(Absence.SILENT), 0.0)],
     )
     def test_how_long_it_waits_for_the_lock(
         self, local, signals, monkeypatch, absent, first: float
@@ -318,7 +319,7 @@ class TestStop:
         local.runs()
         local.absent = absent
         monkeypatch.setattr(bootstrap, "build_daemon_lock", Lock)
-        limits = [first, program.TERM_SECONDS, program.KILL_SECONDS]
+        limits = [first, control.TERM_SECONDS, control.KILL_SECONDS]
         assert run(["daemon", "stop"]) == 0
         assert waits == limits
 
@@ -334,7 +335,7 @@ class TestStop:
             if number == signal.SIGKILL:
                 local.ends()
 
-        monkeypatch.setattr(program.os, "kill", kill)
+        monkeypatch.setattr(control.os, "kill", kill)
         assert run(["daemon", "stop"]) == 0
         assert signals == [(42, "SIGTERM"), (42, "SIGKILL")]
         said = capsys.readouterr().out
@@ -367,7 +368,7 @@ class TestStop:
         assert said.startswith("Stopped the ish daemon (process 42)")
 
     def test_each_of_them_hears_the_reason(self, local, waiting) -> None:
-        assert program.end_daemon(StopReason.UPDATE) is not None
+        assert control.end_daemon(StopReason.UPDATE) is not None
         assert local.stopped == [StopReason.UPDATE] * 2
 
     def test_a_process_that_is_no_daemon_gets_no_signal(self, local, held, capsys):
@@ -385,21 +386,24 @@ class TestStop:
         assert other.returncode == 0
         said = capsys.readouterr().err
         assert f"Its daemon.json names the process {other.pid}." in said
-        assert "ish service stop" in said
+        assert "ish uninstall service" in said
 
     @pytest.mark.parametrize("windows", [False, True])
     def test_it_says_how_a_person_ends_what_ish_cannot(
         self, local, held, signals, monkeypatch, capsys, windows: bool
     ) -> None:
         """A signal of Windows ends any process at once, so ish sends none there."""
-        monkeypatch.setattr(program, "on_windows", lambda: windows)
+        monkeypatch.setattr(control, "on_windows", lambda: windows)
         # What ``daemon_has()`` gives for each process of Windows.
         monkeypatch.setattr(processes, "daemon_has", lambda _pid: False)
         held()
         local.absent = NoDaemon(Absence.SILENT)
         assert run(["daemon", "stop"]) == 1
         assert signals == []
-        end = "End it where you started it, or run: ish service stop"
+        end = (
+            "End it where you started it. When the service runs it, run: ish uninstall "
+            "service"
+        )
         if windows:
             end += (
                 ". Or end the process in the Task Manager, when the column Command "

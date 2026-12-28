@@ -8,6 +8,7 @@ method of the home.
 """
 
 import asyncio
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -43,7 +44,7 @@ REVEAL_SCRIPT = """
 MODIFIERS = {"ctrl": "ctrlKey", "cmd": "metaKey", "alt": "altKey", "shift": "shiftKey"}
 
 # A view name that no place of the window has, and the view it opens:
-# Trees holds the service and the health, and Settings opens the setup.
+# Trees holds the daemon and the health, and Settings opens the setup.
 GONE = {"service": "trees", "health": "trees", "setup": SETTINGS}
 
 if TYPE_CHECKING:
@@ -71,7 +72,7 @@ class Home(Protocol):
     """What a view of the window may read and call."""
 
     # The session of this machine. A view calls what ``Session`` leaves
-    # out: the path, the search, the listing, the status, the keepers,
+    # out: the path, the search, the listing, the status, the checks,
     # the index run, and the completion of a filter word.
     session: "Ish"
     config_path: Path
@@ -384,3 +385,13 @@ def labelled(element: Any, label: str) -> Any:
 def reveal(element: Any) -> None:
     """Scroll *element* into view, as far as it needs and no more."""
     element.client.run_javascript(REVEAL_SCRIPT.replace("ID", str(element.id)))
+
+
+def tilde(text: str) -> str:
+    """Return *text* with each path of the home directory written from ``~``."""
+    try:
+        home = Path.home()
+    except RuntimeError:
+        # A user with no home directory, such as the one of a container.
+        return text
+    return text.replace(f"{home}{os.sep}", f"~{os.sep}")
