@@ -12,7 +12,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - In the window, a long line of a document wraps beside its number, in the preview of
   Search, in a source card of Chat, and in the view of Read file. Each line keeps its
-  number, and a copy gives the text of the file. A line of code still scrolls sideways.
+  number. A line of code still scrolls sideways. In all three places, a copy of a
+  selection holds no line number.
 
 ### Fixed
 

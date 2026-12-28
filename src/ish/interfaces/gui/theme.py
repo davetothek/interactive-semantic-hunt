@@ -596,18 +596,23 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 /* Code reads at the line height that Pygments gives it. */
 pre {{ line-height: 125%; }}
 /* A pane of source that scrolls: the preview of Search and a source
-   card of Chat. A long line scrolls sideways and never wraps under the
-   line numbers. The block of code grows to the longest line and to the
-   height of the pane, so the background of a code style and each
-   marked line cover all that scrolls. */
+   card of Chat. A long line of code scrolls sideways and never wraps
+   under the line numbers. A copy holds no line number. The block of
+   code grows to the longest line and to the height of the pane, so the
+   background of a code style and each marked line cover all that
+   scrolls. */
 .{CODE_PANE} {{ display: flex; flex-direction: column; }}
 .{CODE_PANE} > .{CODE_CLASS} {{
   flex: 1 0 auto; width: max-content; min-width: 100%; max-width: none;
 }}
 .{CODE_PANE} .{CODE_CLASS} pre {{ white-space: pre; }}
+.{CODE_PANE} .{CODE_CLASS} .linenos {{
+  user-select: none; -webkit-user-select: none;
+}}
 /* A document in such a pane. Each line of the file wraps to the right of
    its number, at a width that a person reads with ease. The number takes
-   the gutter of the pane, and the rows below it start after the gutter. */
+   the gutter of the pane, and the rows below it start after the gutter.
+   A number wider than the gutter stays on one row. */
 .{CODE_PANE} {{ --ish-gutter: 4.5em; }}
 .{CODE_PANE} > .{CODE_CLASS}.{WRAP_CLASS} {{ width: auto; }}
 .{CODE_PANE} .{CODE_CLASS}.{WRAP_CLASS} pre {{ white-space: pre-wrap; }}
@@ -617,7 +622,7 @@ pre {{ line-height: 125%; }}
 }}
 .{CODE_CLASS}.{WRAP_CLASS} .linenos {{
   display: inline-block; box-sizing: border-box; width: var(--ish-gutter);
-  text-align: right; text-indent: 0;
+  text-align: right; text-indent: 0; white-space: pre;
 }}
 .ish-answer table {{ border-collapse: collapse; margin: 0.5em 0; }}
 .ish-answer th, .ish-answer td {{

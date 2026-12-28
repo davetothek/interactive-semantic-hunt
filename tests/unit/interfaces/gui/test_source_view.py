@@ -1008,6 +1008,43 @@ class TestALineOfADocumentWraps:
         session = self.session(kind)
         simulate(session, test, tmp_path)
 
+    @pytest.mark.parametrize("kind", ["test", ""])
+    @pytest.mark.parametrize(
+        ("language", "wraps"), [("markdown", True), ("python", False), ("", False)]
+    )
+    def test_the_language_says_it_where_the_type_does_not(
+        self, kind: str, language: str, wraps: bool, tmp_path: Path
+    ) -> None:
+        """A specification in ``specs/`` has the type of a test."""
+
+        async def test(_user: User, window: app.Window) -> None:
+            chunk = replace(session._chunks[0], language=language)
+            assert window.wraps(chunk) is wraps
+
+        session = self.session(kind)
+        simulate(session, test, tmp_path)
+
+    def test_the_window_loads_the_parsers_once_for_the_same_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[object] = []
+
+        def languages(settings: Settings) -> frozenset[str]:
+            asked.append(settings)
+            return frozenset({"markdown"})
+
+        async def test(_user: User, window: app.Window) -> None:
+            monkeypatch.setattr(app.bootstrap, "document_languages", languages)
+            first = session.settings
+            prose = replace(session._chunks[0], language="markdown")
+            assert window.wraps(prose) and window.wraps(prose)
+            session.settings = replace(first, limit=7)
+            assert window.wraps(prose)
+            assert asked == [first, session.settings]
+
+        session = self.session("test")
+        simulate(session, test, tmp_path)
+
     def test_a_line_that_wraps_keeps_its_number_its_mark_and_its_text(self) -> None:
         plain_rows = rows(app.code_html(self.PROSE, "markdown", 5, [3], [3]))
         wrapped = app.code_html(self.PROSE, "markdown", 5, [3], [3], wrap=True)
@@ -1024,6 +1061,16 @@ class TestALineOfADocumentWraps:
         pane = f".{theme.CODE_PANE} .{theme.CODE_CLASS}"
         assert f"{pane} pre {{ white-space: pre; }}" in sheet
         assert f"{pane}.{theme.WRAP_CLASS} pre {{ white-space: pre-wrap; }}" in sheet
+
+    def test_a_number_wider_than_the_gutter_stays_on_one_row(self) -> None:
+        selector = f"\n.{theme.CODE_CLASS}.{theme.WRAP_CLASS} .linenos {{"
+        rule = theme.css().split(selector, 1)[1].split("}", 1)[0]
+        assert "white-space: pre;" in rule
+
+    def test_a_copy_holds_no_line_number(self) -> None:
+        selector = f"\n.{theme.CODE_PANE} .{theme.CODE_CLASS} .linenos {{"
+        rule = theme.css().split(selector, 1)[1].split("}", 1)[0]
+        assert "user-select: none;" in rule
 
     def test_a_high_paragraph_leaves_the_mark_in_view(self) -> None:
         assert "box.clientHeight / 4" in source_view.SCROLL_SCRIPT
