@@ -386,9 +386,12 @@ class TestAPageAndAPaneOfOneColor:
     ) -> None:
         assert theme.inset_in_pane(palette) != palette.panel
 
-    def test_a_scheme_with_two_colors_keeps_them(self) -> None:
-        assert theme.raised_on_page(theme.PAPER) == theme.PAPER.panel
-        assert theme.inset_in_pane(theme.PAPER) == theme.PAPER.background
+    @pytest.mark.parametrize(
+        "palette", [p for p in PALETTES if p.values[0] is not theme.DARK]
+    )
+    def test_a_scheme_with_two_colors_keeps_them(self, palette: theme.Palette) -> None:
+        assert theme.raised_on_page(palette) == palette.panel
+        assert theme.inset_in_pane(palette) == palette.background
 
     @pytest.mark.parametrize("palette", PALETTES)
     def test_the_accent_and_the_texts_read_on_both(
@@ -944,5 +947,6 @@ class TestTheNumbersOfACodeStyle:
                 color = re.search(r"[{ ]color: (#\w{6})", rule)
                 if color is None or "background-color" in rule:
                     continue
-                for ground in (palette.panel, palette.background):
+                inset = theme.inset_in_pane(palette)
+                for ground in (palette.panel, palette.background, inset):
                     assert contrast(color.group(1).lower(), ground) >= VISIBLE, rule
