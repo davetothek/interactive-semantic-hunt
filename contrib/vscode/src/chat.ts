@@ -135,6 +135,21 @@ export interface Turn {
   stopped?: boolean;
 }
 
+/**
+ * What `/about` said. It is no turn, so a command about the last answer
+ * passes over it.
+ */
+export interface Aside {
+  /** The line that the person sent. */
+  line: string;
+  /** The reply as HTML, or undefined while the server counts. */
+  html?: string;
+  /** Why the server says nothing. */
+  error?: string;
+  /** How many turns stand above it. */
+  after: number;
+}
+
 /** The types, labels, and path that narrow each question of the view. */
 export interface Filters {
   types: string[];
@@ -151,6 +166,8 @@ export interface Conversation {
   /** The setting of the side when the view started the chat or opened it. */
   mode?: Mode;
   turns: Turn[];
+  /** What each `/about` said, in the order the person sent them. */
+  asides?: Aside[];
   /** The id of the chat on the server, once the first reply gave it. */
   chat?: string;
   /** The name of the server it asks, once a reply gave it. */
@@ -745,6 +762,12 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { cmd: "/new", what: "Start a new chat" },
 ];
 
+/** The command that says what the tree holds. */
+export const ABOUT = "/about";
+
+/** What the view runs only for a server that lists it, because an older ish has none. */
+const NEEDS_THE_LIST: readonly string[] = [ABOUT];
+
 /**
  * The commands the completion lists: those of *listed*, the list of the
  * server, that the view runs, in the order and the words of the server.
@@ -755,7 +778,7 @@ export function slashCommands(
   models: readonly string[] = [],
   listed?: readonly ChatCommand[],
 ): SlashCommand[] {
-  const runs = new Set(SLASH_COMMANDS.map((entry) => entry.cmd));
+  const runs = new Set([...SLASH_COMMANDS.map((entry) => entry.cmd), ...NEEDS_THE_LIST]);
   const shown: readonly SlashCommand[] =
     listed === undefined
       ? SLASH_COMMANDS
@@ -1133,8 +1156,13 @@ export function readsLine(folder: string, mode: Mode, local: boolean | undefined
  * The turns of a chat as HTML, oldest first. *busy* says an answer is on
  * its way. A chat with no turn says what it *reads*, and offers questions.
  */
-export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): string {
-  if (turns.length === 0) {
+export function turnsHtml(
+  turns: readonly Turn[],
+  busy = false,
+  reads = "",
+  asides: readonly Aside[] = [],
+): string {
+  if (turns.length === 0 && asides.length === 0) {
     const examples = EXAMPLES.map(
       (question) => `<button type="button" class="example" data-action="example">${question}</button>`,
     );
@@ -1144,7 +1172,9 @@ export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): str
       "<p>The chat reads a follow-up with the turns before it. Type / for the commands.</p></div>"
     );
   }
-  return turns
+  const told = (after: number) =>
+    asides.filter((aside) => aside.after === after).map(asideHtml).join("");
+  const shown = turns
     .map((turn, index) => {
       const last = index === turns.length - 1;
       const question = `<div class="question">${escapeHtml(turn.question)}</div>`;
@@ -1173,7 +1203,19 @@ export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): str
         `${actionsHtml(turn, index, last, busy)}${sourcesHtml(turn, index)}`
       );
     })
-    .join("");
+    .map((html, index) => html + told(index + 1));
+  return told(0) + shown.join("");
+}
+
+/** One `/about`: the line of the person, then the reply, or why there is none. */
+function asideHtml(aside: Aside): string {
+  const line = `<div class="question">${escapeHtml(aside.line)}</div>`;
+  if (aside.error !== undefined) {
+    return `${line}<div class="error">${escapeHtml(aside.error)}</div>`;
+  }
+  return aside.html === undefined
+    ? `${line}<div class="waiting">${ICON_LOADING}<span>Counting what the tree holds</span></div>`
+    : `${line}<div class="answer">${aside.html}</div>`;
 }
 
 /**

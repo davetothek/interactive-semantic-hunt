@@ -25,12 +25,14 @@ from nicegui.testing.user import User
 from nicegui.testing.user_interaction import UserInteraction
 
 from ish.adapters.chat_store import ChatFolder
+from ish.application.about import About, doc_from
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.overview import Contents, Part, table
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
 from ish.interfaces.conversation import (
+    COUNTING,
     DELETE_WHILE_REPLYING,
     MAY_HAVE_CHANGED,
     NOT_READ_AGAIN,
@@ -1703,6 +1705,26 @@ class TestCopyOfAKeptReply:
         assert "## Sources" not in shown[0]
 
 
+def describing(session: Any, gate: threading.Event | None = None) -> list[Any]:
+    """Let *session* say what its tree holds, and return what each call asks.
+
+    With *gate*, wait until it is open.
+    """
+    asked: list[Any] = []
+
+    def described(line: str = "", **narrowing: Any) -> About:
+        if gate is not None:
+            gate.wait(10)
+        asked.append((line, narrowing))
+        if line == "dcos":
+            raise ValueError("There is no part `dcos` here.")
+        words = "# Docs\n\nThe specifications [1] of `a[1]`."
+        return About(Contents(other=3), doc_from(words))
+
+    session.described = described
+    return asked
+
+
 class TestTheCommandsThatKeepAChat:
     """/pin, /unpin, /why, /fork, /export, and the title, in the Chat view."""
 
@@ -1729,6 +1751,66 @@ class TestTheCommandsThatKeepAChat:
             with user:
                 await sent(window, "/export chat.md")
             assert (tmp_path / "chat.md").read_text().startswith("# first?\n")
+
+        simulate(session, test, tmp_path)
+
+    def test_about_says_what_the_tree_holds_and_is_no_turn(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        asked = describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            with user:
+                await sent(window, "/label hwe")
+                await sent(window, "/about docs")
+            [told] = user.find(marker="about").elements
+            assert "<h1>Docs</h1>" in told.content
+            assert "The specifications (1) of <code>a[1]</code>." in told.content
+            assert "<td>other files</td>" in told.content
+            assert "ish-cite" not in told.content and "<a" not in told.content
+            assert asked == [("docs", {"label": ("hwe",)})]
+            # Each command about the last answer still means that answer.
+            assert [t.question for t in view.conversation.chat.turns] == ["first?"]
+            with user:
+                await sent(window, "/pin 1")
+            assert view.conversation.chat.pins == (chunk("alpha"),)
+            await sent(window, "/retry")
+            assert session.asked == ["first?", "first?"]
+            assert len(user.find(marker="about").elements) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_about_an_unknown_part_says_so_in_its_place(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/about dcos")
+            [told] = user.find(marker="about").elements
+            assert "There is no part <code>dcos</code> here." in told.content
+            assert "ish-level-fail" in told.classes
+
+        simulate(session, test, tmp_path)
+
+    def test_about_of_a_chat_that_the_person_left_shows_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        gate = threading.Event()
+        describing(session, gate)
+
+        async def test(user: User, window: app.Window) -> None:
+            counting = asyncio.create_task(sent(window, "/about docs"))
+            await user.should_see(COUNTING, marker="about")
+            with user:
+                window.chat_view.new_chat()
+            gate.set()
+            await counting
+            await user.should_not_see(marker="about")
 
         simulate(session, test, tmp_path)
 

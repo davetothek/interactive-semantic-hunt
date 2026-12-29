@@ -23,6 +23,7 @@ from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.server import (
     NO_PATH,
     NO_RESULTS,
+    about_of,
     about_tool,
     answer_data,
     ask_tool,
@@ -155,18 +156,19 @@ class RemoteTools:
             extra={"server": {"host": self.host, "version": self._remote.version}},
         )
 
-    def about(self, **narrowing: Any) -> dict[str, Any]:
+    def about(self, query: str = "", **narrowing: Any) -> dict[str, Any]:
         """Return what the server holds: its name, its version, and its about.
 
-        *narrowing* holds the filters that narrow each count. A server from
+        *narrowing* holds the filters that narrow each count, and *query* names
+        one part. A server from
         before the about tool gives no sentence, so count what it holds from
         its listings. Name the version after the first call, which is the one
         that learns it.
         """
         try:
-            told = self._remote.about(**narrowing)
+            told = self._remote.about(query, **narrowing)
         except ChunkSourceError as exc:
-            if "has no about tool" not in str(exc):
+            if query or "has no about tool" not in str(exc):
                 raise
             told = {"about": "", **self._remote.listed(LISTINGS, **narrowing)}
         return {"host": self.host, "version": self._remote.version, **told}
@@ -174,7 +176,7 @@ class RemoteTools:
     def about_tool(self, arguments: Mapping[str, Any]) -> str:
         """Say what the server holds, as JSON."""
         _no_path(arguments)
-        return json.dumps(self.about(**narrowing_of(arguments)), ensure_ascii=False)
+        return json.dumps(self.about(**about_of(arguments)), ensure_ascii=False)
 
     def _copy(self, chunk: Chunk) -> str:
         """Write the text the server sent of *chunk* to a private copy. Return its path.

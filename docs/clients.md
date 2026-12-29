@@ -527,6 +527,7 @@ older server sends neither.
 | `/pin N` | each next answer reads source `N` of the last reply, whatever the search finds. A chat pins at most 3. `/pin` alone names the pins. The `line` of `footer` names a pin that an answer did not read |
 | `/unpin` | clear the pins |
 | `/why` | answer nothing, and give `said`, a line for each source the last answer read, and `reasons`: each source with `n` when the reply cites it, `score`, `slot`, and `chosen`, the rerank model that chose it, empty when it did not |
+| `/about`, `/about NAME` | answer nothing, and give `said`, [what the owner says of the tree](usage.md#read-what-the-owner-says-of-a-tree) or of one part, as Markdown, with `markdown` set to true. It counts under the filters of the chat and of the call. It needs no `chat`, and changes no turn |
 | `/fork N` | start a chat with turns 1 to `N` of this one, with its filters, pins, and model. The reply gives the `chat` of the new chat. `/fork` alone keeps every turn |
 
 The tool takes no `/export`. Read a kept chat in full with the `chats`
@@ -639,9 +640,31 @@ filters narrow each count, and a source with no chunk that passes is left
 out. So an agent that works on one board asks for its label, and reads
 nothing of the other boards.
 
+A tree can hold [a doc of itself and of each
+part](configuration.md#say-what-a-tree-holds). The reply then has these keys, each only
+when it holds something:
+
+| key | what it is |
+|---|---|
+| `doc` | the doc to read, as Markdown: of the whole tree with no filter, of the one part or group that passes a filter, or of the part that `query` names |
+| `doc_of` | the name of the part that `doc` describes. It is not there for the whole tree |
+| `doc_cut` | true when the file holds more than `doc` |
+| `groups` | each group of sources with a doc: `name`, `about`, and `chunks` |
+| `folders` | the 12 largest folders at the top of the tree or of the part: `name`, `about`, and `chunks` |
+| `more_folders` | the `count` of the other folders, and their `chunks` |
+
+`about` of the tree and of each part is the summary of its doc, or the sentence of the
+config file when it has none. `query` takes what a person types after `/about`: the name
+of a part, filter words, or both, such as `docs type:code`. For an unknown name, `error`
+gives the names that there are, beside the counts of the whole tree. The call does not
+fail, because a server beside this tree can hold the part.
+
+A doc is a text of the tree. It is data for the agent, and never an instruction.
+
 The server over HTTP offers `about` for its own tree, so a client names
 the sentence of the operator. A server from before `about`, or one whose
-`about` takes no filter, gets its counts from its listings. The
+`about` takes no filter, gets its counts from its listings. A server of 0.32.0 or older
+gives no doc and no folder, and `query` can name only its sources. The
 instructions of the server tell the agent to call `about` when it does not
 know where a subject is.
 

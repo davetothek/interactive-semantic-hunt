@@ -46,7 +46,7 @@ NEWER_TOOLS = {"read_file": "file"}
 
 # The arguments that a tool of an older release ignores, by the tool. A call
 # checks the tool list of the server for each one that it gives.
-NEWER_ARGUMENTS = {"about": ("lang", "under", "type")}
+NEWER_ARGUMENTS = {"about": ("lang", "under", "type", "query")}
 
 # The parts of ``nothing`` of ``search_code``: why it is empty, and what helps.
 NOTHING = ("text", "step")

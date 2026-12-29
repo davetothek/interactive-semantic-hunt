@@ -1021,7 +1021,8 @@ class Settings:
             AGENTS,
             "Say in a sentence what this tree holds, so an agent knows "
             "where to search. The about tool of ish mcp gives it, with "
-            "the types, labels, and sources the index counts.",
+            "the types, labels, and sources the index counts. The first "
+            "paragraph of .ish/about.md takes its place.",
             tree=True,
             metavar="TEXT",
         ),

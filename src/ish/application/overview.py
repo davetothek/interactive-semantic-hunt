@@ -19,7 +19,7 @@ and for the tree of a server.
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import zip_longest
 from pathlib import Path
 
@@ -146,6 +146,7 @@ class Contents:
         about: The sentence of the owner of the tree.
         sources: Each source with a name, in the order of the owner.
         folders: Each folder at the top of the tree, the largest first.
+        more: How many folders *folders* leaves out, and their chunks.
         other: The chunks of the files in no source and in no folder.
         types: Each type with its chunks, for a tree that names no part.
         root: The path of the tree as ``under`` takes it: empty, or the
@@ -158,6 +159,7 @@ class Contents:
     about: str = ""
     sources: tuple[Part, ...] = ()
     folders: tuple[Part, ...] = ()
+    more: tuple[int, int] = (0, 0)
     other: int = 0
     types: tuple[tuple[str, int], ...] = ()
     root: str = ""
@@ -200,13 +202,13 @@ def table(held: Contents) -> AnswerBlock | None:
     first = "Part"
     if not rows:
         first = "Type"
-        largest = sorted(held.types, key=lambda kind: -kind[1])
-        rows = [(_words(name), "", count) for name, count in largest if count > 0]
+        types = sorted(held.types, key=lambda kind: -kind[1])
+        rows = [(owner_words(name), "", count) for name, count in types if count > 0]
     if not any(count > 0 for _name, _what, count in rows):
         return None
     described = any(what for _name, what, _count in rows)
     count = "Chunks that match" if held.narrowed else "Chunks"
-    about = _words(held.about)
+    about = owner_words(held.about)
     return AnswerBlock(
         "table",
         parts=(AnswerPart(about),) if about else (),
@@ -219,28 +221,34 @@ def table(held: Contents) -> AnswerBlock | None:
     )
 
 
+def largest(held: Contents) -> Contents:
+    """Return *held* with the folders that a table names, and a count of the others."""
+    # A row for one more folder takes the place that the folder itself needs.
+    if len(held.folders) + (held.more[0] > 0) <= MAX_FOLDERS + 1:
+        return held
+    rest = held.folders[MAX_FOLDERS:]
+    more = (held.more[0] + len(rest), held.more[1] + sum(p.chunks for p in rest))
+    return replace(held, folders=held.folders[:MAX_FOLDERS], more=more)
+
+
 def _rows(held: Contents) -> list[tuple[str, str, int]]:
     """Return the name of each part, what it holds, and its chunks."""
-    shown = held.folders
-    # A row for one more folder takes the place that the folder itself needs.
-    if len(shown) > MAX_FOLDERS + 1:
-        shown = shown[:MAX_FOLDERS]
-    rest = held.folders[len(shown) :]
+    held = largest(held)
     sources = held.sources[:MAX_SOURCE_ROWS]
     more = held.sources[MAX_SOURCE_ROWS:]
-    rows = [(_code(p.name), _what(p), p.chunks) for p in sources]
+    rows = [(code_of(p.name), _what(p), p.chunks) for p in sources]
     if more:
         name = f"{len(more):,} more source{'s' if len(more) > 1 else ''}"
         rows.append((name, "", sum(p.chunks for p in more)))
-    rows += [(_code(p.name), _what(p), p.chunks) for p in shown]
+    rows += [(code_of(p.name), _what(p), p.chunks) for p in held.folders]
     if held.other:
         rows.append(("other files", "", held.other))
-    if rest:
-        rows.append((f"{len(rest)} more folders", "", sum(p.chunks for p in rest)))
+    if held.more[0]:
+        rows.append((f"{held.more[0]:,} more folders", "", held.more[1]))
     return rows
 
 
-def _code(name: str) -> str:
+def code_of(name: str) -> str:
     """Return *name* as code, so no character of it marks up the text around it."""
     shown = words_of(name).replace("`", "'")
     return f"`{shown}`"
@@ -249,8 +257,8 @@ def _code(name: str) -> str:
 def _what(part: Part) -> str:
     """Return what *part* holds: the sentence of its owner, or else its labels."""
     if part.about or not part.labels:
-        return _words(part.about)
-    return _words(f"Labels: {', '.join(part.labels)}")
+        return owner_words(part.about)
+    return owner_words(f"Labels: {', '.join(part.labels)}")
 
 
 # A code span in one pair of backticks, with no "|" that a cell must escape.
@@ -264,7 +272,7 @@ _TAG = re.compile(r"<(?=[A-Za-z/!?])([^<>]*)(>?)")
 _PLAIN = str.maketrans("`[]|", "'()/")
 
 
-def _words(text: str) -> str:
+def owner_words(text: str) -> str:
     """Return *text*, which an owner wrote, as words that mark up nothing.
 
     A view reads the whole answer as Markdown. So these words must open no
@@ -445,11 +453,11 @@ def _places(held: Contents) -> list[_Place]:
     outside of it is no part of the answer.
     """
     parts = [p for p in (*held.sources, *held.folders) if p.chunks]
-    named = {part.under: _code(part.name) for part in parts}
+    named = {part.under: code_of(part.name) for part in parts}
     asked = parse_under(held.under)
     if asked and "" not in asked:
         inside = tuple(f"/{directory}/" for directory in asked)
-        found = {f"/{d}": named.get(f"/{d}", _code(f"{d}/")) for d in asked}
+        found = {f"/{d}": named.get(f"/{d}", code_of(f"{d}/")) for d in asked}
         found |= {p: name for p, name in named.items() if p.startswith(inside)}
     elif held.other or not named:
         found = {held.root: THE_WHOLE} | named

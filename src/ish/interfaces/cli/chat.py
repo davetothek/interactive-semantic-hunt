@@ -48,10 +48,12 @@ from ish.interfaces.cli.terminal import (
     tui_theme,
 )
 from ish.interfaces.conversation import (
+    ABOUT,
     CHAT_COMMANDS,
     EDIT_CANCELLED,
     STEERING,
     UP_TO_DATE,
+    about,
     changes_the_index,
     command_of,
     copy_text,
@@ -201,8 +203,11 @@ class _Loop:
         render: bool,
         draw: bool,
         theme: str,
+        narrowing: Mapping[str, object] | None = None,
     ) -> None:
         self.session = session
+        # The filters of each question that no command of the chat sets.
+        self.narrowing = narrowing or {}
         self.chat = chat
         self.ticker = ticker
         self.color = color
@@ -299,6 +304,18 @@ class _Loop:
         if self.color:
             usage = "\n".join(grey(line) for line in usage.split("\n"))
         sys.stderr.write(f"{usage}\n\n")
+
+    def about(self, value: str) -> None:
+        """Say on stdout what the tree holds, as ``/about`` does, or why not."""
+        try:
+            text = plain(about(self.session, self.chat, value, self.narrowing))
+        except ValueError as exc:
+            _say(str(exc))
+        except KeyboardInterrupt:
+            # A server can take its time. The chat goes on.
+            sys.stderr.write("ish: stopped\n")
+        else:
+            sys.stdout.write(f"{self._drawn(text) if self.draw else text}\n\n")
 
     def _drawn(self, text: str) -> str:
         """Return the Markdown *text* drawn for the terminal, its sources grey."""
@@ -743,6 +760,7 @@ def converse(
         render=render,
         draw=render and settings.render,
         theme=settings.render_theme,
+        narrowing=rest,
     )
 
     def go_on(chosen: StoredChat) -> None:
@@ -862,6 +880,8 @@ def _talk(
                 go_on(chosen)
         elif word in ("/pin", "/unpin", "/why", "/fork", "/export"):
             _keeping(loop, word, value, go_on)
+        elif word == ABOUT:
+            loop.about(value)
         elif word == "/sources":
             loop.sources()
         elif word == "/copy":

@@ -67,8 +67,10 @@ from ish.domain.text import fences
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import (
+    ABOUT,
     AGAIN,
     CHAT_HINTS,
+    COUNTING,
     EDIT_CANCELLED,
     EDITING,
     EXAMPLE_QUESTIONS,
@@ -717,7 +719,7 @@ FOCUS_SCRIPT = """
 """
 
 # The commands of the Chat view, and what the list of the commands offers.
-COMMANDS = (*REPLACING, *STEERING, *KEEPING, "/new")
+COMMANDS = (*REPLACING, *STEERING, *KEEPING, ABOUT, "/new")
 OFFERED = chat_commands(COMMANDS)
 
 # The most characters of a quote that the question field takes.
@@ -734,7 +736,9 @@ class Chip:
     tip: str
 
 
-def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
+def reply_html(
+    text: str, chips: Mapping[int, Chip] | None = None, *, titled: bool = False
+) -> str:
     """Return the Markdown *text* of a reply as HTML, each citation a chip.
 
     Escape the raw HTML of *text*, so the model writes no element. Keep
@@ -745,9 +749,10 @@ def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
     reply streams, make each citation a chip that does nothing. Keep a
     citation that *chips* does not hold as text, and every ``[n]`` of
     code as code. Leave out the heading a full answer opens with, because
-    the question shows above the reply.
+    the question shows above the reply. With *titled*, keep it, as the title of
+    a doc.
     """
-    if text.startswith("# "):
+    if not titled and text.startswith("# "):
         text = text.partition("\n")[2]
     written = markdown2.markdown(_backticked(text), extras=MARKDOWN, safe_mode="escape")
     out: list[str] = []
@@ -1983,6 +1988,8 @@ class ChatView:
             await self.steer(word, value)
         elif word in KEEPING:
             await self.keep(word, value)
+        elif word == ABOUT:
+            await self.about(line, value)
         elif word == "/new":
             self.new_chat()
         elif line.startswith("/"):
@@ -2107,6 +2114,37 @@ class ChatView:
         chat = conversation.chat
         self.filter_status.set_text(filters_line(chat.filters, chat.pins))
         ui.notify(said)
+
+    async def about(self, line: str, value: str) -> None:
+        """Say in the chat what the tree holds, as ``/about`` does.
+
+        Show *line* now, and count on a thread, because a server can take a
+        second. This is no turn, so each command about the last answer still
+        means that answer.
+        """
+        self._take_filters()
+        run = self._conversation().about
+        self._drop_hello()
+        with self.messages:
+            asked = ui.label(line).classes("ish-asked").mark("asked")
+            with ui.column().classes("w-full gap-1 ish-reply"):
+                # The browser sanitizes the HTML too, after reply_html().
+                told = (
+                    ui.html(reply_html(COUNTING), sanitize=True)
+                    .classes("ish-answer")
+                    .mark("about")
+                )
+        self.follow(always=True)
+        try:
+            loop = asyncio.get_running_loop()
+            text = await self.home.lister.submit(loop, run, value)
+        except Exception as exc:
+            text = str(exc)
+            told.classes("ish-level-fail")
+        # A new chat takes the old one off the view.
+        if not told.is_deleted:
+            told.set_content(reply_html(text, {}, titled=True))
+            self.show_reply(asked)
 
     async def _run(
         self,

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from ish.application.about import About, doc_from
 from ish.application.answer import (
     READING,
     SEARCHING,
@@ -17,6 +18,7 @@ from ish.application.answer import (
 )
 from ish.application.files import Files
 from ish.application.filters import Filters
+from ish.application.overview import Contents
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces import conversation
@@ -474,6 +476,62 @@ class TestTheCommandsThatKeepAChat:
     def test_a_command_that_keeps_needs_the_chat(self, command) -> None:
         with pytest.raises(ValueError, match="needs the 'chat'"):
             call(Chats(), Reasoned(), command=command)
+
+
+class Described(Reasoned):
+    """A session that says what its tree holds, and records what was asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.described_with: list[tuple[str, dict[str, Any]]] = []
+
+    def described(self, line: str = "", **narrowing: Any) -> About:
+        self.described_with.append((line, narrowing))
+        if line == "dcos":
+            raise ValueError("There is no part `dcos` here.")
+        return About(Contents(other=3), doc_from("# Docs\n\nThe specifications."))
+
+
+class TestAbout:
+    """``/about`` through 'command': no model, no turn, and the filters set now."""
+
+    SAID = "# Docs\n\nThe specifications.\n\n| Part "
+
+    def test_it_needs_no_chat_and_keeps_none(self) -> None:
+        chats, session = Chats(), Described()
+        outcome = call(chats, session, command="/about docs")
+        assert outcome.said.startswith(self.SAID)
+        assert outcome.markdown is True
+        assert (outcome.chat, outcome.turn, len(chats)) == ("", None, 0)
+        assert session.described_with == [("docs", {})]
+        assert (session.asked, session.prepared) == ([], [])
+
+    def test_it_counts_under_the_filters_of_the_chat_and_of_the_call(self) -> None:
+        chats, session = Chats(), Described()
+        named, _turn = ask(chats, session, question="why?")
+        call(chats, session, chat=named, command="/label board")
+        narrowing = {"type": ("code",), "label": ("docs",), "turns": 2}
+        call(chats, session, chat=named, command="/about", narrowing=narrowing)
+        assert session.described_with == [
+            ("", {"type": ("code",), "label": ("board",)})
+        ]
+
+    def test_the_last_answer_stays_the_last_one(self) -> None:
+        chats, session = Chats(), Described()
+        named, _turn = ask(chats, session, question="why?", brief=True)
+        outcome = call(chats, session, chat=named, command="/about")
+        assert [turn.question for turn in outcome.held.turns] == ["why?"]
+        assert call(chats, session, chat=named, command="/why").numbers == (WATCHDOG,)
+        pinned = call(chats, session, chat=named, command="/pin 1")
+        assert pinned.said == "Pinned: docs/boot.md:1-3"
+        more = call(chats, session, chat=named, command="/more").turn
+        assert more is not None and more.question == "why?"
+
+    def test_what_it_refuses(self) -> None:
+        with pytest.raises(ValueError, match="There is no part `dcos` here"):
+            call(Chats(), Described(), command="/about dcos")
+        with pytest.raises(ValueError, match="takes no 'question'"):
+            call(Chats(), Described(), command="/about", question="x")
 
 
 class TestTheCommandsOfTheToolFollowTheOneList:

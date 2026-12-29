@@ -327,7 +327,13 @@ class TestSources:
 
     @pytest.mark.parametrize(
         ("name", "value"),
-        [("lang", ["cpp"]), ("under", "docs"), ("type", ["doc"]), ("label", ["hwe"])],
+        [
+            ("lang", ["cpp"]),
+            ("under", "docs"),
+            ("type", ["doc"]),
+            ("label", ["hwe"]),
+            ("query", "docs"),
+        ],
     )
     def test_an_older_about_gets_no_filter(self, name: str, value: object) -> None:
         """It ignores each one, and gives counts that it did not narrow."""

@@ -90,8 +90,10 @@ from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, Pacer, StepLog
 from ish.interfaces.conversation import (
+    ABOUT,
     AGAIN,
     CHAT_HINTS,
+    COUNTING,
     EDIT_CANCELLED,
     EDITING,
     KEEPING,
@@ -240,6 +242,7 @@ COMMANDS = (
     "/pin",
     "/unpin",
     "/why",
+    ABOUT,
     "/copy",
     "/new",
     "/chats",
@@ -1734,6 +1737,8 @@ class ChatApp(Framed[Switch | ToSearch | None]):
             self.steer(word, value)
         elif word in KEEPING:
             await self.keep(word, value)
+        elif word == ABOUT:
+            await self.about(line, value)
         elif word == "/copy":
             self.action_copy()
         elif line == "/chats":
@@ -1934,6 +1939,34 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         else:
             self._show_ticked()
             self.notify(said_now, markup=False)
+
+    async def about(self, line: str, value: str) -> None:
+        """Say in the chat what the tree holds, as ``/about`` does.
+
+        Show *line* now, and count on a thread, because a server can take a
+        second. This is no turn, so each command about the last answer still
+        means that answer.
+        """
+        asked = said("you", verbatim(line, "question"))
+        told = CitedMarkdown(COUNTING)
+        await self._turns().mount(asked, said("ish", told))
+        self.query_one("#messages", Replies).show_end()
+        self.run_worker(self._tell(asked, told, value), group="about")
+
+    async def _tell(self, asked: Widget, told: Markdown, value: str) -> None:
+        """Show in *told* what ``/about`` says for *value*, or why it does not."""
+        run = self.conversation.about
+        try:
+            text = await self._lister.submit(asyncio.get_running_loop(), run, value)
+        except Exception as exc:
+            told.add_class("failed")
+            text = str(exc)
+        # A new chat takes the old one off the screen.
+        if told.is_attached:
+            messages = self.query_one("#messages", Replies)
+            hold = messages.hold()
+            await told.update(plain(text))
+            messages.show_reply(asked, hold)
 
     def _start_reply(
         self, asked: str, run: Callable[..., Any], *, turn: str = NEW

@@ -119,6 +119,42 @@ class TestIgnoredDirectories:
         assert not any("cached" in str(p) for p in parsed_paths)
 
 
+class TestTheDocsOfATree:
+    """Verify that a doc that says what a tree holds is no file of the tree."""
+
+    @pytest.mark.parametrize("anchored", [True, False])
+    def test_no_doc_gives_a_chunk(self, tmp_path: Path, anchored: bool) -> None:
+        kept = [".ish/notes.py", ".ish/about.py", "about/a.py", "x.ish/about/a.py"]
+        docs = [".ish/about/a.py", ".ish/about/board/b.py", "in/.ish/about/c.py"]
+        for name in (*kept, *docs):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("x = 1\n")
+        scanner = Scan(
+            parsers=[FakeParser()],
+            include=[r".*"],
+            root=tmp_path,
+            anchor=tmp_path if anchored else None,
+        )
+
+        found = {c.path.relative_to(tmp_path).as_posix() for c in scanner.run(tmp_path)}
+
+        assert found == set(kept)
+        # A run drops the chunks of a file that the scan does not accept.
+        assert not any(scanner.accepts(tmp_path / name) for name in docs)
+        assert not scanner.accepts(Path(".ish/about/a.py"))
+
+    def test_the_doc_of_the_whole_tree_gives_none(self, tmp_path: Path) -> None:
+        from ish.adapters.parser.markdown import markdown_parser
+
+        for name in (".ish/about.md", ".ish/notes.md"):
+            (tmp_path / name).parent.mkdir(exist_ok=True)
+            (tmp_path / name).write_text("# Title\n\nWords.\n")
+
+        chunks = Scan(parsers=[markdown_parser()]).run(tmp_path)
+
+        assert {chunk.path.name for chunk in chunks} == {"notes.md"}
+
+
 class TestChunkAggregation:
     """Verify that chunks from multiple files are collected together."""
 

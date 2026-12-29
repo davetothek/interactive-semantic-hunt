@@ -29,6 +29,9 @@ front end too. ``pin()`` and ``unpin()`` run ``/pin`` and ``/unpin``,
 runs ``/export``. Source N is the source that a reply marks ``[N]``,
 so each front end gives the sources of the last reply it showed.
 
+``about()`` runs ``/about`` in every chat front end, and gives the Markdown
+that each one renders. It asks no model and adds no turn.
+
 ``Conversation.delete_chat()`` deletes a kept chat for each window, and
 starts a new chat when the deleted chat is the open one.
 """
@@ -45,6 +48,7 @@ from ish import paths
 from ish.application.answer import Answer
 from ish.application.chat import (
     FILTER_WORDS,
+    QUERY_WORDS,
     Ask,
     Chat,
     NothingToRead,
@@ -55,7 +59,9 @@ from ish.application.chat import (
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredSource
+from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModelError
+from ish.application.ports.vector_store import StoreUnreadable
 from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.stop import Stop
@@ -71,6 +77,7 @@ from ish.interfaces.format import (
     answer_usage,
     bracket,
     display_path,
+    format_about,
     format_chat,
     format_usage,
     mark_citations,
@@ -106,6 +113,12 @@ EDITING = "Change the question, then press Enter. Esc cancels."
 
 # The commands that keep and reuse a chat.
 KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
+
+# The command that says what the tree holds, which ``about()`` runs.
+ABOUT = "/about"
+
+# What a window shows until ``/about`` has counted the chunks.
+COUNTING = "Counting what the tree holds..."
 
 # What each front end says to a question that comes while a reply runs. An
 # answer costs time and money, so a second question never ends the first.
@@ -295,6 +308,13 @@ CHAT_COMMANDS = (
     ChatCommand(
         "/why", "", "why the last answer read each source: score, slot, rerank"
     ),
+    # With no argument in the usage of this one and of /server, Enter runs a command
+    # chosen in the list.
+    ChatCommand(
+        ABOUT,
+        "",
+        "what this tree holds, under the filters. /about NAME says it of one part",
+    ),
     ChatCommand("/sources", "", "the chunks the last answer read"),
     ChatCommand("/open", "N", "open source N in your editor, or show its link"),
     ChatCommand("/copy", "", CHAT_HELP[ChatAction.COPY_ANSWER]),
@@ -314,7 +334,6 @@ CHAT_COMMANDS = (
     ChatCommand(
         "/tree", "[PATH]", "open the tree at PATH, or list the trees and the server"
     ),
-    # With no argument in its usage, Enter runs a command chosen in the list.
     ChatCommand("/server", "", "read the server. /server NAME reads one of several"),
     ChatCommand(SEARCH_COMMAND, "", SEARCH_HELP),
     ChatCommand("/help", "", "these commands"),
@@ -843,6 +862,28 @@ def why(
     return "\n".join(lines)
 
 
+def about(
+    session: Session,
+    chat: Chat,
+    value: str = "",
+    narrowing: Mapping[str, Any] | None = None,
+) -> str:
+    """Run ``/about`` with *value*, and return the Markdown to show.
+
+    Say what the tree of *session* holds, or the part that *value* names. Count
+    under the filters that the next question has: a filter word in *value*, then
+    those of *chat*, then *narrowing*. Ask no model, and add no turn, so the last
+    answer stays the last one. Raise ``ValueError`` with one line for an unknown
+    name, and for a tree or a server that does not say.
+    """
+    given = Reading(filters=chat.filters).narrowed(narrowing or {})
+    filters = {word: given[word] for word in QUERY_WORDS if given.get(word)}
+    try:
+        return format_about(session.described(value, **filters))
+    except (ChunkSourceError, StoreUnreadable, OSError) as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def fork(session: Session, chat: Chat, value: str = "") -> StoredChat:
     """Run ``/fork`` with *value*: keep the turns 1 to N of *chat* as a new chat.
 
@@ -1173,6 +1214,10 @@ class Conversation:
         """Run ``/why`` on the sources of the last reply, as ``why()`` does."""
         session = self.session
         return why(self._chat, self._cited, session.files, session.kind_of)
+
+    def about(self, value: str = "") -> str:
+        """Run ``/about`` with *value*, as ``about()`` does. It can take a second."""
+        return about(self.session, self._chat, value, self.narrowing())
 
     def export(self, value: str = "") -> str:
         """Run ``/export`` with *value*, as ``export()`` does."""

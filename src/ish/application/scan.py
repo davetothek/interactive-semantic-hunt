@@ -44,6 +44,11 @@ def _compile(patterns: Sequence[str], option: str) -> list[re.Pattern[str]]:
 # Directories to skip when the caller names none.
 DEFAULT_IGNORED_DIRS = frozenset({".git", ".venv", "venv", "__pycache__"})
 
+# The docs of a tree and of its parts, which ``about.Docs`` reads. They describe
+# the files and are none of them, so no search finds one.
+_ABOUT = ".ish/about"
+_DOC_OF_A_TREE = re.compile(r"(?:\A|/)\.ish/about(?:\.md\Z|/)")
+
 
 def _storable_chunk(chunk: Chunk) -> Chunk:
     """Return *chunk* with a text and a symbol that UTF-8 can hold."""
@@ -291,6 +296,8 @@ class Scan:
             return False
         judged = self._judged(path)
         if self._ignores_name(judged):
+            return False
+        if _ABOUT in judged and _DOC_OF_A_TREE.search(judged):
             return False
 
         # An include pattern is anchored at the root of the tree. One

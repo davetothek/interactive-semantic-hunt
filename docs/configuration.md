@@ -102,6 +102,9 @@ tree:
   the first conversion. It does so only when you installed the `pdf`
   extra.
 
+The docs of a tree, `<tree>/.ish/about.md` and the files below `<tree>/.ish/about/`,
+do what its `about` does. [Say what a tree holds](#say-what-a-tree-holds) gives their limits.
+
 ## Keep generated code out
 
 Generated code is the one thing worth excluding by hand. It is large, it is
@@ -595,6 +598,49 @@ file. A file named with `--config`, `ISH_SOURCES`, and `--sources` name a tree
 for an index in memory and a listing of the disk alone, as `NAME=URL`,
 `NAME=URL=REVISION`, `NAME=URL=REVISION=LINK`, or `NAME=PATH`. See
 [what decides an index](#options-that-decide-what-an-index-holds).
+
+## Say what a tree holds
+
+A tree can hold a doc that says what it is for and where to look. `/about` in a chat
+[shows it](usage.md#read-what-the-owner-says-of-a-tree), and the `about` tool gives it
+to an agent. Each file is optional, in Markdown, beside the config file of the tree:
+
+```text
+.ish/config.toml
+.ish/about.md              the whole tree
+.ish/about/docs.md         the source or the folder docs
+.ish/about/board.md        the group of the sources board/SYS and board/HW
+.ish/about/board/SYS.md    the source board/SYS
+```
+
+A group is no setting. It is each source whose name starts with `board/`.
+
+The first paragraph below the title is the summary. The table of the parts shows it,
+and so does an answer about the whole tree. So write there what the part holds in one
+or two sentences. ish cuts a summary at 400 characters. A doc whose first paragraph
+stands below a second heading has no summary.
+
+ish takes the first of these for a part:
+
+1. its file in the tree that you opened, then in a tree above it
+2. `<part>/.ish/about.md`, for a folder and for a source with a `path`
+3. its `about` in the `[[sources]]` table, or `about` in the config file for the tree
+
+A README is no doc here. ish reads no doc from the repository of a source with a
+`url`. Describe such a source in the tree that names it.
+
+ish treats a doc as text that a stranger can have written:
+
+- It reads at most 16,000 characters of a file, and says when a doc is longer.
+- It follows no link out of the tree. A server over HTTP reads only a file that it
+  serves.
+- It leaves out control characters. It shows a link as words with their address, and an
+  HTML tag or a picture as text. A square bracket outside of code shows as a round one,
+  so no text of a doc looks like a citation.
+- A model gets the summary alone, in the table above its answer. An agent gets the doc
+  from the `about` tool, whose description says that it is data.
+
+No search finds these files, because ish makes no chunk of them.
 
 ## Leave tables out, and let the model grep them
 
