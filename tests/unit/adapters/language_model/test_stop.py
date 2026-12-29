@@ -10,7 +10,7 @@ import os
 import select
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -20,13 +20,21 @@ from ish.adapters.language_model._calls import CallOptions
 from ish.adapters.language_model.anthropic import AnthropicLanguageModel
 from ish.adapters.language_model.claude_cli import ClaudeCliLanguageModel
 from ish.adapters.language_model.ollama import OllamaLanguageModel
+from ish.application.answer import Answer
+from ish.application.asking import Fetched, ask
+from ish.application.chat import Chat, Reading
+from ish.application.glossary import Glossary
 from ish.application.ports.language_model import (
     Claim,
     LanguageModel,
     LanguageModelError,
     Source,
+    Verdicts,
 )
+from ish.domain.chunk import Chunk
+from ish.domain.match import Match
 from ish.domain.stop import Stop, Stopped
+from tests.unit.adapters.language_model.test_claude_cli import Runner, Streamed
 from tests.unit.adapters.silent_server import PATIENCE, silent_server
 
 SOURCES = [Source("1", "/d/a.adoc:1-9 A", "It starts at boot.")]
@@ -281,6 +289,139 @@ class TestAStoppedSession:
         assert isinstance(asking.join(), Stopped)
         assert model._resumed("chat", "answer", SOURCES) == (SOURCES, None)
         assert list(kept.iterdir()) == []
+
+
+CHUNK = Chunk(Path("a.adoc"), "", "section", "asciidoc", "Boot", 1, 9)
+
+
+def _said(session: str, *searches: str) -> str:
+    """Return a reply of claude in *session*: an answer, or a wish for *searches*."""
+    summary = {
+        "text": "It starts at boot.",
+        "source_ids": ["1"],
+        "quotes": [{"source_id": "1", "text": "It starts at boot."}],
+    }
+    wrote = {"covered": True, "summary": summary, "sections": [], "gaps": []}
+    asks = {"covered": False, "passages": [], "search": list(searches)}
+    return json.dumps(
+        {
+            "is_error": False,
+            "structured_output": asks if searches else wrote,
+            "session_id": session,
+            "usage": {"input_tokens": 1},
+        }
+    )
+
+
+class Asked:
+    """A chat on the real backend, and a stop at a place where no claude runs."""
+
+    model_name = "judge"
+
+    def __init__(self, turns: int) -> None:
+        self.stop = Stop()
+        # The search, or "check", at which the person stops the turn.
+        self.stops_at = ""
+        self._turns = turns
+        self._model = ClaudeCliLanguageModel("m", options=CallOptions(resume=True))
+        self.chat = Chat(self._ask, brief=False)
+
+    def _reaches(self, place: str) -> None:
+        if place == self.stops_at:
+            self.stops_at = ""
+            assert self.stop.stop()
+
+    def _fetch(self, text: str, kinds: Sequence[str], count: int) -> Fetched:
+        self._reaches(text)
+        return Fetched([Match(CHUNK, 1.0)])
+
+    def check(self, claims: Sequence[Claim], **_stop: Stop) -> Verdicts:
+        """Judge each claim, as a model of its own does."""
+        self._reaches("check")
+        return Verdicts(("stated",) * len(claims))
+
+    def _ask(self, asked: str, reading: Reading, brief: bool) -> Answer:
+        def step(_done: object) -> None:
+            # A window checks the stop at each step too.
+            if reading.stop is not None:
+                reading.stop.check()
+
+        return ask(
+            asked,
+            fetch=self._fetch,
+            type=(),
+            model=self._model,
+            reranker=None,
+            rerank_candidates=10,
+            ask_chunks=10,
+            hidden=(),
+            turns=self._turns,
+            default_turns=0,
+            reading=reading,
+            read=lambda chunk: "It starts at boot.",
+            glossary=Glossary(),
+            kind_of=lambda chunk: "doc",
+            judge=self,
+            on_step=step,
+        )
+
+
+class TestTheSessionAfterAStop:
+    """The session held the stopped question, and the next question resumed it."""
+
+    @pytest.fixture()
+    def runner(self, tmp_path: Path, monkeypatch) -> Runner:
+        made = Runner()
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+        monkeypatch.setattr(claude_cli.subprocess, "Popen", Streamed(made))
+        monkeypatch.setattr(claude_cli.subprocess, "run", made)
+        monkeypatch.setattr(claude_cli.shutil, "which", lambda name: f"/bin/{name}")
+        return made
+
+    @staticmethod
+    def resumed(runner: Runner) -> list[str]:
+        """Return the session that each call of claude resumed, or an empty text."""
+        calls = [call["args"] for call in runner.calls]
+        return [
+            args[args.index("--resume") + 1] if "--resume" in args else ""
+            for args in calls
+        ]
+
+    @pytest.mark.parametrize("again", ["ask", "more"])
+    def test_a_stop_in_the_check_of_the_claims(self, runner: Runner, again) -> None:
+        asked = Asked(turns=0)
+        runner.replies = [_said("s1"), _said("s1"), _said("s2"), _said("s2")]
+        asked.chat.ask("first")
+        asked.stops_at = "check"
+        with pytest.raises(Stopped):
+            if again == "ask":
+                asked.chat.ask("stopped", stop=asked.stop)
+            else:
+                asked.chat.more(stop=asked.stop)
+        asked.chat.ask("third")
+        asked.chat.ask("fourth")
+        assert self.resumed(runner) == ["", "s1", "", "s2"]
+        assert [turn.question for turn in asked.chat.turns] == [
+            "first",
+            "third",
+            "fourth",
+        ]
+
+    def test_a_stop_in_a_search_between_two_calls(self, runner: Runner) -> None:
+        asked = Asked(turns=1)
+        runner.replies = [
+            _said("s1"),
+            _said("s1", "the watchdog"),
+            _said("s2"),
+            _said("s2"),
+        ]
+        asked.chat.ask("first")
+        asked.stops_at = "the watchdog"
+        with pytest.raises(Stopped):
+            asked.chat.ask("stopped", stop=asked.stop)
+        asked.chat.ask("third")
+        asked.chat.ask("fourth")
+        assert self.resumed(runner) == ["", "s1", "", "s2"]
 
 
 class TestAfterTheStop:

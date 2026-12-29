@@ -29,8 +29,8 @@ chat holds none of them.
 
 import logging
 import uuid
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -238,12 +238,6 @@ def _stopping(stop: Stop | None) -> AbstractContextManager[None]:
     return nullcontext() if stop is None else stop.ends(lambda: None)
 
 
-def _finish(stop: Stop | None) -> None:
-    """Say that a turn is kept now, so no stop comes after it."""
-    if stop is not None:
-        stop.finish()
-
-
 class Chat:
     """Hold one conversation, and answer each question of it."""
 
@@ -298,7 +292,7 @@ class Chat:
         self._pins = tuple(dict.fromkeys(pins))
         # The conversation that a model that keeps a session resumes. An
         # answer in place of the last turn starts a new one, so the model
-        # never reads the answer it replaces.
+        # never reads the answer it replaces. A stop starts a new one too.
         self._session = self._conversation
         # The question whose answer failed, which /retry and /edit ask
         # again as a new turn, or None.
@@ -499,13 +493,29 @@ class Chat:
     ) -> Turn:
         """Answer *question* after *turns*, in *session* of a model.
 
-        Change nothing of the chat, so a window can read it while the answer
-        runs. The turn that comes back is finished: no stop ends it.
+        Change nothing that a window shows, so it can read the chat while the
+        answer runs. The turn that comes back is finished: no stop ends it.
         """
-        with _stopping(stop):
-            turn = self._answered(question, turns, session, stop)
-        _finish(stop)
-        return turn
+        with self._until_kept(stop):
+            return self._answered(question, turns, session, stop)
+
+    @contextmanager
+    def _until_kept(self, stop: Stop | None) -> Iterator[None]:
+        """Run a turn up to the point where the chat keeps it, or a stop ends it.
+
+        A stop can come after a call of the model ended: in the check of the
+        claims, or in a search between two calls. The session of the model then
+        holds the stopped question and its answer. So the next question starts a
+        session of its own, wherever the stop came.
+        """
+        try:
+            with _stopping(stop):
+                yield
+            if stop is not None:
+                stop.finish()
+        except Stopped:
+            self._session = uuid.uuid4().hex
+            raise
 
     def _answered(
         self,
@@ -620,7 +630,7 @@ class Chat:
             stop=stop,
             **self._same(self._session),
         )
-        with _stopping(stop):
+        with self._until_kept(stop):
             answer = self._ask(last.asked, reading, False)
         # A chunk the last answer read keeps the reason of the answer that
         # chose it. A chunk the model looked up now keeps its own reason.
@@ -634,7 +644,6 @@ class Chat:
             ),
         )
         turn = Turn(last.question, answer, last.asked, False, note=answer.note or note)
-        _finish(stop)
         self._turns[-1] = turn
         self._heard()
         return turn

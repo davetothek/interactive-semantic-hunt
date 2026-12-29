@@ -219,6 +219,35 @@ class TestAChat:
         assert chat.turns == (first,)
         assert kept == [(first,)]
 
+    @pytest.mark.parametrize(
+        "turn",
+        [
+            lambda chat, stop: chat.ask("next", stop=stop),
+            lambda chat, stop: chat.retry(stop=stop),
+            lambda chat, stop: chat.edit("other", stop=stop),
+            lambda chat, stop: chat.more(stop=stop),
+        ],
+    )
+    def test_the_next_question_starts_a_session_of_the_model(self, turn) -> None:
+        """The session of before can hold the stopped question and its answer."""
+        session, stop = Session(), Stop()
+        chat, _ = _chat(session)
+        chat.ask("first")
+        chat.ask("second")
+        session.during = lambda: stop.stop()
+        with pytest.raises(Stopped):
+            turn(chat, stop)
+        chat.ask("third")
+        chat.ask("fourth")
+        first, second, stopped, third, fourth = (
+            reading.conversation for _, reading in session.asked
+        )
+        assert first == second
+        assert third == fourth
+        assert third not in (first, stopped)
+        # The store keeps the chat under the same id.
+        assert {reading.chat for _, reading in session.asked} == {chat.id}
+
     def test_a_kept_answer_cannot_be_stopped(self) -> None:
         stop = Stop()
         chat, kept = _chat(Session())
@@ -276,6 +305,21 @@ class TestAChat:
         session.during = broken
         with pytest.raises(Stopped):
             chat.ask("why", stop=stop)
+
+    def test_an_error_of_a_full_answer_after_the_stop_is_a_stop(self) -> None:
+        """``/more`` reads its sources again, and a read can fail late."""
+        session, stop = Session(), Stop()
+        chat, _ = _chat(session)
+        first = chat.ask("why")
+
+        def broken() -> None:
+            stop.stop()
+            raise OSError("the file is gone")
+
+        session.during = broken
+        with pytest.raises(Stopped):
+            chat.more(stop=stop)
+        assert chat.turns == (first,)
 
     def test_a_stop_of_the_query_searches_for_nothing(self) -> None:
         """A model that fails to write the query leaves the search to go on."""
