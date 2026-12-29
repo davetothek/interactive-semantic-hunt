@@ -42,6 +42,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - A question such as "how do I trigger a fault to test the alarm" no longer
   lifts tests above the code. A question about a test still does.
+- In the window, a reply that comes at once shows from its question. It could stay below
+  the part that shows, because the window took its own scroll for one of the person.
 
 ## 0.32.0 - 2026-12-29
 

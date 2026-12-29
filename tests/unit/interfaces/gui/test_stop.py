@@ -542,6 +542,21 @@ class TestTheNextQuestion:
 
         simulate(session_of(answer), test, tmp_path)
 
+    def test_a_change_of_the_index_leaves_the_first_question_on_the_view(
+        self, tmp_path: Path
+    ) -> None:
+        answer = Slow()
+
+        async def test(user: User, window: app.Window) -> None:
+            await working(user, window, answer, "why?")
+            view = window.chat_view
+            window.show_missing("This tree has no index yet.")
+            assert (view.messages.visible, view.hello.visible) == (True, False)
+            view.stop_answer()
+            await until(lambda: not view._stops)
+
+        simulate(session_of(answer), test, tmp_path)
+
     def test_retry_takes_the_place_of_the_stopped_reply(self, tmp_path: Path) -> None:
         answer = Slow("The first block.")
 
@@ -652,6 +667,27 @@ asked.top = 4460; send(); out.push(box.at);
 box.scrollHeight = 9000; reply(); out.push(box.at);
 """)
         assert found == [932, 2900, 3400, 1500, 3900, 4452]
+
+    def test_a_reply_before_the_scroll_event_shows_from_its_question(self) -> None:
+        """A browser tells of a scroll at its next frame, after a fast reply came.
+
+        The end is then far from the place where the question was put, and no
+        person scrolled.
+        """
+        found = self._places("""
+asked.top = 20; box.scrollHeight = 700; send();
+asked.top = 640;
+const hears = box.hears;
+box.hears = [];
+send(); out.push(box.at);
+box.scrollHeight = 1300;
+for (const does of hears) does();
+box.hears = hears;
+reply(); out.push(box.at);
+box.scrollTop = 50;
+box.scrollHeight = 2000; reply(); out.push(box.at);
+""")
+        assert found == [100, 632, 50]
 
     def test_a_chat_that_fits_scrolls_nothing(self) -> None:
         found = self._places("""

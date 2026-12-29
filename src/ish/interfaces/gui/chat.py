@@ -200,27 +200,35 @@ CODE_TAGS = frozenset({"code", "pre"})
 #
 # The box moves only while the person is at the end, or where it put the last
 # question. It remembers that at each scroll, before a reply grows, because
-# growing text moves the end away and scrolls nothing. A person who goes to
-# the end of a long answer follows the end from then on.
+# growing text moves the end away and scrolls nothing. The browser tells of a
+# scroll at its next frame, when a fast reply can stand below the question. So a
+# box that is where this script put it is one that no person scrolled. A person
+# who goes to the end of a long answer follows the end from then on.
 FOLLOW_SCRIPT = """
 requestAnimationFrame(() => {
   let e = getHtmlElement(ID);
   while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement;
   if (!e) return;
-  const placed = () => e.dataset.ishPlaced !== undefined
-    && Math.abs(e.scrollTop - Number(e.dataset.ishPlaced)) < 2;
+  const at = (place) => place !== undefined
+    && Math.abs(e.scrollTop - Number(place)) < 2;
+  const placed = () => at(e.dataset.ishPlaced);
+  const put = (top) => {
+    e.scrollTop = top;
+    e.dataset.ishPut = e.scrollTop;
+  };
   if (!e.dataset.ishFollow) {
     e.dataset.ishFollow = "yes";
     e.addEventListener("scroll", () => {
       const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
-      e.dataset.ishFollow = away && !placed() ? "no" : "yes";
+      const moved = !placed() && !at(e.dataset.ishPut);
+      e.dataset.ishFollow = away && moved ? "no" : "yes";
     });
   }
   if (!(ALWAYS || e.dataset.ishFollow === "yes")) return;
   const asked = ALWAYS ? null : getHtmlElement(ASKED);
   if (ALWAYS) delete e.dataset.ishPlaced;
   if (e.dataset.ishPlaced !== undefined) {
-    if (!placed()) e.scrollTop = e.scrollHeight;
+    if (!placed()) put(e.scrollHeight);
     return;
   }
   if (asked) {
@@ -228,12 +236,12 @@ requestAnimationFrame(() => {
     const top = box.top - e.getBoundingClientRect().top + e.scrollTop;
     const start = Math.max(top - 8, top + box.height - e.clientHeight / 3);
     if (start < e.scrollHeight - e.clientHeight - 1) {
-      e.scrollTop = start;
+      put(start);
       e.dataset.ishPlaced = e.scrollTop;
       return;
     }
   }
-  e.scrollTop = e.scrollHeight;
+  put(e.scrollHeight);
 });
 """
 
