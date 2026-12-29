@@ -7,11 +7,14 @@ starts the work again, and asks for the name of each file before its parse.
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from ish.application.ports.indexer import Attempt
+if TYPE_CHECKING:
+    # For the type checker alone. Each search builds an index that it only reads.
+    from ish.application.ports.indexer import Attempt
 
 
-def tell_nobody(_attempt: Attempt | None) -> None:
+def tell_nobody(_attempt: "Attempt | None") -> None:
     """Tell nobody."""
 
 
@@ -23,5 +26,5 @@ class Attempts:
     parse, and None after it.
     """
 
-    leave: Collection[Attempt] = ()
-    tell: Callable[[Attempt | None], None] = tell_nobody
+    leave: "Collection[Attempt]" = ()
+    tell: "Callable[[Attempt | None], None]" = tell_nobody

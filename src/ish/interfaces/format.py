@@ -5,15 +5,24 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerTerm
 from ish.application.files import Files
-from ish.application.ports.language_model import IMPLIED
 from ish.application.preview import read_heads, read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.location import LineRange
 from ish.domain.text import CODE_SPAN, fenced_lines, fences, in_fence
 from ish.interfaces.plain import plain, plain_line
+
+if TYPE_CHECKING:
+    # For the type checker alone. A line of a result needs no code of an answer.
+    from ish.application.answer import (
+        Answer,
+        AnswerBlock,
+        AnswerPart,
+        AnswerRow,
+        AnswerTerm,
+    )
 
 # Lines and characters of a chunk that the text shape shows under its
 # result line. Enough for a heading and its first statements, so that a
@@ -707,7 +716,7 @@ def mark_citations(text: str, mark: Callable[[int], str]) -> str:
 
 
 def number_citations(
-    answer: Answer,
+    answer: "Answer",
     numbers: dict[Chunk, int] | None = None,
     mark: Callable[[int], str] = bracket,
 ) -> tuple[str, list[Chunk]]:
@@ -730,7 +739,7 @@ def number_citations(
         # paragraph ends in newlines, and the markers go before them.
         body = part.text.rstrip()
         ending = part.text[len(body) :]
-        if part.basis == IMPLIED:
+        if _implied(part):
             body = _inferred(body)
         text = _spliced(text, f"{_after(body, marks)}{ending}")
     return text.strip(), list(numbers)
@@ -796,7 +805,7 @@ WIDTH = 80
 
 
 def format_answer(
-    answer: Answer,
+    answer: "Answer",
     question: str,
     link: Callable[[Chunk], str],
     base: Path | None = None,
@@ -815,7 +824,7 @@ def format_answer(
 
 
 def answer_text(
-    answer: Answer,
+    answer: "Answer",
     question: str,
     link: Callable[[Chunk], str],
     base: Path | None = None,
@@ -866,7 +875,7 @@ def answer_text(
     return "\n".join(lines + tail), cited
 
 
-def unconfirmed_lines(answer: Answer) -> list[str]:
+def unconfirmed_lines(answer: "Answer") -> list[str]:
     """Return the claims that failed the check, each with its reason and sources.
 
     Name each source by its place rather than by a number, because a claim
@@ -889,7 +898,7 @@ def answer_head(question: str) -> list[str]:
 
 
 def block_lines(
-    block: AnswerBlock, numbers: dict[Chunk, int], mark: Callable[[int], str]
+    block: "AnswerBlock", numbers: dict[Chunk, int], mark: Callable[[int], str]
 ) -> list[str]:
     """Return the lines of one block of an answer, numbering new citations.
 
@@ -900,7 +909,7 @@ def block_lines(
 
 
 def answer_tail(
-    answer: Answer,
+    answer: "Answer",
     numbers: dict[Chunk, int],
     link: Callable[[Chunk], str],
     base: Path | None = None,
@@ -972,7 +981,7 @@ def _credit_paragraphs(cited: Sequence[Chunk], credit_of: CreditOf | None) -> li
     return [line for credit in credits for line in ("", credit)]
 
 
-def format_brief(answer: Answer) -> str:
+def format_brief(answer: "Answer") -> str:
     """Return the short answer alone, as plain text with no citations.
 
     A brief answer is for a reader who wants the fact and not the proof,
@@ -984,14 +993,12 @@ def format_brief(answer: Answer) -> str:
         return NOT_COVERED_TEXT.split(".")[0] + "."
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
-    text = number_citations(
-        Answer(parts=tuple(parts), covered=True, sources=()), mark=_unmarked
-    )[0]
+    text = number_citations(_of_parts(parts), mark=_unmarked)[0]
     return _fill(text)
 
 
 def format_chat(
-    answer: Answer,
+    answer: "Answer",
     question: str,
     link: Callable[[Chunk], str],
     *,
@@ -1029,9 +1036,7 @@ def format_chat(
         )
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
-    text, cited = number_citations(
-        Answer(parts=tuple(parts), covered=True, sources=()), mark=spaced
-    )
+    text, cited = number_citations(_of_parts(parts), mark=spaced)
     lines = [_fill(text)]
     if cited and sources:
         lines.append("")
@@ -1054,7 +1059,7 @@ _STAGES = (
 )
 
 
-def answer_usage(answer: Answer) -> dict[str, object]:
+def answer_usage(answer: "Answer") -> dict[str, object]:
     """Return what an answer cost, as the data a server replies with.
 
     The keys are the ones the ``ask`` tool sends, and the ones
@@ -1189,7 +1194,7 @@ def _cost(cost: float | None) -> str:
     return f"${cost:.3f}" if cost >= 0.0005 else "< $0.001"
 
 
-def answer_footer(answer: Answer) -> str:
+def answer_footer(answer: "Answer") -> str:
     """Return one line of what an answer took: its time, model, reads, and cost.
 
     The line stands for the table of ``format_usage`` under a compact
@@ -1265,7 +1270,7 @@ def _unmarked(number: int) -> str:
     return ""
 
 
-def layout_data(answer: Answer) -> tuple[list[dict[str, object]], list[Chunk]]:
+def layout_data(answer: "Answer") -> tuple[list[dict[str, object]], list[Chunk]]:
     """Return the layout of an answer as plain data, and the cited chunks.
 
     Number the citations in reading order, as ``format_answer`` prints
@@ -1273,6 +1278,8 @@ def layout_data(answer: Answer) -> tuple[list[dict[str, object]], list[Chunk]]:
     agree on what ``[n]`` means. An answer with no layout is one prose
     block.
     """
+    from ish.application.answer import AnswerBlock
+
     numbers: dict[Chunk, int] = {}
     blocks = answer.blocks or (AnswerBlock(kind="prose", parts=answer.parts),)
     data: list[dict[str, object]] = []
@@ -1290,7 +1297,7 @@ def layout_data(answer: Answer) -> tuple[list[dict[str, object]], list[Chunk]]:
                 {
                     "cells": list(r.cells),
                     "cites": _marks(r.cites, numbers)
-                    + (INFERENCE_ROW if r.basis == IMPLIED else ""),
+                    + (INFERENCE_ROW if _implied(r) else ""),
                 }
                 | ({"basis": r.basis} if r.basis else {})
                 for r in block.rows
@@ -1308,18 +1315,16 @@ def _marks(
 
 
 def _joined(
-    parts: Sequence[AnswerPart],
+    parts: "Sequence[AnswerPart]",
     numbers: dict[Chunk, int],
     mark: Callable[[int], str] = bracket,
 ) -> str:
     """Join parts into text with their markers, as ``number_citations`` does."""
-    return number_citations(
-        Answer(parts=tuple(parts), covered=True, sources=()), numbers, mark
-    )[0]
+    return number_citations(_of_parts(parts), numbers, mark)[0]
 
 
 def _render_terms(
-    terms: Sequence[AnswerTerm],
+    terms: "Sequence[AnswerTerm]",
     numbers: dict[Chunk, int],
     mark: Callable[[int], str],
 ) -> list[str]:
@@ -1334,7 +1339,7 @@ def _render_terms(
 
 
 def terms_data(
-    answer: Answer, cited: list[Chunk]
+    answer: "Answer", cited: list[Chunk]
 ) -> tuple[list[dict[str, object]], list[Chunk]]:
     """Return the acronyms of an answer as plain data, and the cited chunks.
 
@@ -1355,7 +1360,7 @@ def terms_data(
 
 
 def _render(
-    block: AnswerBlock, numbers: dict[Chunk, int], mark: Callable[[int], str]
+    block: "AnswerBlock", numbers: dict[Chunk, int], mark: Callable[[int], str]
 ) -> list[str]:
     """Render one block as Markdown lines, numbering new citations in order."""
     lines = [f"### {block.heading}", ""] if block.heading else []
@@ -1385,7 +1390,7 @@ def _render(
 
 
 def _table(
-    block: AnswerBlock, numbers: dict[Chunk, int], mark: Callable[[int], str]
+    block: "AnswerBlock", numbers: dict[Chunk, int], mark: Callable[[int], str]
 ) -> list[str]:
     """Render a table with a column of citations, padded to line up in a terminal."""
     width = max([len(block.columns)] + [len(r.cells) for r in block.rows])
@@ -1394,8 +1399,7 @@ def _table(
         [
             *r.cells,
             *[""] * (width - len(r.cells)),
-            _marks(r.cites, numbers, mark)
-            + (INFERENCE_ROW if r.basis == IMPLIED else ""),
+            _marks(r.cites, numbers, mark) + (INFERENCE_ROW if _implied(r) else ""),
         ]
         for r in block.rows
     ]
@@ -1413,10 +1417,24 @@ def _table(
     return lines
 
 
-def _claimed(part: AnswerPart) -> str:
+def _of_parts(parts: "Sequence[AnswerPart]") -> "Answer":
+    """Return an answer that holds *parts* alone, to number its citations."""
+    from ish.application.answer import Answer
+
+    return Answer(parts=tuple(parts), covered=True, sources=())
+
+
+def _implied(held: "AnswerPart | AnswerRow") -> bool:
+    """Return True when the sources of *held* imply it, and do not state it."""
+    from ish.application.ports.language_model import IMPLIED
+
+    return held.basis == IMPLIED
+
+
+def _claimed(part: "AnswerPart") -> str:
     """Return the text of *part*, marked as an inference when its sources imply it."""
     text = part.text.strip()
-    return _inferred(text) if part.basis == IMPLIED else text
+    return _inferred(text) if _implied(part) else text
 
 
 def _inferred(text: str) -> str:
@@ -1428,7 +1446,7 @@ def _inferred(text: str) -> str:
     return _before(INFERENCE, text.lstrip())
 
 
-def quotes_by_chunk(answer: Answer) -> dict[Chunk, list[str]]:
+def quotes_by_chunk(answer: "Answer") -> dict[Chunk, list[str]]:
     """Return the words each cited chunk gave the answer, without repeats."""
     found: dict[Chunk, list[str]] = {}
     parts = [p for b in answer.blocks for p in b.parts] or list(answer.parts)

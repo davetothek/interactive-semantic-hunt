@@ -226,6 +226,17 @@ class TestMcp:
         ]
         assert built == [NOWHERE]
 
+    def test_it_loads_what_a_later_question_needs_before_it_serves(
+        self, built: list[str], monkeypatch
+    ) -> None:
+        """An update moves no module between the start and the first question."""
+        monkeypatch.setattr(bootstrap, "load_readers", lambda: built.append("load"))
+        code, _replies = self._serve(
+            monkeypatch, ["remote", "mcp", "--url", NOWHERE], LIST
+        )
+        assert code == 0
+        assert built == ["load", NOWHERE]
+
     def test_the_handshake_gives_the_keymap_of_this_machine(
         self, built: list[str], monkeypatch
     ) -> None:

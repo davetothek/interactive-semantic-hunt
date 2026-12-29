@@ -3965,6 +3965,40 @@ class TestTheStartOfTheDaemon:
         )
         assert done.stdout.split() == ["asked"]
 
+    def test_an_update_after_the_start_moves_no_module_of_an_answer(
+        self, tmp_path: Path
+    ) -> None:
+        """A program that stays open reads a file, or answers, hours after its start."""
+        (tmp_path / "one.py").write_text("def one():\n    return 1\n")
+        code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from ish import bootstrap\n"
+            "from ish.interfaces.python.api import Ish\n"
+            "from ish.settings import Settings\n"
+            "bootstrap.load_readers()\n"
+            "class Moved:\n"
+            "    def find_spec(self, name, *_given):\n"
+            "        if name.startswith('ish.'):\n"
+            "            raise ModuleNotFoundError(name)\n"
+            "sys.meta_path.insert(0, Moved())\n"
+            "settings = Settings(language_model='ollama', answer_model='m',\n"
+            "                    allowed_language_models=('ollama',))\n"
+            "(chunk,) = Ish(Path('.'), settings=settings).scan()\n"
+            "print(bootstrap.build_reader(settings)(chunk), end='')\n"
+            "print(type(bootstrap.build_language_model(settings)).__name__)\n"
+            "import ish.application.asking, ish.application.sources"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path
+        )
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.splitlines() == [
+            "def one():",
+            "    return 1",
+            "OllamaLanguageModel",
+        ]
+
 
 class TestTheServiceOfTheUser:
     def test_the_service_runs_the_module_of_the_server(self) -> None:
