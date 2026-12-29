@@ -8,6 +8,9 @@ behind queries nobody wants any more.
 import asyncio
 import queue
 import threading
+from typing import Any
+
+from ish.domain.stop import Stop
 
 
 class DaemonWorker:
@@ -52,6 +55,41 @@ class DaemonWorker:
                 _hand_back(loop, future.set_exception, exc)
             else:
                 _hand_back(loop, future.set_result, result)
+
+
+class RunningReply:
+    """One reply that runs on a worker, for the window that waits for it.
+
+    ``said`` is the text that a stop shows, and empty until a stop. Make it on
+    the loop of the window.
+    """
+
+    def __init__(self, stop: Stop) -> None:
+        self.stop = stop
+        self.said = ""
+        self._ended = asyncio.Event()
+
+    def end(self, said: str) -> None:
+        """End the wait of the window, which then shows *said*."""
+        self.said = said
+        self._ended.set()
+
+    async def result(self, reply: "asyncio.Future[Any]") -> Any:
+        """Return what *reply* gives, or None as soon as ``end()`` is called.
+
+        The thread can still wait for a call that no stop ends. Its next call
+        waits for that one, and the window waits for neither.
+        """
+        ended = asyncio.ensure_future(self._ended.wait())
+        try:
+            await asyncio.wait((reply, ended), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ended.cancel()
+        if not self.said:
+            return reply.result()
+        # Nobody reads the error of the stopped call, so take it here.
+        reply.add_done_callback(lambda done: done.exception())
+        return None
 
 
 def in_thread(loop, function, *arguments, name: str = "ish-wait"):

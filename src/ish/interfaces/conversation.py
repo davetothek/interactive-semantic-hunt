@@ -922,6 +922,14 @@ def turn_usage(
 NEW, REPLACE, SAME, AGAIN = "new", "replace", "same", "again"
 
 
+def stopped_text(blocks: str, said: str) -> str:
+    """Return the reply that a window shows after a stop.
+
+    *blocks* are the ones that the window showed, which stay above *said*.
+    """
+    return "\n\n".join(filter(None, (blocks, said)))
+
+
 def standing(chat: Chat) -> str:
     """Return how ``/retry`` and ``/edit`` of *chat* stand to its last turn.
 

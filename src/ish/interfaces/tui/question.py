@@ -194,12 +194,27 @@ class QuestionField(ModalField, TextArea):
         self._stand_on_character()
 
     def action_cursor_page_up(self) -> None:
-        """Go up by the height of the field."""
+        """Go up by the height of the field.
+
+        On the first line of a small field, leave the key to the window, which
+        scrolls the replies.
+        """
+        if not self.soft_wrap and self.cursor_location[0] == 0:
+            raise SkipAction()
         super().action_cursor_page_up()
         self._stand_on_character()
 
     def action_cursor_page_down(self) -> None:
-        """Go down by the height of the field."""
+        """Go down by the height of the field.
+
+        On the last line of a small field, leave the key to the window, which
+        scrolls the replies.
+        """
+        if (
+            not self.soft_wrap
+            and self.cursor_location[0] == self.document.line_count - 1
+        ):
+            raise SkipAction()
         super().action_cursor_page_down()
         self._stand_on_character()
 

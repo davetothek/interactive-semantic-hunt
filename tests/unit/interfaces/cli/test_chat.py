@@ -513,6 +513,16 @@ class TestFailures:
         assert "ish: stopped" in captured.err
         assert captured.out == BRIEF + "\n"
 
+    def test_retry_asks_the_stopped_question_and_the_next_ctrl_c_ends(
+        self, capsys
+    ) -> None:
+        session = Session(KeyboardInterrupt())
+        assert _chat(session, "first", "/retry", KeyboardInterrupt()) == 130
+        captured = capsys.readouterr()
+        assert captured.err.count("ish: stopped") == 1
+        assert captured.out.startswith(BRIEF)
+        assert [question for question, *_ in session.asked] == ["first", "first"]
+
     def test_ctrl_d_at_the_prompt_ends_the_chat(self, capsys) -> None:
         assert _chat(Session(), EOFError()) == 0
         assert capsys.readouterr().out == "\n"

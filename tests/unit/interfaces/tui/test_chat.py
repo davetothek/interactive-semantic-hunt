@@ -1127,7 +1127,9 @@ class TestFilters:
 class TestFollow:
     """The chat stayed where it was while a reply grew below the screen."""
 
-    def test_the_chat_follows_the_end_unless_the_person_scrolled_up(self) -> None:
+    def test_a_reply_shows_from_its_question_unless_the_person_scrolled_up(
+        self,
+    ) -> None:
         async def body() -> None:
             app = ChatApp(Session())
             async with app.run_test(size=(80, 16)) as pilot:
@@ -1135,8 +1137,12 @@ class TestFollow:
                     await ask(app, pilot, f"question {n}?", n + 1)
                 await pilot.pause()
                 messages = app.query_one("#messages", VerticalScroll)
-                assert messages.max_scroll_y > 0
-                assert messages.scroll_y == messages.max_scroll_y
+                # The reply is taller than the pane, so its question is at the
+                # top, and the end is below the pane.
+                question = app.query(".question").exclude(".aside").last()
+                assert "question 3?" in str(question.render())
+                assert question.region.y == messages.content_region.y
+                assert 0 < messages.scroll_y < messages.max_scroll_y
                 # The person scrolls up, and a growing reply leaves them there.
                 messages.release_anchor()
                 messages.scroll_home(animate=False)
