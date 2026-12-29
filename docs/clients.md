@@ -21,6 +21,10 @@ start. It defines the command `:Ish` and the `<Plug>` mappings, so you call
 no setup function. With a plugin manager that does not use that package,
 call `require('utils.ish').setup()` once.
 
+`:checkhealth ish` checks what the client needs: the version of Neovim, `ish`
+and `ish-mcp` on PATH with their versions, fzf-lua, and fzf. It starts no
+daemon and no index run. `ish doctor` in a shell checks the rest.
+
 `:Ish` takes a subcommand, as `:Telescope` does. With no word it opens the
 list with an empty query.
 

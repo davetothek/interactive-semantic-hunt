@@ -3927,5 +3927,81 @@ check('the end of Neovim ends the command', vim.wait(2000, function() return vim
 vim.uv.kill(pid, 9)
 end)()
 
+-- ---------------------------------------------------------------------
+-- `:checkhealth ish` reads what is on this machine, and starts nothing else.
+;(function()
+local kept = { system = vim.system, executable = vim.fn.executable, exepath = vim.fn.exepath, has = vim.fn.has, health = vim.health,
+  fzf = package.loaded['fzf-lua'] }
+local file = here .. '/lua/ish/health.lua'
+local asked
+-- Check a machine with *programs*, each with what its `--version` writes, or
+-- false when it fails. Return each line of the report with its level.
+local function report(programs, has)
+  local lines = {}
+  asked = {}
+  local health = {}
+  for _, level in ipairs({ 'start', 'ok', 'warn', 'error', 'info' }) do
+    health[level] = function(text, advice) table.insert(lines, { level, text, advice }) end
+  end
+  vim.health = health
+  vim.fn.has = function() return has or 1 end
+  vim.fn.executable = function(name) return programs[name] ~= nil and 1 or 0 end
+  vim.fn.exepath = function(name) return programs[name] ~= nil and '/bin/' .. name or '' end
+  vim.system = function(argv)
+    table.insert(asked, table.concat(argv, ' '))
+    local text = programs[argv[1]]
+    return { wait = function() return { code = text and 0 or 2, stdout = text or '', stderr = '' } end }
+  end
+  dofile(file).check()
+  vim.health, vim.fn.has, vim.fn.executable, vim.fn.exepath = kept.health, kept.has, kept.executable, kept.exepath
+  vim.system = kept.system
+  return lines
+end
+local DOCTOR = { 'info', 'Run `ish doctor` in a shell to check the index, the daemon, and the models.' }
+local NEOVIM = { 'ok', ('Neovim %d.%d.%d'):format(vim.version().major, vim.version().minor, vim.version().patch) }
+local whole = { ish = 'ish 1.2.3\n', ['ish-mcp'] = 'ish-mcp 1.2.3\n', fzf = '0.60.0 (brew)\n' }
+check('a whole setup is well', report(whole), {
+  { 'start', 'ish' }, NEOVIM,
+  { 'ok', 'ish 1.2.3 (/bin/ish)' }, { 'ok', 'ish-mcp 1.2.3 (/bin/ish-mcp)' },
+  { 'ok', 'fzf-lua is present' }, { 'ok', 'fzf 0.60.0 (/bin/fzf)' }, DOCTOR,
+})
+check('the check runs no daemon and no index run', asked, { 'ish --version', 'ish-mcp --version', 'fzf --version' })
+check('two versions of ish are named', report(vim.tbl_extend('force', whole, { ['ish-mcp'] = 'ish-mcp 1.2.2\n' }))[4], {
+  'warn', 'ish-mcp 1.2.2 (/bin/ish-mcp) is not the version of ish', { 'Install one version of ish, and take the other one off PATH.' },
+})
+check('a program that names no version is still there', report(vim.tbl_extend('force', whole, { ['ish-mcp'] = false }))[4],
+  { 'ok', 'ish-mcp names no version (/bin/ish-mcp)' })
+check('an old fzf is named', report(vim.tbl_extend('force', whole, { fzf = '0.29 (devel)' }))[6],
+  { 'error', 'fzf 0.29.0 (/bin/fzf) is too old', { 'Install fzf 0.40 or later.' } })
+package.loaded['fzf-lua'] = nil
+local bare = report({})
+check('each missing part says what to do', { bare[3], bare[4], bare[5], bare[6], bare[7] }, {
+  { 'error', 'ish is not on PATH', { 'Install ish, and start Neovim from a shell that finds it.' } },
+  { 'warn', 'ish-mcp is not on PATH, so each search starts ish and is slower', { 'Install ish again. ish-mcp comes with it.' } },
+  { 'error', 'fzf-lua is not present, so the list of results cannot open', { 'Install the plugin fzf-lua (ibhagwan/fzf-lua).' } },
+  { 'error', 'fzf is not on PATH', { 'Install fzf 0.40 or later.' } }, DOCTOR,
+})
+check('nothing runs for a program that is not there', asked, {})
+package.loaded['fzf-lua'] = { config = kept.fzf.config }
+package.loaded['fzf-lua.config'] = { setup_opts = { fzf_bin = 'sk' } }
+check('another finder of fzf-lua takes the place of fzf', report({ sk = 'sk 0.10.0' })[6], { 'ok', 'fzf-lua uses sk (/bin/sk)' })
+package.loaded['fzf-lua.config'] = nil
+package.loaded['fzf-lua'] = kept.fzf
+check('an old Neovim ends the check', report(whole, 0), {
+  { 'start', 'ish' }, { 'error', NEOVIM[2] .. ' is too old', { 'Install Neovim 0.10 or later.' } }, DOCTOR,
+})
+
+-- Neovim itself finds the file by its place.
+local script = vim.fn.tempname() .. '.lua'
+vim.fn.writefile({
+  ('vim.opt.runtimepath:append(%q)'):format(here),
+  'vim.fn.executable = function() return 0 end',
+  "vim.cmd('silent checkhealth ish')",
+  "io.stdout:write(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\\n'))",
+}, script)
+local shown = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script }, { text = true }):wait(10000).stdout or ''
+check(':checkhealth ish finds the check', { shown:find('ish is not on PATH', 1, true) ~= nil, shown:find('ish doctor', 1, true) ~= nil }, { true, true })
+end)()
+
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end
