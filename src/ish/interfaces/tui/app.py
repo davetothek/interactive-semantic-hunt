@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -40,7 +40,7 @@ from ish.interfaces.places import (
     NOTHING,
     Carried,
     Joinable,
-    Opened,
+    Listed,
     Places,
     Refresh,
     Switch,
@@ -146,9 +146,15 @@ class PickList(ResultList):
 
 @dataclass(frozen=True, slots=True)
 class AskThis:
-    """The result of a picker that ends to ask: the query of the search."""
+    """The result of a picker that ends to ask: the query of the search.
+
+    *carried* is for the picker that the person comes back to, and *workers*
+    are the workers of the one that ends.
+    """
 
     query: str
+    carried: Carried = field(default=NOTHING, compare=False)
+    workers: tuple[Joinable, ...] = field(default=(), compare=False)
 
 
 class IshApp(Framed[Match | AskThis | Switch | None]):
@@ -337,6 +343,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._all_chunks: list[Chunk] = []
         # Whether the results show a score: a search does, a listing not.
         self._scored = False
+        # The query that the results answer, or None for a listing.
+        self._answered: str | None = None
+        # The count and the filters that show beside the query.
+        self._count = self._described = ""
+        # True until the field tells of the text that this window wrote in it.
+        self._shown_again = False
         # The result each row of the list shows, or None for the heading
         # of a file and the space between two files.
         self._rows: list[int | None] = []
@@ -405,7 +417,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self.show_side()
         if self._server:
             self._say(self._type_to_search())
-        else:
+        if self.carried.found is not None:
+            self._show_again(self.carried.found)
+        if not self._server:
             # Load numpy on the search thread, so the first frame never waits
             # for it, and its first search finds it loaded.
             self._searcher.submit(asyncio.get_running_loop(), cap_blas_threads)
@@ -634,10 +648,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     def _show_count(self, text: str) -> None:
         """Write *text*, the count and time of a search, on the query box."""
+        self._count = text
         self.query_one("#search-box").border_subtitle = Content(text)
 
     def _show_filters(self, described: str) -> None:
         """Show the filters the query sets beside it, or nothing for none."""
+        self._described = described
         chip = self.query_one("#filters", Static)
         chip.update(Content(plain_line(described)))
         chip.display = bool(described)
@@ -726,8 +742,48 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         )
         self._show_filters(described)
 
-    def _populate_results(self, results: list[Match], *, show_scores: bool) -> None:
-        """Show *results* in the list, and the first in the preview.
+    def _show_again(self, found: Listed) -> None:
+        """Show the results of the picker before, with the same one marked.
+
+        The list then shows in the first frame, and asks no server again.
+        """
+        self._shown_again = True
+        self._answered = self.carried.text
+        self._current_results = list(found.matches)
+        self._scored = True
+        self._show_rows(found.marked)
+        if not found.matches:
+            self._say("No results found.")
+        self._show_count(found.count)
+        self._show_filters(found.filters)
+
+    def _listed(self) -> Listed | None:
+        """Return the results that show, or None while they answer another query."""
+        if self._answered != self.field.value:
+            return None
+        marked = self._highlighted_result() or 0
+        return Listed(
+            tuple(self._current_results), marked, self._count, self._described
+        )
+
+    def _place_in(self, results: list[Match], query: str | None) -> int:
+        """Return the index in *results* of the marked result, for the same *query*.
+
+        A refresh that lands searches again, and moves no mark. Return 0
+        for another query, and for a result that is gone.
+        """
+        at = self._highlighted_result()
+        if at is None or query is None or query != self._answered:
+            return 0
+        marked = self._current_results[at].chunk
+        return next((i for i, m in enumerate(results) if m.chunk == marked), 0)
+
+    def _populate_results(
+        self, results: list[Match], *, show_scores: bool, query: str | None = None
+    ) -> None:
+        """Show *results* in the list, and the marked one in the preview.
+
+        Mark the first, or for the *query* that shows already, the same as before.
 
         Show a score bar only for search results. The plain chunk
         listing has no meaningful scores.
@@ -740,9 +796,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             self.query_one(ResultList)
         except NoMatches:
             return
+        marked = self._place_in(results, query)
         self._current_results = results
         self._scored = show_scores
-        self._show_rows(0)
+        self._answered = query
+        self._show_rows(marked)
         if not results:
             self._say("No results found.")
 
@@ -956,7 +1014,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if results is None:
             return
         took = round((time.perf_counter() - started) * 1000)
-        self._populate_results(results, show_scores=True)
+        self._populate_results(results, show_scores=True, query=query)
         self._show_count(f"{len(results)} · {took} ms")
 
     def _off_loop(self, function, *arguments):
@@ -988,6 +1046,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     async def on_input_changed(self, event: Input.Changed) -> None:
         """Triggered when the user types in the search bar."""
+        again, self._shown_again = self._shown_again, False
+        if again and event.value == self._answered:
+            return
         self.do_search(event.value)
 
     def on_option_list_option_highlighted(
@@ -1089,10 +1150,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if not self.settle():
             super().action_cancel()
 
-    def carry(self, opened: Opened) -> Carried:
+    def state(self) -> Carried:
         """Return what the next picker gets: the query, the group, the preview."""
         return replace(
-            super().carry(opened),
+            super().state(),
             grouped=self._grouped,
             preview=self._preview_shown,
         )
@@ -1172,7 +1233,6 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     def action_ask(self) -> None:
         """End the picker to ask about the query, when a chat can answer it.
 
-
         Say why instead, and stay, for an empty query, an output that is
         no terminal, or a language model that is not set.
         """
@@ -1201,7 +1261,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 markup=False,
             )
             return
-        self.exit(AskThis(query))
+        carried = replace(self.state(), found=self._listed())
+        self.exit(AskThis(query, carried, self.readers()))
 
     def action_copy_place(self) -> None:
         """Copy the path and the first line of the highlighted result."""

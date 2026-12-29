@@ -15,7 +15,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from rich.segment import Segment
 from rich.style import Style
@@ -662,6 +662,9 @@ class Framed[R](App[R]):
         super().__init__()
         name_alt_enter()
         register_themes(self)
+        # The options that F2 changed, in this window or in one before it.
+        self._options = dict(carried.options)
+        settings = replace(settings, **cast(dict[str, Any], self._options))
         self._settings = settings
         # The settings that hold the keymap options, which F2 changes.
         self._keymaps = settings
@@ -944,12 +947,17 @@ class Framed[R](App[R]):
 
     def carry(self, opened: Opened) -> Carried:
         """Return what the next window gets from this one. *opened* is its place."""
+        return self.state()
+
+    def state(self) -> Carried:
+        """Return what a window of the same kind needs to look as this one does."""
         return Carried(
             text=self.field.value,
             theme=self.theme,
             normal=self.modes.normal,
             side_percent=self.side_percent,
             stack_percent=self.stack_percent,
+            options=tuple(self._options.items()),
         )
 
     def readers(self) -> tuple[Joinable, ...]:
@@ -1329,7 +1337,12 @@ class Framed[R](App[R]):
         return ""
 
     def take_option(self, name: str, value: Any) -> None:
-        """Use *value* of option *name* now, as far as it acts while the window runs."""
+        """Use *value* of option *name* now, as far as it acts while the window runs.
+
+        The next window of the program takes it too. The theme goes along alone.
+        """
+        if name != THEME_OPTION:
+            self._options[name] = value
         if name == THEME_OPTION:
             self.theme = value
             # The file holds it now, so the end of the window writes nothing.

@@ -1,0 +1,205 @@
+"""Test the picker that comes back after a chat.
+
+``test_back.py`` tests the way on the side of the chat.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from textual.widgets import Static
+
+from ish.domain.match import Match
+from ish.interfaces import refresher
+from ish.interfaces.places import NOTHING, Carried, Listed
+from ish.interfaces.tui import app as picker_module
+from ish.interfaces.tui.app import AskThis, IshApp
+from ish.interfaces.tui.chat import ChatApp
+from ish.interfaces.tui.frame import ResultList
+from tests.unit.interfaces.tui.fakes import _ready, _until
+from tests.unit.interfaces.tui.test_switch import Machine, driven, field, over
+from tests.unit.interfaces.tui.test_switch_picker import Pickers, Tree, names
+
+
+@pytest.fixture(autouse=True)
+def uncapped(monkeypatch) -> None:
+    """Load no numpy for a refresh or a search."""
+    monkeypatch.setattr(refresher, "cap_blas_threads", lambda: None)
+    monkeypatch.setattr(picker_module, "cap_blas_threads", lambda: None)
+
+
+def marked(app: Any) -> str | None:
+    """Return the name of the marked result."""
+    at = app._highlighted_result()
+    return None if at is None else app._current_results[at].chunk.symbol
+
+
+def ended(app: Any, act: Any, size: tuple[int, int]) -> Any:
+    """Run *app* while *act* drives it, and fail when the window stays open."""
+
+    async def whole(app: Any, pilot: Any) -> None:
+        await act(app, pilot)
+        await over(app)
+
+    return driven(app, whole, size)
+
+
+def picker_of(machine: Pickers, act: Any, carried: Carried = NOTHING) -> Any:
+    """Run one picker on the place that shows, and return its value."""
+    shown = machine.places.shown
+    app = IshApp(
+        shown.session,
+        Path("."),
+        debounce_ms=0,
+        asks=True,
+        places=machine.places,
+        refresher=shown.refresh,
+        carried=carried,
+    )
+    return ended(app, act, (100, 30))
+
+
+class TestThePickerThatComesBack:
+    """The list shows at once with its mark, and a search again keeps the mark."""
+
+    def tree(self, tmp_path: Path) -> tuple[Pickers, Tree]:
+        machine = Pickers(tmp_path)
+        tree = Tree(tmp_path / "app", "reset_a", "reset_b", "reset_c", "other")
+        machine.places.shown.session = tree
+        machine.places.shown.refresh._refresher.session = tree  # type: ignore[union-attr]
+        return machine, tree
+
+    def asked(self, machine: Pickers) -> Carried:
+        """Search, mark the second result, and ask about the query."""
+
+        async def act(app: Any, pilot: Any) -> None:
+            await _ready(app, pilot)
+            field(app).value = "reset"
+            await _until(lambda: names(app) == ["reset_a", "reset_b", "reset_c"])
+            await pilot.press("down", "ctrl+l")
+
+        value = picker_of(machine, act)
+        assert value == AskThis("reset")
+        assert len(value.workers) == 2
+        return value.carried
+
+    def test_the_question_takes_the_list_along(self, tmp_path) -> None:
+        machine, _tree = self.tree(tmp_path)
+        carried = self.asked(machine)
+        assert carried.text == "reset"
+        found = carried.found
+        assert found is not None
+        assert [m.chunk.symbol for m in found.matches] == [
+            "reset_a",
+            "reset_b",
+            "reset_c",
+        ]
+        assert found.marked == 1
+        assert found.count.startswith("3 · ")
+
+    def test_the_first_frame_shows_the_list_and_the_mark(self, tmp_path) -> None:
+        machine, tree = self.tree(tmp_path)
+        carried = self.asked(machine)
+        tree.done.clear()
+        tree.answer.clear()
+
+        async def act(app: Any, pilot: Any) -> None:
+            assert names(app) == ["reset_a", "reset_b", "reset_c"]
+            assert marked(app) == "reset_b"
+            box = app.query_one("#search-box")
+            assert carried.found is not None
+            assert str(box.border_subtitle) == carried.found.count
+            # The index is here, so the search runs again and keeps the mark.
+            await _until(lambda: "search" in tree.done)
+            await pilot.press("down")
+            tree.answer.set()
+            await _until(lambda: "searched" in tree.done)
+            await _ready(app, pilot)
+            await pilot.pause()
+            assert marked(app) == "reset_c"
+            # The refresh of the tree ran once, for both windows.
+            assert "refresh" not in tree.done
+            # Another query marks its first result.
+            field(app).value = "reset_"
+            await _until(lambda: app._answered == "reset_")
+            assert marked(app) == "reset_a"
+            app.exit()
+
+        picker_of(machine, act, carried)
+
+    def test_a_marked_result_that_is_gone_leaves_the_first(self, tmp_path) -> None:
+        machine, tree = self.tree(tmp_path)
+        carried = self.asked(machine)
+        tree._chunks = [tree._chunks[0], tree._chunks[2]]
+
+        async def act(app: Any, pilot: Any) -> None:
+            await _until(lambda: names(app) == ["reset_a", "reset_c"])
+            assert marked(app) == "reset_a"
+            app.exit()
+
+        picker_of(machine, act, carried)
+
+    def test_a_search_of_a_server_is_not_sent_again(self, tmp_path) -> None:
+        machine = Pickers(tmp_path, side="")
+        far = machine.server
+        found = Listed((Match(far.found, 0.9),), 0, "1 · 8 ms", "type:code")
+
+        async def act(app: Any, pilot: Any) -> None:
+            await pilot.pause()
+            assert marked(app) == "remote_reset"
+            assert str(app.query_one("#filters", Static).content) == "type:code"
+            field(app).value = "reset it"
+            await _until(lambda: "reset it" in far.requests)
+            field(app).value = "reset"
+            await _until(lambda: "reset" in far.requests)
+            app.exit()
+
+        picker_of(machine, act, Carried(text="reset", found=found))
+        assert far.requests == ["reset it", "reset"]
+
+    def test_a_search_that_found_nothing_says_so_again(self, tmp_path) -> None:
+        machine = Pickers(tmp_path, side="")
+
+        async def act(app: Any, pilot: Any) -> None:
+            pane = app.query_one("#preview-pane", Static)
+            assert "No results found." in str(pane.content)
+            assert app.query_one(ResultList).option_count == 0
+            app.exit()
+
+        carried = Carried(text="reset", found=Listed((), 0, "0 · 8 ms", ""))
+        picker_of(machine, act, carried)
+
+    def test_results_of_another_query_stay_behind(self, tmp_path) -> None:
+        """The person asks before the search of the new words ends."""
+        machine, tree = self.tree(tmp_path)
+
+        async def act(app: Any, pilot: Any) -> None:
+            await _ready(app, pilot)
+            field(app).value = "reset"
+            await _until(lambda: app._answered == "reset")
+            tree.answer.clear()
+            field(app).value = "reset now"
+            await pilot.press("ctrl+l")
+
+        value = picker_of(machine, act)
+        tree.answer.set()
+        assert value == AskThis("reset now")
+        assert value.carried.found is None
+
+
+class TestWhatF2Changes:
+    """An option of F2 holds in the next window of the program too."""
+
+    @pytest.mark.parametrize("window", ["picker", "chat"])
+    def test_the_next_window_takes_it(self, tmp_path, window: str) -> None:
+        options = (("tui_keymap", "vim"), ("tui_kind_style", "word"))
+        carried = Carried(options=options)
+        tree = Tree(tmp_path)
+        app = (
+            IshApp(tree, tmp_path, carried=carried)
+            if window == "picker"
+            else ChatApp(Machine(tmp_path).trees["app"], carried=carried)
+        )
+        assert app.modes.vim
+        assert app.kind_style == "word"
+        assert app._options == dict(options)

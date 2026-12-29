@@ -8,7 +8,8 @@ the same words, and remember the same trees.
 client of each server it read, and the side that shows. Opening a place takes time,
 so ``Places.open()`` runs on a thread and changes nothing. A program then
 ends its app with a ``Switch``, and ``in_turn()`` starts the next app on
-the new place in the same process.
+the new place in the same process. The picker and the chat of the terminal
+run in turn on the same ``Places`` too, so no session closes between them.
 
 This module imports no toolkit of a window or a terminal, and no adapter.
 """
@@ -718,11 +719,26 @@ class Kept:
 
 
 @dataclass(frozen=True)
+class Listed:
+    """The results of a search as a picker showed them, for the way back to it.
+
+    *marked* is the index of the marked one. *count* and *filters* are the
+    texts beside the query.
+    """
+
+    matches: tuple[Match, ...]
+    marked: int
+    count: str
+    filters: str
+
+
+@dataclass(frozen=True)
 class Carried:
     """What goes along from one app to the next, whatever the place.
 
     A None is a choice that the person left to the settings. *notice* is
-    what the next app says first.
+    what the next app says first. *options* are those that F2 changed, and
+    *found* is what the query of *text* found in the place that shows.
     """
 
     text: str = ""
@@ -737,6 +753,8 @@ class Carried:
     large: bool = False
     grouped: bool | None = None
     preview: bool | None = None
+    options: tuple[tuple[str, object], ...] = ()
+    found: Listed | None = None
 
 
 # What the first app of a program gets.
@@ -752,6 +770,17 @@ class Switch:
     """
 
     opened: Opened
+    carried: Carried = NOTHING
+    workers: tuple[Joinable, ...] = ()
+
+
+@dataclass(frozen=True)
+class ToSearch:
+    """The value of a chat that ends to show the picker, on the place that shows.
+
+    *carried* is for the next chat of the program.
+    """
+
     carried: Carried = NOTHING
     workers: tuple[Joinable, ...] = ()
 
@@ -959,15 +988,16 @@ class Places:
             self.tree.session.close()
 
 
-def in_turn(places: Places, run: Callable[[Carried], Any]) -> Any:
+def in_turn(
+    places: Places, run: Callable[[Carried], Any], carried: Carried = NOTHING
+) -> Any:
     """Run an app on each place in turn, until one ends with no ``Switch``.
 
     Return the value of the last app. *run* starts an app on the place
-    that *places* shows, with what the app before it carried along. Close
-    a tree that the person left on a thread, because its refresh can
-    still wait for the embedder.
+    that *places* shows, with what the app before it carried along. The
+    first one gets *carried*. Close a tree that the person left on a
+    thread, because its refresh can still wait for the embedder.
     """
-    carried = NOTHING
     while isinstance(result := run(carried), Switch):
         left = places.arrive(result)
         if left is not None:
