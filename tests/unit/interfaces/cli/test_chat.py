@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sqlite3
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -10,8 +11,10 @@ import pytest
 
 from ish.adapters.chat_store import ChatFolder
 from ish.adapters.parser import PARSERS, documents
+from ish.application.about import About, doc_from
 from ish.application.answer import SEARCHING, Answer, AnswerPart, AnswerStep, Reason
 from ish.application.files import Files
+from ish.application.overview import Contents
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
@@ -574,6 +577,7 @@ class TestCompletion:
                     "/pin",
                     "/unpin",
                     "/why",
+                    "/about",
                     "/sources",
                     "/open",
                     "/copy",
@@ -1137,6 +1141,99 @@ class TestACompactingChat:
 
         chosen = for_chat(Settings(autocompact=0, chat_autocompact=200_000))
         assert chosen.autocompact == 200_000
+
+
+class DescribedSession(Session):
+    """A session that says what its tree holds, and records what was asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.described_with: list[tuple[str, dict]] = []
+
+    def described(self, line: str = "", **narrowing) -> About:
+        self.described_with.append((line, narrowing))
+        if line == "dcos":
+            raise ValueError("There is no part `dcos` here.")
+        if line == "slow":
+            raise KeyboardInterrupt
+        if line == "damaged":
+            raise sqlite3.DatabaseError("file is not a database")
+        return About(Contents(other=3), doc_from("# Docs\x1b[2J\n\nThe\u202e words."))
+
+
+class TestAbout:
+    """``/about`` says what the tree holds, with no model and no turn."""
+
+    SAID = (
+        "# Docs(2J\n\nThe words.\n\n"
+        "| Part        | Chunks |\n"
+        "|-------------|--------|\n"
+        "| other files | 3      |\n\n"
+    )
+
+    def test_it_writes_the_doc_and_the_table(self, capsys) -> None:
+        session = DescribedSession()
+        assert _chat(session, "/about docs") == 0
+        assert capsys.readouterr().out == self.SAID + "\n"
+        assert session.described_with == [("docs", {})]
+        assert session.asked == []
+
+    def test_it_counts_under_the_filters_of_the_chat_and_of_the_line(self) -> None:
+        session = DescribedSession()
+        converse(
+            session,
+            brief=True,
+            report=lambda t, s: None,
+            read_line=_lines("/label board", "/about", "/label", "/about"),
+            narrowing={"lang": ("python",), "label": ("docs",), "turns": 2},
+        )
+        assert session.described_with == [
+            ("", {"lang": ("python",), "label": ("board",)}),
+            ("", {"lang": ("python",)}),
+        ]
+
+    def test_the_last_answer_stays_the_last_one(self, capsys) -> None:
+        session = DescribedSession()
+        assert _chat(session, "why", "/about", "/sources", "/pin 1", "/more") == 0
+        said = capsys.readouterr()
+        assert "1. docs/boot.md:1-3  section  Watchdog" in said.out
+        assert "Pinned: docs/boot.md:1-3" in said.err
+        assert [asked[0] for asked in session.asked] == ["why", "why"]
+
+    def test_an_unknown_name_and_a_ctrl_c_keep_the_chat(self, capsys) -> None:
+        session = DescribedSession()
+        assert _chat(session, "/about dcos", "/about slow", "why") == 0
+        said = capsys.readouterr()
+        assert "There is no part `dcos` here." in said.err
+        assert "ish: stopped" in said.err
+        assert said.out == BRIEF + "\n"
+
+    def test_an_index_that_no_read_opens_keeps_the_chat(self, capsys, caplog) -> None:
+        """An index that is held or damaged ended the chat."""
+        assert _chat(DescribedSession(), "/about damaged", "why") == 0
+        assert "file is not a database" in caplog.text
+        assert capsys.readouterr().out == BRIEF + "\n"
+
+    def test_it_warns_once_of_what_the_counts_leave_out(self, capsys, caplog) -> None:
+        session = DescribedSession()
+        session.reached = Reach(unread="A newer ish wrote the index of docs.")
+        assert _chat(session, "/about", "/about docs") == 0
+        assert caplog.text.count("A newer ish wrote the index of docs.") == 1
+        assert capsys.readouterr().out == self.SAID * 2 + "\n"
+
+    def test_a_terminal_draws_it(self, capsys) -> None:
+        """A doc draws as a reply does: no marks of Markdown, and a real table."""
+        converse(
+            DescribedSession(),
+            brief=True,
+            report=lambda t, s: None,
+            read_line=_lines("/about"),
+            color=False,
+            render=True,
+        )
+        out = capsys.readouterr().out
+        assert "other files" in out
+        assert "# Docs" not in out and "|---" not in out
 
 
 class TestKeptChats:

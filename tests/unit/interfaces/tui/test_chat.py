@@ -25,6 +25,7 @@ from textual.widgets import (
 from textual.widgets.markdown import MarkdownBlock
 
 from ish import bootstrap
+from ish.application.about import About, doc_from
 from ish.application.answer import (
     SEARCHING,
     Answer,
@@ -33,11 +34,16 @@ from ish.application.answer import (
     AnswerStep,
 )
 from ish.application.filters import Filters
+from ish.application.overview import Contents
 from ish.application.ports.chat_store import StoredChat
 from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.location import PageRange, SlideRange
-from ish.interfaces.conversation import DELETE_WHILE_REPLYING, reply_text
+from ish.interfaces.conversation import (
+    COUNTING,
+    DELETE_WHILE_REPLYING,
+    reply_text,
+)
 from ish.interfaces.copies import NO_TEXT, OPENING
 from ish.interfaces.editor import EditorError
 from ish.interfaces.format import CLOSEST_LEAD
@@ -45,7 +51,7 @@ from ish.interfaces.palettes import READABLE, contrast
 from ish.interfaces.plain import plain
 from ish.interfaces.python.api import Reach
 from ish.interfaces.python.session import Reread
-from ish.interfaces.tui.chat import ChatApp, CitedParagraph, as_text
+from ish.interfaces.tui.chat import ChatApp, CitedMarkdown, CitedParagraph, as_text
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.source import Source
@@ -222,6 +228,32 @@ class TestCommands:
             assert app.return_code == 0
 
         run(body)
+
+
+class Described(Session):
+    """A session that says what its tree holds, once its *gate* is open."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.described_with: list[tuple[str, dict]] = []
+        self.gate = threading.Event()
+        self.gate.set()
+
+    def described(self, line: str = "", **narrowing: Any) -> About:
+        self.gate.wait(10)
+        self.described_with.append((line, narrowing))
+        if line == "dcos":
+            raise ValueError("There is no part `dcos` here.")
+        return About(Contents(other=3), doc_from("# Docs\n\nThe specifications."))
+
+
+async def settled(app: ChatApp, pilot, words: str) -> None:
+    """Wait until the last reply of the chat shows *words*."""
+    for _ in range(100):
+        await pilot.pause(0.02)
+        if words in app.query(CitedMarkdown).last()._markdown:
+            return
+    raise AssertionError(app.query(CitedMarkdown).last()._markdown)
 
 
 async def typed(app: ChatApp, pilot, line: str) -> None:
@@ -2030,6 +2062,65 @@ class TestTheCommandsThatKeepAChat:
                 await ask(app, pilot, "why?", 1)
                 await typed(app, pilot, "/why")
                 assert "The last answer read no source." in lines(app, ".question")
+
+        run(body)
+
+    def test_about_says_what_the_tree_holds_and_is_no_turn(self) -> None:
+        async def body() -> None:
+            session = Described()
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await ask(app, pilot, "why?", 1)
+                await typed(app, pilot, "/label hwe")
+                await typed(app, pilot, "/about docs")
+                await settled(app, pilot, "The specifications.")
+                assert session.described_with == [("docs", {"label": ("hwe",)})]
+                assert "/about docs" in lines(app, ".question")
+                assert [t.question for t in app.conversation.chat.turns] == ["why?"]
+                # Each command about the last answer still means that answer.
+                assert app._answer.startswith("# why?")
+                await typed(app, pilot, "/pin 1")
+                assert app.conversation.chat.pins == (WATCHDOG,)
+                await typed(app, pilot, "/more")
+                await pilot.pause()
+                assert session.asked[-1] == ("why?", False)
+
+        run(body)
+
+    def test_about_shows_what_its_counts_leave_out(self) -> None:
+        async def body() -> None:
+            session = Described()
+            session.reached = Reach(unread="A newer ish wrote the index of docs.")
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/about docs")
+                await settled(app, pilot, "\n\n> A newer ish wrote the index of docs.")
+
+        run(body)
+
+    def test_about_an_unknown_part_says_so_in_its_place(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Described())
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/about dcos")
+                await settled(app, pilot, "There is no part `dcos` here.")
+                assert app.query(CitedMarkdown).last().has_class("failed")
+
+        run(body)
+
+    def test_about_of_a_chat_that_the_person_left_shows_nothing(self) -> None:
+        async def body() -> None:
+            session = Described()
+            session.gate.clear()
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/about docs")
+                assert app.query(CitedMarkdown).last()._markdown == COUNTING
+                app.action_new_chat()
+                await pilot.pause()
+                session.gate.set()
+                await app.workers.wait_for_complete()
+                assert not app.query(CitedMarkdown)
 
         run(body)
 

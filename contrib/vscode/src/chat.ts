@@ -104,6 +104,8 @@ export interface Said {
   models?: string[];
   /** The name of the server that searched, when a server did. */
   host?: string;
+  /** What the counts of `/about` leave out. */
+  note?: string;
 }
 
 /** The note of a turn: how it was asked, then the note of the reply. */
@@ -135,6 +137,23 @@ export interface Turn {
   stopped?: boolean;
 }
 
+/**
+ * What `/about` said. It is no turn, so a command about the last answer
+ * passes over it.
+ */
+export interface Aside {
+  /** The line that the person sent. */
+  line: string;
+  /** The reply as HTML, or undefined while the server counts. */
+  html?: string;
+  /** Why the server says nothing. */
+  error?: string;
+  /** What the counts leave out. */
+  note?: string;
+  /** How many turns stand above it. */
+  after: number;
+}
+
 /** The types, labels, and path that narrow each question of the view. */
 export interface Filters {
   types: string[];
@@ -151,6 +170,8 @@ export interface Conversation {
   /** The setting of the side when the view started the chat or opened it. */
   mode?: Mode;
   turns: Turn[];
+  /** What each `/about` said, in the order the person sent them. */
+  asides?: Aside[];
   /** The id of the chat on the server, once the first reply gave it. */
   chat?: string;
   /** The name of the server it asks, once a reply gave it. */
@@ -653,6 +674,9 @@ export function parseSaid(reply: string, meta?: unknown): Said {
   if (typeof host === "string" && host !== "") {
     said.host = host;
   }
+  if (typeof data.note === "string") {
+    said.note = data.note;
+  }
   const extra = parseMeta(meta);
   if (extra?.filters !== undefined) {
     said.filters = extra.filters;
@@ -745,6 +769,12 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { cmd: "/new", what: "Start a new chat" },
 ];
 
+/** The command that says what the tree holds. */
+export const ABOUT = "/about";
+
+/** What the view runs only for a server that lists it, because an older ish has none. */
+const NEEDS_THE_LIST: readonly string[] = [ABOUT];
+
 /**
  * The commands the completion lists: those of *listed*, the list of the
  * server, that the view runs, in the order and the words of the server.
@@ -755,7 +785,7 @@ export function slashCommands(
   models: readonly string[] = [],
   listed?: readonly ChatCommand[],
 ): SlashCommand[] {
-  const runs = new Set(SLASH_COMMANDS.map((entry) => entry.cmd));
+  const runs = new Set([...SLASH_COMMANDS.map((entry) => entry.cmd), ...NEEDS_THE_LIST]);
   const shown: readonly SlashCommand[] =
     listed === undefined
       ? SLASH_COMMANDS
@@ -1133,8 +1163,13 @@ export function readsLine(folder: string, mode: Mode, local: boolean | undefined
  * The turns of a chat as HTML, oldest first. *busy* says an answer is on
  * its way. A chat with no turn says what it *reads*, and offers questions.
  */
-export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): string {
-  if (turns.length === 0) {
+export function turnsHtml(
+  turns: readonly Turn[],
+  busy = false,
+  reads = "",
+  asides: readonly Aside[] = [],
+): string {
+  if (turns.length === 0 && asides.length === 0) {
     const examples = EXAMPLES.map(
       (question) => `<button type="button" class="example" data-action="example">${question}</button>`,
     );
@@ -1144,7 +1179,9 @@ export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): str
       "<p>The chat reads a follow-up with the turns before it. Type / for the commands.</p></div>"
     );
   }
-  return turns
+  const told = (after: number) =>
+    asides.filter((aside) => aside.after === after).map(asideHtml).join("");
+  const shown = turns
     .map((turn, index) => {
       const last = index === turns.length - 1;
       const question = `<div class="question">${escapeHtml(turn.question)}</div>`;
@@ -1173,7 +1210,25 @@ export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): str
         `${actionsHtml(turn, index, last, busy)}${sourcesHtml(turn, index)}`
       );
     })
-    .join("");
+    .map((html, index) => html + told(index + 1));
+  return told(0) + shown.join("");
+}
+
+/**
+ * One `/about`: the line of the person, then the reply, or why there is
+ * none. It marks no source, and the owner of a tree writes the text, so it
+ * keeps no `data-` attribute.
+ */
+function asideHtml(aside: Aside): string {
+  const line = `<div class="aside">${escapeHtml(aside.line)}</div>`;
+  if (aside.error !== undefined) {
+    return `${line}<div class="error">${escapeHtml(aside.error)}</div>`;
+  }
+  if (aside.html === undefined) {
+    return `${line}<div class="waiting">${ICON_LOADING}<span>Counting what the tree holds</span></div>`;
+  }
+  const note = aside.note === undefined ? "" : `<div class="searched">${escapeHtml(aside.note)}</div>`;
+  return `${line}${note}<div class="answer">${linkCitations(aside.html, 0)}</div>`;
 }
 
 /**
@@ -1264,7 +1319,7 @@ export function page(nonce: string): string {
     color: var(--ish-accent); background: var(--ish-tint);
     border: 1px solid var(--vscode-contrastBorder, transparent); }
   #turns { flex: 1; overflow-y: auto; padding: 12px 14px; position: relative; }
-  .question { align-self: flex-end; margin: 14px 0 8px auto; max-width: 88%; width: fit-content;
+  .question, .aside { align-self: flex-end; margin: 14px 0 8px auto; max-width: 88%; width: fit-content;
     padding: 6px 12px; border-radius: 12px 12px 3px 12px; line-height: 1.5; white-space: pre-wrap;
     background: var(--vscode-chat-requestBackground, var(--ish-chip));
     border: 1px solid var(--vscode-contrastBorder, transparent); }
@@ -1985,11 +2040,12 @@ ${PARTS_SCRIPT}
   function atEnd() {
     return turns.scrollTop !== placed && turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
   }
-  // Put the last question at the top. Of a question taller than a third of
-  // the pane, show the end in that third, so the start of the answer shows.
-  // The scroll stops at the end of the turns, so a short reply shows whole.
-  function showReply() {
-    const asked = Array.from(list.querySelectorAll(":scope > .question")).at(-1);
+  // Put the last question at the top, or the last line of an /about. Of one
+  // taller than a third of the pane, show the end in that third, so the start
+  // of the answer shows. The scroll stops at the end of the turns, so a short
+  // reply shows whole.
+  function showReply(line) {
+    const asked = Array.from(list.querySelectorAll(":scope > " + line)).at(-1);
     if (asked === undefined) { return; }
     const end = asked.offsetTop + asked.offsetHeight;
     turns.scrollTop = Math.max(asked.offsetTop - 8, end - turns.clientHeight / 3);
@@ -2091,8 +2147,10 @@ ${PARTS_SCRIPT}
     send.title = busy ? "Stop" : "Ask";
     send.setAttribute("aria-label", send.title);
     // A person who scrolled away from the end stays there when a reply arrives.
-    if (data.scroll === "reply") {
-      if (follow) { showReply(); }
+    if (data.scroll === "reply" || data.scroll === "about") {
+      if (follow) { showReply(data.scroll === "about" ? ".aside" : ".question"); }
+    } else if (data.scroll === "turn") {
+      showReply(".question");
     } else if (follow || data.scroll === "end") {
       turns.scrollTop = turns.scrollHeight;
     }

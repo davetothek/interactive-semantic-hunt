@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 import pytest
 
 from ish import bootstrap
+from ish.application.about import MAX_DOC_CHARS
 from ish.application.ports.daemon import (
     Absence,
     NoDaemon,
@@ -19,6 +21,7 @@ from ish.application.ports.daemon import (
     TreeState,
 )
 from ish.application.progress import READ
+from ish.application.search import Search
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp import server as server_module
@@ -1875,6 +1878,19 @@ class TestChat:
         # The model answers no question for a command that steers alone.
         assert len(model.questions) == 1
 
+    def test_about_gives_markdown_and_asks_no_model(
+        self, tools: IshTools, project: Path, stub_backend, model
+    ) -> None:
+        (project / ".ish").mkdir()
+        (project / ".ish" / "about.md").write_text("# Tools\n\nThe tools of ish.\n")
+        first = json.loads(tools.chat({"question": "config"}))
+        told = tools.chat({"command": "/about", "chat": first["chat"], "type": ["doc"]})
+        reply = json.loads(told)
+        assert reply["said"] == "The tools of ish.\n\nNo chunk passes the filters."
+        assert (reply["markdown"], reply["chat"]) == (True, first["chat"])
+        assert told.meta["markdown"] is True
+        assert len(model.questions) == 1
+
     def test_edit_alone_gives_the_question_to_change(
         self, tools: IshTools, project: Path, stub_backend, model
     ) -> None:
@@ -2351,6 +2367,222 @@ class TestAbout:
         assert SOURCE_INSTRUCTIONS in agent_instructions(both)
         assert SOURCE_INSTRUCTIONS not in agent_instructions(both, over_http=True)
         assert SOURCE_INSTRUCTIONS not in agent_instructions(Settings())
+
+
+class TestOneCountOfWhatATreeHolds:
+    """about listed every chunk three times, and could not take a filter."""
+
+    @pytest.fixture()
+    def held(self, tmp_path: Path, tmp_path_factory, stub_backend):
+        """Return the settings and the tree of two sources, with their index."""
+        tree = tmp_path / "tree"
+        files = {
+            "docs/README.md": "# Docs\n\nThe docs.\n",
+            "docs/boot.md": "# Boot\n\nThe boot.\n",
+            "firmware/src/boot.py": "def boot():\n    pass\n",
+            "firmware/README.md": "# Firmware\n\nThe code.\n",
+            "team.md": "# Team\n\nFour people.\n",
+        }
+        for name, text in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        settings = of_the_user(
+            Settings(
+                git=False,
+                about="What the team knows.",
+                sources=(f"docs={tree}/docs", f"firmware:board={tree}/firmware"),
+                cache_dir=str(tmp_path_factory.mktemp("idx")),
+            )
+        )
+        bootstrap.refresh_indexes(settings, tree, create=True)
+        return settings, tree
+
+    @pytest.fixture(params=[False, True], ids=["stdio", "http"])
+    def ask(self, request, held):
+        """Return a call of ``about`` that gives what the tree here holds."""
+        settings, tree = held
+        made = IshTools(settings, tree, over_http=request.param)
+        about = next(tool for tool in made.tools() if tool.name == "about")
+
+        def call(**arguments: Any) -> dict[str, Any]:
+            told = json.loads(about.handler(arguments))
+            return told if request.param else told["here"]
+
+        yield call
+        made.close()
+
+    def test_one_call_lists_the_chunks_once(self, ask, monkeypatch) -> None:
+        listed = []
+        all_chunks = Search.all_chunks
+
+        def counting(self, keep=None):
+            listed.append(1)
+            return all_chunks(self, keep)
+
+        monkeypatch.setattr(Search, "all_chunks", counting)
+        told = ask()
+        assert listed == [1]
+        assert told["chunks"] == 5
+        assert told["types"] == {"doc": 4, "code": 1}
+        assert told["labels"] == {"board": 2}
+        assert [(s["name"], s["chunks"]) for s in told["sources"]] == [
+            ("docs", 2),
+            ("firmware", 2),
+        ]
+
+    @pytest.mark.parametrize(
+        ("given", "types", "sources"),
+        [
+            ({"label": ["board"]}, {"doc": 1, "code": 1}, {"firmware": 2}),
+            ({"type": ["code"]}, {"code": 1}, {"firmware": 1}),
+            ({"lang": ["markdown"]}, {"doc": 4}, {"docs": 2, "firmware": 1}),
+            ({"under": "docs"}, {"doc": 2}, {"docs": 2}),
+        ],
+    )
+    def test_a_filter_narrows_each_count(self, ask, given, types, sources) -> None:
+        told = ask(**given)
+        assert told["about"] == "What the team knows."
+        assert told["types"] == types
+        assert told["chunks"] == sum(types.values())
+        assert {s["name"]: s["chunks"] for s in told["sources"]} == sources
+
+    def test_a_filter_that_nothing_passes_counts_nothing(self, ask) -> None:
+        told = ask(label=["none"])
+        assert told["chunks"] == 0
+        assert told["types"] == {}
+        assert "sources" not in told
+
+    def test_the_tool_takes_the_filters_of_list(self, held) -> None:
+        settings, tree = held
+        made = IshTools(settings, tree)
+        taken = {tool.name: tool.schema["properties"] for tool in made.tools()}
+        for name in ("lang", "under", "type", "label"):
+            assert taken["about"][name] == taken["list"][name]
+
+    def test_the_filters_of_a_call_reach_the_server(self, held, monkeypatch) -> None:
+        settings, tree = held
+        asked: list[dict[str, Any]] = []
+
+        def about(**narrowing: Any) -> dict[str, Any]:
+            asked.append(narrowing)
+            return {"about": "Board specifications"}
+
+        settings = replace(settings, remote="https://docs.example.invalid/mcp")
+        made = IshTools(settings, tree)
+        monkeypatch.setattr(made, "_server", lambda _url: SimpleNamespace(about=about))
+        made.about({})
+        made.about({"label": ["board"], "under": "docs", "lang": []})
+        assert asked == [{}, {"label": ("board",), "under": "docs"}]
+        made.close()
+
+
+class TestTheDocsOfAbout:
+    """``about`` gives the doc that an owner wrote, of the part that a call is about."""
+
+    FILES = {
+        ".ish/about.md": "# Team\n\nWhat the team\x1b knows.\n\nThe long text.\n",
+        ".ish/about/board.md": "# Boards\n\nEach board.\n",
+        ".ish/about/docs.md": f"# Docs\n\nThe rules.\n\n{'word ' * 4_000}\n",
+        "docs/README.md": "# Docs\n\nThe docs.\n",
+        "hw/pins.py": "def pins():\n    pass\n",
+        "sys/boot.py": "def boot():\n    pass\n",
+        **{f"f{n:02}/a.py": f"def f{n}():\n    pass\n" for n in range(14)},
+    }
+
+    @pytest.fixture()
+    def held(self, tmp_path: Path, tmp_path_factory, stub_backend):
+        """Return the settings and the tree of three sources, with their index."""
+        tree = tmp_path / "tree"
+        for name, text in self.FILES.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        settings = of_the_user(
+            Settings(
+                git=False,
+                about="The sentence.",
+                sources=(
+                    f"docs={tree}/docs",
+                    f"board/HW:board={tree}/hw",
+                    f"board/SYS:board={tree}/sys",
+                ),
+                exclude=(r"^(docs|hw|sys)/",),
+                cache_dir=str(tmp_path_factory.mktemp("idx")),
+            )
+        )
+        bootstrap.refresh_indexes(settings, tree, create=True)
+        return settings, tree
+
+    @pytest.fixture(params=[False, True], ids=["stdio", "http"])
+    def ask(self, request, held):
+        """Return a call of ``about`` that gives what the tree here holds."""
+        settings, tree = held
+        made = IshTools(settings, tree, over_http=request.param)
+        about = next(tool for tool in made.tools() if tool.name == "about")
+
+        def call(**arguments: Any) -> dict[str, Any]:
+            told = json.loads(about.handler(arguments))
+            return told if request.param else told["here"]
+
+        yield call
+        made.close()
+
+    def test_with_no_filter_it_gives_the_doc_of_the_tree(self, ask) -> None:
+        told = ask()
+        assert told["doc"] == "# Team\n\nWhat the team knows.\n\nThe long text."
+        assert told["about"] == "What the team knows."
+        assert "doc_of" not in told and "doc_cut" not in told
+        assert {s["name"]: s["about"] for s in told["sources"]} == {
+            "docs": "The rules.",
+            "board/HW": "",
+            "board/SYS": "",
+        }
+        assert told["groups"] == [
+            {"name": "board/", "about": "Each board.", "chunks": 2}
+        ]
+        assert len(told["folders"]) == 12
+        assert told["folders"][0] == {"name": "f00/", "about": "", "chunks": 1}
+        assert told["more_folders"] == {"count": 2, "chunks": 2}
+
+    def test_a_filter_gives_the_doc_of_the_group_that_passes(self, ask) -> None:
+        told = ask(label=["board"])
+        assert (told["doc_of"], told["doc"]) == ("board", "# Boards\n\nEach board.")
+        assert told["about"] == "What the team knows."
+        assert "folders" not in told
+
+    def test_a_query_names_one_part(self, ask) -> None:
+        told = ask(query="docs")
+        assert (told["doc_of"], told["doc_cut"]) == ("docs", True)
+        assert len(told["doc"]) <= MAX_DOC_CHARS
+        assert (told["about"], told["chunks"]) == ("The rules.", 1)
+
+    def test_a_query_takes_filter_words_too(self, ask) -> None:
+        assert ask(query="board type:doc")["chunks"] == 0
+        assert ask(query="type:doc")["doc_of"] == "docs"
+
+    def test_an_unknown_part_gives_the_names_and_the_whole_tree(self, ask) -> None:
+        told = ask(query="dcos label:board")
+        assert told.pop("error").startswith(
+            "There is no part `dcos` here. The parts are: `board/`, `docs`, "
+        )
+        assert (told["about"], told["chunks"]) == ("What the team knows.", 2)
+        assert "doc" not in told
+
+    def test_a_part_of_the_server_alone_is_no_failure(self, held, monkeypatch) -> None:
+        settings, tree = held
+        asked: list[dict[str, Any]] = []
+
+        def about(**given: Any) -> dict[str, Any]:
+            asked.append(given)
+            return {"about": "Pages", "doc": "# Wiki"}
+
+        made = IshTools(replace(settings, remote="https://docs.example.invalid"), tree)
+        monkeypatch.setattr(made, "_server", lambda _url: SimpleNamespace(about=about))
+        told = json.loads(made.about({"query": "wiki"}))
+        assert told["here"]["error"].startswith("There is no part `wiki` here.")
+        assert told["here"]["chunks"] > 0
+        assert told["server"]["doc"] == "# Wiki"
+        assert asked == [{"query": "wiki"}]
+        made.close()
 
 
 class TestEveryRoutedToolReachesTheServer:

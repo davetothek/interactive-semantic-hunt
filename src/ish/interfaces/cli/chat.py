@@ -48,10 +48,12 @@ from ish.interfaces.cli.terminal import (
     tui_theme,
 )
 from ish.interfaces.conversation import (
+    ABOUT,
     CHAT_COMMANDS,
     EDIT_CANCELLED,
     STEERING,
     UP_TO_DATE,
+    about,
     changes_the_index,
     command_of,
     copy_text,
@@ -183,6 +185,12 @@ def _say(text: str) -> None:
     sys.stderr.write(f"{plain(text)}\n")
 
 
+def _failed(exc: Exception) -> None:
+    """Log why a reply failed. The chat goes on."""
+    log.error("%s", exc)
+    log.debug("Traceback:", exc_info=True)
+
+
 def _list(text: str) -> None:
     """Write *text* on stdout as lines, without control characters."""
     sys.stdout.write(f"{plain(text)}\n")
@@ -201,8 +209,11 @@ class _Loop:
         render: bool,
         draw: bool,
         theme: str,
+        narrowing: Mapping[str, object] | None = None,
     ) -> None:
         self.session = session
+        # The filters of each question that no command of the chat sets.
+        self.narrowing = narrowing or {}
         self.chat = chat
         self.ticker = ticker
         self.color = color
@@ -257,17 +268,13 @@ class _Loop:
             return
         except Exception as exc:
             self.ticker[0].stop()
-            log.error("%s", exc)
-            log.debug("Traceback:", exc_info=True)
+            _failed(exc)
             return
         finally:
             with self.line_lock:
                 self.replying = False
         self.ticker[0].stop()
-        if turn.note != self.noted:
-            self.noted = turn.note
-            if turn.note:
-                log.warning("%s", turn.note)
+        self._note(turn.note)
         if turn.searched and turn.searched != (turn.question,):
             # A follow-up searched for what a model wrote. Show it, so a
             # person can tell why the reply read what it read.
@@ -299,6 +306,28 @@ class _Loop:
         if self.color:
             usage = "\n".join(grey(line) for line in usage.split("\n"))
         sys.stderr.write(f"{usage}\n\n")
+
+    def about(self, value: str) -> None:
+        """Say on stdout what the tree holds, as ``/about`` does, or why not."""
+        try:
+            told = about(self.session, self.chat, value, self.narrowing)
+            self._note(told.note)
+            text = plain(told.text)
+            sys.stdout.write(f"{self._drawn(text) if self.draw else text}\n\n")
+        except ValueError as exc:
+            _say(str(exc))
+        except KeyboardInterrupt:
+            # A server can take its time. The chat goes on.
+            sys.stderr.write("ish: stopped\n")
+        except Exception as exc:
+            _failed(exc)
+
+    def _note(self, note: str | None) -> None:
+        """Warn with *note*, what a reply leaves out, unless it was said last."""
+        if note != self.noted:
+            self.noted = note
+            if note:
+                log.warning("%s", note)
 
     def _drawn(self, text: str) -> str:
         """Return the Markdown *text* drawn for the terminal, its sources grey."""
@@ -743,6 +772,7 @@ def converse(
         render=render,
         draw=render and settings.render,
         theme=settings.render_theme,
+        narrowing=rest,
     )
 
     def go_on(chosen: StoredChat) -> None:
@@ -862,6 +892,8 @@ def _talk(
                 go_on(chosen)
         elif word in ("/pin", "/unpin", "/why", "/fork", "/export"):
             _keeping(loop, word, value, go_on)
+        elif word == ABOUT:
+            loop.about(value)
         elif word == "/sources":
             loop.sources()
         elif word == "/copy":

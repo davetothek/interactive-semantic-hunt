@@ -23,6 +23,7 @@ from ish.interfaces.mcp.chats import Chats
 from ish.interfaces.mcp.server import (
     NO_PATH,
     NO_RESULTS,
+    about_of,
     about_tool,
     answer_data,
     ask_tool,
@@ -44,6 +45,7 @@ from ish.interfaces.mcp.server import (
     turns_of,
 )
 from ish.interfaces.protocol import Reply, Tool
+from ish.interfaces.python.api import LISTINGS
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.results import query_words
 from ish.settings import Settings
@@ -154,37 +156,27 @@ class RemoteTools:
             extra={"server": {"host": self.host, "version": self._remote.version}},
         )
 
-    def about(self) -> dict[str, Any]:
+    def about(self, query: str = "", **narrowing: Any) -> dict[str, Any]:
         """Return what the server holds: its name, its version, and its about.
 
-        A server from before the about tool gives no sentence, so count
-        what it holds from its listings. Name the version after the first
-        call, which is the one that learns it.
+        *narrowing* holds the filters that narrow each count, and *query* names
+        one part. A server from
+        before the about tool gives no sentence, so count what it holds from
+        its listings. Name the version after the first call, which is the one
+        that learns it.
         """
         try:
-            told = self._remote.about()
+            told = self._remote.about(query, **narrowing)
         except ChunkSourceError as exc:
-            if "has no about tool" not in str(exc):
+            if query or "has no about tool" not in str(exc):
                 raise
-            told = self._counted()
+            told = {"about": "", **self._remote.listed(LISTINGS, **narrowing)}
         return {"host": self.host, "version": self._remote.version, **told}
-
-    def _counted(self) -> dict[str, Any]:
-        """Return what the listings of the server count, with no sentence."""
-        counted: dict[str, Any] = {"about": ""}
-        for kind in ("types", "labels"):
-            entries = self._remote.entries(kind)
-            counted[kind] = {e["name"]: e["chunks"] for e in entries if e["chunks"]}
-        sources = self._remote.entries("sources")
-        if sources:
-            counted["sources"] = sources
-        counted["chunks"] = sum(counted["types"].values())
-        return counted
 
     def about_tool(self, arguments: Mapping[str, Any]) -> str:
         """Say what the server holds, as JSON."""
         _no_path(arguments)
-        return json.dumps(self.about(), ensure_ascii=False)
+        return json.dumps(self.about(**about_of(arguments)), ensure_ascii=False)
 
     def _copy(self, chunk: Chunk) -> str:
         """Write the text the server sent of *chunk* to a private copy. Return its path.

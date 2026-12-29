@@ -8,6 +8,7 @@ copies the answer. A part of an answer is quoted into the question.
 """
 
 import asyncio
+import html
 import random
 import re
 import threading
@@ -25,12 +26,14 @@ from nicegui.testing.user import User
 from nicegui.testing.user_interaction import UserInteraction
 
 from ish.adapters.chat_store import ChatFolder
+from ish.application.about import About, doc_from
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.application.overview import Contents, Part, table
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
 from ish.interfaces.conversation import (
+    COUNTING,
     DELETE_WHILE_REPLYING,
     MAY_HAVE_CHANGED,
     NOT_READ_AGAIN,
@@ -281,6 +284,32 @@ class TestAFencedBlockOfAnAnswer:
         assert len(codes) == 2
         assert all("ish-cite" not in code and "2" in code for code in codes)
         assert shown.count('data-ish-cite="tok-1"') == 2
+
+    @pytest.mark.parametrize(
+        ("text", "code"),
+        [
+            # markdown2 read the code again, and took a bar, a mark, and "&lt;" away.
+            (
+                "```text\n| a |\n|---|\n\n1. *b* <c> &lt;\n```",
+                "| a |\n|---|\n\n1. *b* <c> &lt;",
+            ),
+            ("- a\n\n  ```text\n  b/\n  - c\n  ```\n- d", "b/\n- c"),
+            ("- a\n\n  ```diff\n\t- b\n  \tc\n  ```", "  - b\n    c"),
+            ("- a\n\n  ```nolanguage\n  - <b>\n  ```", "- <b>"),
+            ("> ```sh\n> make [1]\n> ```", "make [1]"),
+        ],
+    )
+    def test_a_block_shows_its_code_as_it_is(self, text: str, code: str) -> None:
+        page = chat.reply_html(f"Do:\n\n{text}\n\nEnd.", {})
+
+        (block,) = re.findall(r"<pre>(.*?)</pre>", page, re.DOTALL)
+        assert html.unescape(re.sub(r"<[^<>]*>", "", block)) == f"{code}\n"
+        assert page.endswith("<p>End.</p>\n")
+
+    def test_a_text_with_the_name_of_no_block_shows_no_block(self) -> None:
+        page = chat.reply_html("a \ue0007\ue001 b\n\n```\nc\n```", {})
+
+        assert page == "<p>a  b</p>\n\n<pre><code>c\n</code></pre>\n"
 
     def test_a_step_and_a_gap_that_open_with_code_stay_in_their_list(self) -> None:
         """A mark alone on its line merged the step into the one above it."""
@@ -1703,6 +1732,26 @@ class TestCopyOfAKeptReply:
         assert "## Sources" not in shown[0]
 
 
+def describing(session: Any, gate: threading.Event | None = None) -> list[Any]:
+    """Let *session* say what its tree holds, and return what each call asks.
+
+    With *gate*, wait until it is open.
+    """
+    asked: list[Any] = []
+
+    def described(line: str = "", **narrowing: Any) -> About:
+        if gate is not None:
+            gate.wait(10)
+        asked.append((line, narrowing))
+        if line == "dcos":
+            raise ValueError("There is no part `dcos` here.")
+        words = "# Docs\n\nThe specifications [1] of `a[1]`."
+        return About(Contents(other=3), doc_from(words))
+
+    session.described = described
+    return asked
+
+
 class TestTheCommandsThatKeepAChat:
     """/pin, /unpin, /why, /fork, /export, and the title, in the Chat view."""
 
@@ -1729,6 +1778,146 @@ class TestTheCommandsThatKeepAChat:
             with user:
                 await sent(window, "/export chat.md")
             assert (tmp_path / "chat.md").read_text().startswith("# first?\n")
+
+        simulate(session, test, tmp_path)
+
+    def test_about_says_what_the_tree_holds_and_is_no_turn(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        asked = describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            with user:
+                await sent(window, "/label hwe")
+                await sent(window, "/about docs")
+            [told] = user.find(marker="about").elements
+            assert "<h1>Docs</h1>" in told.content
+            assert "The specifications (1) of <code>a[1]</code>." in told.content
+            assert "<td>other files</td>" in told.content
+            assert "ish-cite" not in told.content and "<a" not in told.content
+            assert asked == [("docs", {"label": ("hwe",)})]
+            # Each command about the last answer still means that answer.
+            assert [t.question for t in view.conversation.chat.turns] == ["first?"]
+            with user:
+                await sent(window, "/pin 1")
+            assert view.conversation.chat.pins == (chunk("alpha"),)
+            await sent(window, "/retry")
+            assert session.asked == ["first?", "first?"]
+            assert len(user.find(marker="about").elements) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_about_shows_what_its_counts_leave_out(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False)
+        describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/about docs")
+            [told] = user.find(marker="about").elements
+            [note] = re.findall("<blockquote>(.*?)</blockquote>", told.content, re.S)
+            assert "has no index yet" in note
+
+        simulate(session, test, tmp_path)
+
+    def test_the_end_of_an_index_run_leaves_about_on_the_view(
+        self, tmp_path: Path
+    ) -> None:
+        """The hello of an empty chat took the place of what /about said."""
+        session = FakeSession(stored=False)
+        describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await user.should_see("has no index yet")
+            assert window.missing
+            await sent(window, "/about docs")
+            await window.index_tree()
+            assert not window.missing
+            assert (view.messages.visible, view.hello.visible) == (True, False)
+            # A new chat starts with the hello again.
+            with user:
+                view.new_chat()
+            assert (view.messages.visible, view.hello.visible) == (False, True)
+
+        simulate(session, test, tmp_path)
+
+    def test_a_slow_about_holds_neither_the_lists_nor_the_next_question(
+        self, tmp_path: Path
+    ) -> None:
+        """A silent server kept the chat busy and a new tree unlisted for a minute."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        gate = threading.Event()
+        asked = describing(session, gate)
+
+        async def test(user: User, window: app.Window) -> None:
+            counting = asyncio.create_task(sent(window, "/about docs"))
+            await user.should_see(COUNTING, marker="about")
+            await window.load_filters()
+            await sent(window, "first?")
+            await sent(window, "second?")
+            turns = window.chat_view.conversation.chat.turns
+            assert [turn.question for turn in turns] == ["first?", "second?"]
+            assert not asked
+            gate.set()
+            await counting
+            assert asked
+
+        simulate(session, test, tmp_path)
+
+    def test_about_an_unknown_part_says_so_in_its_place(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/about dcos")
+            [told] = user.find(marker="about").elements
+            assert "There is no part <code>dcos</code> here." in told.content
+            assert "ish-level-fail" in told.classes
+
+        simulate(session, test, tmp_path)
+
+    def test_about_with_a_page_that_fails_says_so_in_its_place(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The view said that it counts, for good."""
+        session = FakeSession()
+        describing(session)
+        real = chat.reply_html
+
+        def fails(text: str, *args: Any, **options: Any) -> str:
+            if "| other files" in text:
+                raise RecursionError("too deep")
+            return real(text, *args, **options)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/about docs")
+            [told] = user.find(marker="about").elements
+            assert told.content == "<p>too deep</p>\n"
+            assert "ish-level-fail" in told.classes
+
+        monkeypatch.setattr(chat, "reply_html", fails)
+        simulate(session, test, tmp_path)
+
+    def test_about_of_a_chat_that_the_person_left_shows_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        gate = threading.Event()
+        describing(session, gate)
+
+        async def test(user: User, window: app.Window) -> None:
+            counting = asyncio.create_task(sent(window, "/about docs"))
+            await user.should_see(COUNTING, marker="about")
+            with user:
+                window.chat_view.new_chat()
+            gate.set()
+            await counting
+            await user.should_not_see(marker="about")
 
         simulate(session, test, tmp_path)
 

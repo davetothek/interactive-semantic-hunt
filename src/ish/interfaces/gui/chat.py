@@ -57,6 +57,10 @@ from typing import Any
 import markdown2
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
+from pygments import highlight
+from pygments.formatters.html import HtmlFormatter
+from pygments.lexers import get_lexer_by_name
+from pygments.util import ClassNotFound
 
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredTurn
@@ -67,8 +71,10 @@ from ish.domain.text import fences
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import (
+    ABOUT,
     AGAIN,
     CHAT_HINTS,
+    COUNTING,
     EDIT_CANCELLED,
     EDITING,
     EXAMPLE_QUESTIONS,
@@ -153,7 +159,7 @@ from ish.interfaces.vocabulary import (
     sentence,
     side_words,
 )
-from ish.interfaces.worker import DaemonWorker, RunningReply
+from ish.interfaces.worker import DaemonWorker, RunningReply, in_thread
 from ish.settings import Settings, keymap_of
 
 log = logging.getLogger("ish.gui")
@@ -198,27 +204,40 @@ CODE_TAGS = frozenset({"code", "pre"})
 #
 # The box moves only while the person is at the end, or where it put the last
 # question. It remembers that at each scroll, before a reply grows, because
-# growing text moves the end away and scrolls nothing. A person who goes to
-# the end of a long answer follows the end from then on.
+# growing text moves the end away and scrolls nothing. The browser tells of a
+# scroll at its next frame, when a fast reply can stand below the question. So a
+# box that is where this script put it is one that no person scrolled, until a
+# person moves it. A person who goes to the end of a long answer, or who sends a
+# question, follows the end from then on.
 FOLLOW_SCRIPT = """
 requestAnimationFrame(() => {
   let e = getHtmlElement(ID);
   while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement;
   if (!e) return;
-  const placed = () => e.dataset.ishPlaced !== undefined
-    && Math.abs(e.scrollTop - Number(e.dataset.ishPlaced)) < 2;
+  const at = (place) => place !== undefined
+    && Math.abs(e.scrollTop - Number(place)) < 2;
+  const placed = () => at(e.dataset.ishPlaced);
+  const put = (top) => {
+    e.scrollTop = top;
+    e.dataset.ishPut = e.scrollTop;
+  };
   if (!e.dataset.ishFollow) {
     e.dataset.ishFollow = "yes";
     e.addEventListener("scroll", () => {
       const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
-      e.dataset.ishFollow = away && !placed() ? "no" : "yes";
+      const moved = !placed() && !at(e.dataset.ishPut);
+      if (moved) delete e.dataset.ishPut;
+      e.dataset.ishFollow = away && moved ? "no" : "yes";
     });
   }
   if (!(ALWAYS || e.dataset.ishFollow === "yes")) return;
   const asked = ALWAYS ? null : getHtmlElement(ASKED);
-  if (ALWAYS) delete e.dataset.ishPlaced;
+  if (ALWAYS) {
+    e.dataset.ishFollow = "yes";
+    delete e.dataset.ishPlaced;
+  }
   if (e.dataset.ishPlaced !== undefined) {
-    if (!placed()) e.scrollTop = e.scrollHeight;
+    if (!placed()) put(e.scrollHeight);
     return;
   }
   if (asked) {
@@ -226,12 +245,12 @@ requestAnimationFrame(() => {
     const top = box.top - e.getBoundingClientRect().top + e.scrollTop;
     const start = Math.max(top - 8, top + box.height - e.clientHeight / 3);
     if (start < e.scrollHeight - e.clientHeight - 1) {
-      e.scrollTop = start;
+      put(start);
       e.dataset.ishPlaced = e.scrollTop;
       return;
     }
   }
-  e.scrollTop = e.scrollHeight;
+  put(e.scrollHeight);
 });
 """
 
@@ -717,7 +736,7 @@ FOCUS_SCRIPT = """
 """
 
 # The commands of the Chat view, and what the list of the commands offers.
-COMMANDS = (*REPLACING, *STEERING, *KEEPING, "/new")
+COMMANDS = (*REPLACING, *STEERING, *KEEPING, ABOUT, "/new")
 OFFERED = chat_commands(COMMANDS)
 
 # The most characters of a quote that the question field takes.
@@ -734,7 +753,9 @@ class Chip:
     tip: str
 
 
-def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
+def reply_html(
+    text: str, chips: Mapping[int, Chip] | None = None, *, titled: bool = False
+) -> str:
     """Return the Markdown *text* of a reply as HTML, each citation a chip.
 
     Escape the raw HTML of *text*, so the model writes no element. Keep
@@ -745,11 +766,19 @@ def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
     reply streams, make each citation a chip that does nothing. Keep a
     citation that *chips* does not hold as text, and every ``[n]`` of
     code as code. Leave out the heading a full answer opens with, because
-    the question shows above the reply.
+    the question shows above the reply. With *titled*, keep it, as the title of
+    a doc.
     """
-    if text.startswith("# "):
+    if not titled and text.startswith("# "):
         text = text.partition("\n")[2]
-    written = markdown2.markdown(_backticked(text), extras=MARKDOWN, safe_mode="escape")
+    named, blocks = _set_aside(_backticked(text))
+    # markdown2 calls itself for each tab of a line, so give it none.
+    named = named.expandtabs(4)
+    written = markdown2.markdown(named, extras=MARKDOWN, safe_mode="escape")
+    # A text can hold a name that stands for no block.
+    written = _NAME.sub(
+        lambda name: "".join(blocks[int(name[1] or name[2]) :][:1]), written
+    )
     out: list[str] = []
     code = 0
     for piece in TAG.split(written):
@@ -770,6 +799,51 @@ def reply_html(text: str, chips: Mapping[int, Chip] | None = None) -> str:
         elif name != IMAGE_TAG:
             out.append(html.escape(piece, quote=False))
     return "".join(out)
+
+
+# The name of a block of code that is set aside, alone in a block or in words.
+_NAME = re.compile(r"<pre><code>\ue000(\d+)\ue001\s*</code></pre>|\ue000(\d+)\ue001")
+
+
+def _set_aside(text: str) -> tuple[str, list[str]]:
+    """Return *text* with a name for the code of each block, and the HTML of each.
+
+    *text* is as ``_backticked()`` gives it. markdown2 reads code again after it wrote
+    the colors. A line of code that starts with "- " is an item of a list to it, and a
+    ``*`` is a mark. A block in a quote stays, because its lines have the mark of the
+    quote.
+    """
+    out: list[str] = []
+    blocks: list[str] = []
+    start = 0
+    for fence in fences(text):
+        opening, *code, _closing = text[fence.start : fence.end].split("\n")
+        lead, _, language = opening.partition(fence.mark)
+        if ">" in lead:
+            continue
+        name = f"\ue000{len(blocks)}\ue001"
+        out.append(text[start : fence.start])
+        out.append(f"{lead}{fence.mark}\n{lead}{name}\n{lead}{fence.mark}")
+        start = fence.end
+        inside = "\n".join(_without_indent(line, len(lead)) for line in code)
+        blocks.append(_colored(inside.expandtabs(4), language.strip()))
+    return "".join([*out, text[start:]]), blocks
+
+
+def _without_indent(line: str, width: int) -> str:
+    """Return *line* without at most *width* columns of its indent."""
+    if "\t" in line[:width]:
+        line = line.expandtabs(4)
+    return line[width - len(line[:width].lstrip()) :]
+
+
+def _colored(code: str, language: str) -> str:
+    """Return *code* as a block of HTML, in the colors of *language* when it has any."""
+    try:
+        lexer = get_lexer_by_name(language)
+    except ClassNotFound:
+        return f"<pre><code>{html.escape(code, quote=False)}\n</code></pre>"
+    return highlight(code, lexer, HtmlFormatter(cssclass=CODE_CLASS, wrapcode=True))
 
 
 # A run of backticks at the start of a line, after its spaces and quote
@@ -1008,6 +1082,8 @@ class ChatView:
         # The question and the reply of an answer that failed, which a new
         # turn for that question takes the place of.
         self._failed_shown: list[Any] = []
+        # True while the chat shows what /about said, which is no turn.
+        self._about_shown = False
         # The way on below the last failed answer, while no question follows it.
         self._way_on: Any = None
         # That answer, while it waits for a person to set a language model.
@@ -1896,7 +1972,9 @@ class ChatView:
 
     def show_hello(self) -> None:
         """Say in an empty chat what it reads, or that the open tree has no index."""
-        if self.turns or self._failed_shown or self._running is not None:
+        if self.turns or self._failed_shown or self._about_shown:
+            return
+        if self._running is not None:
             return
         self._drop_hello()
         self.hello.set_visibility(True)
@@ -1983,6 +2061,8 @@ class ChatView:
             await self.steer(word, value)
         elif word in KEEPING:
             await self.keep(word, value)
+        elif word == ABOUT:
+            await self.about(line, value)
         elif word == "/new":
             self.new_chat()
         elif line.startswith("/"):
@@ -2107,6 +2187,39 @@ class ChatView:
         chat = conversation.chat
         self.filter_status.set_text(filters_line(chat.filters, chat.pins))
         ui.notify(said)
+
+    async def about(self, line: str, value: str) -> None:
+        """Say in the chat what the tree holds, as ``/about`` does.
+
+        Show *line* now, and count on a thread of its own, because a server can
+        take a minute, and the lists and the next question wait for no count. This
+        is no turn, so each command about the last answer still means that answer.
+        """
+        self._take_filters()
+        self._about_shown = True
+        run = self._conversation().about
+        self._drop_hello()
+        with self.messages:
+            asked = ui.label(line).classes("ish-asked").mark("asked")
+            with ui.column().classes("w-full gap-1 ish-reply"):
+                # The browser sanitizes the HTML too, after reply_html().
+                told = (
+                    ui.html(reply_html(COUNTING), sanitize=True)
+                    .classes("ish-answer")
+                    .mark("about")
+                )
+        self.follow(always=True)
+        try:
+            loop = asyncio.get_running_loop()
+            reply = await in_thread(loop, run, value, name="ish-gui-about")
+            page = reply_html(reply.shown, {}, titled=True)
+        except Exception as exc:
+            page = reply_html(str(exc), {}, titled=True)
+            told.classes("ish-level-fail")
+        # A new chat takes the old one off the view.
+        if not told.is_deleted:
+            told.set_content(page)
+            self.show_reply(asked)
 
     async def _run(
         self,
@@ -2968,6 +3081,7 @@ class ChatView:
         self.home.source_texts.clear()
         self._last_shown = []
         self._failed_shown = []
+        self._about_shown = False
         self.turns = []
         self._chips = {}
         self.panel_turn, self.selected = None, None

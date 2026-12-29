@@ -14,16 +14,27 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   they were trained with. The next refresh of an index that uses one of them embeds its
   chunks again. Run `ish index` on such a tree after the update. Until then, a search by
   meaning finds nothing in it. `docs/configuration.md` compares both with the default.
+- A tree can say what it holds in `.ish/about.md`, and what a source, a folder, or a group
+  of sources holds in `.ish/about/NAME.md`. `/about` in each chat shows the doc and a
+  table of the parts, and `/about NAME` shows one part. It asks no model. With a filter
+  set, such as `/label board`, it shows the doc of the part that passes, and nothing of the
+  others. An answer about the whole tree starts with the first paragraph of the doc.
+- The `about` tool gives the doc as `doc`, and the largest folders as `folders`. `query`
+  names one part.
+- The `about` tool takes `lang`, `under`, `type`, and `label`, as `list` does. Its counts
+  then hold only the chunks that pass, and only the sources with one.
 
 ### Changed
 
 - A search looks for the words of the query in the text of 200 candidates, not
   only of the first 100. So it finds a right place that stood further down.
+- The `about` tool is about three times as fast on a large index, because it lists the
+  chunks once. A question about a whole server with a filter needs one count, not three.
 - A question about a whole tree, such as "What does this tree do?", now starts with a
   table of the parts of the tree or the server. ish counts them in the index: up to 40
-  named sources, and the 12 largest top folders of a tree on this machine. One row counts
-  the others. A server does not name the folders of its own tree, so their chunks show as
-  "other files". A model then says what a part is for, only from the README at the top of
+  named sources, and the 12 largest top folders. One row counts the others. A server of
+  0.32.0 or older does not name the folders of its own tree, so their chunks show as "other
+  files". A model then says what a part is for, only from the README at the top of
   that part. A part with no README keeps its row. Before, the answer described the one
   part that the search found first.
 
@@ -31,6 +42,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - A question such as "how do I trigger a fault to test the alarm" no longer
   lifts tests above the code. A question about a test still does.
+- In the window, a reply that comes at once shows from its question. It could stay below
+  the part that shows, because the window took its own scroll for one of the person.
+- In the window, a block of code in an answer shows as it is written. A block of plain text
+  lost the bars of a table and the numbers of a list, a `<` in code could show as `&lt;`,
+  and a line that starts with `- ` in a block below an item of a list became an item.
 
 ## 0.32.0 - 2026-12-29
 

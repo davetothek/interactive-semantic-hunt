@@ -19,6 +19,7 @@ from ish.application.ports.chunk_source import (
     ChunkSourceError,
     ChunkText,
     Sources,
+    SourceTooOld,
 )
 from ish.application.ports.language_model import Passage, Reply
 from ish.domain.chunk import Chunk
@@ -573,12 +574,16 @@ class Server:
     entries: dict[str, Any] = field(default_factory=dict)
     host: str = "docs.example.invalid"
     version: str = "1.2.3"
+    # Whether its ``about`` takes no filter, as that of an older release.
+    older: bool = False
 
     def __post_init__(self) -> None:
         self.reads: list[tuple[str, dict]] = []
         self.calls: list[tuple[str, str, tuple[str, ...]]] = []
 
     def read(self, tool: str, arguments: Mapping[str, Any]) -> str:
+        if self.older and tool == "about" and arguments:
+            raise SourceTooOld("docs.example.invalid cannot filter about by under.")
         self.reads.append((tool, dict(arguments)))
         if tool == "list":
             return json.dumps({"entries": self.entries[arguments["kind"]]})
@@ -669,9 +674,26 @@ class TestAServer:
         assert [chunk.path.as_posix() for chunk in answer.sources] == ["README.md"]
 
     @pytest.mark.parametrize("how", ["call", "question"])
-    def test_a_filter_travels_with_each_count(
+    def test_a_filter_travels_with_the_one_count(
         self, server: Server, model: Model, how: str
     ) -> None:
+        """A server with a filter counted three times, for 46 s of an answer."""
+        server.about["sources"] = [
+            {"name": "docs", "about": "The specifications.", "chunks": 7}
+        ]
+        server.about |= {"chunks": 7, "types": {"doc": 7}}
+        if how == "call":
+            answer = remote().ask(QUESTION, type=("doc",), under="docs")
+        else:
+            answer = remote().ask(f"{QUESTION} type:doc under:docs")
+        assert server.reads == [("about", {"under": "docs", "type": ["doc"]})]
+        self._shows_the_docs_alone(answer)
+
+    @pytest.mark.parametrize("filtered", [True, False])
+    def test_an_older_server_counts_in_its_listings(
+        self, server: Server, model: Model, filtered: bool
+    ) -> None:
+        """Its ``about`` takes no filter, or counts nothing for these chunks."""
         server.entries = {
             "sources": [
                 {"name": "docs", "about": "The specifications.", "chunks": 7},
@@ -679,16 +701,41 @@ class TestAServer:
             ],
             "types": [{"name": "doc", "chunks": 7}],
         }
-        if how == "call":
-            answer = remote().ask(QUESTION, type=("doc",), under="docs")
-        else:
-            answer = remote().ask(f"{QUESTION} type:doc under:docs")
         given = {"under": "docs", "type": ["doc"]}
+        if filtered:
+            server.older = True
+            asked = [("about", {})]
+        else:
+            server.about = {"about": "All of the team.", "chunks": 0}
+            asked = [("about", given)]
+        answer = remote().ask(QUESTION, type=("doc",), under="docs")
         assert server.reads == [
-            ("about", {}),
+            *asked,
             ("list", {"kind": "sources", **given}),
             ("list", {"kind": "types", **given}),
         ]
+        self._shows_the_docs_alone(answer)
+
+    def test_no_count_of_an_older_server_escapes_the_filter(
+        self, server: Server, model: Model
+    ) -> None:
+        """Its ``about`` counts every source, and the filter leaves each one out."""
+        server.older = True
+        server.entries = {
+            "sources": [{"name": "docs", "chunks": 0}],
+            "types": [{"name": "doc", "chunks": 4}],
+            "labels": [],
+        }
+        told = remote().about(under="notes")
+        assert told["about"] == "All of the team."
+        assert (told["chunks"], told["types"], told["labels"]) == (4, {"doc": 4}, {})
+        assert [entry["chunks"] for entry in told["sources"]] == [0]
+        server.entries["sources"] = []
+        assert "sources" not in remote().about(under="notes")
+        assert rows(remote().ask(QUESTION, under="notes")) == [("doc", "4")]
+
+    @staticmethod
+    def _shows_the_docs_alone(answer: Answer) -> None:
         assert rows(answer) == [("`docs`", "The specifications.", "7")]
         assert answer.own is not None
         assert answer.own.columns[-1] == "Chunks that match"
@@ -856,9 +903,10 @@ def test_the_pages_and_the_count_read_under_the_same_labels(
 
 
 def test_the_filters_of_a_chat_reach_the_count(server: Server, model: Model) -> None:
-    server.entries = {
+    server.about = {
+        "chunks": 7,
         "sources": [{"name": "docs", "chunks": 7}],
-        "types": [{"name": "doc", "chunks": 7}],
+        "types": {"doc": 7},
     }
     session = remote()
 
@@ -867,3 +915,4 @@ def test_the_filters_of_a_chat_reach_the_count(server: Server, model: Model) -> 
 
     chat = Chat(ask, filters=Filters(under="docs"))
     assert rows(chat.ask(QUESTION).answer) == [("`docs`", "7")]
+    assert server.reads == [("about", {"under": "docs"})]

@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import replace
-from functools import wraps
+from functools import cache, wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -112,6 +112,7 @@ from ish.settings import (
 
 if TYPE_CHECKING:
     # For the type checker alone. A search loads no code of an answer or a chat.
+    from ish.application.about import About, Docs
     from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.asking import Fetched
     from ish.application.chat import Reading, Turn
@@ -2477,7 +2478,37 @@ class Ish:
 
     def entries(self, kind: str) -> list[dict[str, object]]:
         """Return each source, label, or type the index holds, and start no refresh."""
-        return self._counted(kind)
+        return self._counted((kind,))[kind]
+
+    @_one_listing
+    def about(
+        self, query: str = "", **narrowing: Any
+    ) -> "tuple[About, dict[str, list[dict[str, object]]]]":
+        """Return what ``described()`` does, and each listing of its counts.
+
+        *query* is the *line* of ``described()``. The listings are those of
+        ``LISTINGS`` by their name, and with a name they count that part alone. List
+        the chunks once for all of them. Start no refresh, fill no index in memory,
+        and count no use of the index, as ``entries()`` does not.
+        """
+        docs = self._docs()
+        about, chunks = self._described(docs, query, fill=False, **narrowing)
+        narrowed = bool(parse_query(query)[1]) or any(narrowing.values())
+        listed = self._listed(LISTINGS, chunks, docs, narrowed=narrowed)
+        if about.name:
+            below = {part.name for part in about.held.sources}
+            listed["sources"] = [e for e in listed["sources"] if e["name"] in below]
+        return about, listed
+
+    @_one_listing
+    def described(self, line: str = "", **narrowing: Any) -> "About":
+        """Return what the owners say of this tree, or of the part that *line* names.
+
+        *line* is what a person types after ``/about``: a name, filter words, both,
+        or neither. A filter word wins over one of *narrowing*, as in a search.
+        Raise ``NoSuchPart`` for an unknown name, with the names there are.
+        """
+        return self._described(self._docs(), line, fill=True, **narrowing)[0]
 
     def listing(
         self,
@@ -2499,31 +2530,70 @@ class Ish:
         because the filter left it out. Raise ``ValueError`` for another
         kind.
         """
-        return self._counted(
-            kind, query, fill=True, lang=lang, under=under, type=type, label=label
-        )
+        narrowing = {"lang": lang, "under": under, "type": type, "label": label}
+        return self._counted((kind,), query, fill=True, **narrowing)[kind]
 
     def _counted(
-        self, kind: str, query: str = "", *, fill: bool = False, **narrowing: Any
-    ) -> list[dict[str, object]]:
-        """Return what ``listing()`` does.
+        self,
+        kinds: Sequence[str],
+        query: str = "",
+        *,
+        fill: bool = False,
+        **narrowing: Any,
+    ) -> dict[str, list[dict[str, object]]]:
+        """Return what ``listing()`` does, for each of *kinds* by its name.
 
         Only with *fill*, fill an index in memory, and tell the daemon of the use.
         """
-        if kind not in LISTINGS:
-            raise ValueError(
-                f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
-            )
+        for kind in kinds:
+            if kind not in LISTINGS:
+                raise ValueError(
+                    f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
+                )
         chunks = self._to_count(self.filters_of(query, **narrowing), fill=fill)
-        if kind == "sources":
-            entries = self._sources_listed(chunks)
-        elif kind == "labels":
-            entries = self._labels_listed(chunks)
-        else:
-            entries = self._types_listed(chunks)
-        if query or any(narrowing.values()):
-            return [entry for entry in entries if entry["chunks"]]
-        return entries
+        narrowed = bool(query) or any(narrowing.values())
+        return self._listed(kinds, chunks, None, narrowed=narrowed)
+
+    def _listed(
+        self,
+        kinds: Sequence[str],
+        chunks: Sequence[Chunk],
+        docs: "Docs | None",
+        *,
+        narrowed: bool,
+    ) -> dict[str, list[dict[str, object]]]:
+        """Return each listing of *kinds* over *chunks*, with what *docs* say.
+
+        Make *docs* only for the sources, because a listing of the types needs no
+        code of a doc. With *narrowed*, leave out each entry with no chunk.
+        """
+        # The name and the labels are those of a file, so ask once for each file.
+        held = Counter(chunk.path for chunk in chunks)
+        listed: dict[str, list[dict[str, object]]] = {}
+        for kind in kinds:
+            if kind == "sources":
+                entries = self._sources_listed(held, docs or self._docs())
+            elif kind == "labels":
+                entries = self._labels_listed(held)
+            else:
+                entries = self._types_listed(chunks)
+            if narrowed:
+                entries = [entry for entry in entries if entry["chunks"]]
+            listed[kind] = entries
+        return listed
+
+    def _docs(self) -> "Docs":
+        """Return what reads the doc of each part of this tree, for one call."""
+        from ish.application.about import Docs
+
+        return Docs(
+            self.path,
+            self.files,
+            sources=[tree.name for tree in bootstrap.named_sources(self.settings)],
+            place=self.files.name_of(self.path) or "",
+            encodings=self.settings.encodings,
+            within=None if self._served is None else self._served.within,
+        )
 
     def _to_count(self, filters: Filters, *, fill: bool) -> list[Chunk]:
         """Return each chunk that *filters* allow, for a count of what the tree holds.
@@ -2546,45 +2616,150 @@ class Ish:
         return chunks
 
     def _contents(self, typed: str, **narrowing: Any) -> "Contents":
-        """Return what the index of this tree holds, for a question about all of it.
+        """Return what this tree holds, for a question about all of it.
+
+        *typed* holds the filters that a person wrote in the question.
+        """
+        # The words of the question name no part.
+        line = parse_query(typed)[1].words()
+        return self.described(line, **narrowing).for_answer()
+
+    def _described(
+        self, docs: "Docs", line: str, *, fill: bool, **narrowing: Any
+    ) -> "tuple[About, list[Chunk]]":
+        """Return what *docs* and the index say for *line*, and the chunks of it.
+
+        *fill* is that of ``_counted()``.
+        """
+        from ish.application.about import describe, no_part, part_name
+
+        wanted = part_name(parse_query(line)[0])
+        filters = self.filters_of(line, **narrowing)
+        chunks = self._to_count(filters, fill=fill)
+        counts = Counter(chunk.path for chunk in chunks)
+        if not wanted:
+            held = self._with_types(self._counts_of(docs, filters, counts), chunks)
+            return describe(held, docs), chunks
+
+        @cache
+        def every() -> Mapping[Path, int]:
+            """Count the chunks of each file, those that the filters leave out too."""
+            if not filters:
+                return counts
+            return Counter(c.path for c in self._to_count(Filters(), fill=False))
+
+        part = self._part(docs, wanted, counts, every)
+        if not part:
+            whole = self._counts_of(docs, Filters(), every())
+            raise no_part(wanted, describe(whole, docs))
+        inside = self._inside(docs, part, counts)
+        chunks = [chunk for chunk in chunks if chunk.path in inside]
+        held = self._counts_of(docs, filters, inside, part)
+        return describe(self._with_types(held, chunks), docs, name=part), chunks
+
+    def _with_types(self, held: "Contents", chunks: Sequence[Chunk]) -> "Contents":
+        """Return *held*, or the types of its *chunks* when it names no part.
+
+        A row of other files alone says nothing. A client of a server counts so too.
+        """
+        if held.sources or held.folders:
+            return held
+        return replace(held, other=0, types=tuple(self._types_of(chunks).items()))
+
+    def _part(
+        self,
+        docs: "Docs",
+        wanted: str,
+        counts: Mapping[Path, int],
+        every: Callable[[], Mapping[Path, int]],
+    ) -> str:
+        """Return the part that a person calls *wanted*, or "" for none.
+
+        A part is a source, a group of sources, a folder that holds a file of the
+        index, or what has a doc. In a source, a name is first that of a folder of
+        the source, as a table shows it. With a slash at the end, it is first that
+        of a folder of this tree, where a source has the name too.
+
+        *counts* gives the files that pass the filters, and *every* all of them. Try
+        a name in both before the next one, so a filter never changes what it names.
+        """
+        from ish.application.about import can_name
+
+        if not can_name(wanted):
+            return ""
+        plain = wanted.rstrip("/")
+        names = [f"{docs.place}/{plain}", plain] if docs.place else [plain]
+        if wanted.endswith("/") and not docs.place and docs.shares(wanted):
+            names.insert(0, wanted)
+        for name in names:
+            if (
+                docs.names_sources(name)
+                or docs(name)
+                or self._inside(docs, name, counts)
+                or self._inside(docs, name, every())
+            ):
+                return name
+        return ""
+
+    def _inside(
+        self, docs: "Docs", part: str, counts: Mapping[Path, int]
+    ) -> dict[Path, int]:
+        """Return *counts* of the files in the directory or in a source of *part*."""
+        top = docs.where(part)
+        return {
+            path: count
+            for path, count in counts.items()
+            if (path != top and path.is_relative_to(top))
+            or docs.holder_of(path).startswith(f"{part}/")
+        }
+
+    def _counts_of(
+        self,
+        docs: "Docs",
+        filters: Filters,
+        counts: Mapping[Path, int],
+        part: str = "",
+    ) -> "Contents":
+        """Return *counts*, the chunks of each file that *filters* pass, by part.
 
         Count each chunk in one part: in the source that names its file, or
         else in its folder at the top of this tree. In a source, the parts
         are the folders below this path, and the sentence is that of the source.
         Name a source with no chunk too, as ``listing()`` does, but not when a
-        filter or this path leaves it out. *typed* holds the filters that a
-        person wrote in the question.
+        filter or this path leaves it out. With *part*, count for that part as if
+        a person had opened it.
         """
         from ish.application.overview import Contents, Part, folders_of
 
-        filters = self.filters_of(typed, **narrowing)
-        counts = Counter(chunk.path for chunk in self._to_count(filters, fill=True))
-        trees = bootstrap.named_sources(self.settings)
-
-        def source_of(path: Path) -> str | None:
-            # No name of a source is inside the name of another source.
-            name = f"{self.files.name_of(path) or ''}/"
-            return next((t.name for t in trees if name.startswith(f"{t.name}/")), None)
-
-        here = self.files.name_of(self.path)
-        opened = source_of(self.path)
+        place = part or docs.place
+        top = docs.where(place)
+        opened = docs.source_of(place)
         in_sources: Counter[str] = Counter()
         in_tree: dict[Path, int] = {}
         for path, count in counts.items():
-            source = source_of(path)
-            if source is None or source == opened:
-                in_tree[path] = count
-            else:
+            source = docs.holder_of(path)
+            if source and source != opened:
                 in_sources[source] += count
-        root = "" if here is None else f"/{here}"
-        folders, other = folders_of(in_tree, self.path, root)
+            else:
+                in_tree[path] = count
+        root = f"/{place.rstrip('/')}" if place else ""
+        folders, other = folders_of(in_tree, top, root)
         whole = self._given.federate and not filters and not self._on_a_server
+
+        def is_read(name: str) -> bool:
+            held = self.files.root_of(name)
+            below = held is not None and held.is_relative_to(top)
+            if part and (name == opened or not (below or name.startswith(f"{part}/"))):
+                return False
+            return whole and self._can_read(name)
+
         abouts = parse_texts(self.settings.source_about)
-        if opened is not None:
-            about = abouts.get(opened, "")
+        if opened:
+            about = abouts.get(opened, "") if part in ("", opened) else ""
         else:
             # A folder of names is no part of the tree that has the sentence.
-            about = "" if self.files.virtual(self.path) else self.settings.about
+            no_tree = part or self.files.virtual(self.path)
+            about = "" if no_tree else self.settings.about
         return Contents(
             about=about,
             sources=tuple(
@@ -2595,8 +2770,8 @@ class Ish:
                     tuple(tree.labels),
                     f"/{tree.name}",
                 )
-                for tree in trees
-                if in_sources[tree.name] or (whole and self._can_read(tree.name))
+                for tree in bootstrap.named_sources(self.settings)
+                if in_sources[tree.name] or is_read(tree.name)
             ),
             folders=folders,
             other=other,
@@ -2628,22 +2803,31 @@ class Ish:
             or stored.covering(entries, root) is None
         )
 
-    def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
-        """Return each source of the configuration, with the chunks it holds."""
-        named = [self.files.name_of(chunk.path) or "" for chunk in chunks]
+    def _sources_listed(
+        self, held: Mapping[Path, int], docs: "Docs"
+    ) -> list[dict[str, object]]:
+        """Return each source of the configuration, with the chunks it holds.
+
+        *held* counts the chunks of each file. The summary of a doc of *docs* takes
+        the place of the sentence of the configuration.
+        """
+        from ish.application.about import summary_of
+
+        chunks: Counter[str] = Counter()
+        for path, count in held.items():
+            chunks[docs.holder_of(path)] += count
         abouts = parse_texts(self.settings.source_about)
         found: list[dict[str, object]] = []
         for tree in bootstrap.named_sources(self.settings):
-            inside = tree.name + "/"
             entry: dict[str, object] = {
                 "name": tree.name,
-                "about": abouts.get(tree.name, ""),
+                "about": summary_of(docs(tree.name).text) or abouts.get(tree.name, ""),
                 "server": tree.kind if tree.url else "disk",
                 # A URL can hold a password, and a model reads the entry.
                 "where": shown_url(tree.url) if tree.url else tree.path,
                 "revision": tree.revision,
                 "labels": list(tree.labels),
-                "chunks": sum(1 for name in named if name.startswith(inside)),
+                "chunks": chunks[tree.name],
             }
             root = self.files.root_of(tree.name)
             credit = "" if root is None else self.credit_of(root)
@@ -2652,25 +2836,30 @@ class Ish:
             found.append(entry)
         return found
 
-    def _labels_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
-        """Return each label, with the chunks that hold it, sorted by name."""
+    def _labels_listed(self, held: Mapping[Path, int]) -> list[dict[str, object]]:
+        """Return each label, with the chunks that hold it, sorted by name.
+
+        *held* counts the chunks of each file.
+        """
         labels_of = bootstrap.build_labels(self.settings, self.files)
         counts = dict.fromkeys(completion.labels(self.settings), 0)
-        held: dict[Path, frozenset[str]] = {}
-        for chunk in chunks:
-            if chunk.path not in held:
-                held[chunk.path] = labels_of(chunk.path)
-            for found in held[chunk.path]:
-                counts[found] = counts.get(found, 0) + 1
+        for path, count in held.items():
+            for found in labels_of(path):
+                counts[found] = counts.get(found, 0) + count
         return [{"name": name, "chunks": counts[name]} for name in sorted(counts)]
 
     def _types_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
         """Return each type, built-in ones first, with the chunks it holds."""
+        counts = self._types_of(chunks)
+        return [{"name": name, "chunks": count} for name, count in counts.items()]
+
+    def _types_of(self, chunks: Sequence[Chunk]) -> dict[str, int]:
+        """Return how many of *chunks* each type holds, the built-in types first."""
         counts = dict.fromkeys(completion.types(self.settings), 0)
         for chunk in chunks:
             kind = self._words.categorize(chunk)
             counts[kind] = counts.get(kind, 0) + 1
-        return [{"name": name, "chunks": count} for name, count in counts.items()]
+        return counts
 
     def _indexes(self) -> list[Path]:
         """Return the tree of each index a search here reads.

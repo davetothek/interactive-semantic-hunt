@@ -252,27 +252,28 @@ What the team knows of the board.
 `docs` specifies each block of the board. [^2]
 ```
 
-A part is a named source, or a folder at the top of a tree on this machine.
-The table names at most 40 sources and the 12 largest folders, and one row
+A part is a named source, or a folder at the top of the tree. The table names at most 40 sources and the 12 largest folders, and one row
 counts the others of each. A source that has no index yet shows 0. A source
 that a search of the path leaves out has no row.
 
-A server does not say which folders its own tree has. Its table names the
-sources, and "other files" counts the chunks of that tree. A server with no
-named source shows its types.
+A server of 0.32.0 or older does not say which folders its own tree has. The
+table then names the sources, and "other files" counts the chunks of that tree.
+With no named source, it shows the types.
 
-The sentence above the table is `about` in the config file of the tree, and
-the sentence of a source is `about` in its `[[sources]]` table. When you ask
-about a source alone, its folders are the parts, and the sentence above them is
-the one of the source. ish shows these sentences as plain words: a link, a
+The sentence above the table is the first paragraph of
+[the doc of the tree](configuration.md#say-what-a-tree-holds), or `about` in the
+config file of the tree when it has no doc. The sentence of a source is the one of
+its own doc, or `about` in its `[[sources]]` table. When you ask about a source
+alone, its folders are the parts, and the sentence above them is the one of the
+source. ish shows these sentences as plain words: a link, a
 citation, or a block of code in them loses its marks, and a `code` span stays.
 
 Below the table, a model says what a part is for, only from the front page
 of that part. A front page is at the top of the part, in Markdown or
 AsciiDoc: a README, an index page, or the Home page of a wiki. A part with no
 such page keeps its row, and the model says nothing about it. In the example,
-`firmware` has none. To say what such a part is for, give it a README or an
-`about`.
+`firmware` has none. To say what such a part is for, give it a README, a doc, or
+an `about`.
 
 The answer has a short answer only when the whole tree has a front page. A
 brief answer has one place for its text, so it names the parts there too.
@@ -287,6 +288,46 @@ knows such a question by its English words. A question about one thing in
 the tree gets an ordinary answer. In a chat, "this server" or "this project"
 can mean what the last answer described. So after the first question, name the
 tree, the repository, or the codebase.
+
+### Read what the owner says of a tree
+
+`/about` in a chat shows the doc that the owner of the tree wrote, and the table of
+its parts. It asks no model. In this tree, `firmware` has the label `board`:
+
+```markdown
+# The board
+
+What the team knows of the board: how to work, how it is specified, and the code.
+
+## Where to look
+
+- a rule of the board: `docs`
+
+| Part       | What it holds                                  | Chunks |
+|------------|------------------------------------------------|--------|
+| `ish-wiki` | The pages of the team.                         | 2      |
+| `docs`     | The specifications of each block of the board. | 3      |
+| `firmware` | The code that runs on the board.               | 2      |
+```
+
+The filters of the next question decide what it shows: those of the chat, of the
+settings, and of the command line. With a filter, ish shows only the parts with a
+chunk that passes, and of the doc of the tree only the first paragraph:
+
+- When one part passes, its doc shows in full. After `/label board`, `/about` shows
+  the doc of `firmware`, and nothing of `docs`.
+- When each part that passes is in one group of sources, such as `board/`, the doc of
+  the group shows in full.
+
+`/about NAME` shows the doc of one source, folder, or group in full, and the parts
+below it. A part with no part below it shows its types, such as `code` and `doc`. When
+a source and a folder of the tree have the same name, `/about docs` is the source and
+`/about docs/` the folder. An unknown name gets the names that there are. A filter word
+after `/about`, such as `/about type:code`, counts for that call alone.
+
+`/about` is no turn of the chat. So `/more`, `/why`, `/pin N`, and `/open N` still
+mean the last answer. [Say what a tree holds](configuration.md#say-what-a-tree-holds)
+describes the files.
 
 ### Check each claim
 
@@ -750,6 +791,7 @@ its lines, in a terminal that follows links. In the line mode:
 | command | what it does |
 |---|---|
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
+| `/about`, `/about NAME` | [what the owner says of the tree](#read-what-the-owner-says-of-a-tree), or of one part of it, with the chunks that pass the filters. The chat on a terminal and the window take it too |
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
 | `/copy` | copy the last answer, as `ish ask --copy` does. The chat of the terminal takes it too |
@@ -2064,7 +2106,7 @@ After a refresh that failed, the answer says why, and that the index
 can be out of date. Enter sends the question, and Shift+Enter writes a new
 line. The commands of the chat of the terminal work here too: `/retry`,
 `/edit`, `/model`, `/type`, `/label`, `/under`, `/pin`, `/unpin`,
-`/why`, `/fork`, `/export`, and `/new`. `/new` does what `ctrl+n` does:
+`/why`, `/about`, `/fork`, `/export`, and `/new`. `/new` does what `ctrl+n` does:
 it starts a new chat, and keeps the model, the filters, and the pins. An
 answer that is on its way then ends in the chat that asked for it, which
 the list of the kept chats shows. `/type` and `/label` set the Type and

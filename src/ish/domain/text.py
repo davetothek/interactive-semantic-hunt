@@ -36,7 +36,7 @@ def check_encodings(encodings: Sequence[str]) -> None:
             ) from exc
 
 
-def decode(raw: bytes, encodings: Sequence[str] = ()) -> str:
+def decode(raw: bytes, encodings: Sequence[str] = (), *, cut: bool = False) -> str:
     """Return the text of *raw*, with each line ending as one newline.
 
     Use the encoding that a UTF-16 or UTF-32 byte order mark names.
@@ -49,22 +49,30 @@ def decode(raw: bytes, encodings: Sequence[str] = ()) -> str:
 
     Translate CRLF and CR to LF, as a read in text mode does, so the
     text of a chunk does not change with the encoding of its file.
+
+    With *cut*, *raw* is the start of a file. Leave out the character at
+    its end that the cut divides.
     """
-    text = _decode(raw, encodings)
+    text = _decode(raw, encodings, cut)
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _decode(raw: bytes, encodings: Sequence[str]) -> str:
+def _decode(raw: bytes, encodings: Sequence[str], cut: bool) -> str:
+    def read(name: str) -> str:
+        if cut:
+            return codecs.getincrementaldecoder(name)().decode(raw)
+        return raw.decode(name)
+
     for mark, name in _MARKS:
         if raw.startswith(mark):
-            return raw.decode(name)
+            return read(name)
     try:
-        return raw.decode("utf-8-sig")
+        return read("utf-8-sig")
     except UnicodeDecodeError as exc:
         error = exc
     for name in encodings:
         try:
-            return raw.decode(name)
+            return read(name)
         except UnicodeDecodeError:
             continue
     raise error
@@ -219,12 +227,16 @@ def in_fence(at: int, found: Sequence[Fence]) -> bool:
 def fenced_lines(text: str) -> list[bool]:
     """Return, for each line of *text* split at LF, True when it is a line of code.
 
-    A line of code is a line of a fenced block, its fences included.
+    A line of code is a line of a fenced block, its fences included. The blocks
+    are in order, so read each one once: a text can be nothing but fences.
     """
-    found = fences(text)
+    blocks = iter(fences(text))
+    block = next(blocks, None)
     flags: list[bool] = []
     at = 0
     for line in text.split("\n"):
-        flags.append(in_fence(at, found))
+        while block is not None and block.end <= at:
+            block = next(blocks, None)
+        flags.append(block is not None and block.start <= at)
         at += len(line) + 1
     return flags

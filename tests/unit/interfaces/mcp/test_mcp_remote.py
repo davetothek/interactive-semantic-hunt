@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 
 from ish import bootstrap
-from ish.application.ports.chunk_source import ChunkSourceError, Sources
+from ish.application.ports.chunk_source import (
+    ChunkSourceError,
+    Sources,
+    SourceTooOld,
+)
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp.remote import NO_PATH, RemoteTools
@@ -497,6 +501,42 @@ class TestAbout:
 
         server.read = read  # type: ignore[method-assign]
         assert "sources" not in _tools().about()
+
+    def test_a_filter_travels_with_the_count(
+        self, server: Server, model: Model
+    ) -> None:
+        def read(tool, arguments):
+            server.reads.append((tool, dict(arguments)))
+            return json.dumps({"about": "x", "chunks": 9})
+
+        server.read = read  # type: ignore[method-assign]
+        reply = json.loads(_tools().about_tool({"label": ["board"], "under": "docs"}))
+        assert reply["chunks"] == 9
+        assert server.reads == [("about", {"under": "docs", "label": ["board"]})]
+
+    def test_an_about_with_no_filter_is_counted_from_the_listings(
+        self, server: Server, model: Model
+    ) -> None:
+        listed = {
+            "types": [{"name": "doc", "chunks": 12}],
+            "labels": [{"name": "board", "chunks": 12}],
+            "sources": [{"name": "firmware", "chunks": 12}],
+        }
+
+        def read(tool, arguments):
+            if tool == "about":
+                if arguments:
+                    raise SourceTooOld("This ish cannot filter about by label.")
+                return json.dumps({"about": "x", "chunks": 90, "types": {"code": 90}})
+            assert arguments["label"] == ["board"]
+            return json.dumps({"entries": listed[arguments["kind"]]})
+
+        server.read = read  # type: ignore[method-assign]
+        reply = _tools().about(label=("board",))
+        assert (reply["about"], reply["chunks"]) == ("x", 12)
+        assert reply["types"] == {"doc": 12}
+        assert reply["labels"] == {"board": 12}
+        assert reply["sources"] == listed["sources"]
 
     def test_a_server_that_fails_otherwise_says_so(
         self, server: Server, model: Model

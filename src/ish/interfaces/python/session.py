@@ -22,6 +22,7 @@ from ish.domain.stop import Stop
 from ish.settings import Settings
 
 if TYPE_CHECKING:
+    from ish.application.about import About
     from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.chat import Reading, Turn
     from ish.application.preview import Whole
@@ -193,6 +194,15 @@ class Session(Protocol):
 
     def entries(self, kind: str) -> list[dict[str, object]]:
         """Return each source, label, or type of the tree, as ``list`` gives it."""
+        ...
+
+    def described(self, line: str = "", **narrowing: Any) -> "About":
+        """Return what the owners say of the tree, or of the part that *line* names.
+
+        *line* is what a person types after ``/about``: a name, filter words, both,
+        or neither. *narrowing* holds the filters of ``ask()``. Raise ``ValueError``
+        for an unknown name.
+        """
         ...
 
     def text_of(self, chunk: Chunk) -> str | None:

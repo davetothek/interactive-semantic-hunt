@@ -52,6 +52,13 @@ class ChunkSourceError(Exception):
     """Report a source that cannot be reached, refuses a call, or answers badly."""
 
 
+class SourceTooOld(ChunkSourceError):
+    """Report a source of a release that lacks a tool, or an argument of a call.
+
+    A session that can get the same in an older way catches it.
+    """
+
+
 def credit_in(sent: Mapping[str, Any]) -> str:
     """Return the ``credit`` that a server *sent*, cleaned, or "" for none.
 

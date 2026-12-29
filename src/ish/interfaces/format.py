@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +16,7 @@ from ish.interfaces.plain import plain, plain_line
 
 if TYPE_CHECKING:
     # For the type checker alone. A line of a result needs no code of an answer.
+    from ish.application.about import About
     from ish.application.answer import (
         Answer,
         AnswerBlock,
@@ -1003,6 +1004,50 @@ def _below_own(answer: "Answer", text: str) -> str:
         return text
     own = "\n".join(_render(answer.own, {}, spaced))
     return f"{own}\n\n{text}" if text else own
+
+
+def format_about(about: "About") -> str:
+    """Return what ``/about`` of every chat shows, as Markdown.
+
+    Show the doc that ``describe()`` chose, then the groups of sources, then the
+    table of the parts with their counts, as an answer about the whole tree has it.
+    The summary of the tree comes first when the doc is that of one part alone.
+    A filter leaves the doc of the whole tree out, so then say nothing of a doc that
+    is not there.
+    """
+    from ish.application.about import shown
+    from ish.application.overview import code_of, owner_words, table
+
+    held = about.held
+    shows = []
+    if not about.doc or about.of != about.name:
+        sentence = owner_words(held.about)
+        if sentence:
+            shows.append(sentence)
+        elif about.name or not held.narrowed:
+            place = code_of(about.name) if about.name else "this tree"
+            shows.append(f"No doc says what {place} holds.")
+    if about.doc and about.of != about.name:
+        shows.append(f"Each chunk that passes is in {code_of(about.of)}.")
+    if about.doc:
+        shows.append(shown(about.doc.text))
+    if about.doc.cut:
+        shows.append("The doc is longer. This is the start of it.")
+    groups = [
+        f"- {code_of(group.name)} ({group.chunks:,} chunks): {owner_words(group.about)}"
+        for group in about.groups
+        if group.about and group.under.strip("/") != about.of
+    ]
+    if groups:
+        shows += ["These sources belong together:", "\n".join(groups)]
+    parts = table(replace(held, about=""))
+    if parts is not None:
+        shows.append("\n".join(_render(parts, {}, spaced)))
+    elif held.narrowed:
+        shows.append("No chunk passes the filters.")
+    else:
+        shows.append("The index holds no chunk of it.")
+    return "\n\n".join(shows)
 
 
 def format_brief(answer: "Answer") -> str:

@@ -366,11 +366,13 @@ keys, and press Tab or Enter:
 | `/model NAME` | answer the next questions with another model of the settings. `/model` alone names the model and the choices |
 | `/type`, `/label`, `/under` | narrow the next searches. Each alone clears its filter |
 | `/more` | write the full answer of a brief one |
+| `/about` | say what the tree holds, in the words of its owner, under the filters. `/about NAME` says it of one source or folder. It is no turn of the chat, and needs a newer ish than 0.32.0 |
 | `/new` | start a new chat, with the side, the model, and the filters of the last one. After a change of the side, it asks the side you chose, with the model of the settings |
 
 The view asks ish for the commands of a chat once for each server, and
 lists those of them that it runs, in the words of `ish chat`. An ish of
-0.21.0 or older gives no list, and the view lists the commands above.
+0.21.0 or older gives no list, and the view lists the commands above without
+`/about`.
 
 An empty chat says what an answer reads: the folder on this machine, or the
 tree of the server. It offers three questions that fit any tree. A click puts
@@ -383,7 +385,7 @@ question goes, `this machine` or `the server`, before you send it. With
 `auto`, a chat reads this machine when the tree has an index, and the
 server otherwise. A question that would go to a server the line did not
 name waits, and the view asks you to send it again. The ish server runs `/retry`, `/model`, `/type`,
-`/label`, `/under`, `/more`, and the changed question of `/edit`, as
+`/label`, `/under`, `/more`, `/about`, and the changed question of `/edit`, as
 `ish chat` does. The view runs `/new`, and puts the question of `/edit`
 in the text box. Each acts as it does in `ish chat`, so a command works
 the same in each chat of ish. The commands need an ish newer than

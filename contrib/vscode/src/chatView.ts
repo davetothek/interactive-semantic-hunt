@@ -12,7 +12,9 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import {
+  ABOUT,
   adopted,
+  type Aside,
   bodyOf,
   copyOf,
   ChatBook,
@@ -41,6 +43,7 @@ import {
   parseSaid,
   placeLine,
   refusesModel,
+  type Said,
   sideWord,
   slashCommands,
   sourcesOf,
@@ -107,10 +110,12 @@ export interface ChatHost extends OpenHost {
 }
 
 /**
- * Where the page scrolls to: the end of the chat, or a reply that arrived.
- * With neither, the turns stay where they are, or at their end.
+ * Where the page scrolls to: the end of the chat, a reply that arrived, or
+ * what an `/about` said. `turn` is the last turn while an `/about` stands
+ * below it, so the end of the chat does not show it. With none, the turns
+ * stay where they are, or at their end.
  */
-type Scroll = "end" | "reply";
+type Scroll = "end" | "reply" | "about" | "turn";
 
 /** What a new chat can keep of the chat that it follows. */
 type Carried = Pick<Conversation, "root" | "local" | "mode" | "model" | "models">;
@@ -764,7 +769,12 @@ export class ChatView implements vscode.WebviewViewProvider {
       title: chat === undefined ? "" : titleOf(chat),
       side: local ? "This machine" : "The server",
       server: !local,
-      html: turnsHtml(chat?.turns ?? [], this.busy, folder === "" ? "" : readsLine(folder, mode, next)),
+      html: turnsHtml(
+        chat?.turns ?? [],
+        this.busy,
+        folder === "" ? "" : readsLine(folder, mode, next),
+        chat?.asides,
+      ),
       chips: chipsHtml(this.host.filters(), sideWord(chat, mode, next), placeLine(chat, folder, mode, next), chosen),
       notice: this.notice ?? "",
       commands: slashCommands((chat ?? carried)?.models, this.listed),
@@ -807,6 +817,8 @@ export class ChatView implements vscode.WebviewViewProvider {
       await this.more();
     } else if (word === "/model" || Object.hasOwn(FILTER_COMMANDS, word)) {
       await this.steer(line);
+    } else if (word === ABOUT) {
+      await this.about(line);
     } else if (line.startsWith("/")) {
       const known = slashCommands([], this.listed).map((entry) => entry.cmd).join(", ");
       this.say(`${word} is no command. Use ${known}.`);
@@ -1016,7 +1028,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   ): Promise<void> {
     this.busy = true;
     this.stopping = false;
-    this.show("end");
+    const below = chat.asides?.some((aside) => aside.after >= chat.turns.length);
+    this.show(below ? "turn" : "end");
     try {
       const standing = await this.answer(chat, turn, args);
       if (restore !== undefined && standing === "again") {
@@ -1166,6 +1179,65 @@ export class ChatView implements vscode.WebviewViewProvider {
   }
 
   /**
+   * Run the command *line*, which gives no answer, on the server of
+   * *chat*. A chat that the server no longer holds goes on with no id.
+   */
+  private async command(chat: Conversation, line: string): Promise<Said> {
+    const call = () =>
+      this.host.call(chat.root, chat.local, "chat", this.withChat(chat, { command: line }));
+    await this.chooseAgain(chat);
+    let reply: ToolReply;
+    try {
+      reply = await call();
+    } catch (error) {
+      if (chat.chat === undefined || !chatIsGone(reason(error))) {
+        throw error;
+      }
+      chat.chat = undefined;
+      reply = await call();
+    }
+    const said = parseSaid(reply.text, reply.meta);
+    // A command with no chat keeps none on the server, so the chat has
+    // no id until its first question.
+    chat.chat = said.chat ?? chat.chat;
+    chat.host = said.host ?? chat.host;
+    return said;
+  }
+
+  /**
+   * Show what the tree holds below the last turn, as `/about` of *line*
+   * says. It is no turn, so `/more` and `/retry` still mean the last
+   * answer.
+   */
+  private async about(line: string): Promise<void> {
+    const chat = await this.conversation();
+    if (chat === undefined) {
+      this.giveBack(line);
+      return;
+    }
+    const aside: Aside = { line, after: chat.turns.length };
+    chat.asides = [...(chat.asides ?? []), aside];
+    this.busy = true;
+    this.show("end");
+    try {
+      const said = await this.command(chat, line);
+      aside.html = await rendered(said.said ?? "");
+      aside.note = said.note;
+    } catch (error) {
+      const message = reason(error);
+      aside.error = lacksChat(message)
+        ? updateAdvice()
+        : lacksCommands(message) ? commandAdvice() : message;
+      if (needsLogin(message)) {
+        void this.offerSignIn();
+      }
+    } finally {
+      this.busy = false;
+      this.show("about");
+    }
+  }
+
+  /**
    * Run the command *line* that steers the chat, on the server. A
    * filter the server set becomes the filter of the view, so the chips
    * show it. With *quiet*, show no line of what it set.
@@ -1177,27 +1249,10 @@ export class ChatView implements vscode.WebviewViewProvider {
       return;
     }
     const [word, value] = commandOf(line);
-    const call = () =>
-      this.host.call(chat.root, chat.local, "chat", this.withChat(chat, { command: line }));
     this.busy = true;
     this.show();
     try {
-      await this.chooseAgain(chat);
-      let reply: ToolReply;
-      try {
-        reply = await call();
-      } catch (error) {
-        if (chat.chat === undefined || !chatIsGone(reason(error))) {
-          throw error;
-        }
-        chat.chat = undefined;
-        reply = await call();
-      }
-      const said = parseSaid(reply.text, reply.meta);
-      // A command with no chat keeps none on the server, so the chat has
-      // no id until its first question.
-      chat.chat = said.chat ?? chat.chat;
-      chat.host = said.host ?? chat.host;
+      const said = await this.command(chat, line);
       const filter = Object.hasOwn(FILTER_COMMANDS, word) ? FILTER_COMMANDS[word] : undefined;
       if (filter !== undefined && said.filters !== undefined) {
         await this.host.keepFilters(adopted(this.host.filters(), filter, said.filters));

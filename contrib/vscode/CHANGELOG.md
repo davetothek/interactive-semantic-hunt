@@ -7,6 +7,14 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- `/about` in the Chat view says what the tree holds, in the words of its owner, with
+  the chunks that pass the filters of the view. `/about NAME` says it of one source or
+  folder. It asks no model and is no turn of the chat, so `/more` and `/retry` still
+  mean the last answer. The list of the commands shows it once an ish that has it
+  listed its commands.
+
 ## 0.13.0 - 2026-12-29
 
 ### Added

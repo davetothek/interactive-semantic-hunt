@@ -19,7 +19,9 @@ and for the tree of a server.
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from html import unescape
+from html.entities import html5
 from itertools import zip_longest
 from pathlib import Path
 
@@ -146,6 +148,7 @@ class Contents:
         about: The sentence of the owner of the tree.
         sources: Each source with a name, in the order of the owner.
         folders: Each folder at the top of the tree, the largest first.
+        more: How many folders *folders* leaves out, and their chunks.
         other: The chunks of the files in no source and in no folder.
         types: Each type with its chunks, for a tree that names no part.
         root: The path of the tree as ``under`` takes it: empty, or the
@@ -158,6 +161,7 @@ class Contents:
     about: str = ""
     sources: tuple[Part, ...] = ()
     folders: tuple[Part, ...] = ()
+    more: tuple[int, int] = (0, 0)
     other: int = 0
     types: tuple[tuple[str, int], ...] = ()
     root: str = ""
@@ -200,13 +204,13 @@ def table(held: Contents) -> AnswerBlock | None:
     first = "Part"
     if not rows:
         first = "Type"
-        largest = sorted(held.types, key=lambda kind: -kind[1])
-        rows = [(_words(name), "", count) for name, count in largest if count > 0]
+        types = sorted(held.types, key=lambda kind: -kind[1])
+        rows = [(owner_words(name), "", count) for name, count in types if count > 0]
     if not any(count > 0 for _name, _what, count in rows):
         return None
     described = any(what for _name, what, _count in rows)
     count = "Chunks that match" if held.narrowed else "Chunks"
-    about = _words(held.about)
+    about = owner_words(held.about)
     return AnswerBlock(
         "table",
         parts=(AnswerPart(about),) if about else (),
@@ -219,28 +223,34 @@ def table(held: Contents) -> AnswerBlock | None:
     )
 
 
+def largest(held: Contents) -> Contents:
+    """Return *held* with the folders that a table names, and a count of the others."""
+    # A row for one more folder takes the place that the folder itself needs.
+    if len(held.folders) + (held.more[0] > 0) <= MAX_FOLDERS + 1:
+        return held
+    rest = held.folders[MAX_FOLDERS:]
+    more = (held.more[0] + len(rest), held.more[1] + sum(p.chunks for p in rest))
+    return replace(held, folders=held.folders[:MAX_FOLDERS], more=more)
+
+
 def _rows(held: Contents) -> list[tuple[str, str, int]]:
     """Return the name of each part, what it holds, and its chunks."""
-    shown = held.folders
-    # A row for one more folder takes the place that the folder itself needs.
-    if len(shown) > MAX_FOLDERS + 1:
-        shown = shown[:MAX_FOLDERS]
-    rest = held.folders[len(shown) :]
+    held = largest(held)
     sources = held.sources[:MAX_SOURCE_ROWS]
     more = held.sources[MAX_SOURCE_ROWS:]
-    rows = [(_code(p.name), _what(p), p.chunks) for p in sources]
+    rows = [(code_of(p.name), _what(p), p.chunks) for p in sources]
     if more:
         name = f"{len(more):,} more source{'s' if len(more) > 1 else ''}"
         rows.append((name, "", sum(p.chunks for p in more)))
-    rows += [(_code(p.name), _what(p), p.chunks) for p in shown]
+    rows += [(code_of(p.name), _what(p), p.chunks) for p in held.folders]
     if held.other:
         rows.append(("other files", "", held.other))
-    if rest:
-        rows.append((f"{len(rest)} more folders", "", sum(p.chunks for p in rest)))
+    if held.more[0]:
+        rows.append((f"{held.more[0]:,} more folders", "", held.more[1]))
     return rows
 
 
-def _code(name: str) -> str:
+def code_of(name: str) -> str:
     """Return *name* as code, so no character of it marks up the text around it."""
     shown = words_of(name).replace("`", "'")
     return f"`{shown}`"
@@ -249,8 +259,8 @@ def _code(name: str) -> str:
 def _what(part: Part) -> str:
     """Return what *part* holds: the sentence of its owner, or else its labels."""
     if part.about or not part.labels:
-        return _words(part.about)
-    return _words(f"Labels: {', '.join(part.labels)}")
+        return owner_words(part.about)
+    return owner_words(f"Labels: {', '.join(part.labels)}")
 
 
 # A code span in one pair of backticks, with no "|" that a cell must escape.
@@ -260,32 +270,89 @@ _SPAN = re.compile(r"(?<![`\\])`(?![\s`])[^`|]*(?<!\s)`(?!`)")
 _OPENS = re.compile(r"(?<!\S)(?:\[|~{3})")
 # The marks of a heading, a quote, a list, or a rule at the start of a text.
 _LEADING = re.compile(r"\A(?:[#>]+\s*|[*+=_-]+(?:\s+|$))+")
-_TAG = re.compile(r"<(?=[A-Za-z/!?])([^<>]*)(>?)")
-_PLAIN = str.maketrans("`[]|", "'()/")
+# A tag, or an address that a view makes a link of.
+_TAG = re.compile(r"<(?=[A-Za-z/!?]|[^\s<>]*@)([^<>]*)(>?)")
+# A character reference, such as "&#91;" for "[", and the start of one.
+_REFERENCE = re.compile(r"&(#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]*;)")
+_STARTS_REFERENCE = re.compile(r"&(?=#?\w+;)")
+# The characters that mark up a text anywhere, and those that do so at the start of
+# a line. A reference to one names the character alone, so write a backslash.
+_MARKS_UP = frozenset("*_\\")
+_MARKS_UP_A_LINE = frozenset("#+->")
+# What comes before such a character at the start of a line.
+_AT_START = re.compile(r"[ \t>*+\-\d.)]*")
+_PLAIN = str.maketrans("`[]", "'()")
 
 
-def _words(text: str) -> str:
+def owner_words(text: str) -> str:
     """Return *text*, which an owner wrote, as words that mark up nothing.
 
     A view reads the whole answer as Markdown. So these words must open no
     block of code, look like no citation, define no footnote and no link, and
     end no cell. Write another character for such a mark, because a view that
-    reads the text twice drops an escape. Keep a code span that is whole.
+    reads the text twice drops an escape. A character reference is the character
+    that it names, because a view writes that. Keep a code span that is whole.
     """
     line = _LEADING.sub("", words_of(text))
     shown: list[str] = []
     start = 0
     for span in _SPAN.finditer(line):
         if not _OPENS.search(span[0].strip("`")):
-            shown += [_unmarked(line[start : span.start()]), span[0]]
+            words = _unmarked(line[start : span.start()])
+            shown += [words, " " if takes_a_backtick(words) else "", span[0]]
             start = span.end()
     return "".join([*shown, _unmarked(line[start:])])
 
 
 def _unmarked(text: str) -> str:
-    """Return *text*, which holds no code to keep, with no mark of a block or a link."""
-    shown = _TAG.sub(lambda tag: f"‹{tag[1]}{'›' if tag[2] else ''}", text)
-    return re.sub(r"~{3,}", "~", shown).translate(_PLAIN)
+    """Return *text*, which holds no code to keep, with no mark and no cell."""
+    return unmarked(text).replace("|", "/")
+
+
+def unmarked(text: str) -> str:
+    """Return *text*, which holds no code to keep, with no mark of code or a link.
+
+    A tag, a bracket, a backtick, and a fence show as other characters. A character
+    reference shows as what it names, under the same rule. One that such a text
+    makes, as "&amp;lt;" does, names nothing.
+    """
+    shown = _REFERENCE.sub(_named, text)
+    shown = _TAG.sub(lambda tag: f"‹{tag[1]}{'›' if tag[2] else ''}", shown)
+    shown = _STARTS_REFERENCE.sub("＆", re.sub(r"~{3,}", "~", shown))
+    return shown.translate(_PLAIN)
+
+
+def _named(reference: re.Match[str]) -> str:
+    """Return the characters that *reference* names, as words on the same line."""
+    name = reference[1]
+    if name[0] != "#" and name not in html5:
+        return reference[0]
+    text, at = reference.string, reference.start()
+    shown = []
+    for char in unescape(reference[0]):
+        marks = char in _MARKS_UP or (
+            char in _MARKS_UP_A_LINE
+            and _AT_START.fullmatch(text, text.rfind("\n", 0, at) + 1, at) is not None
+        )
+        if char.isspace():
+            # A plain one at the start of a line is the indent of a block.
+            shown.append("\xa0")
+        elif char == "|":
+            # A plain one ends a cell, and a view can show the backslash before it.
+            shown.append("│")
+        elif char.isprintable():
+            shown.append(f"\\{char}" if marks else char)
+    return "".join(shown)
+
+
+def takes_a_backtick(words: str) -> bool:
+    """Return True when a backtick right after *words* opens no code in some view.
+
+    A backslash makes it a letter, and an address goes on to the next space.
+    """
+    if not words[-1:].strip():
+        return False
+    return words.endswith("\\") or "://" in words.split()[-1]
 
 
 def counted(block: AnswerBlock) -> str:
@@ -445,11 +512,11 @@ def _places(held: Contents) -> list[_Place]:
     outside of it is no part of the answer.
     """
     parts = [p for p in (*held.sources, *held.folders) if p.chunks]
-    named = {part.under: _code(part.name) for part in parts}
+    named = {part.under: code_of(part.name) for part in parts}
     asked = parse_under(held.under)
     if asked and "" not in asked:
         inside = tuple(f"/{directory}/" for directory in asked)
-        found = {f"/{d}": named.get(f"/{d}", _code(f"{d}/")) for d in asked}
+        found = {f"/{d}": named.get(f"/{d}", code_of(f"{d}/")) for d in asked}
         found |= {p: name for p, name in named.items() if p.startswith(inside)}
     elif held.other or not named:
         found = {held.root: THE_WHOLE} | named

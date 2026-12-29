@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
 from ish.application import asking, named_servers
+from ish.application.about import About, NoSuchPart, doc_from, no_part, part_name
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query, under_path
@@ -30,6 +31,7 @@ from ish.application.ports.chunk_source import (
     ChunkSourceError,
     ChunkText,
     Found,
+    SourceTooOld,
     credit_in,
 )
 from ish.application.ports.language_model import LanguageModel
@@ -38,6 +40,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stop import Stop
 from ish.interfaces.python.api import (
+    LISTINGS,
     Titles,
     answer_parts,
     chosen_model,
@@ -59,6 +62,10 @@ KEPT_CHATS = 16
 
 # What a preview shows of a chunk whose text the server did not send.
 NO_TEXT_SENT = "The server sent no text of this chunk."
+
+# What a reply of ``about`` says that no listing does: what it is about, the page
+# that an owner wrote, each group of sources with a page, and what it leaves out.
+PAGE = ("part", "doc", "doc_of", "doc_cut", "groups", "note")
 
 # How many chunks of one file a search for one of them asks for: a page,
 # and then the most that a server gives in one reply.
@@ -393,61 +400,199 @@ class RemoteIsh:
             raise ChunkSourceError(f"{self.host} {NOT_UNDERSTOOD}")
         return listed
 
-    def _contents(self, typed: str, given: Filters) -> Contents:
-        """Return what the server says it holds, for a question about all of it.
+    def described(self, line: str = "", **narrowing: Any) -> About:
+        """Return what the owners say of the tree of the server, as ``Ish`` does.
 
-        Ask ``about`` once. Its counts know no filter, so with one, of the
-        words *typed* or *given*, count through ``listing()``. Count so too
-        for a tree with no index of its own, of which ``about`` counts
-        nothing, because its sources can hold chunks. Take the name, the
-        sentence, the labels, and the count of each source, and never where
-        it is. Raise ``ChunkSourceError`` for a reply in another shape, and
-        for a server with no such tool.
+        *line* is what a person types after ``/about``. No filter of this machine
+        reaches the server. Raise ``NoSuchPart`` for a name that the server does not
+        hold, and ``ChunkSourceError`` when a server does not say.
         """
-        told = self.about()
+        return self._described(*_asked(line, **narrowing))
+
+    def _contents(self, typed: str, given: Filters) -> Contents:
+        """Return what the server says it holds, for a question about all of it."""
         filters = parse_query(typed)[1].or_else(given)
-        if filters or not told.get("chunks"):
-            narrowing = asdict(filters)
-            sources = self.narrowed_entries("sources", **narrowing)
-            types = self.narrowed_entries("types", **narrowing)
-        else:
-            # A server with no source, or with no chunk, leaves the key out.
-            sources = self._entries({"sources": [], **told}, "sources")
-            types = told.get("types", {})
-            if isinstance(types, dict):
-                types = [{"name": name, "chunks": n} for name, n in types.items()]
-            types = self._entries({"types": types}, "types")
-        parts = tuple(
+        return self._described("", filters).for_answer()
+
+    def _described(self, name: str, filters: Filters) -> About:
+        """Return what the server says of the part *name*, or of all with none.
+
+        Ask ``about`` once, with *filters*. Count through ``listing()`` for a server
+        whose ``about`` takes no filter. Count so too for a tree with no index of
+        its own, of which ``about`` counts nothing, because its sources can hold
+        chunks. Take the name, the words, the labels, and the count of each part,
+        and never where it is. Raise ``ChunkSourceError`` for a reply in another
+        shape, and for a server with no such tool.
+        """
+        try:
+            told = self._told(filters, name)
+        except SourceTooOld:
+            told = self._of_older(name, filters) if name else None
+        if told and name and told.get("error"):
+            raise NoSuchPart(_text(told["error"]))
+        if not name and (told is None or not told.get("chunks")):
+            page = {key: told[key] for key in PAGE if key in told} if told else {}
+            told = page | self._counted(told, filters, ("sources", "types"))
+        return self._about_in(told or {}, name, filters)
+
+    def _about_in(self, told: Mapping[str, Any], name: str, filters: Filters) -> About:
+        """Return what *told*, a reply of ``about``, says of the part *name*.
+
+        The reply names the part as the server calls it. With no *name*, that is the
+        place in a source where the server runs.
+        """
+        part = _text(told.get("part")) or name
+        root = f"/{part.strip('/')}" if part else ""
+        # A server leaves out each list that is empty.
+        sources = self._parts(told, "sources")
+        types = told.get("types", {})
+        if isinstance(types, dict):
+            types = [{"name": name, "chunks": n} for name, n in types.items()]
+        types = self._entries({"types": types}, "types")
+        sources = tuple(part for part in sources if part.chunks or not filters)
+        if not name:
+            # The folders count what the source around the server holds.
+            sources = tuple(
+                p for p in sources if not f"{root}/".startswith(f"{p.under}/")
+            )
+        folders = self._parts(told, "folders", root)
+        more = _more(told.get("more_folders"))
+        # Each chunk has one type, so the types count each chunk once.
+        total = sum(entry["chunks"] for entry in types)
+        named = sum(part.chunks for part in (*sources, *folders)) + more[1]
+        held = Contents(
+            about=_text(told.get("about")),
+            sources=sources,
+            folders=folders,
+            more=more,
+            other=max(total - named, 0) if sources or folders else 0,
+            types=tuple((entry["name"], entry["chunks"]) for entry in types),
+            root=root,
+            under=filters.under,
+            narrowed=bool(filters),
+        )
+        return About(
+            held,
+            doc_from(_text(told.get("doc")), cut=told.get("doc_cut") is True),
+            _text(told.get("doc_of")),
+            part if name else "",
+            self._parts(told, "groups"),
+            _text(told.get("note")) or None,
+        )
+
+    def _parts(
+        self, told: Mapping[str, Any], key: str, root: str = ""
+    ) -> tuple[Part, ...]:
+        """Return each part in the list *key* of *told*, or none without the list.
+
+        *root* is the path of what the names start in, as ``under`` takes it.
+        """
+        return tuple(
             Part(
                 entry["name"],
                 entry["chunks"],
                 _text(entry.get("about")),
                 _texts(entry.get("labels")),
-                f"/{entry['name']}",
+                f"{root}/{entry['name'].strip('/')}",
             )
-            for entry in sources
-            if entry["chunks"] or not filters
-        )
-        # Each chunk has one type, so the types count each chunk once.
-        total = sum(entry["chunks"] for entry in types)
-        return Contents(
-            about=_text(told.get("about")),
-            sources=parts,
-            other=max(total - sum(p.chunks for p in parts), 0) if parts else 0,
-            types=tuple((entry["name"], entry["chunks"]) for entry in types),
-            under=filters.under,
-            narrowed=bool(filters),
+            for entry in self._entries({key: [], **told}, key)
         )
 
-    def about(self) -> dict[str, Any]:
+    def _of_older(self, name: str, filters: Filters) -> dict[str, Any]:
+        """Return a reply for *name* of a server whose ``about`` takes no name.
+
+        Such a server gives no doc and names no folder, so count the sources of
+        *name* alone. For a name that is no source and no group of sources, give the
+        counts of the whole tree with an ``error``, as a newer server does.
+        """
+        plain = name.rstrip("/")
+
+        def named(told: Mapping[str, Any]) -> list[dict[str, Any]]:
+            entries = self._entries({"sources": [], **told}, "sources")
+            return [e for e in entries if f"{e['name']}/".startswith(f"{plain}/")]
+
+        told = self._whole_of_older(filters)
+        # A filter can leave out each chunk of a source that is there.
+        whole = told if named(told) or not filters else self._whole_of_older(Filters())
+        if not named(whole):
+            missing = no_part(name, self._about_in(whole, "", Filters()))
+            return told | {"error": str(missing)}
+        sources = [entry for entry in named(told) if entry["chunks"] or not filters]
+        chunks = sum(entry["chunks"] for entry in sources)
+        own = [e.get("about") for e in named(whole) if e["name"] == plain]
+        about = _text(own[0]) if own else ""
+        reply = {"about": about, "part": plain, "chunks": chunks}
+        return reply | ({"sources": sources} if sources else {})
+
+    def _whole_of_older(self, filters: Filters) -> dict[str, Any]:
+        """Return what a server whose ``about`` takes no name says of its whole tree.
+
+        Its ``about`` counts nothing for a tree with no index, though a source of
+        the tree can have one, so count then in the listings too.
+        """
+        try:
+            told = self._told(filters)
+        except SourceTooOld:
+            told = None
+        if told and told.get("chunks"):
+            return told
+        return self._counted(told, filters, LISTINGS)
+
+    def about(self, query: str = "", **narrowing: Any) -> dict[str, Any]:
         """Return what the ``about`` tool of the server says it holds.
 
-        Clean the credit of each source. Raise ``ChunkSourceError`` for a
-        reply that is no JSON object.
+        *query* is the *line* of ``described()``, and *narrowing* its filters. Count
+        in the listings of a server whose ``about`` takes no filter, and name only
+        the sources of one whose ``about`` takes no name. Clean the credit of each
+        source. Raise ``ChunkSourceError`` for a reply that is no JSON object.
         """
-        told = self._object(self.read("about", {}))
+        name, filters = _asked(query, **narrowing)
+        try:
+            return self._told(filters, name)
+        except SourceTooOld:
+            if name:
+                return self._of_older(name, filters)
+            return self._counted(None, filters, LISTINGS)
+
+    def _told(self, filters: Filters, name: str = "") -> dict[str, Any]:
+        """Return the reply of ``about``, asked with *filters* and for *name*.
+
+        Raise ``SourceTooOld`` when the tool of the server takes no such argument.
+        """
+        given = _given(**asdict(filters)) | ({"query": name} if name else {})
+        told = self._object(self.read("about", given))
         _clean_credits(told.get("sources"))
         return told
+
+    def _counted(
+        self, told: dict[str, Any] | None, filters: Filters, kinds: Sequence[str]
+    ) -> dict[str, Any]:
+        """Return what the listings count under *filters*, with the owner's sentence.
+
+        Take the sentence alone from *told*, a reply of ``about``, and ask for that
+        reply when it is None. Its own counts can hold what a filter leaves out.
+        """
+        if told is None:
+            told = self._told(Filters())
+        about = {"about": _text(told.get("about"))}
+        return about | self.listed(kinds, **asdict(filters))
+
+    def listed(self, kinds: Sequence[str], **narrowing: Any) -> dict[str, Any]:
+        """Return what the listings of the server count, in the shape of ``about``.
+
+        *kinds* names types among them, which count each chunk once.
+        *narrowing* holds the filters of ``listing()``. A server with no source
+        leaves the key out.
+        """
+        counted: dict[str, Any] = {}
+        for kind in kinds:
+            entries = self.narrowed_entries(kind, **narrowing)
+            if kind != "sources":
+                counted[kind] = {e["name"]: e["chunks"] for e in entries if e["chunks"]}
+            elif entries:
+                counted[kind] = entries
+        counted["chunks"] = sum(counted["types"].values())
+        return counted
 
     def _object(self, reply: str) -> dict[str, Any]:
         """Return the JSON object that *reply*, the text of a tool, holds."""
@@ -643,10 +788,8 @@ class RemoteIsh:
         Send a filter only when the call gives it. Clean each credit in the
         reply. A reply with no credit stays as the server wrote it.
         """
-        given = {"lang": list(lang), "under": under, "type": list(type)}
-        given["label"] = list(label)
-        arguments = {name: value for name, value in given.items() if value}
-        reply = self._source.read("list", {"kind": kind} | arguments)
+        given = _given(lang=lang, under=under, type=type, label=label)
+        reply = self._source.read("list", {"kind": kind} | given)
         try:
             told = self._object(reply)
         except ChunkSourceError:
@@ -700,6 +843,29 @@ def _opening(
     )
 
 
+def _given(
+    *, lang: Sequence[str], under: str, type: Sequence[str], label: Sequence[str]
+) -> dict[str, Any]:
+    """Return the filters that a call gives, as the arguments of a tool."""
+    given = {"lang": list(lang), "under": under, "type": list(type)}
+    given["label"] = list(label)
+    return {name: value for name, value in given.items() if value}
+
+
+def _asked(
+    line: str,
+    *,
+    lang: Sequence[str] = (),
+    under: str = "",
+    type: Sequence[str] = (),
+    label: Sequence[str] = (),
+) -> tuple[str, Filters]:
+    """Return the part that *line* names, and its filters over those of the call."""
+    name, typed = parse_query(line)
+    given = Filters(tuple(lang), under, tuple(type), tuple(label))
+    return part_name(name), typed.or_else(given)
+
+
 def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:
     """Return the labels a call asks for: those of *label* and of *query*.
 
@@ -709,6 +875,15 @@ def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:
     them. A server of an older release ignores both.
     """
     return Filters(label=(*label, *parse_query(query)[1].label)).label
+
+
+def _more(sent: object) -> tuple[int, int]:
+    """Return the count and the chunks of *sent*, or zeros for another shape."""
+    if isinstance(sent, dict):
+        count, chunks = sent.get("count"), sent.get("chunks")
+        if isinstance(count, int) and isinstance(chunks, int):
+            return count, chunks
+    return 0, 0
 
 
 def _text(sent: object) -> str:

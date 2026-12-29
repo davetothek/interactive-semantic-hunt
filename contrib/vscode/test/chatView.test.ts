@@ -565,6 +565,101 @@ test("the view lists the commands that the server gives, in its order and its wo
   assert.equal(posted.at(-1)?.notice, "/zap is no command. Use /more, /model.");
 });
 
+test("/about shows what the tree holds as Markdown, and is no turn", async () => {
+  const host = new Host();
+  host.kept = { types: [], labels: ["board"] };
+  const { chat, ask, posted } = open(host);
+  host.answers.push(turnReply("It resets."), saidReply("# Docs\n\nThe words.", {}));
+  await ask("why?");
+  await ask("/about docs");
+  assert.deepEqual(host.calls.at(-1), {
+    tool: "chat",
+    command: "/about docs",
+    chat: "c1",
+    label: ["board"],
+  });
+  const html = String(posted.at(-1)?.html);
+  assert.match(html, /<div class="aside">\/about docs<\/div><div class="answer"><p># Docs/);
+  assert.equal(posted.at(-1)?.notice, "");
+  assert.equal(posted.at(-1)?.busy, false);
+  // The page finds the line of what was asked last, and shows from there.
+  assert.equal(posted.at(-1)?.scroll, "about");
+  // A command about the last answer still means that answer.
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["why?"]);
+  host.answers.push(turnReply("It resets at once.", "same"));
+  await ask("/more");
+  assert.deepEqual(host.calls.at(-1)?.command, "/more");
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["why?"]);
+  assert.match(String(posted.at(-1)?.html), /\/about docs/);
+  // The answer stands above what /about said, so the end does not show it.
+  assert.equal(posted.filter((message) => message.busy === true).at(-1)?.scroll, "turn");
+  assert.equal(posted.at(-1)?.scroll, "reply");
+  // The next question stands below it.
+  host.answers.push(turnReply("It boots."));
+  await ask("and then?");
+  assert.equal(posted.filter((message) => message.busy === true).at(-1)?.scroll, "end");
+});
+
+test("/about shows what its counts leave out, and no control of the page", async () => {
+  // The owner of a tree writes the text, and the page acts on a data- attribute.
+  const host = new Host();
+  const { ask, posted } = open(host);
+  const said = '<a href="#" data-action="retry" data-cite="1">x</a> [1]';
+  host.answers.push(() => ({
+    text: JSON.stringify({ said, markdown: true, note: "No <index> yet." }),
+    meta: {},
+  }));
+  await ask("/about");
+  const html = String(posted.at(-1)?.html);
+  assert.doesNotMatch(html, /data-/);
+  assert.match(html, /x<\/a> \[1\]/);
+  assert.match(html, /<div class="searched">No &lt;index&gt; yet\.<\/div><div class="answer">/);
+});
+
+test("/about before a question shows with no turn, and the wait says what it does", async () => {
+  const host = new Host();
+  const { send, chat, ask, posted } = open(host);
+  host.answers.push(host.held());
+  await ask("/about");
+  assert.match(String(posted.at(-1)?.html), /Counting what the tree holds/);
+  assert.equal(posted.at(-1)?.busy, true);
+  send({ type: "stop" });
+  await settle();
+  assert.match(String(posted.at(-1)?.html), /<div class="error">the server was stopped<\/div>/);
+  assert.deepEqual(chat()?.turns, []);
+  assert.equal(chat()?.chat, undefined);
+});
+
+test("/about says why it shows nothing, in the words of the server", async () => {
+  const host = new Host();
+  const { ask, posted } = open(host);
+  const failed = (message: string) => () => {
+    throw new Error(message);
+  };
+  host.answers.push(
+    failed("There is no part `dcos` here."),
+    failed("The 'question' argument is required."),
+    failed("Unknown tool: chat"),
+  );
+  await ask("/about dcos");
+  assert.match(String(posted.at(-1)?.html), /<div class="error">There is no part `dcos` here\.<\/div>/);
+  await ask("/about");
+  assert.match(String(posted.at(-1)?.html), /newer than 0\.20\.0/);
+  await ask("/about");
+  assert.match(String(posted.at(-1)?.html), /or later\. Update it/);
+});
+
+test("the view lists /about for a server that lists it, and not in its own list", async () => {
+  const host = new Host();
+  const about = { name: "/about", argument: "", description: "what this tree holds" };
+  host.listed = [about, ...LISTED];
+  const { ask, posted } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  assert.deepEqual(listedNames(posted), ["/about", "/more", "/model"]);
+  assert.ok(!OWN.includes("/about"));
+});
+
 test("the view keeps its own list for a server that gives none, or cannot list", async () => {
   const host = new Host();
   const first = open(host);

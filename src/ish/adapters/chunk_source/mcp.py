@@ -44,6 +44,10 @@ UNKNOWN_TOOL = "Unknown tool:"
 # first, so its refusal names the release of the server.
 NEWER_TOOLS = {"read_file": "file"}
 
+# The arguments that a tool of an older release ignores, by the tool. A call
+# checks the tool list of the server for each one that it gives.
+NEWER_ARGUMENTS = {"about": ("lang", "under", "type", "query")}
+
 # The parts of ``nothing`` of ``search_code``: why it is empty, and what helps.
 NOTHING = ("text", "step")
 
@@ -207,14 +211,16 @@ class McpChunkSource:
         return self._client.call(tool, arguments)
 
     def _check(self, tool: str, arguments: Mapping[str, Any]) -> None:
-        """Raise ``ChunkSourceError`` when the server does not read *arguments*.
+        """Raise ``SourceTooOld`` when the server does not read *arguments*.
 
         A server ignores an argument it does not know, and a server of an
-        older release lacks a newer tool. Check a label, and each tool of
-        ``NEWER_TOOLS``, against the tools that the server lists.
+        older release lacks a newer tool. Check a label, each argument of
+        ``NEWER_ARGUMENTS``, and each tool of ``NEWER_TOOLS``, against the tools
+        that the server lists.
         """
-        if arguments.get("label"):
-            self._client.require(tool, "label")
+        for argument in ("label", *NEWER_ARGUMENTS.get(tool, ())):
+            if arguments.get(argument):
+                self._client.require(tool, argument)
         if tool in NEWER_TOOLS:
             self._client.require(tool, NEWER_TOOLS[tool])
 

@@ -11,7 +11,7 @@ writes no answer, so it has no chat.
 A call can carry a command of a chat in place of a question, as a
 person types it in every other chat front end: ``/retry``, ``/edit``,
 ``/more``, ``/model``, ``/type``, ``/label``, ``/under``, ``/pin``,
-``/unpin``, ``/why``, and ``/fork``. Each runs through the function of
+``/unpin``, ``/why``, ``/fork``, and ``/about``. Each runs through the function of
 ``conversation.py`` or of the ``Chat`` use case that the other front
 ends call. Source N of ``/pin`` and ``/why`` is the source that the
 last reply of the tool marks ``[N]``.
@@ -43,10 +43,12 @@ from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.conversation import (
+    ABOUT,
     NEW,
     REPLACING,
     SAME,
     STEERING,
+    about,
     chat_commands,
     command_entries,
     command_of,
@@ -85,7 +87,7 @@ ABOUT_THE_CHAT = ("/why", "/fork")
 COMMANDS = tuple(
     command.name
     for command in chat_commands(
-        (*REPLACING, "/more", *STEERING, *PINNING, *ABOUT_THE_CHAT)
+        (*REPLACING, "/more", *STEERING, *PINNING, *ABOUT_THE_CHAT, ABOUT)
     )
 )
 
@@ -113,6 +115,8 @@ class Outcome:
     *models* too. ``/edit`` with no question gives the *question* to
     change, and no turn. ``/why`` gives the *reasons* of the last
     answer, and *numbers*, the number of each cited source in its reply.
+    ``/about`` gives the line *said* as Markdown, and *markdown* says so. Its
+    *note* says what the counts leave out.
     """
 
     chat: str
@@ -125,6 +129,8 @@ class Outcome:
     models: Models | None = None
     reasons: tuple[Reason, ...] = ()
     numbers: tuple[Chunk, ...] = ()
+    markdown: bool = False
+    note: str | None = None
 
 
 class _Held:
@@ -295,9 +301,10 @@ class Chats:
         not open, a chat of another tree, an unknown command, a command
         with ``more``, a ``question`` with a command other than one that
         steers, one that pins, or ``/edit``, a command about the last
-        answer or the chat with no chat, and ``more`` for a kept chat
-        before it answers. Raise ``LookupError`` for ``/pin``, ``/why``,
-        and ``/fork`` before the chat has the turn they need.
+        answer or the chat with no chat, an unknown name of ``/about``,
+        and ``more`` for a kept chat before it answers. Raise
+        ``LookupError`` for ``/pin``, ``/why``, and ``/fork`` before the
+        chat has the turn they need.
         """
         word, value = _command(arguments)
         question = str(arguments.get("question") or "").strip()
@@ -314,6 +321,12 @@ class Chats:
         steered = (word, value) if word in STEERING else None
         if steered is not None and not question:
             return self._steer(session, named, narrowing, *steered)
+        if word == ABOUT:
+            held = self._reading(session, named, narrowing)
+            told = about(session, held.chat, value, narrowing)
+            return Outcome(
+                named, held.chat, said=told.text, markdown=True, note=told.note
+            )
         if word in ABOUT_THE_CHAT or (word in PINNING and not question):
             return self._about(session, named, word, value)
         if not about_the_last and not question:
@@ -400,13 +413,17 @@ class Chats:
         is checked. A chat with no answer holds no place among the chats
         kept. The host then sends the command with its first question.
         """
-        if named:
-            held = self._open(named, session)
-        else:
-            held = _Held(session, False, "")
-        held.narrowing = dict(narrowing)
+        held = self._reading(session, named, narrowing)
         said, models = _steered(held.chat, word, value)
         return Outcome(named, held.chat, said=said, models=models)
+
+    def _reading(
+        self, session: Session, named: str, narrowing: Mapping[str, Any]
+    ) -> _Held:
+        """Return the chat *named* under *narrowing*, or a chat that is kept nowhere."""
+        held = self._open(named, session) if named else _Held(session, False, "")
+        held.narrowing = dict(narrowing)
+        return held
 
     def _keep(self, held: _Held) -> str:
         """Keep *held* under its id, and let go of the chat used longest ago."""
