@@ -16,6 +16,16 @@ _UNSPACED = (
     "\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff"
 )
 
+# The words of a query that hold no meaning of their own, because nearly every
+# text holds one. A short word that names a thing, such as ``id`` or ``db``, is
+# not here.
+FILLER = frozenset(
+    "a about an and are as at be been but by can could did do does for from had has "
+    "have how i if in into is it its just me my no not of off on one only or our out "
+    "over should so than that the their them then there these they this those to up "
+    "was we were what when where which who why will with would you your".split()
+)
+
 _ASCII_WORD = re.compile(r"[A-Za-z0-9]+")
 _ASCII_NAME = re.compile(r"[A-Za-z0-9_]+")
 

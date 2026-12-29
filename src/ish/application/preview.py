@@ -124,6 +124,61 @@ class Reader:
                 self._turn.notify_all()
 
 
+# The most bytes of files that one search reads for the order of its results,
+# and the most of one file. A larger file is one that a program wrote.
+RANKED_BYTES = 8 * 1024 * 1024
+RANKED_FILE_BYTES = 1024 * 1024
+
+
+def texts_for_ranking(
+    chunks: Sequence[Chunk],
+    most: int,
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+) -> dict[Chunk, str]:
+    """Return the first *most* characters of each of *chunks* that reads at once.
+
+    Read each file once. Leave out a chunk of a tree on a server, of a document
+    such as a PDF, of a large file, and of a file that does not read. A search
+    judges such a chunk by its name alone, so it never waits for a server.
+    """
+    files = files or Files()
+    texts = {chunk: chunk.text[:most] for chunk in chunks if chunk.text}
+    by_file: dict[Path, list[Chunk]] = {}
+    for chunk in chunks:
+        if not chunk.text and chunk.place is None:
+            by_file.setdefault(chunk.path, []).append(chunk)
+    left = RANKED_BYTES
+    on_a_server = files.virtual if files.roots else lambda _path: False
+    for path, held in by_file.items():
+        if left <= 0 or on_a_server(path):
+            continue
+        try:
+            data = files.read_bytes(path, min(left, RANKED_FILE_BYTES))
+            text = decode(data, encodings)
+        except (OSError, ValueError) as exc:
+            log.debug("Cannot read %s for the order of a search: %s", path, exc)
+            continue
+        left -= len(data)
+        # An encoding that takes each byte also reads a file that is no text.
+        if "\0" in text:
+            continue
+        lines = split_lines(text)
+        for chunk in held:
+            texts[chunk] = _start_of(lines, chunk, most)
+    return texts
+
+
+def _start_of(lines: Sequence[str], chunk: Chunk, most: int) -> str:
+    """Return the first *most* characters of *chunk*, a part of *lines*."""
+    text = ""
+    for at in range(chunk.start_line - 1, min(chunk.end_line, len(lines))):
+        text += lines[at][: most - len(text)]
+        if len(text) == most:
+            break
+    return text
+
+
 def read_lines(
     chunk: Chunk, encodings: Sequence[str] = (), files: Files | None = None
 ) -> str | None:

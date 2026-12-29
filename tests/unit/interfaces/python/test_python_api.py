@@ -2485,3 +2485,87 @@ class TestAQuestionAfterAFailedRefresh:
         ish.index()
         assert ish.reach().failed is None
         assert ish.reach().note is None
+
+
+class TestTheOrderOfASearch:
+    """A stored index holds no text, so a search reads its best candidates."""
+
+    @pytest.fixture()
+    def stored_tree(self, project: Path, monkeypatch) -> Path:
+        class Same:
+            model_name = "same"
+
+            def embed_documents(self, texts):
+                return [[1.0, 1.0] for _ in texts]
+
+            def embed_query(self, text):
+                return [1.0, 1.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Same())
+        (project / "src" / "b.py").write_text("def save():\n    retry = 1\n")
+        bootstrap.refresh_indexes(Settings(git=False), project, create=True)
+        return project
+
+    def test_the_text_and_the_type_of_a_chunk_decide(self, stored_tree: Path) -> None:
+        with closing(Ish(stored_tree, settings=Settings(git=False))) as ish:
+            found = [m.chunk.path.name for m in ish.search("when to retry", 10)]
+        assert found[0] == "b.py"
+        assert found[-1] == "test_app.py"
+
+    def test_vectors_alone_keep_the_order_of_the_index(self, stored_tree: Path) -> None:
+        with closing(Ish(stored_tree, settings=Settings(git=False))) as ish:
+            every = [m.chunk for m in ish.search("when to retry", 10, hybrid=False)]
+            assert [c.path.name for c in every][0] != "b.py"
+
+    def test_code_stands_above_what_a_rule_of_the_tree_calls_a_test(
+        self, project: Path, monkeypatch
+    ) -> None:
+        (project / "src" / "odd.py").write_text("def one():\n    retry = 1\n")
+        (project / "src" / "zz.py").write_text("def two():\n    pass\n")
+
+        class Near:
+            model_name = "near"
+
+            def embed_documents(self, texts):
+                return [[1.0, 0.0 if "one" in text else 0.2] for text in texts]
+
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Near())
+        options = Settings(git=False, type_patterns=("test:/odd",))
+        bootstrap.refresh_indexes(options, project, create=True)
+        with closing(Ish(project, settings=options)) as ish:
+            found = [m.chunk.path.name for m in ish.search("a thing to do", 10)]
+        assert found.index("zz.py") < found.index("odd.py")
+
+    def test_the_bytes_of_a_document_are_never_read(
+        self, project: Path, monkeypatch
+    ) -> None:
+        from tests.unit.adapters.parser.ooxml_files import docx, para
+
+        class Same:
+            model_name = "same"
+
+            def embed_documents(self, texts):
+                return [[1.0, 1.0] for _ in texts]
+
+            def embed_query(self, text):
+                return [1.0, 1.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Same())
+        (project / "spec.docx").write_bytes(docx(para("The timer resets the board.")))
+        bootstrap.refresh_indexes(Settings(git=False), project, create=True)
+        with closing(Ish(project, settings=Settings(git=False))) as ish:
+            read: list[str] = []
+            real = ish.files.read_bytes
+
+            def reads(path, most=None):
+                read.append(path.name)
+                return real(path, most)
+
+            monkeypatch.setattr(ish.files, "read_bytes", reads)
+            found = [m.chunk.path.name for m in ish.search("when to retry", 10)]
+        assert "spec.docx" in found
+        assert "app.py" in read
+        assert "spec.docx" not in read

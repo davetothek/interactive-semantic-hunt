@@ -39,10 +39,11 @@ def candidates(
 
     Keep the best of each type of ``KINDS`` and of each *hidden* type, a
     fifth of *limit* each, then fill the rest with the best overall.
-    Return them by score, best first. The searches read one index with
-    one model, so their scores compare. The overall search leaves out a
-    hidden type, so only its own search reaches it. Give *slots* the
-    slot that kept each chunk first: its type, or ``OVERALL``.
+    Return them in the order of the overall search, which is not the order of
+    the scores, and then each one that this search did not reach. The overall
+    search leaves out a hidden type, so its chunks take their places by their
+    scores. Give *slots* the slot that kept each chunk first: its type, or
+    ``OVERALL``.
     """
     overall = search(text, (), limit)
     floor = max(1, limit // 5)
@@ -60,8 +61,17 @@ def candidates(
     if slots is not None:
         for chunk, slot in found.items():
             slots.setdefault(chunk, slot)
-    ranked = sorted(kept.items(), key=lambda pair: pair[1], reverse=True)
-    return [Match(chunk, score) for chunk, score in ranked[:limit]]
+    ranked = [match for match in overall if match.chunk in kept]
+    reached = {match.chunk for match in ranked}
+    for chunk, score in kept.items():
+        if chunk in reached:
+            continue
+        end = len(ranked)
+        if found[chunk] in hidden:
+            lower = (at for at, match in enumerate(ranked) if match.score < score)
+            end = next(lower, end)
+        ranked.insert(end, Match(chunk, score))
+    return ranked[:limit]
 
 
 def with_hidden(

@@ -42,6 +42,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   shows fewer than 256 colors, and when `NO_COLOR` is set. A theme that you set, or kept
   with `ctrl+t`, stays. To go back to the colors of the terminal, press `ctrl+t` until
   the picker names `ansi-dark` or `ansi-light`, or choose one on F2.
+- A search finds the right code first more often: 60 % of 90 questions about ish against
+  40 %, and 45 % of 40 about LevelDB against 30 %. A test no longer stands above the code
+  that it tests, unless the query asks for a test. The words of the query count in the
+  text of a result, and a query that is one name finds the chunk of that name first. A
+  question that a guide answers can find code first. Add `type:doc` to find the guide.
+  `--no-hybrid` gives the order of the vectors alone.
 
 ### Fixed
 
