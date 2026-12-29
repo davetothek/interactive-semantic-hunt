@@ -13,9 +13,11 @@ from typing import Any
 import pytest
 from nicegui import app as served
 from nicegui.testing.user import User
+from nicegui.timer import Timer
 
 from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
+from ish.interfaces.busy import STEP_LOG_SECONDS
 from ish.interfaces.conversation import STOPPED, STOPPED_STAYS, WAIT
 from ish.interfaces.gui import app, chat
 from ish.settings import Settings
@@ -124,6 +126,90 @@ def turns(window: app.Window) -> list[str]:
     conversation = window.chat_view.conversation
     assert conversation is not None
     return [turn.question for turn in conversation.chat.turns]
+
+
+class HeldTick:
+    """Hold the ticks of the step log, as a busy loop does.
+
+    A tick is a task of its own, so it can begin before a reply shows and
+    draw after it.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.holds = False
+        self.waits = asyncio.Event()
+        self.go = asyncio.Event()
+        self.ended = asyncio.Event()
+        invoke = Timer._invoke_callback
+
+        async def held(timer: Timer) -> None:
+            if not self.holds or timer.interval != STEP_LOG_SECONDS:
+                await invoke(timer)
+                return
+            self.waits.set()
+            try:
+                await self.go.wait()
+                await invoke(timer)
+            finally:
+                self.ended.set()
+
+        monkeypatch.setattr(Timer, "_invoke_callback", held)
+
+
+class TestATickOfTheStepLog:
+    """A tick that began before the text drew the steps over it."""
+
+    def test_it_leaves_the_first_block(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        answer = Slow(then="The first block.")
+
+        async def test(user: User, window: app.Window) -> None:
+            tick = HeldTick(monkeypatch)
+            await working(user, window, answer, "why?")
+            tick.holds = True
+            await until(tick.waits.is_set)
+            answer.more.set()
+            await until(lambda: "The first block." in replies(window)[-1])
+            tick.go.set()
+            await until(tick.ended.is_set)
+            assert "The first block." in replies(window)[-1]
+            window.chat_view.stop_answer()
+            await until(lambda: STOPPED in replies(window)[-1])
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_it_leaves_an_answer_that_came_in_one_piece(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        come = threading.Event()
+        works = threading.Event()
+        quick = answered([chunk("alpha")])
+
+        def answer(question: str, **kw: Any) -> Answer:
+            works.set()
+            assert come.wait(PATIENCE)
+            kw.pop("on_block")
+            return quick(question, **kw)
+
+        session = FakeSession()
+        session.answer = answer
+
+        async def test(user: User, window: app.Window) -> None:
+            tick = HeldTick(monkeypatch)
+            window.tabs.set_value("chat")
+            window.chat_view.question.set_value("why?")
+            composer_key(user, send=True)
+            await until(works.is_set)
+            tick.holds = True
+            await until(tick.waits.is_set)
+            come.set()
+            await until(lambda: "resets the chip" in replies(window)[-1])
+            tick.go.set()
+            await until(tick.ended.is_set)
+            assert "resets the chip" in replies(window)[-1]
+
+        simulate(session, test, tmp_path)
 
 
 class TestStop:
