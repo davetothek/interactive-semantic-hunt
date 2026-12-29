@@ -53,6 +53,7 @@ export const HELP_GROUPS = {
   PREVIEW: "Preview",
   CHATS: "Chats",
   VIEW: "View",
+  NORMAL: "Normal mode",
 };
 
 /** The key that asks from a query, and that sends a question too. */
