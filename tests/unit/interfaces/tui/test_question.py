@@ -1,11 +1,15 @@
 """Test the question field of the chat: its two sizes, its lines, and its keys."""
 
 import asyncio
+import time
 from typing import Any
 
 import pytest
 from textual import events
+from textual._ansi_sequences import ANSI_SEQUENCES_KEYS
+from textual._xterm_parser import XTermParser
 from textual.app import ComposeResult
+from textual.constants import ESCAPE_DELAY
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import OptionList, Static
 
@@ -30,6 +34,14 @@ def chat(settings: Settings = STANDARD, **options: Any) -> ChatApp:
     session = Session()
     session.settings = settings
     return ChatApp(session, **options)
+
+
+def feed_all(data: str) -> list[events.Key]:
+    """Return the keys that Textual reads in *data*, sent in one write."""
+    parser = XTermParser()
+    read = list(parser.feed(data))
+    time.sleep(ESCAPE_DELAY)
+    return [e for e in [*read, *parser.tick()] if isinstance(e, events.Key)]
 
 
 def run(app: ChatApp, body, size: tuple[int, int] = SIZE) -> None:
@@ -304,6 +316,20 @@ class TestANewLine:
             await pilot.pause()
             assert question(app).value == ""
             assert lines(app, ".question")[0] == "ab\nc\nd"
+
+        run(app, body)
+
+    def test_alt_enter_of_a_terminal_with_no_keyboard_protocol_writes_one(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.delitem(ANSI_SEQUENCES_KEYS, "\x1b\r", raising=False)
+        app = chat()
+
+        async def body(pilot) -> None:
+            sent = [e.key for e in feed_all("\x1b\r")]
+            await pilot.press(*"ab", *sent, *"cd")
+            assert state(app) == ("ab\ncd", 5, False)
+            assert not app.answering
 
         run(app, body)
 

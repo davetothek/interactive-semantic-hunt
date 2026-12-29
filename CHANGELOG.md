@@ -10,12 +10,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The window draws the dark mode of the scheme `gruvbox` in its hard background
+  everywhere: the page, the chat, the preview, and each card. A line divides them. The
+  open chat in the list, the fields, and a block of code in an answer are one step
+  lighter.
 - A search finds the right code first more often: 59 % of 90 questions about ish against
   40 %, and 45 % of 40 about LevelDB against 30 %. A test no longer stands above the code
   that it tests, unless the query asks for a test. The words of the query count in the
   text of a result, and the chunk with the exact name of the query comes first. A question
   that a guide answers can find code first. Add `type:doc` to find the guide.
   `--no-hybrid` gives the order of the vectors alone.
+
+### Fixed
+
+- In the terminal, alt+Enter works in every terminal that sends it as Escape and
+  Enter, and in tmux. In the chat it writes a new line, and in the picker it asks
+  about the query. Before, it read as Enter there, so the chat sent a question that
+  was not ready. The guide names the settings of tmux for Shift+Enter.
 
 ## 0.31.0 - 2026-12-28
 

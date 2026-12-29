@@ -281,7 +281,7 @@ CHAT_KEYS = (
     ("tab, enter", "take the marked command, or its value"),
     (LARGE_KEY, LARGE_HELP),
     ("\\ then enter", "a new line in the question, in every terminal"),
-    ("shift+enter", "the same, as alt+enter, where the terminal sends them"),
+    ("alt+enter", "the same; shift+enter too, where the terminal sends it"),
     ("tab", "move between the question and the sources"),
     ("ctrl+j, ctrl+k", "mark the next or the previous source"),
     ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),

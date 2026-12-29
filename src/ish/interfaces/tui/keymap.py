@@ -13,6 +13,10 @@ must not end a chat.
 """
 
 from dataclasses import replace
+from enum import Enum
+from typing import cast
+
+from textual._ansi_sequences import ANSI_SEQUENCES_KEYS
 
 from ish.interfaces import editing
 from ish.interfaces.editing import NORMAL, Editing, Step
@@ -26,6 +30,7 @@ __all__ = [
     "STANDARD",
     "VIM",
     "Modes",
+    "name_alt_enter",
 ]
 
 STANDARD = "standard"
@@ -127,3 +132,21 @@ class Modes:
         if not self.vim:
             return ""
         return "-- NORMAL --" if self.normal else "-- INSERT --"
+
+
+class _Unnamed(Enum):
+    """A key that the ``Keys`` of Textual do not name."""
+
+    ALT_ENTER = "alt+enter"
+
+
+def name_alt_enter() -> None:
+    """Let Textual read Escape and Enter in one write as alt+enter.
+
+    A terminal with no kitty keyboard protocol sends alt+Enter so, and tmux
+    does in every terminal. The key table of Textual does not hold the two
+    bytes. It then drops the alt and reads Enter, which sends a question that
+    is not ready. Escape and a later Enter stay two keys.
+    """
+    table = cast("dict[str, tuple[Enum, ...]]", ANSI_SEQUENCES_KEYS)
+    table["\x1b\r"] = (_Unnamed.ALT_ENTER,)
