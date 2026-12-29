@@ -7,12 +7,24 @@ from typing import Any
 import pytest
 
 from ish.application import asking
-from ish.application.answer import SourceNumbers
+from ish.application.answer import Answer, AnswerBlock, SourceNumbers
 from ish.application.candidates import KINDS
 from ish.application.chat import Reading
 from ish.application.glossary import Glossary
+from ish.application.overview import Contents, Part, table
+from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.ports.language_model import (
+    STATED,
+    UNSUPPORTED,
+    Block,
+    Passage,
+    Quote,
+    Reply,
+    Verdicts,
+)
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stop import Stopped
 from tests.unit.application.test_answer import FakeModel, FakeReranker, make_chunk
 
 BOOT = make_chunk("boot")
@@ -322,3 +334,263 @@ class TestTheOfferedChunks:
         answer = Answer(parts=(), covered=True, sources=(PINNED,))
         [reason] = offered.reasons_of(answer, (PINNED,))
         assert (reason.score, reason.slot) == (0.5, "pinned")
+
+
+OVERVIEW = "What does this tree do?"
+HELD = Contents(
+    "All of the team.",
+    (
+        Part("ish-wiki", 1_200, "The pages of the team.", under="/ish-wiki"),
+        Part("docs", 80, "The specifications.", under="/docs"),
+    ),
+)
+WIKI_PAGE = make_chunk("ish-wiki/Home")
+DOCS_PAGE = make_chunk("docs/README")
+
+
+class Whole:
+    """A session with two sources, which counts how often it says what it holds."""
+
+    def __init__(self, held: Contents | Exception = HELD) -> None:
+        self.held = held
+        self.pages = [WIKI_PAGE, DOCS_PAGE]
+        self.asked: list[str] = []
+        # The text, the types, and the part of each search.
+        self.fetched: list[tuple[str, tuple[str, ...], str]] = []
+
+    def contents(self, typed: str) -> Contents:
+        self.asked.append(typed)
+        if isinstance(self.held, Exception):
+            raise self.held
+        return self.held
+
+    def fetch(
+        self, text: str, kinds: Sequence[str], count: int, *, under: str = ""
+    ) -> asking.Fetched:
+        self.fetched.append((text, tuple(kinds), under.split(",")[0]))
+        if not under:
+            return asking.Fetched([Match(BOOT, 0.9)], "beside the tree")
+        first = under.split(",")[0].removesuffix("/README.md")
+        found = [p for p in self.pages if f"{first}/" in p.path.as_posix()]
+        return asking.Fetched([Match(chunk, 0.5) for chunk in found])
+
+    def ask(self, question: str = OVERVIEW, **given: Any) -> Answer:
+        keywords: dict[str, Any] = {
+            "type": (),
+            "model": ChatModel(),
+            "reranker": None,
+            "rerank_candidates": 50,
+            "ask_chunks": 10,
+            "hidden": (),
+            "turns": None,
+            "default_turns": 0,
+            "reading": None,
+            "glossary": Glossary(),
+            "kind_of": lambda chunk: "doc",
+            "read": lambda chunk: chunk.text,
+            "contents": self.contents,
+        }
+        return asking.ask(question, fetch=self.fetch, **(keywords | given))
+
+
+TABLE = table(HELD)
+
+
+class TestAQuestionAboutTheWholeTree:
+    """One README that ranked first stood for a server of six sources."""
+
+    def test_the_table_of_ish_is_the_first_block(self) -> None:
+        answer = Whole().ask()
+        assert answer.covered
+        assert answer.blocks[0] == TABLE
+        assert answer.own == TABLE
+
+    def test_the_model_reads_the_front_page_of_every_part(self) -> None:
+        whole, model = Whole(), ChatModel()
+        answer = whole.ask(model=model)
+        assert answer.sources == (WIKI_PAGE, DOCS_PAGE)
+        [(_question, sources)] = model.calls
+        assert [source.text for source in sources] == [WIKI_PAGE.text, DOCS_PAGE.text]
+        assert [under for _text, _kinds, under in whole.fetched] == [
+            "/ish-wiki/README.md",
+            "/docs/README.md",
+        ]
+
+    def test_the_model_reads_what_the_reader_sees(self) -> None:
+        model = ChatModel()
+        Whole().ask(model=model)
+        [(question, _sources)] = model.calls
+        assert question.startswith(f"{OVERVIEW}\n\n")
+        assert "`docs` | The specifications. | 80" in question
+
+    def test_the_words_of_the_model_follow_with_their_citations(self) -> None:
+        answer = Whole().ask()
+        assert [block.kind for block in answer.blocks] == ["table", "prose"]
+        assert answer.blocks[1].parts == answer.parts
+        assert answer.parts[0].cites == (WIKI_PAGE,)
+
+    def test_the_layout_of_the_model_follows_as_it_is(self) -> None:
+        passage = Passage("It holds pages.", ("1",))
+        reply = Reply((passage,), True, blocks=(Block("summary", passages=(passage,)),))
+        answer = Whole().ask(model=ChatModel(reply))
+        assert [block.kind for block in answer.blocks] == ["table", "summary"]
+
+    def test_a_model_that_finds_nothing_leaves_the_table(self) -> None:
+        answer = Whole().ask(model=ChatModel(Reply((), covered=False)))
+        assert answer.covered
+        assert answer.blocks == (TABLE,)
+        assert answer.parts == ()
+
+    @pytest.mark.parametrize("verdict", [STATED, UNSUPPORTED])
+    def test_the_check_reads_the_claims_of_the_model_alone(self, verdict: str) -> None:
+        """The table cites nothing, and a claim with no source fails the check."""
+
+        class Judge(ChatModel):
+            def __init__(self, reply: Reply) -> None:
+                super().__init__(reply)
+                self.checked: list[str] = []
+
+            def check(self, claims):
+                self.checked += [claim.text for claim in claims]
+                return Verdicts(tuple(verdict for _ in claims))
+
+            def step(self, question, sources, *_given, **_named):
+                # The turn to repair a claim gives the same claim again.
+                return self.answer(question, sources)
+
+        said = "It holds pages."
+        quote = Quote("1", WIKI_PAGE.text)
+        reply = Reply((Passage(said, ("1",), (quote,)),), covered=True)
+        judge = Judge(reply)
+        answer = Whole().ask(model=judge, judge=judge)
+        assert set(judge.checked) == {said}
+        assert (answer.covered, answer.own) == (True, TABLE)
+        held = verdict == STATED
+        assert [part.text for part in answer.parts] == [said] * held
+        assert [part.text for part in answer.unconfirmed] == [said] * (not held)
+
+    def test_no_front_page_asks_no_model(self) -> None:
+        whole, model = Whole(), ChatModel()
+        whole.pages = []
+        answer = whole.ask(model=model)
+        assert (answer.covered, answer.blocks) == (True, (TABLE,))
+        assert model.calls == []
+        assert "" not in [under for _text, _kinds, under in whole.fetched]
+
+    def test_the_table_streams_before_any_search(self) -> None:
+        whole = Whole()
+        shown: list[tuple[AnswerBlock, int]] = []
+        answer = whole.ask(on_block=lambda b: shown.append((b, len(whole.fetched))))
+        assert shown == [(TABLE, 0)]
+        assert answer.blocks[0] is shown[0][0]
+
+    def test_no_model_chooses_among_the_pages(self) -> None:
+        picker = FakeReranker(("1",))
+        answer = Whole().ask(reranker=picker)
+        assert picker.calls == []
+        assert answer.sources == (WIKI_PAGE, DOCS_PAGE)
+
+    def test_why_names_the_front_page(self) -> None:
+        answer = Whole().ask()
+        assert [(r.slot, r.score) for r in answer.reasons] == [("front page", 0.5)] * 2
+
+    def test_a_follow_up_search_is_an_ordinary_one(self) -> None:
+        class Asking(ChatModel):
+            def step(self, question, sources, searched, turns_left, **named):
+                if turns_left and not searched:
+                    return Reply((), False, searches=("boot order",))
+                return self.answer(question, sources)
+
+        whole = Whole()
+        answer = whole.ask(model=Asking(), turns=1)
+        assert whole.fetched[-1] == ("boot order", (), "")
+        assert answer.sources == (WIKI_PAGE, DOCS_PAGE, BOOT)
+        assert answer.reasons[-1].slot == "follow-up search"
+        assert answer.note == "beside the tree"
+
+    def test_a_filter_of_the_question_stays_in_each_search(self) -> None:
+        """``under`` gives way to the part, which is inside of it."""
+        whole = Whole()
+        typed = f"{OVERVIEW} under:docs/ label:hw lang:markdown type:doc"
+        whole.ask(typed, type=("doc",))
+        assert whole.asked == [typed]
+        assert whole.fetched[0][:2] == (
+            "What does this tree do? lang:markdown type:doc label:hw",
+            ("doc",),
+        )
+
+    def test_a_pin_reads_first(self) -> None:
+        reading = Reading(queries=("x",), question=OVERVIEW, pinned=(PINNED,))
+        answer = Whole().ask("the history", reading=reading)
+        assert answer.sources == (PINNED, WIKI_PAGE, DOCS_PAGE)
+
+    def test_the_words_a_person_typed_decide_in_a_chat(self) -> None:
+        whole, model = Whole(), ChatModel()
+        asked = f"The history.\n\nQuestion: {OVERVIEW}"
+        reading = Reading(("a query a model wrote",), (EARLIER,), question=OVERVIEW)
+        answer = whole.ask(asked, reading=reading, model=model)
+        assert answer.own == TABLE
+        assert whole.asked == [OVERVIEW]
+        assert whole.fetched[0][0] == OVERVIEW
+        assert model.calls[0][0].startswith(asked)
+        # A source that the last answer cited says nothing of the whole tree.
+        assert EARLIER not in answer.sources
+
+
+class TestAnAnswerWithNoTable:
+    """A question about something in the tree costs no count, and reads as ever."""
+
+    def test_another_question_counts_nothing(self) -> None:
+        whole = Whole()
+        answer = whole.ask("what does this tree walker do")
+        assert answer.own is None
+        assert whole.asked == []
+
+    def test_a_chat_that_names_no_typed_words_counts_nothing(self) -> None:
+        whole = Whole()
+        assert whole.ask(reading=Reading(queries=(OVERVIEW,))).own is None
+        assert whole.asked == []
+
+    def test_a_reading_of_chunks_alone_is_no_new_overview(self) -> None:
+        whole = Whole()
+        answer = whole.ask(reading=Reading(only=(BOOT,), question=OVERVIEW))
+        assert (answer.own, answer.sources) == (None, (BOOT,))
+        assert whole.asked == []
+
+    def test_a_session_that_gives_no_contents_answers(self) -> None:
+        assert Whole().ask(contents=None).sources == (BOOT,)
+
+    def test_a_tree_that_counts_nothing_answers(self) -> None:
+        answer = Whole(Contents("All of the team.")).ask()
+        assert (answer.own, answer.sources) == (None, (BOOT,))
+
+    @pytest.mark.parametrize("error", [ChunkSourceError("no about"), OSError("down")])
+    def test_a_server_that_does_not_say_what_it_holds(self, error, caplog) -> None:
+        answer = Whole(error).ask()
+        assert (answer.own, answer.sources) == (None, (BOOT,))
+        assert str(error) in caplog.text
+
+    def test_a_stop_ends_the_answer(self) -> None:
+        with pytest.raises(Stopped):
+            Whole(Stopped()).ask()
+
+
+class TestTheFullAnswerOfAnOverview:
+    """``/more`` keeps the table that the short answer showed, with no new count."""
+
+    def test_it_opens_with_the_same_table(self) -> None:
+        whole, model = Whole(), ChatModel()
+        shown: list[AnswerBlock] = []
+        reading = Reading(only=(DOCS_PAGE,), table=TABLE)
+        answer = whole.ask(reading=reading, model=model, on_block=shown.append)
+        assert shown == [TABLE]
+        assert answer.own == TABLE
+        assert answer.sources == (DOCS_PAGE,)
+        assert "`docs` | The specifications. | 80" in model.calls[0][0]
+        assert (whole.asked, whole.fetched) == ([], [])
+
+    def test_a_table_alone_stays_the_answer(self) -> None:
+        whole, model = Whole(), ChatModel()
+        answer = whole.ask(reading=Reading(table=TABLE), model=model)
+        assert (answer.covered, answer.blocks) == (True, (TABLE,))
+        assert (model.calls, whole.fetched) == ([], [])

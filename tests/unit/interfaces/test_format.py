@@ -1800,3 +1800,100 @@ class TestCreditLines:
         first, second = listing_lines([entry | {"labels": ["hw"]}, credited])
         assert first == plain[0]
         assert second == "wiki  3  git https://x      Credit: Example Wiki"
+
+
+class TestTheTableOfIsh:
+    """The table that ish wrote of a whole tree shows in each form of an answer.
+
+    A brief form shows the short answer alone, so it hid the table. The
+    table rests on no source, so an empty column of sources is no part of it.
+    """
+
+    TABLE = (
+        "All of the team.\n\n"
+        "| Part       | What it holds | Chunks |\n"
+        "|------------|---------------|--------|\n"
+        "| `ish-wiki` | The pages.    | 1,200  |\n"
+        "| `docs`     |               | 80     |"
+    )
+
+    @staticmethod
+    def _answer(*said: str, summary: bool = False):
+        from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow
+
+        a = Chunk(Path("spec/a.adoc"), "t", "section", "asciidoc", "a", 1, 2)
+        table = AnswerBlock(
+            "table",
+            parts=(AnswerPart("All of the team."),),
+            columns=("Part", "What it holds", "Chunks"),
+            rows=(
+                AnswerRow(("`ish-wiki`", "The pages.", "1,200")),
+                AnswerRow(("`docs`", "", "80")),
+            ),
+            own=True,
+        )
+        parts = tuple(AnswerPart(text, (a,)) for text in said)
+        kind = "summary" if summary else "prose"
+        rest = (AnswerBlock(kind, parts=parts),) if parts else ()
+        return Answer(parts, True, (a,), blocks=(table, *rest))
+
+    def test_a_full_answer_opens_with_it(self) -> None:
+        from ish.interfaces.format import format_answer
+
+        out = format_answer(self._answer("It is a wiki."), "q", lambda c: "u")
+        assert out.startswith(
+            f"# q\n\n{self.TABLE}\n\nIt is a wiki. [^1]\n\n## Sources"
+        )
+
+    def test_a_table_alone_lists_no_sources(self) -> None:
+        from ish.interfaces.format import format_answer
+
+        assert format_answer(self._answer(), "q", str) == f"# q\n\n{self.TABLE}\n"
+
+    @pytest.mark.parametrize("summary", [True, False])
+    def test_a_brief_answer_keeps_it(self, summary: bool) -> None:
+        from ish.interfaces.format import format_brief
+
+        answer = self._answer("It is a wiki.", summary=summary)
+        assert format_brief(answer) == f"{self.TABLE}\n\nIt is a wiki."
+        assert format_brief(self._answer()) == self.TABLE
+
+    @pytest.mark.parametrize("summary", [True, False])
+    def test_a_brief_reply_of_a_chat_keeps_it(self, summary: bool) -> None:
+        from ish.interfaces.format import format_chat
+
+        answer = self._answer("It is a wiki.", summary=summary)
+        text, cited = format_chat(answer, "q", lambda c: "u", brief=True)
+        assert text == (f"{self.TABLE}\n\nIt is a wiki. [1]\n\n1. [spec/a.adoc:1-2](u)")
+        assert cited == [answer.sources[0]]
+        alone = format_chat(self._answer(), "q", lambda c: "u", brief=True)
+        assert alone == (self.TABLE, [])
+
+    def test_the_flat_text_of_an_answer_starts_with_it(self) -> None:
+        from ish.interfaces.format import flat_text
+
+        answer = self._answer("It is a wiki.")
+        assert flat_text(answer) == (
+            f"{self.TABLE}\n\nIt is a wiki.[1]",
+            [answer.sources[0]],
+        )
+        assert flat_text(self._answer()) == (self.TABLE, [])
+
+    def test_the_data_says_who_wrote_it(self) -> None:
+        from ish.interfaces.format import layout_data
+
+        data, cited = layout_data(self._answer("It is a wiki."))
+        assert data[0] == {
+            "kind": "table",
+            "heading": "",
+            "own": True,
+            "text": "All of the team.",
+            "columns": ["Part", "What it holds", "Chunks"],
+            "rows": [
+                {"cells": ["`ish-wiki`", "The pages.", "1,200"], "cites": ""},
+                {"cells": ["`docs`", "", "80"], "cites": ""},
+            ],
+        }
+        assert "own" not in data[1]
+        assert data[1]["text"] == "It is a wiki.[1]"
+        assert len(cited) == 1

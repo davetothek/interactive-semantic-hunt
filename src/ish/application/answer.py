@@ -74,6 +74,7 @@ OVERALL = "overall"
 PINNED = "pinned"
 CITED_BEFORE = "cited before"
 READ_BEFORE = "read before"
+FRONT_PAGE = "front page"
 FOLLOW_UP = "follow-up search"
 LOOKED_UP = "looked up"
 
@@ -217,6 +218,8 @@ class AnswerBlock:
     """Hold one part of the layout of an answer, with its citations as chunks.
 
     *kind* is ``summary``, ``prose``, ``steps``, ``table``, or ``gaps``.
+    *own* marks a table that ish wrote from what the index counts. It is
+    no claim of a model, so it cites no source and needs none.
     """
 
     kind: str
@@ -224,6 +227,7 @@ class AnswerBlock:
     parts: tuple[AnswerPart, ...] = ()
     columns: tuple[str, ...] = ()
     rows: tuple[AnswerRow, ...] = ()
+    own: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,7 +253,9 @@ class Answer:
         turns: Calls to the model that wrote the answer.
         blocks: The layout of the answer, when the model gave one: a short
             answer, sections of prose, steps, or tables, and what the
-            sources leave open. *parts* holds the same claims flat.
+            sources leave open. *parts* holds the same claims flat. The
+            first block of an answer about a whole tree is the table that
+            ish wrote, which *parts* leaves out.
         rerank_model: Name of the model that chose the chunks, or empty
             when none ran.
         timings: Seconds spent in each stage, by stage, in the order the
@@ -318,6 +324,11 @@ class Answer:
     reasons: tuple[Reason, ...] = ()
     reranked: tuple[Chunk, ...] = ()
     complete: bool = False
+
+    @property
+    def own(self) -> AnswerBlock | None:
+        """Return the table that ish wrote of the whole tree, or None for none."""
+        return next((block for block in self.blocks if block.own), None)
 
 
 class SourceNumbers:

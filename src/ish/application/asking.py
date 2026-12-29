@@ -4,16 +4,23 @@ Every session answers through ``ask()``: the session of a tree on this
 machine and the session of the tree of a server. Each gives the parts
 that differ: where the chunks come from, how a text is read, and how a
 citation is looked up. The rest is decided here, once.
+
+A question about the whole tree takes another way to its sources. The
+session counts what the tree holds, ``overview.table()`` opens the answer
+with it, and the model reads the front page of each part in place of the
+best chunks of one search.
 """
 
+import logging
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ish.application.answer import (
     CITED_BEFORE,
     FOLLOW_UP,
+    FRONT_PAGE,
     LOOKED_UP,
     OVERALL,
     PINNED,
@@ -25,13 +32,24 @@ from ish.application.answer import (
     Reason,
 )
 from ish.application.candidates import candidates, with_hidden
+from ish.application.filters import parse_query
 from ish.application.glossary import Glossary
+from ish.application.overview import (
+    Contents,
+    asks_for_overview,
+    front_pages,
+    table,
+    told,
+)
+from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import LanguageModel
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
 if TYPE_CHECKING:
     from ish.application.chat import Reading
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,9 +65,22 @@ class Fetched:
     complete: bool = False
 
 
-# Return the best chunks of a text, narrowed to the types given, at most
-# the count given, with the note of the search.
-Fetch = Callable[[str, Sequence[str], int], Fetched]
+class Fetch(Protocol):
+    """Return the best chunks of a text, with the note of the search.
+
+    Narrow them to the types given, and give at most the count given. A call
+    with *under* reads those paths in place of the ones the question names.
+    Only an answer about a whole tree gives it.
+    """
+
+    def __call__(
+        self, text: str, kinds: Sequence[str], count: int, /, *, under: str = ""
+    ) -> Fetched: ...
+
+
+# Say what the tree holds under the filters of a question, from the words
+# that a person typed. Raise ``ChunkSourceError`` when a server does not say.
+CountContents = Callable[[str], Contents]
 
 
 def ask(
@@ -68,6 +99,7 @@ def ask(
     read: Callable[[Chunk], str | None],
     glossary: Glossary,
     kind_of: Callable[[Chunk], str],
+    contents: CountContents | None = None,
     on_step: AnswerCallback | None = None,
     on_block: Callable[[AnswerBlock], None] | None = None,
     **options: Any,
@@ -86,16 +118,32 @@ def ask(
     It carries the reason it read each source too, as ``reasons_of()``
     gives them.
 
+    For a question about the whole tree, *contents* says what the tree
+    holds. The answer then opens with that as a table, which *on_block*
+    gets before the search. The model reads the front page of each part,
+    and a model that finds nothing there leaves the table as the answer.
+    *contents* counts every chunk, so no other question calls it.
+
     *options* are the other keywords of ``AnswerQuestion``: the sizes,
     the checks of a claim, a ``prefetch``, and a ``lookup``.
     """
     wide = reranker is not None
     limit = rerank_candidates if wide else ask_chunks
+    # The words that a person typed. A chat puts its history above them.
+    typed = question if reading is None else reading.question
+    opening = reading.table if reading is not None else None
+    held = _held(typed, reading, contents) if opening is None else None
+    if held is not None:
+        opening = table(held)
+    if opening is not None and on_block is not None:
+        on_block(opening)
     # The notes of the searches of this call alone.
     noted: list[Fetched] = []
 
-    def narrowed(text: str, kinds: Sequence[str], count: int) -> Sequence[Match]:
-        found = fetch(text, kinds or type, count)
+    def narrowed(
+        text: str, kinds: Sequence[str], count: int, **under: str
+    ) -> Sequence[Match]:
+        found = fetch(text, kinds or type, count, **under)
         if found.note:
             noted.append(found)
         return found.matches
@@ -118,6 +166,17 @@ def ask(
         from ish.application.chat import plan
 
         found, chosen, turns = plan(reading, search, limit, reranker, turns)
+    if held is not None and opening is not None:
+        words, filters = parse_query(typed)
+        # The part takes the place of ``under``, and is inside of it.
+        text = f"{words} {replace(filters, under='').words()}".strip()
+
+        def page_of(under: str, count: int) -> Sequence[Match]:
+            return narrowed(text, (), count, under=under)
+
+        found = _pages_first(lambda: front_pages(held, page_of), search, slots)
+        # Each part has its page, so no model chooses among them.
+        chosen = None
     offered = _Offered(found, slots, reading)
     pinned = reading.pinned if reading is not None and not reading.only else ()
     use_case = AnswerQuestion(
@@ -138,11 +197,68 @@ def ask(
         **({"on_step": on_step} if on_step else {}),
         **options,
     )
-    answer = use_case.answer(question)
+    if opening is None:
+        answer = use_case.answer(question)
+    else:
+        answer = _opened(opening, use_case.answer(f"{question}\n\n{told(opening)}"))
     note = noted[-1].note if noted else (reading.note if reading else None)
     complete = bool(noted) and noted[-1].complete
     reasons = offered.reasons_of(answer, pinned)
     return replace(answer, note=note, complete=complete, reasons=reasons)
+
+
+def _held(
+    typed: str, reading: "Reading | None", contents: CountContents | None
+) -> Contents | None:
+    """Return what the tree holds for a question about all of it, or None.
+
+    An answer from chunks that were read before is no new overview. A
+    server that does not say what it holds leaves the answer to the search.
+    """
+    if contents is None or not asks_for_overview(typed):
+        return None
+    if reading is not None and reading.only:
+        return None
+    try:
+        return contents(typed)
+    except (ChunkSourceError, OSError) as exc:
+        log.warning("Cannot say what each part of the tree holds: %s", exc)
+        return None
+
+
+def _pages_first(
+    pages: Callable[[], Sequence[Match]],
+    search: Callable[[str], Sequence[Match]],
+    slots: dict[Chunk, str],
+) -> Callable[[str], Sequence[Match]]:
+    """Return a search whose first call gives *pages*, with their slot in *slots*.
+
+    Its later calls are the follow-up searches the model asks for.
+    """
+    first = [True]
+
+    def found(text: str) -> Sequence[Match]:
+        if not first[0]:
+            return search(text)
+        first[0] = False
+        matches = pages()
+        slots.update((match.chunk, FRONT_PAGE) for match in matches)
+        return matches
+
+    return found
+
+
+def _opened(opening: AnswerBlock, answer: Answer) -> Answer:
+    """Return *answer* with *opening*, the table of ish, as its first block.
+
+    The table answers the question by itself, so the answer is covered
+    also when the model found nothing. Claims with no layout become a
+    block, because an answer with a block shows its blocks alone.
+    """
+    blocks = answer.blocks
+    if answer.parts and not blocks:
+        blocks = (AnswerBlock("prose", parts=answer.parts),)
+    return replace(answer, covered=True, blocks=(opening, *blocks))
 
 
 class _Offered:

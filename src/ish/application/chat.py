@@ -34,8 +34,15 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ish.application.answer import READ_BEFORE, Answer, Reason, SourceNumbers
+from ish.application.answer import (
+    READ_BEFORE,
+    Answer,
+    AnswerBlock,
+    Reason,
+    SourceNumbers,
+)
 from ish.application.filters import Filters, parse_query, parse_under
+from ish.application.overview import asks_for_overview
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ranking import fuse_rankings
@@ -137,6 +144,11 @@ class Reading:
     chat: str = field(default="", compare=False)
     # The handle by which a person ends the answer, or None.
     stop: Stop | None = field(default=None, compare=False)
+    # The words that a person typed, with no history above them. A query can
+    # be the words of a model. Empty for an answer to no new question.
+    question: str = field(default="", compare=False)
+    # The table that opened the last answer, for a full answer in its place.
+    table: AnswerBlock | None = field(default=None, compare=False)
 
     def narrowed(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the filters *given* with each filter of the chat in its place.
@@ -602,6 +614,7 @@ class Chat:
             model=steering.model,
             pinned=steering.pins,
             stop=stop,
+            question=question,
             **self._same(session),
         )
         answer = self._ask(asked, reading, self.brief)
@@ -675,8 +688,9 @@ class Chat:
         """Write the full answer of the last question, from what it read.
 
         Run no search and no rerank: the chunks are those the last answer
-        read. The full answer takes the place of the last turn, so the
-        history holds the longer text. Raise ``LookupError`` before the
+        read. Keep the table of the whole tree that opened it. The full
+        answer takes the place of the last turn, so the history holds the
+        longer text. Raise ``LookupError`` before the
         first answer, with a text that says how to go on when the chat
         goes on with a kept chat.
         """
@@ -691,6 +705,7 @@ class Chat:
             note=note,
             model=(steering or self._steering).model,
             stop=stop,
+            table=last.answer.own,
             **self._same(self._session),
         )
         with self._until_kept(stop):
@@ -728,7 +743,12 @@ class Chat:
         Cut the question before it to the room that *question* leaves in
         the longest query a server takes. The server then refuses only a
         question that is too long by itself.
+
+        A question about the whole tree names its subject, so search for it
+        as it is and ask no model.
         """
+        if asks_for_overview(question):
+            return (question,)
         room = max(MAX_QUERY_CHARS - len(question) - 1, 0)
         joined = (question, f"{turns[-1].question[:room]} {question}".strip())
         if self._write_query is None:

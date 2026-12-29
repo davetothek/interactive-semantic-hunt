@@ -25,6 +25,7 @@ import re
 import threading
 import time
 import weakref
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import replace
@@ -114,6 +115,7 @@ if TYPE_CHECKING:
     from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.asking import Fetched
     from ish.application.chat import Reading, Turn
+    from ish.application.overview import Contents
     from ish.application.ports.chunk_source import Sources
     from ish.application.ports.language_model import LanguageModel
     from ish.interfaces.copies import Opening
@@ -1841,6 +1843,9 @@ class Ish:
 
         Give *on_block* each block of the answer as the model writes it,
         when the backend streams, so a terminal can show it at once.
+
+        A question about the tree itself opens with a table of its parts,
+        as ``_contents()`` counts them.
         """
         from ish.application.asking import Fetched, ask
 
@@ -1856,7 +1861,9 @@ class Ish:
         )
         read = self._reader_for_answers()
 
-        def fetch(text: str, kinds: Sequence[str], count: int) -> "Fetched":
+        def fetch(
+            text: str, kinds: Sequence[str], count: int, *, under: str = under
+        ) -> "Fetched":
             matches = self.search(
                 text, count, lang=lang, under=under, type=kinds, label=label
             )
@@ -1869,6 +1876,9 @@ class Ish:
             read=read,
             prefetch=read.prefetch,
             lookup=self.cited_lines,
+            contents=lambda typed: self._contents(
+                typed, lang=lang, under=under, type=type, label=label
+            ),
             **answer_parts(
                 self.settings,
                 model,
@@ -2503,10 +2513,25 @@ class Ish:
             raise ValueError(
                 f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
             )
-        # A count says what the tree holds, the hidden types too.
+        chunks = self._to_count(self.filters_of(query, **narrowing), fill=fill)
+        if kind == "sources":
+            entries = self._sources_listed(chunks)
+        elif kind == "labels":
+            entries = self._labels_listed(chunks)
+        else:
+            entries = self._types_listed(chunks)
+        if query or any(narrowing.values()):
+            return [entry for entry in entries if entry["chunks"]]
+        return entries
+
+    def _to_count(self, filters: Filters, *, fill: bool) -> list[Chunk]:
+        """Return each chunk that *filters* allow, for a count of what the tree holds.
+
+        A count holds the hidden types too. *fill* is that of ``_counted()``.
+        """
         keep = bootstrap.build_result_filter(
             self.settings,
-            self.filters_of(query, **narrowing),
+            filters,
             self._words,
             self.files,
             root=self.path,
@@ -2517,15 +2542,58 @@ class Ish:
         chunks = self._use_case.all_chunks(keep)
         if fill:
             self.used()
-        if kind == "sources":
-            entries = self._sources_listed(chunks)
-        elif kind == "labels":
-            entries = self._labels_listed(chunks)
-        else:
-            entries = self._types_listed(chunks)
-        if query or any(narrowing.values()):
-            return [entry for entry in entries if entry["chunks"]]
-        return entries
+        return chunks
+
+    def _contents(self, typed: str, **narrowing: Any) -> "Contents":
+        """Return what the index of this tree holds, for a question about all of it.
+
+        Count each chunk in one part: in the source that names its file, or
+        else in its folder at the top of this tree. In a source, the parts
+        are the folders below this path. Name a source with no chunk too, as
+        ``listing()`` does, but not when a filter or this path leaves it out.
+        *typed* holds the filters that a person wrote in the question.
+        """
+        from ish.application.overview import Contents, Part, folders_of
+
+        filters = self.filters_of(typed, **narrowing)
+        counts = Counter(chunk.path for chunk in self._to_count(filters, fill=True))
+        trees = bootstrap.named_sources(self.settings)
+        # A name inside another name is the longer one.
+        names = sorted((tree.name for tree in trees), key=len, reverse=True)
+        here = self.files.name_of(self.path)
+        in_sources: Counter[str] = Counter()
+        in_tree: dict[Path, int] = {}
+        for path, count in counts.items():
+            name = self.files.name_of(path) or ""
+            source = next((n for n in names if name.startswith(f"{n}/")), None)
+            if source is None or (here and path.is_relative_to(self.path)):
+                in_tree[path] = count
+            else:
+                in_sources[source] += count
+        root = "" if here is None else f"/{here}"
+        folders, other = folders_of(in_tree, self.path, root)
+        whole = self._given.federate and not filters and not self._on_a_server
+        abouts = parse_texts(self.settings.source_about)
+        return Contents(
+            about=self.settings.about,
+            sources=tuple(
+                Part(
+                    tree.name,
+                    in_sources[tree.name],
+                    abouts.get(tree.name, ""),
+                    tuple(tree.labels),
+                    f"/{tree.name}",
+                )
+                for tree in trees
+                if in_sources[tree.name]
+                or (whole and self.files.root_of(tree.name) is not None)
+            ),
+            folders=folders,
+            other=other,
+            root=root,
+            under=filters.under,
+            narrowed=bool(filters),
+        )
 
     def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
         """Return each source of the configuration, with the chunks it holds."""

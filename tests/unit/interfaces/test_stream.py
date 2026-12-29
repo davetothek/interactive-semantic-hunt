@@ -72,6 +72,28 @@ def test_what_streams_and_the_rest_are_the_whole_answer(footnotes, streamed) -> 
     assert screen.text + rest == whole
 
 
+PARTS = AnswerBlock(
+    "table",
+    parts=(AnswerPart("All of the team."),),
+    columns=("Part", "Chunks"),
+    rows=(AnswerRow(("`docs`", "80")),),
+    own=True,
+)
+
+
+@pytest.mark.parametrize("rest", [(), (SUMMARY,), (SUMMARY, STEPS)])
+def test_the_table_of_ish_streams_first_and_the_answer_goes_on(rest) -> None:
+    """The table shows at once, and what the model adds is no other answer."""
+    answer = _answer(PARTS, *rest)
+    screen = Screen()
+    stream = StreamedAnswer(QUESTION, link, write=screen)
+    stream.block(PARTS)
+    assert "| `docs` | 80     |" in screen.text
+    ending = stream.rest(answer)
+    assert CHANGED not in ending
+    assert screen.text + ending == answer_text(answer, QUESTION, link)[0]
+
+
 def test_an_answer_that_does_not_start_with_what_streamed_comes_whole() -> None:
     screen = Screen()
     stream = StreamedAnswer(QUESTION, link, write=screen)

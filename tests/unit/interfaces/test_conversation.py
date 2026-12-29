@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerBlock, AnswerPart, Reason
+from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow, Reason
 from ish.application.chat import Chat, NothingToRead, Reading
 from ish.application.files import Files
 from ish.application.filters import Filters
@@ -71,6 +71,7 @@ from ish.interfaces.conversation import (
 from ish.interfaces.copies import Opening
 from ish.interfaces.plain import plain
 from ish.interfaces.python.session import Reach, Reread
+from ish.interfaces.stream import CHANGED
 from ish.settings import Settings
 from tests.unit.interfaces import copy_rule
 
@@ -1134,3 +1135,58 @@ class TestAnEmptyChat:
             "Where does the program start?",
             "How do I run the tests?",
         )
+
+
+class TestTheTableOfAWholeTree:
+    """A window shows the parts of a tree that ish counted, in each form."""
+
+    TABLE = AnswerBlock(
+        "table",
+        columns=("Part", "Chunks"),
+        rows=(AnswerRow(("`docs/`", "80")),),
+        own=True,
+    )
+    SHOWN = "| Part    | Chunks |\n|---------|--------|\n| `docs/` | 80     |"
+
+    class Whole(Session):
+        """Open each answer with the table, as ``asking.ask()`` does."""
+
+        def ask(self, question: str, *, on_block=None, reading=None, **kw) -> Answer:
+            if on_block is not None:
+                on_block(TestTheTableOfAWholeTree.TABLE)
+            answer = super().ask(question, reading=reading, **kw)
+            said = AnswerBlock("prose", parts=answer.parts)
+            blocks = (TestTheTableOfAWholeTree.TABLE, said)
+            return replace(answer, blocks=blocks)
+
+    def _conversation(self) -> Conversation:
+        return Conversation(self.Whole(), brief=True)
+
+    def test_a_short_reply_opens_with_it(self) -> None:
+        shown: list[str] = []
+        reply = self._conversation().reply(
+            "What does this tree do?", write=shown.append
+        )
+        assert reply.text == f"{self.SHOWN}\n\nThe watchdog resets the board. [1]"
+        assert reply.cited == [WATCHDOG]
+        assert shown == []
+
+    def test_the_full_reply_streams_it_and_goes_on(self) -> None:
+        conversation = self._conversation()
+        conversation.reply("What does this tree do?")
+        shown: list[str] = []
+        reply = conversation.more(write=shown.append)
+        assert any(self.SHOWN in text for text in shown)
+        assert shown[-1] in reply.text
+        assert reply.text.count("| `docs/` | 80     |") == 1
+        assert CHANGED not in reply.text
+        assert reply.text.rstrip().endswith("The watchdog resets the board. [1]")
+
+    def test_a_kept_chat_holds_it_and_the_history_does_not(self) -> None:
+        conversation = self._conversation()
+        reply = conversation.reply("What does this tree do?")
+        assert self.SHOWN in reply.markdown
+        conversation.reply("and the watchdog?")
+        asked, _given = conversation.session.asked[-1]
+        assert "The watchdog resets the board." in asked
+        assert "`docs/`" not in asked

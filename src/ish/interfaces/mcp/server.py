@@ -51,11 +51,11 @@ from ish.interfaces.format import (
     answer_usage,
     credit_lines,
     display_path,
+    flat_text,
     format_answer,
     format_brief,
     format_chat,
     layout_data,
-    number_citations,
     quotes_by_chunk,
     render,
     result_summaries,
@@ -2302,7 +2302,7 @@ def answer_data(
         reply["answer"] = format_brief(answer)
         return reply
     if answer.covered:
-        text, cited = number_citations(answer)
+        text, cited = flat_text(answer)
         layout, _ = layout_data(answer)
         terms, cited = terms_data(answer, cited)
         quoted = quotes_by_chunk(answer)

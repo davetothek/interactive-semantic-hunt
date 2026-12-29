@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerPart, Reason
+from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow, Reason
 from ish.application.chat import (
     CHARS_PER_TOKEN,
     HISTORY_HEADING,
+    NO_CLAIM,
     NOT_COVERED,
     Chat,
     Models,
@@ -1120,3 +1121,45 @@ class TestTitleOf:
 
     def test_a_model_that_fails_writes_no_title(self) -> None:
         assert title_of(Titler(fails=True), self._turn()) == ""
+
+
+OVERVIEW = "What does this tree do?"
+TABLE = AnswerBlock("table", rows=(AnswerRow(("`docs`", "80")),), own=True)
+
+
+class TestAQuestionAboutTheWholeTree:
+    """The history above a question hid that it asks about the tree itself."""
+
+    def test_the_reading_holds_the_words_that_a_person_typed(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked)
+        chat.ask("why")
+        chat.ask(f"  {OVERVIEW} ")
+        text, reading, _brief = asked.calls[1]
+        assert text.startswith(HISTORY_HEADING)
+        assert reading.question == OVERVIEW
+
+    def test_no_model_writes_a_query_for_it(self) -> None:
+        """The question names its subject, and an overview runs no such query."""
+
+        def write(question: str, history: str) -> str:
+            raise AssertionError("a model wrote a query")
+
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked, write_query=write)
+        chat.ask("why")
+        assert chat.ask(OVERVIEW).searched == (OVERVIEW,)
+
+    def test_more_carries_the_table_of_the_last_answer(self) -> None:
+        brief = replace(_answer("Short.", WATCHDOG), blocks=(TABLE,))
+        asked = Asked(brief, _answer("Long.", WATCHDOG))
+        chat = Chat(asked)
+        chat.ask(OVERVIEW)
+        chat.more()
+        reading = asked.calls[1][1]
+        assert (reading.only, reading.table) == ((WATCHDOG,), TABLE)
+
+    def test_the_history_holds_the_cited_claims_and_no_table(self) -> None:
+        answer = replace(_answer("It holds pages.", WATCHDOG), blocks=(TABLE,))
+        assert said(answer) == "It holds pages."
+        assert said(replace(answer, parts=())) == NO_CLAIM

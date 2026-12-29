@@ -229,6 +229,44 @@ source is a link that opens the file at its lines:
    tests/
 ```
 
+### Ask what a tree holds
+
+A question about the tree as a whole, such as "what does this tree do" or
+"give me an overview of this repository", gets a table first. ish writes
+it from the index, not a model, so it names every part:
+
+```markdown
+# What does this tree do?
+
+What the team knows of the board.
+
+| Part        | What it holds                    | Chunks |
+|-------------|----------------------------------|--------|
+| `ish-wiki`  | The pages of the team.           | 1,204  |
+| `docs`      | The specifications of the board. | 8,310  |
+| `firmware`  | The code that runs on the board. | 20,117 |
+| other files |                                  | 12     |
+
+**Short answer:** The wiki explains how the team works. [^1] The docs
+specify each block of the board. [^2]
+```
+
+A part is a named source, or a folder at the top of the tree. The table
+names the 12 largest folders, and its last row counts the others. The
+sentence above it is `about` in the config file of the tree, and the
+sentence of a source is `about` in its `[[sources]]` table. A server with
+no named source shows its types.
+
+Below the table, a model says what each part is for. It reads the front
+page of each part: a README, an index page, or the Home page of a wiki. It
+reads at most 12 parts, and it cites each page. When it finds nothing, the
+table is the answer.
+
+With a filter, such as `type:doc` or `under:docs/`, the table shows only
+the parts that hold a match, under the heading "Chunks that match". ish
+knows such a question by its English words. A question about one thing in
+the tree gets an ordinary answer.
+
 ### Check each claim
 
 Each claim of an answer carries the words of a source it rests on. With
@@ -404,7 +442,8 @@ ish ask --brief "how long is the watchdog period while streaming" docs/
 ```
 
 Ask again without `--brief` for the sources. A brief answer costs about a
-third of the output tokens and half the time.
+third of the output tokens and half the time. The table of
+[a whole tree](#ask-what-a-tree-holds) stays above a brief answer.
 
 ### Act on an answer
 
@@ -848,8 +887,9 @@ The slot of `/why` says what offered a source to the answer: `doc`,
 `test`, or `code` for the best of that type, `overall` for the best of
 every type, `pinned`, `cited before` for a source of the last answer
 that no search found now, `follow-up search`, `read before` for a
-source that `/more` read again, or `looked up` for lines the model
-read in a file by their path. `chosen by` names the rerank model only
+source that `/more` read again, `looked up` for lines the model
+read in a file by their path, or `front page` for the README of a part of
+[a whole tree](#ask-what-a-tree-holds). `chosen by` names the rerank model only
 for a source it chose. A source it passed over, which a follow-up
 search found again, shows the slot and the score of that search. A
 rerank model gives no reason for its choice, so `/why` says so, and
