@@ -31,6 +31,7 @@ local BORROWED = {
   { 'IshMatchNumber', 'Normal', true },
   { 'IshHitNumber', 'IshLocal', true },
   { 'IshServerHitNumber', 'IshServer', true },
+  { 'IshKey', 'IshLocal', true },
   { 'IshQuiet', 'Comment', false },
   { 'IshTrack', 'NonText', false },
 }

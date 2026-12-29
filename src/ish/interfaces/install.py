@@ -37,6 +37,7 @@ NVIM_MODULES = (
     "ish_link.lua",
     "ish_ask.lua",
     "ish_mark.lua",
+    "ish_look.lua",
     "ish_commands.lua",
 )
 

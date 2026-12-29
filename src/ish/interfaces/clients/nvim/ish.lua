@@ -12,6 +12,7 @@ local _internal = {}
 
 -- Loading it defines the highlight groups before the first list opens.
 local mark = require('utils.ish_mark')
+local look = require('utils.ish_look')
 
 local function root()
   local found = vim.fs.find('.git', { upward = true, path = vim.uv.cwd() })[1]
@@ -101,7 +102,7 @@ local KIND_CELLS, SERVER_CELLS, BAR_CELLS = 3, 6, 5
 local NAME_SHARE, NAME_CELLS, PLACE_CELLS, PLACE_LEAST = 2 / 5, 20, 14, 4
 -- The cells that fzf takes from a row for its pointer, its marker, and its
 -- scrollbar, and the width of a list whose window is not known.
-local FZF_CELLS, LIST_CELLS = 4, 50
+local LIST_CELLS = 50
 
 local function identity(text)
   return text
@@ -392,7 +393,7 @@ local function rows_of(lines, listed, far, paint, options)
   end
   local ok, window = pcall(function() return require('fzf-lua').utils.fzf_winobj().fzf_winid end)
   local known = ok and window and vim.api.nvim_win_is_valid(window)
-  local columns = columns_of(results, known and vim.api.nvim_win_get_width(window) - FZF_CELLS or LIST_CELLS)
+  local columns = columns_of(results, known and vim.api.nvim_win_get_width(window) - look.FZF_CELLS or LIST_CELLS)
   local rows = {}
   for index, line in ipairs(lines) do
     table.insert(rows, row(line, listed[index] or nil, paint,
@@ -419,6 +420,10 @@ local function painters()
     dim = hl('IshTrack'),
     server = hl('IshServer'),
     local_ = hl('IshLocal'),
+    quiet = hl('IshQuiet'),
+    key = hl('IshKey'),
+    good = hl('DiagnosticOk'),
+    warn = hl('DiagnosticWarn'),
   }
 end
 
@@ -876,6 +881,16 @@ end
 -- The keys of the list. They are the keys of the file actions of
 -- fzf-lua, and each reads the place from the table of the list.
 local function list_actions(opts)
+  -- The question needs no selection.
+  local function ask()
+    return {
+      fn = function(_, o)
+        local text = query_text(o and (o.last_query or o.query))
+        require('utils.ish_ask').ask(text ~= '' and text or nil, { cwd = opts.cwd })
+      end,
+      desc = 'ask',
+    }
+  end
   return {
     ['enter'] = only_results(function(kept)
       -- Several results go to the quickfix list, as in fzf-lua.
@@ -889,32 +904,11 @@ local function list_actions(opts)
     ['ctrl-t'] = only_results(function(kept) open_places(kept, 'tabedit') end, 'tab'),
     ['alt-q'] = only_results(function(kept) to_list(kept, false) end, 'quickfix'),
     ['alt-Q'] = only_results(function(kept) to_list(kept, true) end, 'location list'),
-    ['ctrl-y'] = only_results(copy_places, 'copy place'),
-    -- The question needs no selection.
-    ['alt-enter'] = {
-      fn = function(_, o)
-        local text = query_text(o and (o.last_query or o.query))
-        require('utils.ish_ask').ask(text ~= '' and text or nil, { cwd = opts.cwd })
-      end,
-      desc = 'ask',
-    },
+    -- A copy keeps the list open.
+    ['ctrl-y'] = vim.tbl_extend('force', only_results(copy_places, 'copy place'), { exec_silent = true }),
+    ['ctrl-l'] = ask(),
+    ['alt-enter'] = ask(),
   }
-end
-
--- The words that name the side a search reads.
-local function side_of(choice)
-  if choice.use_local and choice.use_remote then
-    return 'this machine + server'
-  end
-  return choice.use_remote and 'server' or 'this machine'
-end
-
--- The header of the list, in one line: the side, and the keys that
--- fzf-lua does not already show.
-local function header_of(choice, paint)
-  paint = paint or {}
-  local color = choice.use_remote and paint.server or paint.local_ or identity
-  return ('ish: %s | ctrl-y copy place | alt-enter ask'):format(color(side_of(choice)))
 end
 
 -- How often to ask what the index is doing, while it is doing it.
@@ -1002,7 +996,8 @@ end
 -- The index is brought up to date when the picker opens, not on every
 -- keystroke, and the results improve while it runs. Say so: a picker
 -- that quietly answers from yesterday's index is worse than a slow one.
-local function watch(server, path)
+-- *said* gets each answer of the server.
+local function watch(server, path, said)
   local timer = vim.uv.new_timer()
   local waited, told = 0, false
 
@@ -1042,6 +1037,9 @@ local function watch(server, path)
       if timer:is_closing() then
         return
       end
+      if said then
+        said(state)
+      end
       if state.refreshing then
         told = true
         show(state.refreshing)
@@ -1060,14 +1058,18 @@ end
 -- beside it when the word is still ambiguous. The text is a constant.
 -- The folder and the header reach the shell of fzf as the variables
 -- `NVIM_ISH_COMPLETE_DIR` and `NVIM_ISH_HEADER`, because a folder name that is
--- written into a bind can end the action and add another. The names do
+-- written into a bind can end the action and add another. The file that
+-- `NVIM_ISH_HEADER_FILE` names holds the header as it is now. The names do
 -- not start with `ISH_`, which ish reads as the name of an option.
 local COMPLETE_BIND = 'transform-query(ish-complete {q} "$NVIM_ISH_COMPLETE_DIR")'
-  .. '+transform-header(printf \'%s\\n\' "$NVIM_ISH_HEADER"; ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR")'
+  .. '+transform-header(cat "$NVIM_ISH_HEADER_FILE" 2>/dev/null || printf \'%s\\n\' "$NVIM_ISH_HEADER"; ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR")'
 
 local function complete_bind()
   return COMPLETE_BIND
 end
+
+-- What a machine with no fzf-lua is told.
+local NO_FZF = 'ish: the list needs the plugin fzf-lua, which is not on the runtime path'
 
 --- Search the whole project by meaning.
 ---
@@ -1085,7 +1087,7 @@ function M.search(opts)
   opts = opts or {}
   opts.cwd = opts.cwd or root()
   if not pcall(require, 'fzf-lua') then
-    vim.notify('ish: the list needs the plugin fzf-lua, which is not on the runtime path', vim.log.levels.ERROR)
+    vim.notify(NO_FZF, vim.log.levels.ERROR)
     return
   end
   local server = require('utils.ish_server')
@@ -1236,24 +1238,54 @@ local function run_ish(text, opts, paint, write_line, write)
 end
 _internal.run_ish = run_ish
 
+-- The list that opened last: `id`, `choice`, `opts`, and its `query`.
+local last = nil
+
 -- Open the picker on the servers that *choice* names.
 function M._pick(server, choice, opts)
+  local paint, taken = painters(), look.taken()
+  local header = look.follow(choice, paint, taken)
+  local follow = nil
   -- Look for changes now, once, rather than on every keystroke. The
   -- search runs against whatever is already stored and improves as the
   -- refresh lands. Only this tree is refreshed: a remote server has its
   -- own daemon.
   if choice.use_local and server.ensure() then
     server.refresh(opts.cwd)
-    watch(server, opts.cwd)
+    follow = watch(server, opts.cwd, header.know)
   end
 
   local tell = noter()
-  new_list(opts.cwd)
+  local list = new_list(opts.cwd)
+  last = { id = list.id, choice = choice, opts = opts, query = opts.query }
+  local this = last
+  local actions = {}
+  for key, action in pairs(list_actions(opts)) do
+    actions[key] = not taken[key] and action or nil
+  end
+  local copy = actions['ctrl-y'] and actions['ctrl-y'].fn
+  if copy then
+    actions['ctrl-y'].fn = only_results(function(kept, o)
+      copy(kept, o)
+      header.say(function(cells)
+        local place = place_of(kept[1])
+        return 'copied ' .. (#kept > 1 and #kept .. ' places' or placed(clean(place.path), place.line, cells - #'copied '))
+      end)
+    end).fn
+  end
+  local own = look.options(choice, ('ish%s❯ '):format(opts.scope and ' ' .. opts.scope or ''))
+  -- Tab finishes a filter word the way a shell does, and names the
+  -- choices when it cannot finish one. The values are not guessable:
+  -- `lang:` takes a parser name or an alias, `under:` takes a path.
+  -- With Tab taken, shift-Tab marks a row and goes to the next one.
+  local binds = {}
+  for key, bind in pairs({ ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down', [look.HEADER_KEY] = look.HEADER_BIND }) do
+    binds[key] = not taken[key] and bind or nil
+  end
   local fzf = require('fzf-lua')
-  local paint = painters()
-  local header = header_of(choice, paint)
   fzf.fzf_live(function(query)
     local text = query_text(query)
+    this.query = text
     if text == '' then
       return nil
     end
@@ -1278,36 +1310,73 @@ function M._pick(server, choice, opts)
       end)
     end
   end, {
-    prompt = opts.prompt or 'Semantic❯ ',
+    prompt = opts.prompt or own.prompt,
     query = opts.query,
-    header = header,
+    header = header.text,
+    -- `M.resume` finds the list by this number.
+    ish_list = list.id,
     previewer = {
       _ctor = function()
         return list_previewer(require('fzf-lua.previewer.builtin'))
       end,
     },
-    actions = list_actions(opts),
+    actions = actions,
+    fzf_colors = own.fzf_colors,
+    hls = own.hls,
     winopts = {
-      -- The shell of fzf reads these in the bind of Tab. Each time the
-      -- window opens sets them, and a list that fzf-lua resumes opens its
+      preview = own.preview,
+      -- The shell of fzf reads the folder in the bind of Tab. Each time the
+      -- window opens sets it, and a list that fzf-lua resumes opens its
       -- window again.
-      on_create = function()
+      on_create = function(event)
         vim.env.NVIM_ISH_COMPLETE_DIR = opts.cwd
-        vim.env.NVIM_ISH_HEADER = header
+        header.open(event)
+        if event and event.bufnr then
+          if not taken.f1 then
+            vim.keymap.set('t', '<F1>', function() look.show_keys(taken) end, { buffer = event.bufnr, nowait = true, desc = 'Show the keys' })
+          end
+          -- The watch of a refresh tells the state of a new list. Any other
+          -- list asks once.
+          local asked = choice.use_local and server or server.remote
+          if follow then
+            follow = nil
+          elseif not (choice.use_local and choice.use_remote) then
+            asked.status(choice.use_local and opts.cwd or nil, header.know)
+          end
+        end
+        look.hook('on_create')(event)
       end,
       on_close = function()
         vim.env.NVIM_ISH_COMPLETE_DIR = nil
-        vim.env.NVIM_ISH_HEADER = nil
+        header.close()
+        look.hook('on_close')()
       end,
     },
     -- Several rows can be marked, and Enter sends them to the quickfix list.
-    fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1', ['--multi'] = true },
-    -- Tab finishes a filter word the way a shell does, and names the
-    -- choices when it cannot finish one. The values are not guessable:
-    -- `lang:` takes a parser name or an alias, `under:` takes a path.
-    -- With Tab taken, shift-Tab marks a row and goes to the next one.
-    keymap = { fzf = { ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down' } },
+    fzf_opts = vim.tbl_extend('force', own.fzf_opts, { ['--delimiter'] = '\\t', ['--with-nth'] = '1', ['--multi'] = true }),
+    -- fzf-lua shows a help of its own on F1.
+    keymap = { fzf = binds, builtin = not taken.f1 and { ['<F1>'] = false } or nil },
   })
+end
+
+--- Open the last list again, with its query. fzf-lua keeps the list until
+--- another list of fzf-lua opens. After that, the client searches again.
+function M.resume()
+  local ok, fzf = pcall(require, 'fzf-lua')
+  if not ok then
+    vim.notify(NO_FZF, vim.log.levels.ERROR)
+    return
+  end
+  if not last then
+    vim.notify('ish: no list to open again. ":Ish search" opens one.', vim.log.levels.WARN)
+    return
+  end
+  local found, config = pcall(require, 'fzf-lua.config')
+  local held = found and type(config) == 'table' and config.__resume_data
+  if held and held.opts and held.opts.ish_list == last.id and fzf.resume then
+    return fzf.resume()
+  end
+  return M._pick(require('utils.ish_server'), last.choice, vim.tbl_extend('force', last.opts, { query = last.query }))
 end
 
 --- Take the mark of the last result away.
@@ -1341,23 +1410,20 @@ end
 
 --- Search only the languages given, for example { 'cpp' }.
 function M.search_lang(languages, opts)
-  opts = vim.tbl_extend('force', opts or {}, { lang = languages })
-  opts.prompt = opts.prompt or ('Semantic[' .. table.concat(languages, ',') .. ']❯ ')
+  opts = vim.tbl_extend('force', opts or {}, { lang = languages, scope = table.concat(languages, ',') })
   return M.search(opts)
 end
 
 --- Search only the kinds given: code, doc, test, or config.
 function M.search_type(types, opts)
-  opts = vim.tbl_extend('force', opts or {}, { type = types })
-  opts.prompt = opts.prompt or ('Semantic[' .. table.concat(types, ',') .. ']❯ ')
+  opts = vim.tbl_extend('force', opts or {}, { type = types, scope = table.concat(types, ',') })
   return M.search(opts)
 end
 
 --- Search below the current file's directory.
 function M.search_here(opts)
   local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
-  opts = vim.tbl_extend('force', opts or {}, { cwd = dir ~= '' and dir or nil })
-  opts.prompt = opts.prompt or 'Semantic(here)❯ '
+  opts = vim.tbl_extend('force', opts or {}, { cwd = dir ~= '' and dir or nil, scope = 'here' })
   return M.search(opts)
 end
 
@@ -1408,7 +1474,7 @@ _internal.open_places = open_places
 _internal.to_list = to_list
 _internal.copy_places = copy_places
 _internal.list_actions = list_actions
-_internal.header_of = header_of
+_internal.header_of = look.header
 _internal.watch = watch
 _internal.complete_bind = complete_bind
 _internal.mark_remote = mark_remote

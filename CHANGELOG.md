@@ -12,9 +12,21 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - In Neovim, `ctrl+c` in the window of an answer stops an answer that you wait for. `q`
   closes the window.
+- In Neovim, `F1` in the list of results shows the keys of ish in a window. `F1`, `q`,
+  and `Esc` close it and give the list back.
+- In Neovim, `ctrl-l` in the list asks about the query, as `alt-enter` does.
 
 ### Changed
 
+- In Neovim, the list of results looks like the picker of the terminal. A row shows the
+  kind, the name, `path:line`, and a score bar. The header names the state of the index,
+  its chunks, the side, and the keys. The prompt is `ish❯`.
+- In Neovim, this machine is orange and a server is teal, as in each front end of ish,
+  on a light and on a dark background. The number of a line that holds a word of the
+  query has that color. Your own `IshLocal`, `IshServer`, and `IshHitNumber` win.
+- In Neovim, `ctrl-y` copies the place of a result and keeps the list open.
+- In Neovim, each option that you set for fzf-lua wins over the one of ish: a key, a
+  color, the prompt, and the preview. Before, the keys and the prompt of ish won.
 - The window draws the dark mode of the scheme `gruvbox` in its hard background
   everywhere: the page, the chat, the preview, and each card. A line divides them. The
   open chat in the list, the fields, and a block of code in an answer are one step
