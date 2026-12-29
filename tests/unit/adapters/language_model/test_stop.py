@@ -200,6 +200,21 @@ class TestClaudeCli:
         assert isinstance(asking.join(), Stopped)
         assert claude.is_gone()
 
+    def test_a_call_that_nobody_stops_gives_its_reply(self, tmp_path: Path) -> None:
+        """Each call of a window has a handle, and most end by themselves."""
+        said = {
+            "is_error": False,
+            "structured_output": {"query": "watchdog reset"},
+            "usage": {"input_tokens": 90, "output_tokens": 5},
+        }
+        command = tmp_path / "claude"
+        command.write_text(f"#!/bin/sh\ncat >/dev/null\necho '{json.dumps(said)}'\n")
+        command.chmod(0o755)
+        stop = Stop()
+        model = ClaudeCliLanguageModel("m", options=CallOptions(claude=str(command)))
+        assert model.query("and it?", "history", stop=stop).text == "watchdog reset"
+        assert not stop.stopped
+
     @pytest.mark.parametrize("on_block", [None, lambda block: None])
     def test_a_call_past_its_time_leaves_no_child(self, claude, on_block) -> None:
         """The child held the pipe open, so the call waited for its end."""

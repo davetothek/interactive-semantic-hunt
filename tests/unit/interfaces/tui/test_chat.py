@@ -1141,6 +1141,10 @@ class TestFollow:
                 # top, and the end is below the pane.
                 question = app.query(".question").exclude(".aside").last()
                 assert "question 3?" in str(question.render())
+                for _ in range(500):
+                    if question.region.y == messages.content_region.y:
+                        break
+                    await pilot.pause(0.02)
                 assert question.region.y == messages.content_region.y
                 assert 0 < messages.scroll_y < messages.max_scroll_y
                 # The person scrolls up, and a growing reply leaves them there.

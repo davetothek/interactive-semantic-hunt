@@ -293,6 +293,26 @@ class TestTheNextQuestion:
 
         run(app, body)
 
+    def test_a_retry_that_is_stopped_too_leaves_one_reply_to_replace(self) -> None:
+        session = Slow("The first block.", slow=2)
+        app = ChatApp(session)
+
+        async def body(pilot) -> None:
+            await working(pilot, session)
+            await pilot.press("escape")
+            await until(pilot, lambda: STOPPED in replies(app)[-1])
+            await working(pilot, session, "/retry")
+            await pilot.press("escape")
+            await until(pilot, lambda: STOPPED in replies(app)[-1])
+            assert len(replies(app)) == 2
+            app.query_one("#question", QuestionField).value = "/retry"
+            await pilot.press("enter")
+            await until(pilot, lambda: not app.answering)
+            assert len(replies(app)) == 1
+            assert "resets the board" in replies(app)[0]
+
+        run(app, body)
+
     def test_a_stopped_more_keeps_the_last_answer(self) -> None:
         session = Slow(slow=0)
         app = ChatApp(session)
@@ -386,7 +406,7 @@ class TestAReplyFromItsFirstLine:
             session.text = LONG
             await ask(app, pilot, "second?", 2)
             await pilot.pause()
-            assert top_of(app, "second?") == 0
+            await until(pilot, lambda: top_of(app, "second?") == 0)
             assert 0 < top_of(app, "Line 0 of") < view(app).size.height
             assert view(app).scroll_y < view(app).max_scroll_y
 
@@ -399,13 +419,13 @@ class TestAReplyFromItsFirstLine:
         async def body(pilot) -> None:
             await working(pilot, session)
             await pilot.pause()
-            assert top_of(app, "why?") == 0
+            await until(pilot, lambda: top_of(app, "why?") == 0)
             assert top_of(app, "A short start.") > 0
             assert view(app).scroll_y < view(app).max_scroll_y
             # The stop moves nothing that the person reads.
             await pilot.press("escape")
             await until(pilot, lambda: STOPPED in replies(app)[-1])
-            assert top_of(app, "why?") == 0
+            await until(pilot, lambda: top_of(app, "why?") == 0)
 
         run(app, body)
 
@@ -428,7 +448,7 @@ class TestAReplyFromItsFirstLine:
             await last.update(LONG)
             box.show_reply(question, second)
             await pilot.pause()
-            assert top_of(app, "question 2?") == 0
+            await until(pilot, lambda: top_of(app, "question 2?") == 0)
 
         run(app, body)
 
@@ -448,7 +468,7 @@ class TestAReplyFromItsFirstLine:
             session.text = LONG
             await ask(app, pilot, "and then?", 1)
             await pilot.pause()
-            assert top_of(app, "and then?") == 0
+            await until(pilot, lambda: top_of(app, "and then?") == 0)
 
         run(app, body)
 
@@ -459,9 +479,9 @@ class TestAReplyFromItsFirstLine:
         async def body(pilot) -> None:
             for n in range(12):
                 await ask(app, pilot, f"question {n}?", n + 1)
-            await pilot.pause()
+            await until(pilot, lambda: top_of(app, "question 11?") > 0)
             assert view(app).max_scroll_y > 0
-            assert view(app).scroll_y == view(app).max_scroll_y
+            await until(pilot, lambda: view(app).scroll_y == view(app).max_scroll_y)
 
         run(app, body)
 
@@ -474,8 +494,10 @@ class TestAReplyFromItsFirstLine:
             asked = "\n".join(f"log line {n}" for n in range(40))
             await ask(app, pilot, asked, 1)
             await pilot.pause()
-            reply = app.query(Markdown).last().region.y - view(app).content_region.y
-            assert reply == view(app).size.height // 3
+            box = view(app)
+            reply = app.query(Markdown).last()
+            third = box.size.height // 3
+            await until(pilot, lambda: reply.region.y - box.content_region.y == third)
 
         run(app, body)
 
@@ -499,7 +521,7 @@ class TestAReplyFromItsFirstLine:
             await pilot.press("enter")
             await pilot.pause()
             view(app).scroll_to(y=2, animate=False)
-            await pilot.pause()
+            await until(pilot, lambda: view(app).scroll_y == 2)
             gate.set()
             await until(pilot, lambda: not app.answering)
             assert view(app).scroll_y == 2
@@ -517,7 +539,7 @@ class TestAReplyFromItsFirstLine:
             app.query_one("#question", QuestionField).value = "/retry"
             await pilot.press("enter")
             await until(pilot, lambda: not app.answering and len(replies(app)) == 1)
-            assert top_of(app, "why?") == 0
+            await until(pilot, lambda: top_of(app, "why?") == 0)
 
         run(app, body)
 
@@ -532,9 +554,10 @@ class TestAReplyFromItsFirstLine:
             app.action_bottom()
             await pilot.pause()
             last = app.query(Markdown).last()
+            before = view(app).max_scroll_y
             await last.update(last.source + "\n\nMore text." * 10)
-            await pilot.pause()
-            assert view(app).scroll_y == view(app).max_scroll_y
+            await until(pilot, lambda: view(app).max_scroll_y > before)
+            await until(pilot, lambda: view(app).scroll_y == view(app).max_scroll_y)
 
         run(app, body)
 
@@ -554,11 +577,11 @@ class TestPageKeys:
             assert app.focused is app.query_one("#question")
             page = view(app).size.height
             await pilot.press("pagedown")
-            assert view(app).scroll_y == page
+            await until(pilot, lambda: view(app).scroll_y == page)
             if settings is VIM:
                 await pilot.press("escape")
             await pilot.press("pageup")
-            assert view(app).scroll_y == 0
+            await until(pilot, lambda: view(app).scroll_y == 0)
 
         run(app, body)
 
@@ -577,7 +600,7 @@ class TestPageKeys:
             assert field.cursor_location[0] == 1
             assert view(app).scroll_y == 0
             await pilot.press("pagedown")
-            assert view(app).scroll_y > 0
+            await until(pilot, lambda: view(app).scroll_y > 0)
 
         run(app, body)
 
