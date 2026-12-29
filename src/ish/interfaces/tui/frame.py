@@ -86,11 +86,12 @@ WIDE = 120
 # its border, and the key bar.
 FRAME_ROWS = 5
 
-# The style of a box, a field, the status line, and the key bar.
+# The style of a box, a field, the status line, and the key bar. The rule
+# of Screen also reaches each box over the window, and it wins over the style
+# of the box. So it sets no background, which would hide the window.
 FRAME_CSS = """
 Screen {
     layout: vertical;
-    background: $background;
 }
 /* A theme of Textual selects with a half-clear tint, on which a color of
    code can vanish. Draw a selected text in one color. An ANSI theme has a
@@ -478,6 +479,11 @@ class Framed[R](App[R]):
     # Textual binds ctrl+p to its command palette, which shadows the
     # fzf-style "previous result" key and adds nothing here.
     ENABLE_COMMAND_PALETTE = False
+
+    # The class that Textual styles a window behind a box by. Under an ANSI
+    # theme it draws the text of the window dim, because a veil cannot mix a
+    # color of the terminal.
+    SUSPENDED_SCREEN_CLASS = "-screen-suspended"
 
     BINDINGS: ClassVar = [
         # Textual keeps its own theme switcher on the command palette,

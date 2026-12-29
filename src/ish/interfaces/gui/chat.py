@@ -1038,7 +1038,7 @@ class ChatView:
         ):
             self._boxes[CHATS] = box
             with (
-                ui.button(on_click=self.new_chat)
+                ui.button(on_click=self.start_chat)
                 .props("outline no-caps")
                 .classes("ish-new-chat")
                 .mark("new-chat")
@@ -1172,7 +1172,7 @@ class ChatView:
                         on_change=lambda e: self.show_slash(e.value or ""),
                     )
                     .props(
-                        'borderless autogrow rows=1 aria-label="Question" '
+                        'borderless autogrow rows=1 autofocus aria-label="Question" '
                         "role=combobox aria-autocomplete=list aria-expanded=false "
                         f"aria-controls={self.slash_list.html_id}"
                     )
@@ -1186,7 +1186,7 @@ class ChatView:
                         "LIST", self.slash_list.html_id
                     ).replace("CHAT", self.messages.html_id),
                 )
-                self.question.on("keydown.ctrl.n.prevent", self.new_chat)
+                self.question.on("keydown.ctrl.n.prevent", self.start_chat)
                 self.question.on("keydown.f1.prevent", self.show_keys)
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
                     with ui.element("div").classes("ish-composer-filters"):
@@ -1490,7 +1490,7 @@ class ChatView:
         ui.notify(f"Deleted the chat: {kept.name}")
         await self.show_chats()
         # The row that had the focus is gone. The question takes it.
-        self.question.run_method("focus")
+        self.focus_question()
 
     def open_chat(self) -> StoredChat | None:
         """Return the kept chat that the view shows, or None."""
@@ -1610,7 +1610,7 @@ class ChatView:
         if send:
             self.show_slash("")
             return self.ask()
-        self.question.run_method("focus")
+        self.focus_question()
         return None
 
     def close_slash(self) -> None:
@@ -2410,7 +2410,7 @@ class ChatView:
         asked = quoted(text)
         before = (self.question.value or "").rstrip()
         self._write_question(f"{before}\n{asked}" if before else asked)
-        self.question.run_method("focus")
+        self.focus_question()
 
     # ------------------------------------------------------------------
     # Keys
@@ -2429,7 +2429,7 @@ class ChatView:
             return
         modifiers = event.modifiers
         if modifiers.ctrl and event.key.name == "n":
-            self.new_chat()
+            self.start_chat()
         elif event.key.name == "F1" or (
             event.key.name == "?" and not (modifiers.ctrl or modifiers.alt)
         ):
@@ -2449,14 +2449,15 @@ class ChatView:
     def open_kept(self, kept: StoredChat) -> None:
         """Go on with the chat *kept*, unless the view shows it already.
 
+        Either way the question takes the focus, for the next line.
+
         The chat the view shows keeps the text of each source of its
         answers. A resume of it would show its turns as kept, with no
         text, so a click on it moves the focus to the question alone.
         """
-        if self.conversation is not None and self.conversation.chat.id == kept.id:
-            self.question.run_method("focus")
-            return
-        self.resume(kept)
+        if self.conversation is None or self.conversation.chat.id != kept.id:
+            self.resume(kept)
+        self.focus_question()
 
     def resume(self, kept: StoredChat) -> None:
         """Show the turns of the chat *kept*, and go on with it.
@@ -2506,6 +2507,19 @@ class ChatView:
         self._draw_chats()
         self.follow(always=True)
         background_tasks.create(self._read_ahead(self._kept_round))
+
+    def focus_question(self) -> None:
+        """Give the question the focus, so the next key writes in it."""
+        self.question.run_method("focus")
+
+    def start_chat(self) -> None:
+        """Start a new chat, as a person asks for one, and give the question the focus.
+
+        ``new_chat()`` alone moves no focus. The window also calls it on
+        its own, while the person can type somewhere else.
+        """
+        self.new_chat()
+        self.focus_question()
 
     def new_chat(self) -> None:
         """Forget the chat so far, and clear its messages and its sources.

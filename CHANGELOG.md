@@ -50,6 +50,28 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   answer about the index could put it back until the next refresh.
 - In Neovim, you can mark several results in the list, with `shift-Tab` or `alt-a`, and
   `Enter` sends them to the quickfix list. The list took no mark.
+- In the picker and the chat of the terminal, the window shows dimmed behind the keys on
+  F1, the settings on F2, and each list. Before, the terminal went blank behind them.
+  Under `ansi-dark` and `ansi-light`, the text of the window goes dim, and its borders
+  and its marked row keep their colors.
+- `ish gui --browser` ends with one line when you press `ctrl+c` twice. The second press
+  wrote a traceback of the web server.
+- In the window, a search that fails clears the results of the query before, and says
+  why it failed in their place. A half-typed `under:` still keeps the results, now also
+  on the side of the server.
+- In the window and in the picker, a search says so when the index holds vectors of
+  another width than the model gives. Before, nothing showed. The picker ends with the
+  error, as for each other failure of a search on this machine.
+- In the picker, a half-typed `under:` shows no error of the server.
+- In the window, no empty strip stands above the views, and the status line no longer
+  covers the end of a view.
+- In view Trees of the window, a long message in the Daemon card wraps inside the card. It
+  ran into the card beside it.
+- In the window, the question field has the focus after a click on Chat, also while Chat
+  shows, after a click on a kept chat or on New chat, after `ctrl+n`, and after
+  `alt+Enter` in Search.
+- In the window, Read file shows a file of up to 2,000 lines whole, and scrolls to the
+  result. It left out each line more than 200 lines above the result.
 
 ## 0.31.0 - 2026-12-28
 
