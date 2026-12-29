@@ -91,7 +91,8 @@ another list. A result of this machine is relative to the folder of the
 search. [A result of a server](#a-result-of-a-server-in-neovim) opens from a
 private copy. The line and the column of a place stay between 1 and
 2,147,483,647. A file opens with the name that `:edit` gives, the jump list
-keeps the place that you leave, and a closed fold opens at the result. A
+keeps the place that you leave, and a closed fold opens at the result. The
+window shows the result from its first line, a few lines below the top. A
 file of CRLF line ends previews with no carriage return, and the preview
 marks the lines of the result as an opened file does. Without `ish-mcp`, the client
 runs `ish` in the folder of the search. It drops an absolute path and a name

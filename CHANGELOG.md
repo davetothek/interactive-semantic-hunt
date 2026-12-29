@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- In Neovim, a result that you open, and a source that `gf` opens from an answer, shows
+  from its first line, a few lines below the top of the window. The first line stood at
+  the bottom of the window, with the rest of the result below it.
+
 ## 0.31.0 - 2026-12-28
 
 ### Added

@@ -2697,5 +2697,71 @@ press('<Esc>')
 vim.fn.jobstop(child)
 end)()
 
+-- ---------------------------------------------------------------------
+-- A result shows from its first line, a few lines below the top. A second
+-- Neovim with a screen measures it, because one with no screen can put the
+-- cursor on the first line of each view.
+;(function()
+local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '--headless', '--embed' }, { rpc = true })
+vim.rpcrequest(child, 'nvim_ui_attach', 100, 30, vim.empty_dict())
+local function in_child(code, ...)
+  return vim.rpcrequest(child, 'nvim_exec_lua', code, { ... })
+end
+local folder = vim.fn.tempname()
+vim.fn.mkdir(folder, 'p')
+local function file_of(name, count, text)
+  local lines = {}
+  for number = 1, count do table.insert(lines, (text or 'line') .. ' ' .. number) end
+  vim.fn.writefile(lines, folder .. '/' .. name)
+  return folder .. '/' .. name
+end
+local long, short = file_of('long.txt', 200), file_of('short.txt', 5)
+local wide = file_of('wide.txt', 60, string.rep('word ', 50))
+in_child([[
+  links = dofile(... .. '/ish_link.lua')
+  -- The first line in view, the line of the cursor, and the last line in view.
+  function seen()
+    vim.cmd.redraw()
+    return { vim.fn.line('w0'), vim.fn.line('.'), vim.fn.line('w$') }
+  end
+]], here)
+-- Show the top of *path*, and open it at *line*.
+local function view(path, line, how)
+  return in_child([[
+    local path, line, how = ...
+    vim.cmd('silent! only')
+    vim.api.nvim_win_set_buf(0, vim.fn.bufadd(path))
+    vim.cmd('normal! gg')
+    vim.cmd.redraw()
+    links.open_local(path, { line = line, how = how })
+    return seen()
+  ]], path, line, how)
+end
+local height = vim.rpcrequest(child, 'nvim_win_get_height', 0)
+check('a result below the view shows from its first line', view(long, height + 1), { height - 2, height + 1, 2 * height - 3 })
+check('a result that is in view shows from its first line too', view(long, 10), { 7, 10, height + 6 })
+check('a result at the top keeps the top of the file', view(long, 2), { 1, 2, height })
+check('a result at the end shows no empty rows', view(long, 199), { 201 - height, 199, 200 })
+check('a short file shows whole', view(short, 4), { 1, 4, 5 })
+check('a split shows the result from its first line', view(long, 100, 'split')[1], 97)
+local wrapped = view(wide, 58)
+check('lines that wrap keep the end of the file in view', { wrapped[2], wrapped[3], wrapped[1] <= 58 }, { 58, 60, true })
+-- Each line takes three rows, so one line fills the space above.
+check('the first line of a result in a file that wraps is near the top', view(wide, 30)[1], 29)
+check('the window keeps the scrolloff of the session',
+  in_child("return vim.api.nvim_get_option_value('scrolloff', { scope = 'local', win = 0 })"), -1)
+view(long, 1)
+check('a link of an answer shows its source the same way', in_child('links.open_file(..., 100) return seen()', long)[1], 97)
+in_child([[
+  local path = ...
+  vim.schedule = function(fn) fn() end
+  vim.system = function(_, _, done) done({ code = 0, stdout = table.concat(vim.fn.readfile(path), '\n') }) end
+  links.open('http://docs.example.com/long.txt#L100')
+]], long)
+local there = in_child('return seen()')
+check('a file of a web server shows its source the same way', { there[1], there[2] }, { 97, 100 })
+vim.fn.jobstop(child)
+end)()
+
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end
