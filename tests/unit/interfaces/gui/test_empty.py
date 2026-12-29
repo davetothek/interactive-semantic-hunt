@@ -152,6 +152,18 @@ class TestNoResult:
 
         simulate(session, test, tmp_path, connect=lambda: remote)
 
+    def test_a_server_asks_for_a_word_beside_a_filter(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await read_the_server(user, window)
+            await window.search_view.search_now("type:doc")
+            assert said(window) == [
+                "The server lists nothing for a filter alone.",
+                "Type a word to search for.",
+            ]
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
     def test_a_tree_that_opens_shows_nothing_yet(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
@@ -449,6 +461,21 @@ class TestAnEmptyChat:
             with user:
                 window.chat_view.resume(kept)
             assert "Ask about tree" not in texts(window.chat_view.hello)
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_tree_that_loses_its_index_keeps_the_chat(self, tmp_path: Path) -> None:
+        turn = StoredTurn("why?", "It resets.", "It resets.")
+        kept = StoredChat("one", "/tree", 0.0, 0.0, (turn,))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await ready(window)
+            with user:
+                window.chat_view.resume(kept)
+                window.show_missing(MISSING)
+            assert window.chat_view.messages.visible
+            assert MISSING not in texts(window.chat_view.hello)
 
         simulate(FakeSession(), test, tmp_path)
 

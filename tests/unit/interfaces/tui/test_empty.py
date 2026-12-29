@@ -407,8 +407,9 @@ class TestASearchThatFails:
             await _until(lambda: names(app) == ["remote_reset"])
             count = count_of(app)
             asked = list(machine.server.requests)
+            before = app._generation
             field(app).value = "reset type:"
-            await _until(lambda: "type:" in field(app).value)
+            await _until(lambda: app._generation > before)
             await _idle(app)
             assert machine.server.requests == asked
             assert names(app) == ["remote_reset"]
