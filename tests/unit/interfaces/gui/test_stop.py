@@ -689,6 +689,26 @@ box.scrollHeight = 2000; reply(); out.push(box.at);
 """)
         assert found == [100, 632, 50]
 
+    def test_a_person_who_went_back_to_an_old_end_keeps_the_place(self) -> None:
+        """The page took the place where it last put the box for its own scroll."""
+        found = self._places("""
+box.scrollHeight = 1000; send();
+box.scrollHeight = 1100; size(); out.push(box.at);
+box.scrollTop = 400; box.scrollHeight = 1500;
+box.scrollTop = 500; box.scrollHeight = 1550; size(); out.push(box.at);
+""")
+        assert found == [500, 500]
+
+    def test_a_fast_reply_shows_from_a_question_sent_from_far_up(self) -> None:
+        """The person had left the end, and the question goes back to it."""
+        found = self._places("""
+box.scrollHeight = 3000; send(); box.scrollTop = 500; out.push(box.at);
+box.hears = [];
+asked.top = 3010; box.scrollHeight = 3040; send();
+box.scrollHeight = 3700; reply(); out.push(box.at);
+""")
+        assert found == [500, 3002]
+
     def test_a_chat_that_fits_scrolls_nothing(self) -> None:
         found = self._places("""
 box.scrollHeight = 600; send(); reply(); out.push(box.at);

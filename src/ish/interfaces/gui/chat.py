@@ -206,8 +206,9 @@ CODE_TAGS = frozenset({"code", "pre"})
 # question. It remembers that at each scroll, before a reply grows, because
 # growing text moves the end away and scrolls nothing. The browser tells of a
 # scroll at its next frame, when a fast reply can stand below the question. So a
-# box that is where this script put it is one that no person scrolled. A person
-# who goes to the end of a long answer follows the end from then on.
+# box that is where this script put it is one that no person scrolled, until a
+# person moves it. A person who goes to the end of a long answer, or who sends a
+# question, follows the end from then on.
 FOLLOW_SCRIPT = """
 requestAnimationFrame(() => {
   let e = getHtmlElement(ID);
@@ -225,12 +226,16 @@ requestAnimationFrame(() => {
     e.addEventListener("scroll", () => {
       const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
       const moved = !placed() && !at(e.dataset.ishPut);
+      if (moved) delete e.dataset.ishPut;
       e.dataset.ishFollow = away && moved ? "no" : "yes";
     });
   }
   if (!(ALWAYS || e.dataset.ishFollow === "yes")) return;
   const asked = ALWAYS ? null : getHtmlElement(ASKED);
-  if (ALWAYS) delete e.dataset.ishPlaced;
+  if (ALWAYS) {
+    e.dataset.ishFollow = "yes";
+    delete e.dataset.ishPlaced;
+  }
   if (e.dataset.ishPlaced !== undefined) {
     if (!placed()) put(e.scrollHeight);
     return;
