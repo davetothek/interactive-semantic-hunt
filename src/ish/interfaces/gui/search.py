@@ -41,7 +41,7 @@ from ish.interfaces.gui.keys import COPY_KEY, Entry, Rows, always, tip
 from ish.interfaces.gui.offer import IndexOffer
 from ish.interfaces.gui.palette import OPEN_HELP, OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
-from ish.interfaces.nothing import EMPTY_INDEX, Nothing, typing_filter, why_empty
+from ish.interfaces.nothing import EMPTY_INDEX, Nothing, to_search, why_empty
 from ish.interfaces.places import find, listed, needs_login, short_path
 from ish.interfaces.results import asks_about, group_by_file, kind_label, lines_of
 from ish.interfaces.vocabulary import (
@@ -267,12 +267,13 @@ def facet_label(kind: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Found:
-    """What a search gave: the results, how many there are, and their types.
+    """What a search of *query* gave: the results, how many, and their types.
 
     *why* says why there are none. *missing* is the text of a tree with no index,
     which no search reads.
     """
 
+    query: str
     results: list[Match]
     total: int = 0
     kinds: list[str] = field(default_factory=list)
@@ -337,8 +338,9 @@ class SearchView:
         self._shown_query = ""
         self.preview_shown = True
         self.empty_shown = False
-        # Whether the list shows an answer, which a half-typed filter keeps.
-        self._answered = False
+        # The query that the list answers, or None while it answers none. A
+        # half-typed filter keeps that answer.
+        self._answered: str | None = None
         # Each value that a filter of the tree takes, by the key of the filter.
         self._names: dict[str, Sequence[str]] = {}
         # What an open tree with no index shows in place of results.
@@ -643,20 +645,16 @@ class SearchView:
             generation = self._generation
         query = self.query_text(text)
         # A chip is a word that ended, so only the field holds a half-typed one.
-        half = text if self._answered else ""
+        open_word = bool(text[-1:].strip())
         if not home.stored and not home.remote_on:
             # The index is still opening and held nothing before. It
             # answers the query itself when it is ready.
-            return
-        words, typed = parse_query(query)
-        if refused(typed):
-            # A half-typed filter is not an error to report.
             return
         loop = asyncio.get_running_loop()
         began = time.perf_counter()
         try:
             found = await self._searcher.submit(
-                loop, self._find_if_current, generation, query, half
+                loop, self._find_if_current, generation, query, open_word
             )
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
@@ -671,16 +669,19 @@ class SearchView:
         if found is None or generation != self._generation:
             return
         took = round((time.perf_counter() - began) * 1000)
-        results, total = found.results, found.total
+        query, results, total = found.query, found.results, found.total
+        words, _typed = parse_query(query)
         remote = home.remote if home.remote_on else None
         if remote is None:
             home.show_missing(found.missing)
         if found.missing:
             self.show_missing()
+            self._answered = query
             home.show_found(found.missing)
             return
         if not query:
             self.show_empty()
+            self._answered = query
             if remote is not None:
                 # The place beside this text names the server, and the
                 # preview says to type. A count of a server is not at hand.
@@ -698,6 +699,7 @@ class SearchView:
             self.show_results(results, found.kinds, scored=bool(words))
         else:
             self.show_reason(found.why.text, found.why.step)
+        self._answered = query
         shown = len(results)
         if remote is not None:
             home.show_found(counted(shown, "result") if words else "")
@@ -705,12 +707,16 @@ class SearchView:
         said = counted(shown, "result") if words else f"{shown} of {total} chunks"
         home.show_found(f"{said}. {home.note}" if home.note else said)
 
-    def _find_if_current(self, generation: int, text: str, half: str) -> Found | None:
+    def _find_if_current(
+        self, generation: int, text: str, open_word: bool
+    ) -> Found | None:
         """Search or list, unless a later keystroke has replaced this query.
 
-        Return None too when *half*, the words of the field, end in a filter word
-        that is half typed. Read the type of each result here too, so the facets
-        cost the page nothing.
+        With *open_word*, a person can still type on the last word of *text*. While
+        that word is a half-typed filter, find what ``to_search()`` says. Return
+        None when the list shows that already, and for a filter that no search
+        takes, because a half-typed one is no error to report. Read the type of
+        each result here too, so the facets cost the page nothing.
         """
         home = self.home
         if generation != self._generation:
@@ -721,27 +727,32 @@ class SearchView:
             # Another program can build the index meanwhile, so ask again.
             reach = home.session.reach()
             if reach.empty:
-                return Found([], missing=str(reach.missing))
-        if typing_filter(half, self._offered):
+                return Found(text, [], missing=str(reach.missing))
+        typing = text if open_word else f"{text} "
+        wanted = to_search(typing, self._answered, self._offered)
+        if wanted is None:
+            return None
+        text = wanted.strip()
+        words, typed = parse_query(text)
+        if refused(typed):
             return None
         if not text:
             # An empty query lists nothing. It names the stored count.
-            return Found([], 0 if remote is not None else home.session.held())
+            return Found(text, [], 0 if remote is not None else home.session.held())
         # Read what is stored. The window refreshes the tree on a thread
         # of its own, so no search waits for the refresh.
-        words, typed = parse_query(text)
         found, total = find(
             source, text, home.limit, server=remote is not None, ranked=bool(words)
         )
         if found:
             kinds = [source.kind_of(chunk) for chunk, _score in found]
-            return Found(found, total, kinds)
+            return Found(text, found, total, kinds)
         if remote is not None and not words:
-            return Found([], why=WORDS_FIRST)
+            return Found(text, [], why=WORDS_FIRST)
         if remote is None and not home.session.held():
-            return Found([], why=Nothing(home.note or EMPTY_INDEX))
+            return Found(text, [], why=Nothing(home.note or EMPTY_INDEX))
         used = typed if remote is not None else home.session.filters_of(text)
-        return Found([], why=why_empty(text, used, self._offered))
+        return Found(text, [], why=why_empty(text, used, self._offered))
 
     def _offered(self, key: str) -> Sequence[str]:
         """Return each value of the filter *key*, read once.
@@ -792,7 +803,7 @@ class SearchView:
         self._rows = {}
         self.selected = -1
         self.empty_shown = empty_query
-        self._answered = True
+        self._answered = None
         self.facet_row.clear()
         self.facet_row.set_visibility(False)
         self._show_preview(None)
@@ -908,11 +919,11 @@ class SearchView:
         For a new side, keep the results until the next search replaces them.
         """
         self._names = {}
+        # What the list still shows is no answer of the new tree or side.
+        self._answered = None
         if tree:
             self._generation += 1
             self.show_results([], [], scored=False)
-            # No answer shows until the index of the new tree is open.
-            self._answered = False
 
     def show_results(
         self,
@@ -929,7 +940,6 @@ class SearchView:
             self._clear()
             return
         self.empty_shown = False
-        self._answered = True
         self.results = results
         self.kinds = kinds
         self._scored = scored

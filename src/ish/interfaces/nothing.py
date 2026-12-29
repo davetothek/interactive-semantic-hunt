@@ -35,7 +35,10 @@ def typing_filter(query: str, offered: Offered) -> bool:
     """Return True while the last word of *query* is a filter word half typed.
 
     A search of that word finds nothing or the wrong thing. A front end that
-    searches while a person types keeps the results it shows until then.
+    searches while a person types asks ``to_search()`` what to do then.
+
+    A folder needs no slash at its end. A folder above an offered one is whole
+    too, because the list for ``under`` can hold the lower one alone.
     """
     if not query or query[-1].isspace():
         return False
@@ -43,10 +46,40 @@ def typing_filter(query: str, offered: Offered) -> bool:
     if not colon or key not in FILTER_KEYS:
         return False
     typed = value.rpartition(",")[2].casefold()
+    names = [name.casefold() for name in offered(f"{key}:")] if typed else []
+    if key == "under":
+        typed = typed.strip("/")
+        names = [name.strip("/") for name in names]
+        if any(name.startswith(f"{typed}/") for name in names):
+            return False
     if not typed:
         return True
-    names = [name.casefold() for name in offered(f"{key}:")]
     return typed not in names and any(name.startswith(typed) for name in names)
+
+
+def to_search(query: str, shown: str | None, offered: Offered) -> str | None:
+    """Return the query to search for while a person types *query*.
+
+    Return None when the screen holds the right results. *shown* is the query
+    that they answer, or None while no answer shows.
+
+    A filter word half typed is no search. The answer of the words before it
+    stays, and so does the one of an earlier form of that word, such as ``typ``.
+    A key can end the search of those words before its answer shows. The screen
+    then answers another query, so return the words before the filter word.
+    """
+    if not typing_filter(query, offered):
+        return query
+    *before, last = query.split()
+    key, _colon, value = last.partition(":")
+    if shown is None:
+        # A part of a value can be wrong, and the reason then says so.
+        return query if value else " ".join(before)
+    seen = shown.split()
+    earlier = seen[-1].partition(":")[0] if seen else ""
+    if seen == before or (seen[:-1] == before and key.startswith(earlier)):
+        return None
+    return " ".join(before)
 
 
 def nothing_found(query: str, offered: Offered) -> Nothing:

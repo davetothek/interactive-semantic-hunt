@@ -190,6 +190,57 @@ class TestAHalfTypedFilter:
 
         simulate(session, test, tmp_path)
 
+    def test_a_search_that_still_runs_shows_its_answer(self, tmp_path: Path) -> None:
+        """The key ended the search, and the answer of an older query stayed."""
+        session = FakeSession()
+        find, begun, go_on = session.search, threading.Event(), threading.Event()
+
+        def slow(query: str, limit: int = 5) -> Any:
+            if query == "beta":
+                begun.set()
+                assert go_on.wait(THREAD_SECONDS)
+            return find(query, limit)
+
+        session.search = slow  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            view = window.search_view
+            view.query.set_value("beta")
+            await until(begun.is_set, "No search.", THREAD_SECONDS)
+            view.query.set_value("beta type:")
+            await asyncio.sleep(0)
+            go_on.set()
+            await until(lambda: labels(window) == ["beta"], "Older.", THREAD_SECONDS)
+            assert window.status.text == "1 result"
+
+        simulate(session, test, tmp_path)
+
+    def test_a_folder_needs_no_slash_at_its_end(self, tmp_path: Path) -> None:
+        session = FakeSession()
+        session.offers = {"under:": ["/docs/", "/src/"]}
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            await window.search_view.search_now("a under:/docs")
+            assert labels(window) == []
+            assert said(window)[0] == "No results for a with under:/docs."
+
+        simulate(session, test, tmp_path)
+
+    def test_the_other_side_keeps_no_answer_of_this_one(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            view = window.search_view
+            view.query.set_value("a type:")
+            await asyncio.sleep(0.05)
+            assert labels(window) == ["alpha", "beta"]
+            with user:
+                window.set_remote(True)
+            await until(lambda: labels(window) == [], "Local.", THREAD_SECONDS)
+
+        simulate(with_server(), test, tmp_path, connect=FakeRemote)
+
     def test_with_no_answer_on_the_screen_it_searches(self, tmp_path: Path) -> None:
         session = FakeSession()
 
@@ -397,6 +448,24 @@ class TestASearchThatFailed:
             session._fail_search = ""
             user.find(marker="try-again-search").click()
             await until(lambda: labels(window) == ["alpha"], "No try.", THREAD_SECONDS)
+
+        simulate(session, test, tmp_path)
+
+    def test_the_button_works_beside_a_filter_word_half_typed(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            view = window.search_view
+            session._fail_search = "no daemon"
+            view.query.set_value("beta type:")
+            await until(lambda: view.empty_box.visible, "No box.", THREAD_SECONDS)
+            assert said(window) == ["The search failed: no daemon", "Try again"]
+            session._fail_search = ""
+            user.find(marker="try-again-search").click()
+            await until(lambda: labels(window) == ["beta"], "No try.", THREAD_SECONDS)
 
         simulate(session, test, tmp_path)
 

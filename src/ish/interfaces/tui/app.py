@@ -21,7 +21,7 @@ from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish import programs
-from ish.application.filters import parse_query, refused
+from ish.application.filters import Filters, parse_query, refused
 from ish.application.freshness import command_in
 from ish.application.ports.embedder import EmbedderFailed
 from ish.application.preview import Around, shown_around
@@ -39,7 +39,7 @@ from ish.interfaces.format import (
     lexer_of,
     symbol_of,
 )
-from ish.interfaces.nothing import typing_filter, why_empty
+from ish.interfaces.nothing import to_search, why_empty
 from ish.interfaces.places import (
     NOTHING,
     Carried,
@@ -366,8 +366,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         )
         self._current_results: list[Match] = []
         self._all_chunks: list[Chunk] = []
-        # Whether the box shows an answer, which a filter word half typed keeps.
-        self._answered = False
+        # The query that the box answers, or None while it answers none, and the
+        # count of that answer.
+        self._answered: str | None = None
+        self._count = ""
         # Each value of a filter key, once the search thread read it.
         self._names: dict[str, Sequence[str]] = {}
         # What the session says of a tree with no index, or empty.
@@ -676,6 +678,14 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """Write *text*, the count and time of a search, on the query box."""
         self.query_one("#search-box").border_subtitle = Content(text)
 
+    def _answers(self, query: str | None, count: str) -> None:
+        """Keep that the box answers *query*, and show the *count* of the answer.
+
+        A box that says why a search failed answers no query, so give None.
+        """
+        self._answered, self._count = query, count
+        self._show_count(count)
+
     def _show_filters(self, described: str) -> None:
         """Show the filters the query sets beside it, or nothing for none."""
         chip = self.query_one("#filters", Static)
@@ -765,6 +775,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         chunks: Sequence[Chunk],
         described: str = "",
         empty: Content = NO_TEXT,
+        *,
+        query: str = "",
     ) -> None:
         """List the chunks the filters allow, one page at a time.
 
@@ -772,7 +784,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         than a reader can look through, and one widget for each costs
         seconds before the first keystroke: 11,543 chunks took 2.4 s.
         Say how many there are, so a short list is not read as the whole
-        index. *empty* says why no chunk passes the filters.
+        index. *empty* says why no chunk passes the filters of *query*.
         """
         shown = list(chunks[: self.limit])
         self._populate_results(
@@ -781,8 +793,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             empty=empty,
         )
         count = counted(len(chunks), "chunk")
-        self._show_count(
-            f"{len(shown):,} of {count}" if len(chunks) > len(shown) else count
+        self._answers(
+            query, f"{len(shown):,} of {count}" if len(chunks) > len(shown) else count
         )
         self._show_filters(described)
 
@@ -804,7 +816,6 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             box = self.query_one(PickList)
         except NoMatches:
             return
-        self._answered = True
         self._current_results = results
         self._scored = show_scores
         box.say(NO_TEXT if results else empty)
@@ -963,10 +974,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         # Filters may be written into the query, as `lang:cpp under:/src/`.
         # The session strips them before anything reaches the embedder;
         # this interface only needs to know whether words remain.
-        text, typed = parse_query(query)
-        # A filter of the settings is for a tree of this machine.
-        used = typed if self._server else self.session.filters_of(query)
-        described = used.describe()
+        described = self._filters_of(query).describe()
         self._show_filters(described)
 
         if not self._index_ready and not self._stored_ready:
@@ -977,15 +985,25 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
         self._generation += 1
         mine = self._generation
-        if self._server and self._half_typed(query):
+        if self._server:
+            # No name of a server is at hand, so this reads nothing and does
+            # not wait for the search that runs.
+            wanted = self._wanted_if_current(mine, query)
+        else:
+            wanted = await self._off_loop(self._wanted_if_current, mine, query)
+        if wanted is None:
+            # The search that this key ended can have changed the count.
+            self._show_count(self._count)
             return
+        query = wanted
+        text, _typed = parse_query(query)
         if self._server and not text:
             # A server lists nothing for filters alone.
             self._populate_results([], show_scores=False)
-            self._show_count("")
+            self._answers(query, "")
             self._say(self._type_to_search())
             return
-        if refused(used):
+        if refused(self._filters_of(query)):
             # A half-typed filter is not an error to report.
             if self._server:
                 self._show_count("")
@@ -999,7 +1017,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 chunks = await self._off_loop(self._listing_if_current, mine, query)
                 if chunks is not None:
                     empty = NO_TEXT if chunks else await self._why_empty(query)
-                    self._show_listing(chunks, described, empty)
+                    self._show_listing(chunks, described, empty, query=query)
                 return
 
             # Search off the event loop, so the interface keeps drawing.
@@ -1026,17 +1044,25 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         took = round((time.perf_counter() - started) * 1000)
         empty = NO_TEXT if results else await self._why_empty(query)
         self._populate_results(results, show_scores=True, empty=empty)
-        self._show_count(f"{counted(len(results), 'result')} · {took} ms")
+        self._answers(query, f"{counted(len(results), 'result')} · {took} ms")
 
     def _show_failure(self, failed: str) -> None:
         """Show why the search failed, in place of the results before it."""
         self._populate_results([], show_scores=False, empty=reason(failed, failed=True))
-        self._show_count("")
+        self._answers(None, "")
+
+    def _filters_of(self, query: str) -> Filters:
+        """Return the filters that a search of *query* applies.
+
+        A filter of the settings is for a tree of this machine.
+        """
+        if self._server:
+            return parse_query(query)[1]
+        return self.session.filters_of(query)
 
     async def _why_empty(self, query: str) -> Content:
         """Return why *query* found nothing, and the next step."""
-        _words, typed = parse_query(query)
-        used = typed if self._server else self.session.filters_of(query)
+        used = self._filters_of(query)
         why = await self._off_loop(why_empty, query, used, self._offered)
         return reason(why.text, why.step)
 
@@ -1052,16 +1078,18 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             self._names[key] = self.session.values(key)
         return self._names[key]
 
-    def _half_typed(self, query: str) -> bool:
-        """Return True when *query* ends in a filter word that is not complete yet.
-
-        The box then keeps the answer that it shows, so there must be one.
-        """
-        return self._answered and typing_filter(query, self._offered)
-
     def _off_loop(self, function, *arguments):
         """Run *function* on the search thread, keeping the interface live."""
         return self._searcher.submit(asyncio.get_running_loop(), function, *arguments)
+
+    def _wanted_if_current(self, generation: int, query: str) -> str | None:
+        """Return the query to search for, or None when the box answers *query*.
+
+        Return None too when a later keystroke has replaced this one.
+        """
+        if generation != self._generation:
+            return None
+        return to_search(query, self._answered, self._offered)
 
     def _search_if_current(self, generation: int, query: str) -> list[Match] | None:
         """Search, unless a later keystroke has already replaced this one.
@@ -1070,9 +1098,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         thread, so work queued for a query nobody wants any more would
         still be done, and the query that matters would wait behind it.
         Typing 14 characters ran 14 searches, all of them to the end.
-        Search for no filter word that is half typed.
         """
-        if generation != self._generation or self._half_typed(query):
+        if generation != self._generation:
             return None
         if self._server:
             found, _total = find(
@@ -1082,11 +1109,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         return list(self.session.search(query, self.limit))
 
     def _listing_if_current(self, generation: int, query: str) -> list[Chunk] | None:
-        """List the chunks, unless a later keystroke has replaced this.
-
-        List nothing for a filter word that is half typed.
-        """
-        if generation != self._generation or self._half_typed(query):
+        """List the chunks, unless a later keystroke has replaced this."""
+        if generation != self._generation:
             return None
         return self.session.chunks(query)
 

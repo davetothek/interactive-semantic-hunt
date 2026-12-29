@@ -7,6 +7,7 @@ from ish.interfaces.nothing import (
     EMPTY_INDEX,
     Nothing,
     nothing_found,
+    to_search,
     typing_filter,
     why_empty,
 )
@@ -25,6 +26,11 @@ def offered(key: str) -> list[str]:
 
 def unknown(_key: str) -> list[str]:
     return []
+
+
+def folders(_key: str) -> list[str]:
+    """Return the folders as a tree offers them, with a slash at each end."""
+    return ["/docs/", "/src/", "/tests/unit/"]
 
 
 class TestAFilterWordHalfTyped:
@@ -52,9 +58,65 @@ class TestAFilterWordHalfTyped:
     def test_any_other_text_is(self, query: str) -> None:
         assert not typing_filter(query, offered)
 
+    @pytest.mark.parametrize(
+        "value", ["/src", "src", "/src/", "src/", "/tests/unit", "/tests", "/src/ish"]
+    )
+    def test_a_folder_needs_no_slash_at_its_end(self, value: str) -> None:
+        """``under:/src`` never searched, because the offered name is ``/src/``."""
+        assert not typing_filter(f"x under:{value}", folders)
+
+    @pytest.mark.parametrize("value", ["/", "/s", "s", "/tests/un", "docs,/s"])
+    def test_the_start_of_a_folder_is_half_typed(self, value: str) -> None:
+        assert typing_filter(f"x under:{value}", folders)
+
     def test_a_key_alone_needs_no_names(self) -> None:
         assert typing_filter("type:", unknown)
         assert not typing_filter("type:c", unknown)
+
+
+class TestWhatToSearchFor:
+    """A half-typed filter dropped the search in flight, and an older answer stayed."""
+
+    @pytest.mark.parametrize(
+        ("query", "shown"),
+        [
+            # The answer of the words before the filter word is on the screen.
+            ("boot type:", "boot"),
+            ("boot  type:c", " boot "),
+            ("type:", ""),
+            # So is one that the word gave on its way.
+            ("boot type:", "boot type"),
+            ("boot type:c", "boot ty"),
+            ("boot type:c", "boot type:code"),
+        ],
+    )
+    def test_the_answer_of_the_query_before_stays(self, query: str, shown: str) -> None:
+        assert to_search(query, shown, offered) is None
+
+    @pytest.mark.parametrize(
+        ("query", "shown", "wanted"),
+        [
+            ("boot type:", "", "boot"),
+            ("boot type:c", "walrus", "boot"),
+            ("boot type:", "boot walrus", "boot"),
+            ("lang:cpp boot type:", "boot", "lang:cpp boot"),
+            ("type:", "walrus boot", ""),
+        ],
+    )
+    def test_the_words_before_it_take_the_place_of_another_answer(
+        self, query: str, shown: str, wanted: str
+    ) -> None:
+        assert to_search(query, shown, offered) == wanted
+
+    @pytest.mark.parametrize("query", ["", "boot", "boot type:code", "boot type:c "])
+    def test_any_other_query_is_searched_as_it_is(self, query: str) -> None:
+        assert to_search(query, "boot", offered) == query
+
+    def test_a_front_end_that_shows_nothing_yet_searches_the_whole(self) -> None:
+        assert to_search("boot type:c", None, offered) == "boot type:c"
+
+    def test_a_key_alone_is_no_word_to_search_for(self) -> None:
+        assert to_search("boot type:", None, offered) == "boot"
 
 
 class TestNothingFound:

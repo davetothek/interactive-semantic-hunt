@@ -1257,8 +1257,10 @@ helps:
 - A search that failed: the reason, in the color of an error, in place of
   the results of the query before. An embedder that does not answer is one.
 
-The results stay while you write a filter word, such as `type:co`. The
-picker searches again when the word is complete, or after a space.
+The results stay while you write a filter word, such as `type:co`. They
+answer the words before it. The picker searches again when the word is
+complete, or after a space. A folder needs no slash at its end, so
+`under:/src` is complete.
 
 Below 120 columns the results stand above the preview, and the list is
 flat. At 120 columns and more the two stand side by side, and the list
@@ -1903,8 +1905,8 @@ open, copy, or mark one of its results.
 
 When a search finds nothing, the list says why, and what helps below it: the
 filter to remove, or the value that names no language, type, or label. While you
-write a filter word such as `type:co`, the results stay and no search runs. A
-search that failed shows its reason there, with the button Try again.
+write a filter word such as `type:co`, the list keeps the results of the words
+before it. A search that failed shows its reason there, with the button Try again.
 
 In a tree with no index, the list shows the text of
 [A tree with no index](#a-tree-with-no-index) and the button Index this tree. The

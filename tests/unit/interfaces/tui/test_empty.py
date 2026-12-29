@@ -1,6 +1,8 @@
 """Verify that each empty screen of the picker and the chat says why, and what helps."""
 
 import asyncio
+import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -262,6 +264,100 @@ class TestAFilterWordHalfTyped:
         play(session, script)
 
 
+class Slow(Named):
+    """A tree whose searches each wait until the test lets them end."""
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.begun: list[str] = []
+        self.go_on = threading.Event()
+
+    def search(self, query: str, limit: int = 5) -> list[Match]:
+        self.begun.append(query)
+        assert self.go_on.wait(10)
+        return super().search(query, limit)
+
+
+class TestAFilterWordAfterASearchThatStillRuns:
+    """The key ended the search before it, and an older answer stayed for good."""
+
+    def test_the_answer_of_the_words_before_it_shows(self) -> None:
+        session = Slow()
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            assert names(app) == ["alpha", "beta"]
+            app.query_one(Input).value = "alpha"
+            await _until(lambda: session.begun == ["alpha"])
+            app.query_one(Input).value = "alpha type:"
+            await pilot.pause()
+            session.go_on.set()
+            await _idle(app)
+            assert names(app) == ["alpha"]
+            assert count_of(app).startswith("1 result · ")
+
+        play(session, script)
+
+    def test_a_server_shows_it_too_and_its_count(self, tmp_path: Path) -> None:
+        """The count said ``searching HOST`` for good."""
+        machine = Pickers(tmp_path, side="")
+
+        async def act(app: Any, pilot: Any) -> None:
+            field(app).value = "first"
+            await _until(lambda: names(app) == ["remote_reset"])
+            machine.server.found = chunk("remote_boot")
+            machine.server.answer.clear()
+            field(app).value = "reset"
+            await _until(lambda: machine.server.requests[-1] == "reset")
+            field(app).value = "reset type:"
+            await pilot.pause()
+            machine.server.answer.set()
+            await _idle(app)
+            assert names(app) == ["remote_boot"]
+            assert count_of(app).startswith("1 result · ")
+            app.exit()
+
+        machine.run(act)
+
+    def test_a_key_that_comes_back_to_the_answer_shows_its_count(
+        self, tmp_path: Path
+    ) -> None:
+        machine = Pickers(tmp_path, side="")
+
+        async def act(app: Any, pilot: Any) -> None:
+            field(app).value = "reset"
+            await _until(lambda: names(app) == ["remote_reset"])
+            count = count_of(app)
+            machine.server.answer.clear()
+            field(app).value = "reset type"
+            await _until(lambda: count_of(app).startswith("searching "))
+            field(app).value = "reset type:"
+            await _until(lambda: count_of(app) == count)
+            machine.server.answer.set()
+            await _idle(app)
+            assert machine.server.requests[-1] == "reset type"
+            app.exit()
+
+        machine.run(act)
+
+
+class TestAFolderWithNoSlashAtItsEnd:
+    def test_it_is_searched(self) -> None:
+        """The results of every folder stood beside the filter ``under: /src``."""
+        session = FakeSession()
+        session.values = lambda _key: ["/docs/", "/src/"]  # type: ignore[method-assign]
+        there = replace(chunk("alpha_guide"), path=Path("docs/a.py"))
+        session._chunks.append(there)
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, "alpha")
+            assert names(app) == ["alpha", "alpha_guide"]
+            await typed(pilot, "alpha under:/docs")
+            assert names(app) == ["alpha_guide"]
+            assert session.queries == ["alpha", "alpha"]
+
+        play(session, script)
+
+
 class TestATreeWithNoIndex:
     def missing(self, script: Any, text: str = MISSING, **options: Any) -> Any:
         session = FakeSession(chunks=[])
@@ -366,6 +462,19 @@ class TestASearchThatFails:
             assert empty_text(app) == ""
 
         play(Down(), script)
+
+    def test_a_filter_word_after_it_searches_again(self) -> None:
+        """The box shows no answer, so there is none to keep."""
+        session = Down()
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, "alpha")
+            assert empty_text(app) == f"The search failed: {Down.REASON}"
+            session.REASON = "Still down."  # type: ignore[misc]
+            await typed(pilot, "alpha type:")
+            assert empty_text(app) == "The search failed: Still down."
+
+        play(session, script)
 
     def test_a_server_that_fails_clears_the_results_of_the_query_before(
         self, tmp_path: Path
@@ -482,8 +591,6 @@ class TestAnEmptyChat:
             """A refresh that ends at once, on a tree with no index."""
 
             def start(self, *, on_ready: Any, **_options: Any) -> None:
-                import threading
-
                 threading.Thread(target=on_ready, args=(Reach(MISSING),)).start()
 
             def stop(self) -> None:
