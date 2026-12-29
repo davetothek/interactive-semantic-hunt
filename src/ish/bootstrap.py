@@ -1816,7 +1816,6 @@ def build_search(
             texts_for_ranking,
             encodings=settings.encodings,
             files=reading or files,
-            documents=build_documents(settings),
         ),
     )
 

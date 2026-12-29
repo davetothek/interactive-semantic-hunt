@@ -12,7 +12,7 @@ import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -135,19 +135,18 @@ def texts_for_ranking(
     most: int,
     encodings: Sequence[str] = (),
     files: Files | None = None,
-    documents: Collection[str] = (),
 ) -> dict[Chunk, str]:
     """Return the first *most* characters of each of *chunks* that reads at once.
 
-    Read each file once. Leave out a chunk of a tree on a server, of one of
-    *documents*, of a large file, and of a file that does not read. A search
+    Read each file once. Leave out a chunk of a tree on a server, of a document
+    such as a PDF, of a large file, and of a file that does not read. A search
     judges such a chunk by its name alone, so it never waits for a server.
     """
     files = files or Files()
     texts = {chunk: chunk.text[:most] for chunk in chunks if chunk.text}
     by_file: dict[Path, list[Chunk]] = {}
     for chunk in chunks:
-        if not chunk.text and not chunk.is_document(documents):
+        if not chunk.text and chunk.place is None:
             by_file.setdefault(chunk.path, []).append(chunk)
     left = RANKED_BYTES
     on_a_server = files.virtual if files.roots else lambda _path: False
@@ -156,11 +155,15 @@ def texts_for_ranking(
             continue
         try:
             data = files.read_bytes(path, min(left, RANKED_FILE_BYTES))
-            lines = split_lines(decode(data, encodings))
+            text = decode(data, encodings)
         except (OSError, ValueError) as exc:
             log.debug("Cannot read %s for the order of a search: %s", path, exc)
             continue
         left -= len(data)
+        # An encoding that takes each byte also reads a file that is no text.
+        if "\0" in text:
+            continue
+        lines = split_lines(text)
         for chunk in held:
             texts[chunk] = _start_of(lines, chunk, most)
     return texts

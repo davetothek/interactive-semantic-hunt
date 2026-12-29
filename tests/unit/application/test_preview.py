@@ -23,6 +23,7 @@ from ish.application.preview import (
     texts_for_ranking,
 )
 from ish.domain.chunk import Chunk
+from ish.domain.location import PageRange
 from ish.domain.stamp import FileStamp
 from tests.unit.application.fake_source import FakeSource
 
@@ -893,8 +894,14 @@ class TestTextsForRanking:
     def test_a_document_is_left_out(self, tmp_path: Path) -> None:
         path = tmp_path / "a.pdf"
         path.write_text("one\n")
-        page = replace(chunk(path, 1, 1), language="pdf")
-        assert texts_for_ranking([page], 100, documents={"pdf"}) == {}
+        page = replace(chunk(path, 1, 1), place=PageRange(1, 1))
+        assert texts_for_ranking([page], 100) == {}
+
+    def test_a_file_that_is_no_text_is_left_out(self, tmp_path: Path) -> None:
+        """Latin-1 reads any byte."""
+        path = tmp_path / "a.bin"
+        path.write_bytes(b"PK\x03\x00\xe6 one\n")
+        assert texts_for_ranking([chunk(path, 1, 1)], 100, encodings=["latin-1"]) == {}
 
     def test_a_large_file_is_left_out(self, tmp_path: Path, monkeypatch) -> None:
         path = tmp_path / "a.py"
