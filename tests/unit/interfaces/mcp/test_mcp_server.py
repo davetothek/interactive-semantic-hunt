@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,7 @@ from ish.application.ports.daemon import (
     TreeState,
 )
 from ish.application.progress import READ
+from ish.application.search import Search
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import CHAT_COMMANDS
 from ish.interfaces.mcp import server as server_module
@@ -2351,6 +2353,113 @@ class TestAbout:
         assert SOURCE_INSTRUCTIONS in agent_instructions(both)
         assert SOURCE_INSTRUCTIONS not in agent_instructions(both, over_http=True)
         assert SOURCE_INSTRUCTIONS not in agent_instructions(Settings())
+
+
+class TestOneCountOfWhatATreeHolds:
+    """about listed every chunk three times, and could not take a filter."""
+
+    @pytest.fixture()
+    def held(self, tmp_path: Path, tmp_path_factory, stub_backend):
+        """Return the settings and the tree of two sources, with their index."""
+        tree = tmp_path / "tree"
+        files = {
+            "docs/README.md": "# Docs\n\nThe docs.\n",
+            "docs/boot.md": "# Boot\n\nThe boot.\n",
+            "firmware/src/boot.py": "def boot():\n    pass\n",
+            "firmware/README.md": "# Firmware\n\nThe code.\n",
+            "team.md": "# Team\n\nFour people.\n",
+        }
+        for name, text in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        settings = of_the_user(
+            Settings(
+                git=False,
+                about="What the team knows.",
+                sources=(f"docs={tree}/docs", f"firmware:board={tree}/firmware"),
+                cache_dir=str(tmp_path_factory.mktemp("idx")),
+            )
+        )
+        bootstrap.refresh_indexes(settings, tree, create=True)
+        return settings, tree
+
+    @pytest.fixture(params=[False, True], ids=["stdio", "http"])
+    def ask(self, request, held):
+        """Return a call of ``about`` that gives what the tree here holds."""
+        settings, tree = held
+        made = IshTools(settings, tree, over_http=request.param)
+        about = next(tool for tool in made.tools() if tool.name == "about")
+
+        def call(**arguments: Any) -> dict[str, Any]:
+            told = json.loads(about.handler(arguments))
+            return told if request.param else told["here"]
+
+        yield call
+        made.close()
+
+    def test_one_call_lists_the_chunks_once(self, ask, monkeypatch) -> None:
+        listed = []
+        all_chunks = Search.all_chunks
+
+        def counting(self, keep=None):
+            listed.append(1)
+            return all_chunks(self, keep)
+
+        monkeypatch.setattr(Search, "all_chunks", counting)
+        told = ask()
+        assert listed == [1]
+        assert told["chunks"] == 5
+        assert told["types"] == {"doc": 4, "code": 1}
+        assert told["labels"] == {"board": 2}
+        assert [(s["name"], s["chunks"]) for s in told["sources"]] == [
+            ("docs", 2),
+            ("firmware", 2),
+        ]
+
+    @pytest.mark.parametrize(
+        ("given", "types", "sources"),
+        [
+            ({"label": ["board"]}, {"doc": 1, "code": 1}, {"firmware": 2}),
+            ({"type": ["code"]}, {"code": 1}, {"firmware": 1}),
+            ({"lang": ["markdown"]}, {"doc": 4}, {"docs": 2, "firmware": 1}),
+            ({"under": "docs"}, {"doc": 2}, {"docs": 2}),
+        ],
+    )
+    def test_a_filter_narrows_each_count(self, ask, given, types, sources) -> None:
+        told = ask(**given)
+        assert told["about"] == "What the team knows."
+        assert told["types"] == types
+        assert told["chunks"] == sum(types.values())
+        assert {s["name"]: s["chunks"] for s in told["sources"]} == sources
+
+    def test_a_filter_that_nothing_passes_counts_nothing(self, ask) -> None:
+        told = ask(label=["none"])
+        assert told["chunks"] == 0
+        assert told["types"] == {}
+        assert "sources" not in told
+
+    def test_the_tool_takes_the_filters_of_list(self, held) -> None:
+        settings, tree = held
+        made = IshTools(settings, tree)
+        taken = {tool.name: tool.schema["properties"] for tool in made.tools()}
+        for name in ("lang", "under", "type", "label"):
+            assert taken["about"][name] == taken["list"][name]
+
+    def test_the_filters_of_a_call_reach_the_server(self, held, monkeypatch) -> None:
+        settings, tree = held
+        asked: list[dict[str, Any]] = []
+
+        def about(**narrowing: Any) -> dict[str, Any]:
+            asked.append(narrowing)
+            return {"about": "Board specifications"}
+
+        settings = replace(settings, remote="https://docs.example.invalid/mcp")
+        made = IshTools(settings, tree)
+        monkeypatch.setattr(made, "_server", lambda _url: SimpleNamespace(about=about))
+        made.about({})
+        made.about({"label": ["board"], "under": "docs", "lang": []})
+        assert asked == [{}, {"label": ("board",), "under": "docs"}]
+        made.close()
 
 
 class TestEveryRoutedToolReachesTheServer:

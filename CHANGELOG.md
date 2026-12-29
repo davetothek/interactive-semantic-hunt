@@ -8,8 +8,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The `about` tool takes `lang`, `under`, `type`, and `label`, as `list` does. Its counts
+  then hold only the chunks that pass, and only the sources with one.
+
 ### Changed
 
+- The `about` tool is about three times as fast on a large index, because it lists the
+  chunks once. A question about a whole server with a filter needs one count, not three.
 - A search looks for the words of the query in the text of 200 candidates, not
   only of the first 100. So it finds a right place that stood further down.
 - A question about a whole tree, such as "What does this tree do?", now starts with a

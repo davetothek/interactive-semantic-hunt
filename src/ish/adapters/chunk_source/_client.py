@@ -24,7 +24,11 @@ from ish.adapters._http import (
     read_within,
 )
 from ish.adapters._mcp import INITIALIZED, opening, request_of
-from ish.application.ports.chunk_source import NOT_UNDERSTOOD, ChunkSourceError
+from ish.application.ports.chunk_source import (
+    NOT_UNDERSTOOD,
+    ChunkSourceError,
+    SourceTooOld,
+)
 from ish.domain.address import shown_url, words_of
 
 # A search answers in well under a second. A server that opens a large
@@ -122,7 +126,7 @@ class RemoteClient:
         return text, meta if isinstance(meta, dict) else {}
 
     def require(self, tool: str, argument: str) -> None:
-        """Raise ``ChunkSourceError`` when *tool* of the server lacks *argument*.
+        """Raise ``SourceTooOld`` when *tool* of the server lacks *argument*.
 
         A server ignores an argument it does not know, so a filter it
         cannot apply would give results that it did not narrow. A server
@@ -144,12 +148,12 @@ class RemoteClient:
             }
         release = self.server_version or "an older release"
         if tool not in self._arguments:
-            raise ChunkSourceError(
+            raise SourceTooOld(
                 f"{self.host} runs ish {release}, which has no {tool} tool. "
                 "Update ish on the server."
             )
         if argument not in self._arguments[tool]:
-            raise ChunkSourceError(
+            raise SourceTooOld(
                 f"{self.host} runs ish {release}, which cannot filter "
                 f"{tool} by {argument}. Update ish on the server."
             )

@@ -450,6 +450,24 @@ class TestTheTestOfAFile:
         assert in_view(Path("src/a.py"))
         assert not in_view(Path("docs/a.md"))
 
+    def test_the_chunks_of_one_file_ask_for_its_labels_once(self) -> None:
+        """A count with a label named the file of each of 54,007 chunks again."""
+        asked: list[Path] = []
+
+        def labels_of(path: Path) -> frozenset[str]:
+            asked.append(path)
+            return frozenset({"ours"})
+
+        keep = build_result_filter(Filters(label=("ours",)), labels_of=labels_of)
+        assert keep is not None
+        chunks = [
+            Chunk(Path(name), f"f{n}", "function", "python", "", n, n)
+            for name in ("a.py", "b.py")
+            for n in (1, 2, 3)
+        ]
+        assert all(keep(chunk) for chunk in chunks)
+        assert asked == [Path("a.py"), Path("b.py")]
+
     @pytest.mark.parametrize(
         "filters", [Filters(lang=("cpp",)), Filters(type=("doc",)), Filters()]
     )

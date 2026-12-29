@@ -634,10 +634,16 @@ the call gets an error that lists the names, and a call with no source
 reads this tree. `open_source` takes the same names, so pass the source
 that gave the result.
 
+`about` takes `lang`, `under`, `type`, and `label`, as `list` does. The
+filters narrow each count, and a source with no chunk that passes is left
+out. So an agent that works on one board asks for its label, and reads
+nothing of the other boards.
+
 The server over HTTP offers `about` for its own tree, so a client names
-the sentence of the operator. A server from before `about` gets its
-counts from its listings. The instructions of the server tell the agent
-to call `about` when it does not know where a subject is.
+the sentence of the operator. A server from before `about`, or one whose
+`about` takes no filter, gets its counts from its listings. The
+instructions of the server tell the agent to call `about` when it does not
+know where a subject is.
 
 The server stays resident, so a query costs about 58 ms
 rather than a process start, and a filter word completes from the registries

@@ -811,16 +811,20 @@ class IshTools:
 
         Give the tree on this machine, and the server when one is set,
         each with the sentence of its owner and what its index counts. With
-        several servers, give each under its name in ``servers``. An agent
-        reads it to choose where to search.
+        several servers, give each under its name in ``servers``. The filters
+        of the call narrow each count. An agent reads it to choose where to
+        search.
         """
         root = self._resolve(arguments.get("path"))
+        given = {
+            name: value for name, value in narrowing_of(arguments).items() if value
+        }
         reply: dict[str, Any] = {
             "default": self._settings.mcp_source,
             "answers": answers_here(self._settings),
         }
         try:
-            reply["here"] = {"path": str(root), **self._held_by(root)}
+            reply["here"] = {"path": str(root), **self._held_by(root, given)}
         except StoreUnreadable as exc:
             # The servers still say what they hold.
             why = UNREAD_INDEX if self._over_http else str(exc)
@@ -828,7 +832,7 @@ class IshTools:
         told: dict[str, Any] = {}
         for server in self._servers:
             try:
-                about = self._server(server.url).about()
+                about = self._server(server.url).about(**given)
             except Exception as exc:
                 about = {"error": str(exc)}
             told[server.name or "server"] = about
@@ -841,28 +845,29 @@ class IshTools:
     def about_here(self, arguments: Mapping[str, Any]) -> str:
         """Say what the tree of this server holds, as JSON, for a client over HTTP."""
         root = self._resolve(arguments.get("path"))
-        return json.dumps(self._held_by(root), ensure_ascii=False)
+        held = self._held_by(root, narrowing_of(arguments))
+        return json.dumps(held, ensure_ascii=False)
 
-    def _held_by(self, root: Path) -> dict[str, Any]:
+    def _held_by(self, root: Path, narrowing: Mapping[str, Any]) -> dict[str, Any]:
         """Return the sentence of the owner of *root*, and what its index counts.
 
-        Read what is stored, and start no index and no refresh. Over
-        HTTP, count only the chunks that the gate passes. ``held()``
-        counts what the store holds, and the store of a tree above this
-        one holds more. Name the indexes that the counts leave out.
+        Read what is stored, and start no index and no refresh. List the
+        chunks once, narrowed by *narrowing*. Over HTTP, count only the
+        chunks that the gate passes. ``held()`` counts what the store holds,
+        and the store of a tree above this one holds more, so take the count
+        from the types. Name the indexes that the counts leave out.
         """
         session = self._session_for(root)
-        chunks = session.held()
-        held: dict[str, Any] = {"about": session.settings.about, "chunks": chunks}
-        if chunks:
+        held: dict[str, Any] = {"about": session.settings.about, "chunks": 0}
+        if session.held() or any(narrowing.values()):
+            counts = session.counts(**narrowing)
             for kind in ("types", "labels"):
-                listed = session.entries(kind)
-                held[kind] = {e["name"]: e["chunks"] for e in listed if e["chunks"]}
-                if kind == "types" and self._served is not None:
-                    # Each chunk has one type, so the types count each once.
-                    counts = (e["chunks"] for e in listed)
-                    held["chunks"] = sum(c for c in counts if isinstance(c, int))
-            sources = self._for_client(session.entries("sources"))
+                held[kind] = {
+                    e["name"]: e["chunks"] for e in counts[kind] if e["chunks"]
+                }
+            # Each chunk has one type, so the types count each once.
+            held["chunks"] = sum(held["types"].values())
+            sources = self._for_client(counts["sources"])
             if sources:
                 held["sources"] = sources
         return noted(held, self._cleaned(replace(session.reach(), missing=None)).gaps)
@@ -1765,9 +1770,19 @@ def about_tool(handler: Callable[[Mapping[str, Any]], str], *, both: bool) -> To
             "their counts, and 'sources', each named source with its own "
             "'about', labels, and count. 'answers' says whether a model "
             "may answer here. Call it when you do not know where a subject "
-            "is, before you search."
+            "is, before you search. The filters narrow each count, and leave "
+            "out each source with no chunk that passes."
         ),
-        schema={"type": "object", "properties": {"path": _PATH_PROPERTY}},
+        schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH_PROPERTY,
+                "lang": _QUERY_PROPERTIES["lang"],
+                "under": _QUERY_PROPERTIES["under"],
+                "type": _QUERY_PROPERTIES["type"],
+                "label": _QUERY_PROPERTIES["label"],
+            },
+        },
         handler=handler,
     )
 

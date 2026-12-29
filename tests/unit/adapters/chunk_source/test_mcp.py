@@ -9,7 +9,12 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters.chunk_source.mcp import McpChunkSource
-from ish.application.ports.chunk_source import ChunkSource, ChunkSourceError, Found
+from ish.application.ports.chunk_source import (
+    ChunkSource,
+    ChunkSourceError,
+    Found,
+    SourceTooOld,
+)
 from ish.interfaces.mcp import server as server_module
 from ish.interfaces.protocol import Reply, Tool
 from ish.settings import MCP_TOKEN_ENV_VAR, Settings
@@ -319,6 +324,29 @@ class TestSources:
             "limit": 7,
             "label": ["hwe,sys", "specs"],
         }
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("lang", ["cpp"]), ("under", "docs"), ("type", ["doc"]), ("label", ["hwe"])],
+    )
+    def test_an_older_about_gets_no_filter(self, name: str, value: object) -> None:
+        """It ignores each one, and gives counts that it did not narrow."""
+        running = _serving("about", lambda arguments: '{"about": "x"}')
+        try:
+            source = _source(running)
+            with pytest.raises(SourceTooOld, match=f"filter about by {name}"):
+                source.read("about", {name: value})
+            assert source.read("about", {}) == '{"about": "x"}'
+            sent = [json.loads(line) for line in running.calls]
+        finally:
+            running.close()
+        calls = [line["params"] for line in sent if line["method"] == "tools/call"]
+        assert calls == [{"name": "about", "arguments": {}}]
+
+    def test_the_filters_of_about_travel(self, served: Running) -> None:
+        given = {"type": ["doc"], "under": "docs"}
+        _source(served).read("about", given)
+        assert _arguments(served) == given
 
     def test_a_chunk_with_no_symbol_keeps_none(self) -> None:
         reply = {

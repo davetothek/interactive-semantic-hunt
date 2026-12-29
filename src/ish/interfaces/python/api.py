@@ -2477,7 +2477,25 @@ class Ish:
 
     def entries(self, kind: str) -> list[dict[str, object]]:
         """Return each source, label, or type the index holds, and start no refresh."""
-        return self._counted(kind)
+        return self._counted((kind,))[kind]
+
+    def counts(
+        self,
+        query: str = "",
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+    ) -> dict[str, list[dict[str, object]]]:
+        """Return what ``listing()`` gives, for each kind by its name.
+
+        List the chunks once for all of them. Start no refresh, fill no index in
+        memory, and count no use of the index, as ``entries()`` does not.
+        """
+        return self._counted(
+            LISTINGS, query, lang=lang, under=under, type=type, label=label
+        )
 
     def listing(
         self,
@@ -2499,31 +2517,41 @@ class Ish:
         because the filter left it out. Raise ``ValueError`` for another
         kind.
         """
-        return self._counted(
-            kind, query, fill=True, lang=lang, under=under, type=type, label=label
-        )
+        narrowing = {"lang": lang, "under": under, "type": type, "label": label}
+        return self._counted((kind,), query, fill=True, **narrowing)[kind]
 
     def _counted(
-        self, kind: str, query: str = "", *, fill: bool = False, **narrowing: Any
-    ) -> list[dict[str, object]]:
-        """Return what ``listing()`` does.
+        self,
+        kinds: Sequence[str],
+        query: str = "",
+        *,
+        fill: bool = False,
+        **narrowing: Any,
+    ) -> dict[str, list[dict[str, object]]]:
+        """Return what ``listing()`` does, for each of *kinds* by its name.
 
         Only with *fill*, fill an index in memory, and tell the daemon of the use.
         """
-        if kind not in LISTINGS:
-            raise ValueError(
-                f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
-            )
+        for kind in kinds:
+            if kind not in LISTINGS:
+                raise ValueError(
+                    f"Cannot list {kind!r}. Choose one of: {', '.join(LISTINGS)}."
+                )
         chunks = self._to_count(self.filters_of(query, **narrowing), fill=fill)
-        if kind == "sources":
-            entries = self._sources_listed(chunks)
-        elif kind == "labels":
-            entries = self._labels_listed(chunks)
-        else:
-            entries = self._types_listed(chunks)
-        if query or any(narrowing.values()):
-            return [entry for entry in entries if entry["chunks"]]
-        return entries
+        # The name and the labels are those of a file, so ask once for each file.
+        held = Counter(chunk.path for chunk in chunks)
+        listed: dict[str, list[dict[str, object]]] = {}
+        for kind in kinds:
+            if kind == "sources":
+                entries = self._sources_listed(held)
+            elif kind == "labels":
+                entries = self._labels_listed(held)
+            else:
+                entries = self._types_listed(chunks)
+            if query or any(narrowing.values()):
+                entries = [entry for entry in entries if entry["chunks"]]
+            listed[kind] = entries
+        return listed
 
     def _to_count(self, filters: Filters, *, fill: bool) -> list[Chunk]:
         """Return each chunk that *filters* allow, for a count of what the tree holds.
@@ -2628,9 +2656,12 @@ class Ish:
             or stored.covering(entries, root) is None
         )
 
-    def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
-        """Return each source of the configuration, with the chunks it holds."""
-        named = [self.files.name_of(chunk.path) or "" for chunk in chunks]
+    def _sources_listed(self, held: Mapping[Path, int]) -> list[dict[str, object]]:
+        """Return each source of the configuration, with the chunks it holds.
+
+        *held* counts the chunks of each file.
+        """
+        named = [(self.files.name_of(path) or "", held[path]) for path in held]
         abouts = parse_texts(self.settings.source_about)
         found: list[dict[str, object]] = []
         for tree in bootstrap.named_sources(self.settings):
@@ -2643,7 +2674,7 @@ class Ish:
                 "where": shown_url(tree.url) if tree.url else tree.path,
                 "revision": tree.revision,
                 "labels": list(tree.labels),
-                "chunks": sum(1 for name in named if name.startswith(inside)),
+                "chunks": sum(n for name, n in named if name.startswith(inside)),
             }
             root = self.files.root_of(tree.name)
             credit = "" if root is None else self.credit_of(root)
@@ -2652,16 +2683,16 @@ class Ish:
             found.append(entry)
         return found
 
-    def _labels_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
-        """Return each label, with the chunks that hold it, sorted by name."""
+    def _labels_listed(self, held: Mapping[Path, int]) -> list[dict[str, object]]:
+        """Return each label, with the chunks that hold it, sorted by name.
+
+        *held* counts the chunks of each file.
+        """
         labels_of = bootstrap.build_labels(self.settings, self.files)
         counts = dict.fromkeys(completion.labels(self.settings), 0)
-        held: dict[Path, frozenset[str]] = {}
-        for chunk in chunks:
-            if chunk.path not in held:
-                held[chunk.path] = labels_of(chunk.path)
-            for found in held[chunk.path]:
-                counts[found] = counts.get(found, 0) + 1
+        for path, count in held.items():
+            for found in labels_of(path):
+                counts[found] = counts.get(found, 0) + count
         return [{"name": name, "chunks": counts[name]} for name in sorted(counts)]
 
     def _types_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:

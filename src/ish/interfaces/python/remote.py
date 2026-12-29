@@ -30,6 +30,7 @@ from ish.application.ports.chunk_source import (
     ChunkSourceError,
     ChunkText,
     Found,
+    SourceTooOld,
     credit_in,
 )
 from ish.application.ports.language_model import LanguageModel
@@ -38,6 +39,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stop import Stop
 from ish.interfaces.python.api import (
+    LISTINGS,
     Titles,
     answer_parts,
     chosen_model,
@@ -396,27 +398,24 @@ class RemoteIsh:
     def _contents(self, typed: str, given: Filters) -> Contents:
         """Return what the server says it holds, for a question about all of it.
 
-        Ask ``about`` once. Its counts know no filter, so with one, of the
-        words *typed* or *given*, count through ``listing()``. Count so too
-        for a tree with no index of its own, of which ``about`` counts
-        nothing, because its sources can hold chunks. Take the name, the
-        sentence, the labels, and the count of each source, and never where
-        it is. Raise ``ChunkSourceError`` for a reply in another shape, and
-        for a server with no such tool.
+        Ask ``about`` once, with the filters of the words *typed* or *given*.
+        Count through ``listing()`` for a server whose ``about`` takes no
+        filter. Count so too for a tree with no index of its own, of which
+        ``about`` counts nothing, because its sources can hold chunks. Take the
+        name, the sentence, the labels, and the count of each source, and never
+        where it is. Raise ``ChunkSourceError`` for a reply in another shape,
+        and for a server with no such tool.
         """
-        told = self.about()
         filters = parse_query(typed)[1].or_else(given)
-        if filters or not told.get("chunks"):
-            narrowing = asdict(filters)
-            sources = self.narrowed_entries("sources", **narrowing)
-            types = self.narrowed_entries("types", **narrowing)
-        else:
-            # A server with no source, or with no chunk, leaves the key out.
-            sources = self._entries({"sources": [], **told}, "sources")
-            types = told.get("types", {})
-            if isinstance(types, dict):
-                types = [{"name": name, "chunks": n} for name, n in types.items()]
-            types = self._entries({"types": types}, "types")
+        told = self._told(filters)
+        if told is None or not told.get("chunks"):
+            told = self._counted(told, filters, ("sources", "types"))
+        # A server with no source leaves the key out.
+        sources = self._entries({"sources": [], **told}, "sources")
+        types = told.get("types", {})
+        if isinstance(types, dict):
+            types = [{"name": name, "chunks": n} for name, n in types.items()]
+        types = self._entries({"types": types}, "types")
         parts = tuple(
             Part(
                 entry["name"],
@@ -439,15 +438,62 @@ class RemoteIsh:
             narrowed=bool(filters),
         )
 
-    def about(self) -> dict[str, Any]:
+    def about(
+        self,
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+    ) -> dict[str, Any]:
         """Return what the ``about`` tool of the server says it holds.
 
-        Clean the credit of each source. Raise ``ChunkSourceError`` for a
-        reply that is no JSON object.
+        The filters narrow each count. Count in the listings of a server whose
+        ``about`` takes no filter. Clean the credit of each source. Raise
+        ``ChunkSourceError`` for a reply that is no JSON object.
         """
-        told = self._object(self.read("about", {}))
+        filters = Filters(tuple(lang), under, tuple(type), tuple(label))
+        told = self._told(filters)
+        return self._counted(None, filters, LISTINGS) if told is None else told
+
+    def _told(self, filters: Filters) -> dict[str, Any] | None:
+        """Return the reply of ``about``, or None when it takes no such *filters*."""
+        try:
+            told = self._object(self.read("about", _given(**asdict(filters))))
+        except SourceTooOld:
+            return None
         _clean_credits(told.get("sources"))
         return told
+
+    def _counted(
+        self, told: dict[str, Any] | None, filters: Filters, kinds: Sequence[str]
+    ) -> dict[str, Any]:
+        """Return what the listings count under *filters*, with the owner's sentence.
+
+        Take the sentence alone from *told*, a reply of ``about``, and ask for that
+        reply when it is None. Its own counts can hold what a filter leaves out.
+        """
+        if told is None:
+            told = self._told(Filters()) or {}
+        about = {"about": _text(told.get("about"))}
+        return about | self.listed(kinds, **asdict(filters))
+
+    def listed(self, kinds: Sequence[str], **narrowing: Any) -> dict[str, Any]:
+        """Return what the listings of the server count, in the shape of ``about``.
+
+        *kinds* names types among them, which count each chunk once.
+        *narrowing* holds the filters of ``listing()``. A server with no source
+        leaves the key out.
+        """
+        counted: dict[str, Any] = {}
+        for kind in kinds:
+            entries = self.narrowed_entries(kind, **narrowing)
+            if kind != "sources":
+                counted[kind] = {e["name"]: e["chunks"] for e in entries if e["chunks"]}
+            elif entries:
+                counted[kind] = entries
+        counted["chunks"] = sum(counted["types"].values())
+        return counted
 
     def _object(self, reply: str) -> dict[str, Any]:
         """Return the JSON object that *reply*, the text of a tool, holds."""
@@ -643,10 +689,8 @@ class RemoteIsh:
         Send a filter only when the call gives it. Clean each credit in the
         reply. A reply with no credit stays as the server wrote it.
         """
-        given = {"lang": list(lang), "under": under, "type": list(type)}
-        given["label"] = list(label)
-        arguments = {name: value for name, value in given.items() if value}
-        reply = self._source.read("list", {"kind": kind} | arguments)
+        given = _given(lang=lang, under=under, type=type, label=label)
+        reply = self._source.read("list", {"kind": kind} | given)
         try:
             told = self._object(reply)
         except ChunkSourceError:
@@ -698,6 +742,15 @@ def _opening(
         whole=whole,
         origin=settings.remote,
     )
+
+
+def _given(
+    *, lang: Sequence[str], under: str, type: Sequence[str], label: Sequence[str]
+) -> dict[str, Any]:
+    """Return the filters that a call gives, as the arguments of a tool."""
+    given = {"lang": list(lang), "under": under, "type": list(type)}
+    given["label"] = list(label)
+    return {name: value for name, value in given.items() if value}
 
 
 def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:

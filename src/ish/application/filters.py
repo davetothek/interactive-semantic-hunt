@@ -10,6 +10,7 @@ filtered search still returns a full page.
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from ish.application.categories import Categorizer, category_of
@@ -39,6 +40,11 @@ UNDER_REFUSAL = (
     "commas, such as under:src/ish/,docs/. It takes no pattern: no "
     "* ? | or \\."
 )
+
+# How many paths a result filter keeps the answer of. A listing gives the
+# chunks of one file after another, and the name and the labels of a file
+# take longer than all other tests of a chunk.
+PATHS_KEPT = 1024
 
 # The text of a refusal of a step up. ``under`` narrows only the results
 # that a search reads, and none of them is above the tree.
@@ -287,6 +293,7 @@ def build_result_filter(
     if not languages and not types and inside is None and not groups and not hide:
         return None
 
+    @lru_cache(maxsize=PATHS_KEPT)
     def in_view(path: Path) -> bool:
         if groups:
             held = labels_of(path) if labels_of is not None else frozenset()
