@@ -154,6 +154,7 @@ from ish.interfaces.places import (
 )
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
+from ish.interfaces.refresher import load_readers
 from ish.interfaces.results import whole_marks
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
@@ -741,6 +742,8 @@ class ChatApp(Framed[Switch | None]):
                 on_model_error=self._model_failed,
                 name="ish-refresh",
             )
+        else:
+            load_readers()
         if self._resumed is not None:
             await self.go_on(self._resumed)
         if self._question and self._refresher is None:

@@ -13,12 +13,13 @@ in that package's `__init__.py`:
 ```python
 PARSERS = {
     ...
-    "toml": Language(TomlParser, aliases=frozenset({"tml"}), category="config"),
+    "toml": Language(_parser("toml:TomlParser"), frozenset({"tml"}), CONFIG),
 }
 ```
 
-That line is the whole registration. It says how to build the parser, what
-else a reader may call the language, and whether it holds code, prose, or
+That line is the whole registration. It names the module and the class of the
+parser, and ish imports the module when it builds the parser. It says what else
+a reader may call the language, and whether it holds code, prose, or
 configuration. File discovery, the `--languages` and `--lang` choices, the
 chunk size cap and the registry tests all follow from it. Nothing else needs
 editing.

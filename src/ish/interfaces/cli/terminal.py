@@ -676,9 +676,14 @@ def _urls(lines: Sequence[str]) -> dict[str, str]:
     return {source[1] or source[2]: source[4] for source in found}
 
 
-# The themes of Textual that paint with the colors of the terminal, so a
-# picker matches the scheme a person already chose. A theme a setting
-# names wins.
+# The themes of ish, which paint a background of their own. A picker takes
+# one when the terminal says whether it is light or dark.
+OWN_LIGHT_THEME = "ish-paper"
+OWN_DARK_THEME = "ish-ink"
+
+# The themes of Textual that paint with the colors of the terminal. They
+# read on every background, so a picker takes one when light or dark is a
+# guess, or when the terminal cannot show the colors of ish.
 LIGHT_THEME = "ansi-light"
 DARK_THEME = "ansi-dark"
 
@@ -701,13 +706,37 @@ def tui_theme(
 ) -> str:
     """Return the theme of a picker or a chat: the one *named*, or one for the terminal.
 
-    With no name, ask the terminal for its background, and take the light
-    theme of Textual for a light one and the dark theme otherwise.
+    With no name, ask the terminal for its background. When it answers, take
+    the light or the dark theme of ish. Keep to the colors of the terminal
+    when it does not answer, and when ``shows_palette()`` is False.
     """
     if named:
         return named
-    light = is_light(environ=environ, ask=ask)
+    environ = os.environ if environ is None else environ
+    reply = (ask or background_reply)()
+    light = is_light(environ=environ, ask=lambda: reply)
+    if _BACKGROUND.search(reply or "") and shows_palette(environ):
+        return OWN_LIGHT_THEME if light else OWN_DARK_THEME
     return LIGHT_THEME if light else DARK_THEME
+
+
+def shows_palette(environ: Mapping[str, str]) -> bool:
+    """Return True when Textual draws a palette of 256 colors or more.
+
+    Textual reads the colors of the terminal from *environ* through Rich, so
+    ask Rich too. TEXTUAL_COLOR_SYSTEM names them in place of the terminal.
+    Textual drops every color when NO_COLOR is set, even when its value is
+    empty.
+    """
+    from rich.console import Console
+
+    if "NO_COLOR" in environ:
+        return False
+    named = environ.get("TEXTUAL_COLOR_SYSTEM", "auto")
+    if named != "auto":
+        return named in ("256", "truecolor")
+    console = Console(force_terminal=True, legacy_windows=False, _environ=environ)
+    return console.color_system in ("256", "truecolor")
 
 
 def is_light(

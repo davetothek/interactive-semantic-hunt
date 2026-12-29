@@ -26,6 +26,7 @@ from ish.application.filters import Filters
 from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.interfaces.cli.terminal import tui_theme
 from ish.interfaces.palettes import InkStyle, PaperStyle
 from ish.interfaces.places import short_path
 from ish.interfaces.python.api import Reach
@@ -33,7 +34,7 @@ from ish.interfaces.tui import app as tui_app
 from ish.interfaces.tui.app import IshApp, ResultList, StatusLine
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import DARK_SYNTAX, LIGHT_SYNTAX, NO_TEXT
-from ish.settings import Settings, user_config_path
+from ish.settings import Settings, load_settings, user_config_path
 from tests.unit.interfaces.tui.fakes import (
     FakeSession,
     _idle,
@@ -2707,6 +2708,23 @@ class TestTheThemeIsKeptAtTheEnd:
         chosen, _said = self._step_and_quit(app, steps=3)
         assert written == [("tui_theme", chosen)]
         assert user_config_path().read_text() == f'tui_theme = "{chosen}"\n'
+
+    @pytest.mark.parametrize("wanted", ["ansi-dark", "ansi-light"])
+    def test_a_step_back_to_the_colors_of_the_terminal_is_kept(
+        self, tmp_path: Path, wanted: str
+    ) -> None:
+        """ish-ink is the start on a dark terminal, and ctrl+t leads out of it."""
+        app = IshApp(FakeSession(), tmp_path, theme="ish-ink")
+        names = sorted(app.available_themes)
+        steps = (names.index(wanted) - names.index("ish-ink")) % len(names)
+        chosen, _said = self._step_and_quit(app, steps=steps)
+        assert chosen == wanted
+
+        def never() -> str:
+            raise AssertionError("asked the terminal")
+
+        kept = load_settings(start=tmp_path, environ={}).tui_theme
+        assert tui_theme(kept, ask=never) == wanted
 
     def test_nothing_is_written_while_the_picker_runs(
         self, tmp_path: Path, monkeypatch

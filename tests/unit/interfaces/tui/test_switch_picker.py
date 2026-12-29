@@ -295,6 +295,45 @@ class TestThePickerOnTheServer:
         with pytest.raises(WorkerFailed, match="the index is damaged"):
             asyncio.run(act())
 
+    def test_a_value_error_of_a_local_search_is_no_half_typed_filter(
+        self, tmp_path
+    ) -> None:
+        """An index of another model raises one, and the picker showed nothing."""
+        machine = Pickers(tmp_path)
+
+        def broken(*_args: object, **_kwargs: object) -> list[Match]:
+            raise ValueError("the index holds 384-dimension vectors")
+
+        machine.trees["app"].search = broken
+
+        async def act() -> None:
+            app = machine.chat(Carried(text="alpha"))
+            async with app.run_test():
+                await _until(lambda: app._exit)
+
+        with pytest.raises(WorkerFailed, match="384-dimension"):
+            asyncio.run(act())
+
+    def test_a_half_typed_filter_asks_the_server_nothing(self, tmp_path) -> None:
+        """The server refused the value, and a notice showed on each letter after."""
+        machine = Pickers(tmp_path, side="")
+
+        async def act(app: Any, _pilot: Any) -> None:
+            field(app).value = "reset"
+            await _until(lambda: names(app) == ["remote_reset"])
+            asked = list(machine.server.requests)
+            field(app).value = "reset under:/*"
+            await _until(
+                lambda: "under: /*" in str(app.query_one("#filters", Static).content)
+            )
+            await _idle(app)
+            assert machine.server.requests == asked
+            assert names(app) == ["remote_reset"]
+            assert (told(app), count(app)) == ([], "")
+            app.exit()
+
+        machine.run(act)
+
     def test_a_filter_that_does_not_parse_says_nothing(self, tmp_path) -> None:
         machine = Pickers(tmp_path, side="")
         machine.server.refusal = ValueError("half a filter")

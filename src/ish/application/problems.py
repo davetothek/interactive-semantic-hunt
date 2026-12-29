@@ -9,7 +9,6 @@ embeds. Any other error gives its type and its place.
 from ish.application.ports.daemon import Problem, ProblemKind
 from ish.application.ports.embedder import EmbedderFailed
 from ish.application.ports.file_source import FileSourceError
-from ish.application.ports.indexer import IndexerFailed
 from ish.application.ports.vector_store import LockFailed, StoreBusy
 from ish.application.refresh import Misconfigured
 from ish.domain.address import words_of
@@ -26,6 +25,8 @@ _OWN_TEXT: dict[type[Exception], ProblemKind] = {
 
 def problem_of(exc: Exception) -> Problem:
     """Return what *exc* says of a refresh, as a kind and its fields."""
+    from ish.application.ports.indexer import IndexerFailed
+
     if isinstance(exc, IndexerFailed):
         return exc.problem
     for known, kind in _OWN_TEXT.items():

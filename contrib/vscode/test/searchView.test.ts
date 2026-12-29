@@ -78,6 +78,7 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
       want: async () => assert.fail("a result of this machine reads no server"),
     },
     ask: (query) => calls.push(`ask ${query}`),
+    install: () => calls.push("install"),
     ...more,
   });
   let receive: (message: unknown) => void = () => undefined;
@@ -501,4 +502,20 @@ test("J and K scroll the editor in view half its height, within the file", () =>
 test("the view reads the folder of its search", () => {
   const { view } = started(() => ({}));
   assert.equal(typeof view.folder(), "string");
+});
+
+test("a search with ish missing offers a button, and the button asks for the install", async () => {
+  const page = started(() => ({ refused: "ish is not installed.", missing: true }));
+  await page.type("reset");
+  assert.match(page.state().notices, /ish is not installed\.<button [^>]*data-action="install">Install ish<\/button>/);
+  assert.deepEqual(page.calls, []);
+  await page.send({ type: "install" });
+  assert.deepEqual(page.calls, ["install"]);
+});
+
+test("a refusal of another kind has no button", async () => {
+  const page = started(() => ({ refused: "no server answers" }));
+  await page.type("reset");
+  assert.ok(page.state().notices.includes("no server answers"));
+  assert.ok(!page.state().notices.includes("<button"));
 });

@@ -185,6 +185,20 @@ def parse_under(value: str) -> tuple[str, ...]:
     return unique(found)
 
 
+def refused(filters: Filters) -> bool:
+    """Return True when ``build_result_filter()`` takes no such *filters*.
+
+    A front end that searches while a person types asks this before each
+    search, because a filter word is no error while it is half typed. An
+    error of the search itself then says why nothing was found.
+    """
+    try:
+        parse_under(filters.under)
+    except ValueError:
+        return True
+    return False
+
+
 def under_path(path: str) -> str:
     """Return the longest start of *path* that ``under`` takes, whole steps only.
 

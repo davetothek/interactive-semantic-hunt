@@ -197,6 +197,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/watch_list/config_file.py` | `ConfigFileList`, the watch list as `watch_trees` of the config file of the user |
 | Adapter | `src/ish/adapters/service_manager/__init__.py` | `SERVICE_MANAGERS` — the manager of the service for each system, and the recipe for adding one |
 | Adapter | `src/ish/adapters/service_manager/systemd.py`, `launchd.py`, `task_scheduler.py` | The service as a unit of systemd, a LaunchAgent, or a task of the Task Scheduler, on `Manager` of `_manager.py` |
+| Adapter | `src/ish/adapters/_deferred.py` | `Deferred` and `Backends`: a registry entry as `module:name`, whose module loads at the first use |
 | Adapter | `src/ish/adapters/_ollama.py` | The address of the daemon, and the one request to it, that the Ollama embedder and language model share |
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
 | Adapter | `src/ish/adapters/parser/python.py` | Python AST parser |
@@ -317,6 +318,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/extras.py` | Install an extra of ish the way ish was installed |
 | Interface | `src/ish/interfaces/updates.py` | A newer ish on PyPI, asked once a day, and `apply()`, the update with the tool that installed ish, while no daemon runs |
 | Interface | `src/ish/interfaces/cli/update.py` | `ish update` entry point |
+| Interface | `src/ish/interfaces/cli/version.py` | `ish --version` with no other word, and the lines that each `--version` prints |
 | Interface | `src/ish/interfaces/cli/doctor.py` | `ish doctor` entry point |
 | Interface | `src/ish/interfaces/setup.py` | The steps of `ish setup`: search, answers, and a server, each with its choices |
 | Interface | `src/ish/interfaces/cli/setup.py` | `ish setup` entry point, and the offer of a step when a command finds its setting missing |
@@ -1622,6 +1624,17 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   long for the system, is now listed and gives one "Cannot stat" warning
   where it gave none. The walk of 1,100 nested directories still works,
   with one open listing at a time.
+- The registries imported each parser and each language model at start, and
+  the search program imported the answer path and the picker. On a copy of
+  `src/ish`, 4,715 chunks, a stand-in for Ollama on a local port, both
+  sides in turn, median of 15, load average 4.2 to 4.9 on 24 cores:
+  `ish --version` took 147.2 ms against 62.4, a search 222.5 against 184.2,
+  and `ish list types` 223.0 against 185.0. The first frame of the picker
+  in a pseudo-terminal came after 427 ms against 407. A search with
+  `--format text` took 289.9 ms against 261.6, but the quartiles overlap,
+  so that is no proven gain. A search loads 118 modules of ish against 159.
+  About 100 frozen dataclasses and numpy are most of the rest. Hence
+  `Deferred` and `Backends`, and `cli/version.py`.
 
 ### Interfaces
 
