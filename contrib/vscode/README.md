@@ -360,6 +360,10 @@ The view asks ish for the commands of a chat once for each server, and
 lists those of them that it runs, in the words of `ish chat`. An ish of
 0.21.0 or older gives no list, and the view lists the commands above.
 
+An empty chat says what an answer reads: the folder on this machine, or the
+tree of the server. It offers three questions that fit any tree. A click puts
+one in the field, for you to change or send.
+
 The filters and the side show as chips above the text box. A click on
 the cross of a filter clears it, and a click on the side chooses where
 Search and Chat read. The line above the box says where the next

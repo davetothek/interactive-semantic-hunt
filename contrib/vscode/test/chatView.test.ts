@@ -319,6 +319,19 @@ test("the first question after a Stop chooses the model again first", async () =
   assert.match(String(posted.at(-1)?.chips), /model:haiku/);
 });
 
+test("an empty chat says what the first question reads", async () => {
+  const host = new Host();
+  host.found = false;
+  const { posted, ask, send } = open(host);
+  send({ type: "ready" });
+  await settle();
+  const html = () => String(posted.filter((message) => message.type === "turns").at(-1)?.html);
+  assert.match(html(), /An answer reads the tree of the server, and names its sources\./);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  assert.doesNotMatch(html(), /An answer reads|class="example"/);
+});
+
 test("a filled text waits until the page listens, and comes once", () => {
   const host = new Host();
   const view = new ChatView(host);

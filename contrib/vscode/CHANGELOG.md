@@ -14,6 +14,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   the text `No results for QUERY.`
 - An empty query in the Search view shows the last 8 searches of the workspace whose
   results you used. A click runs one again, and its cross removes it.
+- An empty chat says what an answer reads, and offers three questions. A click puts one
+  in the field and sends nothing.
 - The switch of the Search view has a part `Both`, which searches this machine and the
   server.
 - A tree with no index shows `Build the index` in the Search view, and a search that
