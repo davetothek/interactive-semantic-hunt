@@ -74,8 +74,10 @@ class to copy from. `_structured.py` shows splitting a document, and
 In `src/ish/adapters/parser/__init__.py`, one line in `PARSERS`:
 
 ```python
-"$ARGUMENTS": Language(<Name>Parser, frozenset({"<alias>", ...}), <CODE|DOC|CONFIG>),
+"$ARGUMENTS": Language(_parser("$ARGUMENTS:<Name>Parser"), frozenset({"<alias>", ...}), <CODE|DOC|CONFIG>),
 ```
+
+The entry names the class as `module:name`, so a search imports no parser.
 
 Aliases are the other names a reader may type after `lang:`. The category
 says what the language holds and decides how `type:` sorts it.

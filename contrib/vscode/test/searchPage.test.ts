@@ -17,6 +17,7 @@ import {
   groupsOf,
   KEY_BAR,
   listHtml,
+  noticesHtml,
   optionsHtml,
   orderOf,
   searchKey,
@@ -300,6 +301,21 @@ test("the keys of a result send what they do, with the list they are for", () =>
   assert.deepEqual(page.sent.at(-1), { type: "copy", index: 0, version: 4 });
   page.press("Enter", { altKey: true });
   assert.deepEqual(page.sent.at(-1), { type: "ask", text: "watchdog" });
+});
+
+test("a click on the button of a notice asks for the install, and a click on its text does not", () => {
+  const page = started();
+  page.state({ notices: noticesHtml([{ text: "ish is missing.", level: "error", install: true }]) });
+  const [, action] = /<button[^>]* data-action="(\w+)"/.exec(page.get("notices").innerHTML) ?? [];
+  const click = (action?: string) =>
+    page.get("notices").listeners.get("click")?.({
+      target: { closest: (selector: string) => (action && selector === "[data-action]" ? { dataset: { action } } : null) },
+    });
+  const before = page.sent.length;
+  click();
+  assert.equal(page.sent.length, before);
+  click(action);
+  assert.deepEqual(page.sent.slice(before), [{ type: "install" }]);
 });
 
 test("Tab finishes a filter word, and takes a candidate", () => {

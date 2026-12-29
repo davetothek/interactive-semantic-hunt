@@ -16,7 +16,8 @@ To add a language to ish:
 1. Write the parser in a module named after the language, beside the
    others. A language that needs a second file is a subpackage of that
    name, whose ``__init__.py`` exports the parser, as ``asciidoc/`` does.
-2. Add one line to ``PARSERS`` below, keyed by the language name.
+2. Add one line to ``PARSERS`` below, keyed by the language name. It names
+   the class, or a function that returns the parser, as ``module:name``.
 
 That line carries everything else ish needs to know about the language:
 the other names a reader may type for it, and whether what it reads is
@@ -38,25 +39,17 @@ Only a language carries a plain name in this package. The machinery
 beside them is prefixed with an underscore, so a listing says which is
 which. ``tests/unit/adapters/test_layout.py`` holds the package to it.
 
-Keep heavy imports out of module scope. Import a grammar or a library
-inside the method that needs it, so listing the languages costs nothing.
+A search imports no parser, because ``Deferred`` imports one when the
+language is built. Keep heavy imports out of module scope as well. Import a
+grammar or a library inside the method that needs it.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
-from ish.adapters.parser.asciidoc import AsciiDocParser
-from ish.adapters.parser.cpp import cpp_parser
-from ish.adapters.parser.docx import DocxParser
-from ish.adapters.parser.json import json_parser
-from ish.adapters.parser.markdown import markdown_parser
-from ish.adapters.parser.pdf import PdfParser
-from ish.adapters.parser.pptx import PptxParser
-from ish.adapters.parser.python import PythonParser
-from ish.adapters.parser.systemverilog import systemverilog_parser
-from ish.adapters.parser.xlsx import XlsxParser
-from ish.adapters.parser.yaml import yaml_parser
+from ish.adapters._deferred import Deferred
 from ish.application.ports.parser import Parser, is_binary
 
 CODE = "code"
@@ -91,24 +84,34 @@ class Language:
     """What this language holds: ``code``, ``doc``, or ``config``."""
 
 
+# Name what builds a parser, as ``module:name`` in this package.
+_parser = partial(Deferred, __name__)
+
 PARSERS: dict[str, Language] = {
-    "python": Language(PythonParser, frozenset({"py", "python3"})),
+    "python": Language(_parser("python:PythonParser"), frozenset({"py", "python3"})),
     # One parser owns C and C++, so every spelling of either names it.
-    "cpp": Language(cpp_parser, frozenset({"c", "c++", "cc", "cxx", "h", "hpp"})),
+    "cpp": Language(
+        _parser("cpp:cpp_parser"), frozenset({"c", "c++", "cc", "cxx", "h", "hpp"})
+    ),
     # One parser owns Verilog and SystemVerilog, so either name selects it.
     "systemverilog": Language(
-        systemverilog_parser, frozenset({"sv", "svh", "verilog", "v", "vh"})
+        _parser("systemverilog:systemverilog_parser"),
+        frozenset({"sv", "svh", "verilog", "v", "vh"}),
     ),
-    "markdown": Language(markdown_parser, frozenset({"md", "mdown"}), DOC),
-    "asciidoc": Language(AsciiDocParser, frozenset({"adoc", "asc"}), DOC),
+    "markdown": Language(
+        _parser("markdown:markdown_parser"), frozenset({"md", "mdown"}), DOC
+    ),
+    "asciidoc": Language(
+        _parser("asciidoc:AsciiDocParser"), frozenset({"adoc", "asc"}), DOC
+    ),
     # An Office file is a zip of XML. Each parser reads its bytes.
-    "docx": Language(DocxParser, frozenset({"word"}), DOC),
-    "pptx": Language(PptxParser, frozenset({"powerpoint"}), DOC),
-    "xlsx": Language(XlsxParser, frozenset({"excel"}), CONFIG),
+    "docx": Language(_parser("docx:DocxParser"), frozenset({"word"}), DOC),
+    "pptx": Language(_parser("pptx:PptxParser"), frozenset({"powerpoint"}), DOC),
+    "xlsx": Language(_parser("xlsx:XlsxParser"), frozenset({"excel"}), CONFIG),
     # A PDF is read as text by default, or through docling: pdf_parser.
-    "pdf": Language(PdfParser, category=DOC),
-    "yaml": Language(yaml_parser, frozenset({"yml"}), CONFIG),
-    "json": Language(json_parser, category=CONFIG),
+    "pdf": Language(_parser("pdf:PdfParser"), category=DOC),
+    "yaml": Language(_parser("yaml:yaml_parser"), frozenset({"yml"}), CONFIG),
+    "json": Language(_parser("json:json_parser"), category=CONFIG),
 }
 """Every language ish reads, by the name it is registered under."""
 

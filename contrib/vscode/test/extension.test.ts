@@ -195,6 +195,154 @@ test("the Search view hears that the preview is off", async () => {
   assert.equal(posted.at(-1)?.clickOpens, true);
 });
 
+/** Draw the view *id*. Return what it posts, and send it a message of its page. */
+function drawn(id: string) {
+  const posted: Array<Record<string, unknown>> = [];
+  let send: (message: Record<string, unknown>) => void = () => undefined;
+  views.get(id)?.resolveWebviewView({
+    visible: true,
+    webview: {
+      options: {},
+      html: "",
+      postMessage: async (message: Record<string, unknown>) => posted.push(message),
+      onDidReceiveMessage: (listener: typeof send) => (send = listener),
+    },
+    onDidDispose: nothing,
+    onDidChangeVisibility: nothing,
+  });
+  send({ type: "ready" });
+  const last = (type: string) => posted.filter((message) => message.type === type).at(-1);
+  return { last, send: (message: Record<string, unknown>) => send(message) };
+}
+
+test("a change of the side in the settings keeps the chat in view", async () => {
+  const { last, send } = drawn("ish.chat");
+  await until("side", () => String(last("turns")?.chips).includes(">asks the server</a>"));
+  send({ type: "ask", text: "why does it reset?" });
+  await until("answer", () => last("turns")?.scroll === "reply");
+  const changed = { affectsConfiguration: (key: string) => key === "ish.source" };
+  try {
+    values.source = "local";
+    configured.forEach((listener) => listener(changed as never));
+    await until("line of the side", () => String(last("turns")?.notice).startsWith("This chat goes on with the server."));
+    assert.ok(String(last("turns")?.html).includes("why does it reset?"));
+  } finally {
+    values.source = "remote";
+    configured.forEach((listener) => listener(changed as never));
+  }
+});
+
+/** Change the side to *side*, as the settings do. */
+function choose(side: string): void {
+  values.source = side;
+  const changed = { affectsConfiguration: (key: string) => key === "ish.source" };
+  configured.forEach((listener) => listener(changed as never));
+}
+
+/** Ask the server in the Chat view, run *body*, and give the side back. */
+async function afterServerChat(body: (chat: ReturnType<typeof drawn>) => Promise<void>): Promise<void> {
+  const chat = drawn("ish.chat");
+  commands.get("ish.newChat")?.();
+  await until("side", () => String(chat.last("turns")?.chips).includes(">asks the server</a>"));
+  const ask = () => chat.send({ type: "ask", text: "why does it reset?" });
+  ask();
+  let held: unknown;
+  await until("answer", () => {
+    // A change of the side that ends now can hold the question. Send it again, as a person does.
+    const turns = chat.last("turns");
+    if (String(turns?.notice).startsWith("This question would go to") && turns?.busy === false && turns !== held) {
+      held = turns;
+      ask();
+    }
+    return String(turns?.html).includes("It resets.");
+  });
+  try {
+    await body(chat);
+  } finally {
+    choose("remote");
+  }
+}
+
+/** Wait for the text in the field, and check that no chat of the server gets it. */
+async function fillsNewChat(chat: ReturnType<typeof drawn>, text: string): Promise<void> {
+  await until("text in the field", () => String(chat.last("fill")?.text).includes(text));
+  assert.equal(chat.last("turns")?.title, "");
+  await until("side of the new chat", () => String(chat.last("turns")?.chips).includes(">asks this machine</a>"));
+}
+
+test("the chat button of a result starts a new chat after a change of the side", async () => {
+  await afterServerChat(async (chat) => {
+    const { picker, far } = await searched("reset cause");
+    choose("local");
+    await until("line of the side", () => String(chat.last("turns")?.notice).startsWith("This chat goes on"));
+    const about = (far.buttons as Array<{ tooltip: string }>).findIndex(({ tooltip }) => tooltip === "Chat about this");
+    await picker.press(far, about);
+    await fillsNewChat(chat, "src/far.py");
+  });
+});
+
+test("Ask ish about this starts a new chat after a change of the side", async () => {
+  const window = fake.window as unknown as { activeTextEditor: unknown };
+  const at = { line: 0, character: 0 };
+  window.activeTextEditor = {
+    document: {
+      uri: { scheme: "file", fsPath: path.join(folder, "near.py") },
+      languageId: "python",
+      getText: () => "fuse = 1",
+    },
+    selection: { isEmpty: false, isSingleLine: true, start: at, end: { line: 0, character: 8 } },
+  };
+  try {
+    await afterServerChat(async (chat) => {
+      choose("local");
+      await until("line of the side", () => String(chat.last("turns")?.notice).startsWith("This chat goes on"));
+      await commands.get("ish.askAboutSelection")?.();
+      await fillsNewChat(chat, "fuse = 1");
+    });
+  } finally {
+    window.activeTextEditor = undefined;
+  }
+});
+
+test("with ish missing, the dialog of the install opens once by itself, then from a button alone", async () => {
+  const warned: Array<{ modal: boolean; buttons: unknown[] }> = [];
+  const real = fake.window.showWarningMessage;
+  let answer: string | undefined;
+  fake.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => {
+    const modal = typeof rest[0] === "object" && (rest[0] as { modal?: boolean }).modal === true;
+    warned.push({ modal, buttons: modal ? rest.slice(1) : rest });
+    return modal ? undefined : answer;
+  };
+  const dialogs = () => warned.filter(({ modal }) => modal).length;
+  values.command = path.join(folder, "no-such-ish");
+  try {
+    const { last, send } = drawn("ish.search");
+    for (const [count, text] of ["one", "one two", "one two three"].entries()) {
+      const before = last("state")?.version as number;
+      send({ type: "query", text });
+      await until(`answer ${count}`, () => (last("state")?.version as number) > before);
+      assert.ok(String(last("state")?.notices).includes('data-action="install"'));
+      assert.equal(warned.length, 1);
+      assert.equal(dialogs(), 1);
+    }
+    send({ type: "install" });
+    await until("dialog of the button", () => dialogs() === 2);
+    // A command has no pane, so it says so with a button that opens the dialog.
+    commands.get("ish.search")?.();
+    await until("message of the command", () => warned.length === 3);
+    assert.deepEqual(warned[2], { modal: false, buttons: ["Install ish"] });
+    assert.equal(dialogs(), 2);
+    answer = "Install ish";
+    commands.get("ish.search")?.();
+    await until("dialog of the message", () => dialogs() === 3);
+    commands.get("ish.install")?.();
+    await until("dialog of the command", () => dialogs() === 4);
+  } finally {
+    values.command = program;
+    fake.window.showWarningMessage = real;
+  }
+});
+
 test("the end of the extension stops the process that reads the sources", async () => {
   const { picker, far } = await searched("reset");
   picker.accept(far);
