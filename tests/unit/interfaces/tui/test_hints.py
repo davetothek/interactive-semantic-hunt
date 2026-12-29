@@ -796,6 +796,56 @@ class TestTheCopyOfAReply:
         assert kept == ["About boot."]
         assert [text.splitlines()[0] for text in new] == ["# why?"]
 
+    @pytest.mark.parametrize(
+        ("spare", "rows"),
+        [
+            pytest.param(0, [("usage", 0, 0), ("copy", 0, 49)], id="fits"),
+            pytest.param(-1, [("usage", 0, 0), ("copy", 1, 0)], id="one cell short"),
+        ],
+    )
+    def test_the_usage_and_the_copy_share_a_line_while_they_fit(
+        self, spare, rows
+    ) -> None:
+        async def body():
+            app = ChatApp(Session())
+            # The line is 60 cells wide, the copy 11, and a gap of 2 parts them.
+            async with app.run_test(size=(69, 30)) as pilot:
+                usage = "u" * (60 - 11 - 2 - spare)
+                await app._show_usage(usage, "# why?")
+                await pilot.pause()
+                line = app.query_one(".usage-line")
+                assert line.size.width == 60
+                placed = [
+                    (
+                        "copy" if each.has_class("copy") else "usage",
+                        each.region.y - line.region.y,
+                        each.region.x - line.region.x,
+                    )
+                    for each in line.children
+                ]
+                heights = [each.region.height for each in line.children]
+                return placed, heights, line.size.height
+
+        placed, heights, height = run(body())
+        assert placed == rows
+        assert heights == [1, 1]
+        assert height == 1 + rows[1][1]
+
+    def test_a_wider_window_puts_them_on_one_line_again(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(60, 30)) as pilot:
+                await app._show_usage("u" * 45, "# why?")
+                seen = []
+                for width in (60, 90, 60):
+                    await pilot.resize_terminal(width, 30)
+                    await pilot.pause()
+                    line, copy = app.query_one(".usage-line"), app.query_one(".copy")
+                    seen.append((line.size.height, copy.region.y - line.region.y))
+                return seen
+
+        assert run(body()) == [(2, 1), (1, 0), (2, 1)]
+
 
 class TestTheNormalModeAndAClick:
     def test_a_click_in_the_picker_starts_it_and_the_query_reads_its_keys(self) -> None:

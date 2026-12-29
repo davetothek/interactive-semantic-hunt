@@ -61,6 +61,9 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.geometry import Size
+from textual.layout import ArrangeResult, Layout
+from textual.layouts.horizontal import HorizontalLayout
+from textual.layouts.vertical import VerticalLayout
 from textual.message import Message
 from textual.strip import Strip
 from textual.style import Style
@@ -460,13 +463,41 @@ def verbatim(text: str, classes: str) -> Static:
     return Static(plain(text), classes=classes, markup=False)
 
 
-def usage_line(usage: str, number: int) -> Horizontal:
+class BesideOrBelow(Layout):
+    """Lay widgets out on one line while their texts fit, else one below the other."""
+
+    name = "beside-or-below"
+
+    # The least cells between two texts on one line.
+    GAP = 2
+
+    def arrange(
+        self, parent: Widget, children: list[Widget], size: Size, greedy: bool = True
+    ) -> ArrangeResult:
+        screen = parent.app.size
+        cells = sum(each.get_content_width(size, screen) for each in children)
+        fits = cells + self.GAP * (len(children) - 1) <= size.width
+        chosen = HorizontalLayout() if fits else VerticalLayout()
+        return chosen.arrange(parent, children, size, greedy)
+
+
+class UsageLine(Horizontal):
+    """The line below a reply, which gives a long usage a line of its own."""
+
+    _beside_or_below = BesideOrBelow()
+
+    @property
+    def layout(self) -> Layout:
+        return self._beside_or_below
+
+
+def usage_line(usage: str, number: int) -> UsageLine:
     """Return the line below a reply: its *usage*, and the copy of reply *number*.
 
     A kept reply has no usage.
     """
     copy = clicked(Content(ChatAction.COPY_ANSWER), f"copy_reply({number})")
-    return Horizontal(
+    return UsageLine(
         verbatim(usage, "usage" if usage else "no-usage"),
         HintLine(copy, classes="copy"),
         classes="usage-line aside",
@@ -491,7 +522,7 @@ class ChatApp(Framed[Switch | None]):
     .aside { color: $text-muted; margin: 0 0 1 5; }
     .usage-line { height: auto; }
     .usage-line > Static { width: 1fr; }
-    .usage-line > .copy { width: auto; margin: 0 0 0 2; color: $accent; }
+    .usage-line > .copy { width: auto; color: $accent; }
     #side { height: auto; }
     #sources-box { height: auto; }
     #sources, #sources:focus {

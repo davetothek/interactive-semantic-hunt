@@ -527,8 +527,9 @@ columns. From the top, it shows:
   (this machine, or the host of the server), and the model.
 - The Chat box: each question after `you`, and each reply after `ish`.
   Each citation `[n]` of a reply shows in the accent color. Below a reply,
-  one line says what it took. A click on `copy answer` at its end copies
-  that reply.
+  one line says what it took. A click on `copy answer` copies that reply.
+  `copy answer` stands at the end of the line, or below it when both do not
+  fit.
 - The Sources box: the sources of each reply under its question, each with
   its number, its name, its path and lines, and what it holds, such as
   `code` or `doc`. The short list takes a fifth of the rows of the
