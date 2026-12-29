@@ -3,8 +3,10 @@
 import asyncio
 import threading
 from collections.abc import Callable
+from typing import Any
 
 import pytest
+from textual._callback import invoke
 from textual.containers import VerticalScroll
 from textual.widgets import Markdown
 
@@ -34,13 +36,18 @@ def _block(text: str) -> AnswerBlock:
 class Slow(Session):
     """A session whose first answers work until a stop ends them.
 
-    An answer gives each of *blocks* first. With *lingers*, its thread ends
-    only after ``release``, as a call that no stop can end does.
+    An answer gives each of *blocks* first, and *then* after ``more``. With
+    *lingers*, its thread ends only after ``release``, as a call that no stop
+    can end does.
     """
 
-    def __init__(self, *blocks: str, slow: int = 1, lingers: bool = False) -> None:
+    def __init__(
+        self, *blocks: str, slow: int = 1, lingers: bool = False, then: str = ""
+    ) -> None:
         super().__init__()
         self.blocks = blocks
+        self.then = then
+        self.more = threading.Event()
         self.slow = slow
         self.lingers = lingers
         self.works = threading.Event()
@@ -65,6 +72,9 @@ class Slow(Session):
         ended = threading.Event()
         with reading.stop.ends(ended.set):
             self.works.set()
+            if self.then:
+                assert self.more.wait(PATIENCE)
+                kw["on_block"](_block(self.then))
             assert ended.wait(PATIENCE)
             try:
                 kw["on_block"](_block("It is late."))
@@ -136,6 +146,34 @@ class TestStop:
 
         run(app, body)
         assert app.return_code is None
+
+    def test_a_block_that_waits_on_the_loop_stays_off_the_screen(self) -> None:
+        """The thread wrote it before the stop, and the loop runs it after."""
+        session = Slow("The first block.", then="The block that waits.")
+        app = ChatApp(session)
+        queued = threading.Event()
+
+        async def body(pilot) -> None:
+            await working(pilot, session)
+            loop = asyncio.get_running_loop()
+
+            def hand_over(call: Callable[..., Any], *args: Any) -> None:
+                # As Textual does, and say when the loop has it.
+                waits = asyncio.run_coroutine_threadsafe(invoke(call, *args), loop)
+                queued.set()
+                waits.result(PATIENCE)
+
+            app.call_from_thread = hand_over  # type: ignore[method-assign]
+            # Hold the loop, so the block waits on it until after the stop.
+            session.more.set()
+            assert queued.wait(PATIENCE)
+            app.stop_answer()
+            await until(pilot, lambda: STOPPED in replies(app)[-1])
+            await until(pilot, lambda: bool(session.late))
+            assert "The first block." in replies(app)[-1]
+            assert "The block that waits." not in replies(app)[-1]
+
+        run(app, body)
 
     def test_a_stop_before_the_first_block_shows_the_text_alone(self) -> None:
         session = Slow()
