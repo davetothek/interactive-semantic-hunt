@@ -20,6 +20,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the bottom of the window, with the rest of the result below it.
 - In Neovim, an answer that you close stops its `ish ask`, and so does the end of Neovim.
   The command ran on, and its model with it.
+- In Neovim, a search and a question say why they do nothing after you said no to an
+  index: `ish: this tree has no index. :Ish index builds one.`
+- In Neovim, a search with no result says `No results for QUERY` in the list. A search
+  whose process ended says that it got no answer.
+- In Neovim, `:Ish search`, `:Ish ask`, and `:Ish ask!` work again after the `ish-mcp`
+  process hung or ended. The client starts it again after 10 seconds with no answer, and
+  says so when that does not help. A process that ended while the client asked about the
+  index no longer leads to the offer to build one.
 
 ## 0.31.0 - 2026-12-28
 

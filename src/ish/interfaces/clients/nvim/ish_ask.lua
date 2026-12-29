@@ -262,26 +262,17 @@ local choosing = false
 -- can end with no source, and a question typed before it would be lost.
 local function ask_large(text, opts)
   -- A second press of the key would put a second window on top of the first.
-  if choosing then
-    return
-  end
-  choosing = true
-  local server = require('utils.ish_server')
-  -- A no stands for the session, so a later key gets no question. An index
-  -- does not help a question that goes to the server alone.
-  local refused = server.build_answers[opts.cwd] == false and (opts.source or vim.g.ish_source) ~= 'remote'
-  server.choose(opts.cwd, opts.source, function(choice)
-    choosing = false
-    if not choice then
-      if refused then
-        vim.notify('ish: this tree has no index. :Ish index builds one.', vim.log.levels.WARN)
+  if not choosing then
+    choosing = true
+    require('utils.ish_server').choose_aloud(opts.cwd, opts.source, function(choice)
+      choosing = false
+      if choice then
+        compose(text, function(question)
+          ask_at(choice, question, opts)
+        end)
       end
-      return
-    end
-    compose(text, function(question)
-      ask_at(choice, question, opts)
     end)
-  end)
+  end
   -- The first choice of a session starts a process, and a key that shows
   -- nothing looks dead.
   if choosing then
@@ -317,7 +308,7 @@ function M.ask(question, opts)
   end
 
   -- With no index and no server, the choice asks before it builds an index.
-  require('utils.ish_server').choose(opts.cwd, opts.source, function(choice)
+  require('utils.ish_server').choose_aloud(opts.cwd, opts.source, function(choice)
     if choice then
       ask_at(choice, question, opts)
     end

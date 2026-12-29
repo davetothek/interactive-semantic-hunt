@@ -2764,6 +2764,131 @@ vim.fn.jobstop(child)
 end)()
 
 -- ---------------------------------------------------------------------
+-- What a search and a question say when they show nothing.
+;(function()
+local kept = { search = server.search, ensure = server.ensure, exists = server.local_server.exists, executable = vim.fn.executable,
+  system = vim.system, fzf = package.loaded['fzf-lua'].fzf_live }
+local told
+vim.notify = function(message) table.insert(told, message) end
+vim.fn.executable = function() return 1 end
+local no_index = { 'ish: this tree has no index. :Ish index builds one.' }
+-- The person gives one no, and then runs *command*.
+local function after_no(command)
+  setup(false, false, false)
+  told = {}
+  command()
+  local first = told
+  told = {}
+  command()
+  return { first, told, asked_to_build }
+end
+check('a search after a kept no says why it does nothing', after_no(function() ish.search({ cwd = '/tree' }) end), { {}, no_index, 1 })
+check('a question after a kept no says why it does nothing',
+  after_no(function() ask_module.ask('why', { cwd = '/tree' }) end), { {}, no_index, 1 })
+check('a large question after a kept no says it once',
+  after_no(function() ask_module.ask('why', { cwd = '/tree', large = true }) end), { {}, no_index, 1 })
+
+-- The rows of one search for *text*.
+local rows
+package.loaded['fzf-lua'].fzf_live = function(fn)
+  rows = {}
+  fn('red walrus')(function(line) table.insert(rows, line) end, function() table.insert(rows, 'END') end)
+end
+local function rows_with(...)
+  local reply = { ... }
+  server.ensure = function() return true end
+  server.search = function(_, _, cb) cb(unpack(reply)) end
+  ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+  return rows
+end
+check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus\tnote', 'END' })
+check('a note wins over the word of no result', rows_with({}, 'a reason'), { 'a reason\tnote', 'END' })
+check('a search with a result has no such row', #rows_with({ 'w.py:1:1:[0.50] function walrus' }), 2)
+
+-- Without the server, ish itself finds nothing.
+server.ensure = function() return false end
+vim.system = function(_, _, done) done({ code = 0, stdout = '', stderr = '' }); return {} end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+vim.wait(500, function() return rows[#rows] == 'END' end, 5)
+check('a run of ish with no result says so too', rows, { 'No results for red walrus\tnote', 'END' })
+server.search, server.ensure, server.local_server.exists = kept.search, kept.ensure, kept.exists
+vim.system, vim.fn.executable = kept.system, kept.executable
+package.loaded['fzf-lua'].fzf_live = kept.fzf
+vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
+-- A process that hangs, or that ends before it answers.
+;(function()
+local kept = { jobstart = vim.fn.jobstart, jobwait = vim.fn.jobwait, jobstop = vim.fn.jobstop,
+  chansend = vim.fn.chansend, executable = vim.fn.executable }
+local fresh = dofile(here .. '/ish_server.lua')
+local runs, told
+-- What each process does with a call: `hang`, `end`, or a text that answers it.
+local acts
+vim.fn.executable = function() return 1 end
+vim.fn.jobwait = function(jobs) return { runs[jobs[1]].live and -1 or 0 } end
+vim.fn.jobstop = function(job)
+  runs[job].live, runs[job].stopped = false, true
+end
+vim.fn.jobstart = function(argv, options)
+  table.insert(runs, { argv = argv, options = options, live = true, act = table.remove(acts, 1) or 'hang' })
+  return #runs
+end
+vim.fn.chansend = function(job, data)
+  local message, run = vim.json.decode(data), runs[job]
+  if not message.id or run.act == 'hang' then
+    return 1
+  end
+  vim.schedule(function()
+    if message.method == 'tools/call' and run.act == 'end' then
+      run.live = false
+      run.options.on_exit()
+      return
+    end
+    run.options.on_stdout(nil, { vim.json.encode({ jsonrpc = '2.0', id = message.id,
+      result = { content = { { type = 'text', text = run.act } } } }), '' })
+  end)
+  return 1
+end
+vim.notify = function(message) table.insert(told, message) end
+local HAS = '{"exists": true}'
+-- Choose with processes that do *acts*, each in turn.
+local function chosen(mode, ...)
+  runs, told, acts = {}, {}, { ... }
+  fresh.local_server.job, fresh.remote.job, fresh.server_up, fresh.build_answers = nil, nil, nil, {}
+  fresh.local_server.patience, fresh.remote.patience = 40, 40
+  fresh._agree_to_build = function(_, after) table.insert(told, 'asked to build'); after(false) end
+  local got = 'not called'
+  fresh.choose_aloud('/tree', mode, function(choice) got = choice end)
+  vim.wait(2000, function() return got ~= 'not called' end, 5)
+  return { got, told, #runs }
+end
+local HERE = { use_local = true, use_remote = false }
+check('a process that hangs is started again', chosen('local', 'hang', HAS), { HERE, {}, 2 })
+check('the process that hung is stopped', { runs[1].stopped, runs[2].stopped }, { true })
+check('a process that ends before it answers is started again', chosen('local', 'end', HAS), { HERE, {}, 2 })
+check('two processes that hang end the choice, with why, and offer no index', chosen('local', 'hang', 'hang'),
+  { nil, { 'ish: ish-mcp gave no answer in 1 s. The next command starts it again.' }, 2 })
+check('two processes that end give their own reason', chosen('local', 'end', 'end')[2],
+  { 'ish: ish-mcp stopped before it answered. The next command starts it again.' })
+check('a process that answers no index still leads to the question', chosen('local', '{"exists": false}')[2], { 'asked to build' })
+check('a process of the server that hangs leaves this tree, with why', chosen('auto', HAS, 'hang'),
+  { HERE, { 'ish: ish remote mcp gave no answer in 1 s. The next command starts it again.' }, 2 })
+check('the next command asks the server again', fresh.server_up, nil)
+
+-- A search whose process ends has no result, and that is no "no results".
+runs, acts = {}, { 'end' }
+fresh.local_server.job = nil
+local why
+fresh.search('q', { cwd = '/tree' }, function(lines, note) why = { lines, note } end)
+vim.wait(2000, function() return why ~= nil end, 5)
+check('a search that got no answer says so', why, { {}, 'the search got no answer: the server stopped' })
+for name, fn in pairs(kept) do vim.fn[name] = fn end
+vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
 -- The command of an answer ends with its window.
 ;(function()
 local kept = { system = vim.system, choose = server.choose, executable = vim.fn.executable }

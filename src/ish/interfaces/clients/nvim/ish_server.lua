@@ -47,7 +47,15 @@ local function new(argv, paths)
     last_error = '',
     -- Callbacks that wait for `ready`, or for the process to stop.
     waiting = {},
+    -- How long a command waits for the process, in milliseconds. A process
+    -- that gives no answer in this time hangs.
+    patience = 10000,
   }
+
+  -- Why a command got nothing from the process.
+  local function silence()
+    return ('%s gave no answer in %d s'):format(table.concat(argv, ' '), math.ceil(server.patience / 1000))
+  end
 
   local function handle(line)
     if line == '' then
@@ -90,11 +98,11 @@ local function new(argv, paths)
     end
   end
 
-  local function settle(up)
+  local function settle(up, why)
     local waiting = server.waiting
     server.waiting = {}
     for _, callback in ipairs(waiting) do
-      pcall(callback, up)
+      pcall(callback, up, why)
     end
   end
 
@@ -188,15 +196,24 @@ local function new(argv, paths)
   end
 
   --- Call back with true once the server answers, or false when it stops
-  --- first. `ish remote mcp` stops at once when no server is set.
+  --- first. `ish remote mcp` stops at once when no server is set. A process
+  --- that hangs is stopped, and gives false and why.
   function server.available(callback)
     if server.ready and server.running() then
       return callback(true)
     end
     table.insert(server.waiting, callback)
     if not server.ensure() then
-      settle(false)
+      return settle(false)
     end
+    local run = server.run
+    vim.defer_fn(function()
+      if server.run == run and server.job and not server.ready then
+        server.stop()
+        server.last_error = silence()
+        settle(false, server.last_error)
+      end
+    end, server.patience)
   end
 
   -- The entries of `_meta`, each result as data, or an empty list.
@@ -225,7 +242,7 @@ local function new(argv, paths)
 
   --- Ask the server for results. Calls back with a list of grep-shaped
   --- lines, and a note when there is one: the text of a partial answer,
-  --- from `_meta.note`, or the text of a failed call, with no lines. The
+  --- from `_meta.note`, or why the call failed, with no lines. The
   --- lines come from `_meta.results`. A server older than that part, or
   --- `ish remote mcp` with results, sends none, and the lines of the
   --- text that look like a result stand in. Such a server, or
@@ -235,7 +252,7 @@ local function new(argv, paths)
   --- the words of the query that mark a hit, empty for an older server.
   function server.search(query, opts, callback)
     if not server.ensure() then
-      return callback({})
+      return callback({}, server.last_error)
     end
 
     local arguments = located({
@@ -255,7 +272,8 @@ local function new(argv, paths)
 
     send('tools/call', { name = 'search_code', arguments = arguments }, function(result, err)
       if err or not result then
-        return callback({})
+        local why = type(err) == 'table' and err.message or err
+        return callback({}, 'the search got no answer: ' .. (type(why) == 'string' and why or 'the server gave none'))
       end
       local text = result.content and result.content[1] and result.content[1].text or ''
       if result.isError then
@@ -298,6 +316,47 @@ local function new(argv, paths)
     end)
   end
 
+  -- Call one tool as `call` does, for a command that shows nothing until the
+  -- answer comes. When the process ends first, or hangs, start a new one and
+  -- ask it once more. When that one fails too, the third value is true. A
+  -- call that the process refuses is an answer.
+  local function insist(name, arguments, callback, again)
+    if not server.ensure() then
+      return callback(nil, server.last_error)
+    end
+    local run, open = server.run, true
+    local function lost(why)
+      open = false
+      if again then
+        return callback(nil, why, true)
+      end
+      insist(name, arguments, callback, true)
+    end
+    server.call(name, arguments, function(text, why)
+      if not open then
+        return
+      end
+      if text == nil and (server.run ~= run or not server.running()) then
+        open = false
+        -- The end of the process is still being told to its other callers.
+        return vim.schedule(function()
+          lost(('%s stopped before it answered'):format(table.concat(argv, ' ')))
+        end)
+      end
+      open = false
+      callback(text, why)
+    end)
+    vim.defer_fn(function()
+      if open then
+        open = false
+        if server.run == run then
+          server.stop()
+        end
+        lost(silence())
+      end
+    end, server.patience)
+  end
+
   --- Ask the ish daemon, through the server, for a refresh. Return at once.
   --- Searching keeps working while it runs, and answers improve as it goes.
   function server.refresh(path, callback)
@@ -320,11 +379,12 @@ local function new(argv, paths)
   end
 
   --- Call back with true when a stored index reaches *path*.
-  --- Asking starts no index and no refresh.
+  --- Asking starts no index and no refresh. When no process answers, the
+  --- second value says why, and nobody knows whether there is an index.
   function server.exists(path, callback)
-    server.call('index_exists', located({}, path), function(text)
+    insist('index_exists', located({}, path), function(text, why, unknown)
       local ok, reply = pcall(vim.json.decode, text or '')
-      callback(ok and type(reply) == 'table' and reply.exists == true)
+      callback(ok and type(reply) == 'table' and reply.exists == true, unknown and why or nil)
     end)
   end
 
@@ -527,16 +587,19 @@ end
 
 -- Whether a server is set and answers, asked once a session. With no
 -- server set, `ish remote mcp` stops at once, and asking at each search
--- would start that process each time.
+-- would start that process each time. A process that hangs is no answer, so
+-- the next command asks again, and the callback gets why.
 M.server_up = nil
 
 function M.remote_up(callback)
   if M.server_up ~= nil then
     return callback(M.server_up)
   end
-  M.remote.available(function(up)
-    M.server_up = up
-    callback(up)
+  M.remote.available(function(up, why)
+    if not why then
+      M.server_up = up
+    end
+    callback(up, why)
   end)
 end
 
@@ -546,16 +609,22 @@ end
 --- *mode* is `vim.g.ish_source` when nil: 'auto' (the default), 'local',
 --- or 'remote'. With 'auto', search the local index when there is one,
 --- the server when one is set, and both when both are. With neither,
---- or with 'local' and no index, ask before an index is built.
+--- or with 'local' and no index, ask before an index is built. When a
+--- process does not answer, the second value says why, and no index is
+--- offered, because the tree can have one.
 function M.choose(cwd, mode, callback)
   mode = mode or vim.g.ish_source or 'auto'
+  local lost
   local function chosen(use_local, use_remote)
     if use_local then
       M.indexed[cwd] = true
     end
-    callback({ use_local = use_local, use_remote = use_remote })
+    callback({ use_local = use_local, use_remote = use_remote }, lost)
   end
   local function build_or_stop()
+    if lost then
+      return callback(nil, lost)
+    end
     agreed(cwd, function(build)
       if build then
         return chosen(true, false)
@@ -573,19 +642,38 @@ function M.choose(cwd, mode, callback)
       callback(nil)
     end)
   end
-  M.local_server.exists(cwd, function(has)
+  M.local_server.exists(cwd, function(has, silent)
+    lost = silent
     if mode == 'local' then
       if has then
         return chosen(true, false)
       end
       return build_or_stop()
     end
-    M.remote_up(function(up)
+    M.remote_up(function(up, why)
+      lost = lost or why
       if has or up then
         return chosen(has, up)
       end
       build_or_stop()
     end)
+  end)
+end
+
+--- Choose as `choose` does, for a command that a person ran. Say in one line
+--- why the choice is nowhere, or why a process gave no answer, and what to do.
+--- A no that the person gives now needs no word. A kept no does, because the
+--- command then shows nothing.
+function M.choose_aloud(cwd, mode, callback)
+  -- An index does not help a command that goes to the server alone.
+  local refused = M.build_answers[cwd] == false and (mode or vim.g.ish_source) ~= 'remote'
+  M.choose(cwd, mode, function(choice, lost)
+    if lost then
+      vim.notify(('ish: %s. The next command starts it again.'):format(lost), vim.log.levels.WARN)
+    elseif not choice and refused then
+      vim.notify('ish: this tree has no index. :Ish index builds one.', vim.log.levels.WARN)
+    end
+    callback(choice)
   end)
 end
 

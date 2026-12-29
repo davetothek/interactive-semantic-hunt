@@ -99,7 +99,9 @@ runs `ish` in the folder of the search. It drops an absolute path and a name
 that a line break split, and it tries each `:line:column:` cut of a name
 against the disk, from the right. A result that is a PDF, Word, PowerPoint,
 or Excel file opens in the system opener, not in a buffer. A `lang:`,
-`type:`, or `under:` word typed into the query narrows the list.
+`type:`, or `under:` word typed into the query narrows the list. A search
+with no result shows one row that says so, and a search that failed shows
+why.
 
 | key | what it does |
 |---|---|
@@ -180,11 +182,18 @@ A path of a server that is absolute, or that leaves the tree, opens nothing.
 An ish on this machine that cannot open a result of a server says so in one
 line: update it.
 
+A no to the question about an index stands until Neovim starts again. Each
+later search and question then says that the tree has no index, and that
+`:Ish index` builds one.
+
 `ish_server.lua` keeps one `ish-mcp` process per session. It
 starts on the first search and is reused after that, which cuts a keystroke
 from about 500 ms to about 150 ms. With a server set, it keeps two processes
 of `ish remote mcp` too: one for the searches, and one for the sources, which
-starts at the first preview.
+starts at the first preview. Before a search or a question, the client asks
+`ish-mcp` whether the tree has an index. When that process ends first, or
+gives no answer in 10 seconds, the client starts it again and asks once more.
+After a second failure it says so.
 
 `ish_link.lua` opens a source of an answer at the lines it
 names. Bind it to `gf`:
