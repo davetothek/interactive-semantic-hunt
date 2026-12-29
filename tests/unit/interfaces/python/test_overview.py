@@ -347,6 +347,184 @@ class TestATreeBesideSources:
             narrowed = ish.ask(f"{QUESTION} type:doc,code")
         assert "`new`" not in [row[0] for row in rows(narrowed)]
 
+    @pytest.mark.parametrize(
+        ("opened", "sentence"),
+        [
+            ("docs", ["The specifications."]),
+            ("docs/spec", ["The specifications."]),
+            ("kit/tools", []),
+            ("kit", []),
+        ],
+    )
+    def test_the_sentence_is_that_of_the_source_that_is_open(
+        self, named: Named, model: Model, opened: str, sentence: list[str]
+    ) -> None:
+        """A source showed the sentence of the tree of the working directory."""
+        settings = of_the_user(replace(named.settings, about="All of the project."))
+        with Ish(named.root(opened), settings=settings) as ish:
+            assert about(ish.ask(QUESTION)) == sentence
+        with Ish(named.project, settings=settings) as ish:
+            assert about(ish.ask(QUESTION)) == ["All of the project."]
+
+
+@pytest.fixture()
+def places(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Settings:
+    """Return the settings of a tree with directories that have a name.
+
+    ``manual`` is inside of the tree, whose index holds its chunks. ``specs``
+    and ``kit`` are beside it, with an index of their own, and ``inner`` is in
+    ``specs``. ``new`` has no index.
+    """
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    write(
+        tmp_path,
+        {
+            "specs/README.md": "# Specifications\n\nWhat it does.\n",
+            "specs/boot/boot.md": "# Boot\n\nIt starts.\n",
+            "specs/inner/one.md": "# One\n\nThe first.\n",
+            "kit/index.md": "# Tools\n\nThe scripts.\n",
+            "new/a.md": "# New\n\nNot read.\n",
+        },
+    )
+    held = tmp_path.resolve()
+    settings = Settings(
+        git=False,
+        about="All of the project.",
+        source_about=("manual=The manual.", "specs=The specifications."),
+        sources=(
+            f"manual={held}/board/docs",
+            f"specs={held}/specs",
+            f"inner={held}/specs/inner",
+            f"kit={held}/kit",
+            f"new={held}/new",
+        ),
+    )
+    # A refresh also builds the index of each source that has a name.
+    indexed = tuple(s for s in settings.sources if not s.startswith(("inner", "new")))
+    bootstrap.refresh_indexes(
+        of_the_user(replace(settings, sources=indexed)), repository, create=True
+    )
+    return of_the_user(settings)
+
+
+def about(answer: Answer) -> list[str]:
+    """Return the sentence above the table that ish wrote."""
+    assert answer.own is not None
+    return [part.text for part in answer.own.parts]
+
+
+class TestADirectoryWithAName:
+    """A row said 0 for a source that a search of the path never reads."""
+
+    SPECS = ("`specs`", "The specifications.", "2")
+    INNER = ("`inner`", "", "1")
+    KIT = ("`kit`", "", "1")
+    NEW = ("`new`", "", "0")
+
+    @pytest.mark.parametrize(
+        ("opened", "sentence", "shown"),
+        [
+            # The tree above a source.
+            (
+                "board",
+                ["All of the project."],
+                [
+                    ("`manual`", "The manual.", "2"),
+                    SPECS,
+                    INNER,
+                    KIT,
+                    NEW,
+                    ("`src/`", "", "3"),
+                    ("`tests/`", "", "1"),
+                    ("other files", "", "1"),
+                ],
+            ),
+            # A directory of the tree, which leaves the source out.
+            (
+                "board/src",
+                ["All of the project."],
+                [SPECS, INNER, KIT, NEW]
+                + [("`deep/`", "", "1"), ("other files", "", "2")],
+            ),
+            # The source by itself.
+            (
+                "board/docs",
+                ["The manual."],
+                [SPECS, INNER, KIT, NEW]
+                + [("`guide/`", "", "1"), ("other files", "", "1")],
+            ),
+            # The source by itself, with another source inside of it.
+            (
+                "specs",
+                ["The specifications."],
+                [INNER[::2], KIT[::2], NEW[::2]]
+                + [("`boot/`", "1"), ("other files", "1")],
+            ),
+            # A directory of the source.
+            (
+                "specs/boot",
+                ["The specifications."],
+                [KIT[::2], NEW[::2], ("other files", "1")],
+            ),
+            # A source with no sentence, inside of one that has one.
+            ("specs/inner", [], [KIT[::2], NEW[::2], ("other files", "1")]),
+        ],
+    )
+    def test_the_table_agrees_with_the_list_of_the_sources(
+        self,
+        places: Settings,
+        model: Model,
+        tmp_path: Path,
+        opened: str,
+        sentence: list[str],
+        shown: list[tuple[str, ...]],
+    ) -> None:
+        with Ish(tmp_path / opened, settings=places) as ish:
+            answer = ish.ask(QUESTION)
+            listed = {f"`{e['name']}`": e["chunks"] for e in ish.entries("sources")}
+            total = len(ish.chunks())
+        assert (about(answer), rows(answer)) == (sentence, shown)
+        for name, *_what, count in rows(answer):
+            assert int(count) == listed.get(name, int(count))
+        assert sum(int(row[-1]) for row in rows(answer)) == total
+
+    def test_the_front_page_of_the_source_that_is_open_is_read(
+        self, places: Settings, model: Model, tmp_path: Path
+    ) -> None:
+        with Ish(tmp_path / "board/docs", settings=places) as ish:
+            ish.ask(QUESTION)
+        pages = [title.split(": ")[0].split(", ")[1] for title in model.titles[0]]
+        assert pages == [
+            "front page of the whole tree",
+            "front page of `specs`",
+            "front page of `kit`",
+        ]
+
+    def test_an_index_in_memory_reads_no_source_beside_the_tree(
+        self, places: Settings, model: Model, tmp_path: Path
+    ) -> None:
+        settings = of_the_user(replace(places, no_cache=True))
+        with Ish(tmp_path / "board", settings=settings) as ish:
+            assert [row[0] for row in rows(ish.ask(QUESTION))] == [
+                "`manual`",
+                "`src/`",
+                "`tests/`",
+                "other files",
+            ]
+
+
+def test_a_tree_with_no_index_beside_sources_gives_no_table(
+    places: Settings, model: Model, tmp_path: Path, monkeypatch
+) -> None:
+    """The answer was covered, with a table of zeros. The CLI and MCP refuse it."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "empty"))
+    with Ish(tmp_path / "board", settings=places) as ish:
+        assert ish.reach().empty
+        answer = ish.ask(QUESTION)
+    assert (answer.covered, answer.blocks, model.questions) == (False, (), [])
+
 
 def test_a_directory_with_a_name_counts_as_the_source_alone(
     repository: Path, model: Model, tmp_path: Path, monkeypatch
@@ -599,6 +777,82 @@ class TestAServer:
         assert full.answer.own == turn.answer.own
         assert full.answer.sources == turn.answer.sources
         assert server.reads == [("about", {})]
+
+
+class TestAPinOfAServerChat:
+    """The table alone reads no source, and the session let go of every text."""
+
+    @staticmethod
+    def _chat(session: RemoteIsh) -> Chat:
+        return Chat(
+            lambda asked, reading, brief: session.ask(
+                asked, brief=brief, reading=reading
+            )
+        )
+
+    @pytest.mark.parametrize("more", [False, True])
+    def test_it_is_read_after_a_table_alone(
+        self, server: Server, model: Model, monkeypatch, more: bool
+    ) -> None:
+        chat = self._chat(remote())
+        pin = chat.ask("how does it start").answer.sources[0]
+        chat.pin(pin)
+        monkeypatch.setitem(globals(), "PAGES", ("docs/other.md",))
+        overview = chat.ask(QUESTION)
+        assert (overview.answer.sources, len(overview.answer.blocks)) == ((), 1)
+        if more:
+            assert chat.more().answer.sources == ()
+        for question in ("and the reset", "and after that"):
+            turn = chat.ask(question)
+            assert pin in turn.answer.sources
+            assert turn.unread == ()
+        assert f"Text of {pin.path.as_posix()}." in model.texts[-1]
+
+    def test_a_text_that_no_answer_and_no_pin_reads_is_let_go(
+        self, server: Server, model: Model, monkeypatch
+    ) -> None:
+        session = remote()
+        chat = self._chat(session)
+        first = chat.ask("how does it start").answer.sources
+        chat.pin(first[0])
+        monkeypatch.setitem(globals(), "PAGES", ("docs/other.md",))
+        chat.ask(QUESTION)
+        session.ask("another question of the session")
+        assert session.text_of(first[1]) is None
+
+
+@pytest.mark.parametrize("earlier", ["how does it start label:hw", "how does it start"])
+def test_the_pages_and_the_count_read_under_the_same_labels(
+    server: Server, model: Model, monkeypatch, earlier: str
+) -> None:
+    """A label of an earlier question narrowed the pages, and not the count."""
+    labels: list[tuple[str, tuple[str, ...]]] = []
+    found = server.sources
+
+    def sources(query, limit, *, label=(), **given):
+        labels.append((query, tuple(label)))
+        return found(query, limit, label=label, **given)
+
+    monkeypatch.setattr(server, "sources", sources)
+    session = remote()
+
+    def ask(asked: str, reading, brief: bool) -> Answer:
+        return session.ask(asked, brief=brief, reading=reading, **reading.narrowed({}))
+
+    chat = Chat(ask)
+    chat.ask(earlier)
+    labels.clear()
+    chat.ask(QUESTION)
+    assert (labels, server.reads) == ([(QUESTION, ())], [("about", {})])
+    server.entries = {
+        "sources": [{"name": "docs", "chunks": 7}],
+        "types": [{"name": "doc", "chunks": 7}],
+    }
+    labels.clear()
+    chat.narrow("label", "hw")
+    chat.ask(f"{QUESTION} label:board")
+    assert [given for _query, given in labels] == [("hw", "board")]
+    assert server.reads[-1][1]["label"] == ["hw", "board"]
 
 
 def test_the_filters_of_a_chat_reach_the_count(server: Server, model: Model) -> None:

@@ -2550,24 +2550,29 @@ class Ish:
 
         Count each chunk in one part: in the source that names its file, or
         else in its folder at the top of this tree. In a source, the parts
-        are the folders below this path. Name a source with no chunk too, as
-        ``listing()`` does, but not when a filter or this path leaves it out.
-        *typed* holds the filters that a person wrote in the question.
+        are the folders below this path, and the sentence is that of the source.
+        Name a source with no chunk too, as ``listing()`` does, but not when a
+        filter or this path leaves it out. *typed* holds the filters that a
+        person wrote in the question.
         """
         from ish.application.overview import Contents, Part, folders_of
 
         filters = self.filters_of(typed, **narrowing)
         counts = Counter(chunk.path for chunk in self._to_count(filters, fill=True))
         trees = bootstrap.named_sources(self.settings)
-        # A name inside another name is the longer one.
-        names = sorted((tree.name for tree in trees), key=len, reverse=True)
+
+        def source_of(path: Path) -> str | None:
+            # No name of a source is inside the name of another source.
+            name = f"{self.files.name_of(path) or ''}/"
+            return next((t.name for t in trees if name.startswith(f"{t.name}/")), None)
+
         here = self.files.name_of(self.path)
+        opened = source_of(self.path)
         in_sources: Counter[str] = Counter()
         in_tree: dict[Path, int] = {}
         for path, count in counts.items():
-            name = self.files.name_of(path) or ""
-            source = next((n for n in names if name.startswith(f"{n}/")), None)
-            if source is None or (here and path.is_relative_to(self.path)):
+            source = source_of(path)
+            if source is None or source == opened:
                 in_tree[path] = count
             else:
                 in_sources[source] += count
@@ -2575,8 +2580,13 @@ class Ish:
         folders, other = folders_of(in_tree, self.path, root)
         whole = self._given.federate and not filters and not self._on_a_server
         abouts = parse_texts(self.settings.source_about)
+        if opened is not None:
+            about = abouts.get(opened, "")
+        else:
+            # A folder of names is no part of the tree that has the sentence.
+            about = "" if self.files.virtual(self.path) else self.settings.about
         return Contents(
-            about=self.settings.about,
+            about=about,
             sources=tuple(
                 Part(
                     tree.name,
@@ -2586,8 +2596,7 @@ class Ish:
                     f"/{tree.name}",
                 )
                 for tree in trees
-                if in_sources[tree.name]
-                or (whole and self.files.root_of(tree.name) is not None)
+                if in_sources[tree.name] or (whole and self._can_read(tree.name))
             ),
             folders=folders,
             other=other,
@@ -2595,6 +2604,28 @@ class Ish:
             under=filters.under,
             narrowed=bool(filters),
             path_of=bootstrap.shown_by(self.files, self.path),
+        )
+
+    def _can_read(self, name: str) -> bool:
+        """Return True when a search of this path reads the source *name*, once indexed.
+
+        A count of 0 then says that the source holds nothing yet. A search inside
+        a source reads that part of it alone. A directory on the disk can also be
+        in the index of a tree above it, and a search of another path in that tree
+        leaves it out. A count of 0 says nothing of such a source.
+        """
+        root = self.files.root_of(name)
+        if root is None or self.path.is_relative_to(root):
+            return False
+        if root.is_relative_to(self.path):
+            return True
+        if self._given.no_cache:
+            return False
+        entries = self._entries()
+        return (
+            self.files.mount_of(root) is not None
+            or any(entry.tree == root for entry in entries)
+            or stored.covering(entries, root) is None
         )
 
     def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:

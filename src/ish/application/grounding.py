@@ -11,7 +11,7 @@ for a fact.
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from ish.application.ports.language_model import (
@@ -304,6 +304,64 @@ def _kept(
         return None
     kind = "prose" if block.kind == "table" and not rows else block.kind
     return replace(block, kind=kind, passages=tuple(passages), rows=rows)
+
+
+def supported(
+    reply: Reply, known: Collection[str]
+) -> tuple[Reply, tuple[Failure, ...]]:
+    """Return *reply* with no claim that rests only on what is no source of it.
+
+    *known* holds the keys of the sources. A claim can cite another key, such as
+    a file that the model opened by itself, and no key of a source. It would show
+    with no citation, as a text that needs none, so return it as a failure.
+    """
+    if not reply.covered:
+        return reply, ()
+    kept: list[Block] = []
+    failures: list[Failure] = []
+    for block in reply.blocks or (Block(kind="prose", passages=reply.passages),):
+        held, lost = supported_block(block, known)
+        failures += lost
+        if held is not None:
+            kept.append(held)
+    if not failures:
+        return reply, ()
+    checked = replace(
+        reply,
+        passages=tuple(_flat(kept)),
+        blocks=tuple(kept) if reply.blocks else (),
+        covered=bool(kept),
+    )
+    return checked, tuple(failures)
+
+
+def supported_block(
+    block: Block, known: Collection[str]
+) -> tuple[Block | None, tuple[Failure, ...]]:
+    """Return *block* as ``supported()`` keeps it, or None, and what it takes out."""
+
+    def lost(claim: Passage | Row) -> bool:
+        cited = claim.source_ids
+        return bool(cited) and not any(source in known for source in cited)
+
+    if block.kind not in CLAIM_KINDS:
+        return block, ()
+    failures = [
+        Failure(p.text, p.source_ids, NO_QUOTE) for p in block.passages if lost(p)
+    ]
+    failures += [
+        Failure(_row_text(block.columns, row), row.source_ids, NO_QUOTE)
+        for row in block.rows
+        if lost(row)
+    ]
+    if not failures:
+        return block, ()
+    passages = tuple(p for p in block.passages if not lost(p))
+    rows = tuple(row for row in block.rows if not lost(row))
+    if not passages and not rows:
+        return None, tuple(failures)
+    kind = "prose" if block.kind == "table" and not rows else block.kind
+    return replace(block, kind=kind, passages=passages, rows=rows), tuple(failures)
 
 
 def _flat(blocks: Sequence[Block]) -> list[Passage]:

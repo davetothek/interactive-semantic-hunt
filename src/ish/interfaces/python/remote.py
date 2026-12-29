@@ -228,15 +228,22 @@ class RemoteIsh:
             reading.model if reading is not None else "",
         )
         given = Filters(tuple(lang), under, tuple(type), tuple(label))
-        label = _labels(question, label)
         chat = reading.chat if reading is not None else ""
-        texts = dict(self._chats.get(chat, {}))
+        before = self._chats.get(chat, {})
+        texts = dict(before)
 
         def fetch(
-            text: str, kinds: Sequence[str], count: int, *, under: str = under
+            text: str, kinds: Sequence[str], count: int, *, under: str = ""
         ) -> asking.Fetched:
+            # The paths of the front pages come from the count, which knows only
+            # the labels that a person typed now. *question* holds the history.
             found = self._source.sources(
-                text, count, lang=lang, under=under, type=kinds, label=label
+                text,
+                count,
+                lang=lang,
+                under=under or given.under,
+                type=kinds,
+                label=_labels(text if under else question, given.label),
             )
             for entry in found.chunks:
                 texts[entry.chunk] = entry.text
@@ -266,8 +273,10 @@ class RemoteIsh:
             ),
         )
         # Keep the texts of what this answer read, which a next turn of the
-        # chat reads again, and no more: a server over MCP runs for days.
-        read = set(answer.sources)
+        # chat reads again, and no more: a server over MCP runs for days. An
+        # answer that read nothing, such as the table of a tree with no front
+        # page, takes the place of no text. A pin reads in each next answer.
+        read = {*(answer.sources or before), *(reading.pinned if reading else ())}
         self._texts = {c: t for c, t in texts.items() if c in read}
         # The chat answered last goes to the end, so the bound drops the oldest.
         self._chats.pop(chat, None)

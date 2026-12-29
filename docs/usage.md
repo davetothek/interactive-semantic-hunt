@@ -233,7 +233,7 @@ source is a link that opens the file at its lines:
 
 A question about the tree as a whole, such as "what does this tree do" or
 "give me an overview of this repository", gets a table first. ish writes
-it from the index, not a model, so it names every part:
+it from the counts of the index, and no model does:
 
 ```markdown
 # What does this tree do?
@@ -252,11 +252,20 @@ What the team knows of the board.
 `docs` specifies each block of the board. [^2]
 ```
 
-A part is a named source, or a folder at the top of the tree. The table
-names the 12 largest folders, and its last row counts the others. The
-sentence above it is `about` in the config file of the tree, and the
-sentence of a source is `about` in its `[[sources]]` table. A server with
-no named source shows its types.
+A part is a named source, or a folder at the top of a tree on this machine.
+The table names at most 40 sources and the 12 largest folders, and one row
+counts the others of each. A source that has no index yet shows 0. A source
+that a search of the path leaves out has no row.
+
+A server does not say which folders its own tree has. Its table names the
+sources, and "other files" counts the chunks of that tree. A server with no
+named source shows its types.
+
+The sentence above the table is `about` in the config file of the tree, and
+the sentence of a source is `about` in its `[[sources]]` table. When you ask
+about a source alone, its folders are the parts, and the sentence above them is
+the one of the source. ish shows these sentences as plain words: a link, a
+citation, or a block of code in them loses its marks, and a `code` span stays.
 
 Below the table, a model says what a part is for, only from the front page
 of that part. A front page is at the top of the part, in Markdown or
@@ -267,14 +276,17 @@ such page keeps its row, and the model says nothing about it. In the example,
 
 The answer has a short answer only when the whole tree has a front page. A
 brief answer has one place for its text, so it names the parts there too.
-The model reads the pages of at most 12 parts and what you pinned, cites each
-one, and runs no follow-up search. When no part has a front page, the table
-is the answer, and ish asks no model.
+The model reads the pages of at most 12 parts and what you pinned, and it runs
+no follow-up search. A claim that it takes from another file is no part of the
+answer, and a full answer shows it among the unconfirmed claims. When no part
+has a front page, the table is the answer, and ish asks no model.
 
 With a filter, such as `type:doc` or `under:docs/`, the table shows only
 the parts that hold a match, under the heading "Chunks that match". ish
 knows such a question by its English words. A question about one thing in
-the tree gets an ordinary answer.
+the tree gets an ordinary answer. In a chat, "this server" or "this project"
+can mean what the last answer described. So after the first question, name the
+tree, the repository, or the codebase.
 
 ### Check each claim
 

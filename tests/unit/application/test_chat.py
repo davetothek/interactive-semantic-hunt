@@ -1124,7 +1124,12 @@ class TestTitleOf:
 
 
 OVERVIEW = "What does this tree do?"
-TABLE = AnswerBlock("table", rows=(AnswerRow(("`docs`", "80")),), own=True)
+TABLE = AnswerBlock(
+    "table",
+    columns=("Part", "Chunks"),
+    rows=(AnswerRow(("`docs`", "80")),),
+    own=True,
+)
 
 
 class TestAQuestionAboutTheWholeTree:
@@ -1161,7 +1166,57 @@ class TestAQuestionAboutTheWholeTree:
         assert (reading.only, reading.table) == ((WATCHDOG,), TABLE)
         assert reading.pages == pages
 
-    def test_the_history_holds_the_cited_claims_and_no_table(self) -> None:
+    def test_the_history_names_the_parts_and_then_the_cited_claims(self) -> None:
+        """The next question read "The answer cited no source" of the overview."""
+        held = "The index holds `docs` (chunks: 80)."
         answer = replace(_answer("It holds pages.", WATCHDOG), blocks=(TABLE,))
-        assert said(answer) == "It holds pages."
-        assert said(replace(answer, parts=())) == NO_CLAIM
+        assert said(answer) == f"{held} It holds pages."
+        assert said(replace(answer, parts=())) == held
+
+    def test_the_next_question_and_its_query_read_the_parts(self) -> None:
+        histories: list[str] = []
+
+        def write(question: str, history: str) -> str:
+            histories.append(history)
+            return "query"
+
+        overview = replace(_answer("x"), parts=(), blocks=(TABLE,), sources=())
+        asked = Asked(overview, _answer("B.", RESET))
+        chat = Chat(asked, write_query=write)
+        chat.ask(OVERVIEW)
+        chat.ask("what is in docs")
+        for text in (*histories, asked.calls[1][0]):
+            assert "A: The index holds `docs` (chunks: 80)." in text
+            assert NO_CLAIM not in text
+
+    def test_the_title_reads_the_parts(self) -> None:
+        overview = replace(_answer("x"), parts=(), blocks=(TABLE,))
+        model = Titler("The tree")
+        assert title_of(model, Turn(OVERVIEW, overview, "", True)) == "The tree"
+        assert model.calls == [
+            f"Q: {OVERVIEW}\nA: The index holds `docs` (chunks: 80)."
+        ]
+
+    @pytest.mark.parametrize("prior", ["", "Q: hello\nA: hi"])
+    def test_the_reading_says_when_the_chat_has_an_earlier_turn(
+        self, prior: str
+    ) -> None:
+        asked = Asked(*[_answer("A.", WATCHDOG)] * 4)
+        chat = Chat(asked, prior=prior, conversation="kept")
+        chat.ask("why")
+        chat.retry()
+        chat.ask("and then")
+        chat.retry()
+        first = bool(prior)
+        assert [reading.later for _text, reading, _brief in asked.calls] == [
+            first,
+            first,
+            True,
+            True,
+        ]
+
+    def test_a_later_question_about_a_server_gets_a_query(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked, write_query=lambda question, history: "the ish server")
+        chat.ask("how does the server start")
+        assert chat.ask("What does this server do?").searched == ("the ish server",)

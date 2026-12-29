@@ -1215,11 +1215,12 @@ class TestTheTableOfAWholeTree:
         text = "# q\n\u280b is a pattern of dots.\n\nIt has three.\n"
         assert stopped_text(text, "") == text
 
-    def test_a_kept_chat_holds_it_and_the_history_does_not(self) -> None:
+    def test_a_kept_chat_holds_it_and_the_history_names_its_parts(self) -> None:
         conversation = self._conversation()
         reply = conversation.reply("What does this tree do?")
         assert self.SHOWN in reply.markdown
         conversation.reply("and the watchdog?")
         asked, _given = conversation.session.asked[-1]
         assert "The watchdog resets the board." in asked
-        assert "`docs/`" not in asked
+        assert "A: The index holds `docs/` (chunks: 80). The watchdog" in asked
+        assert "| `docs/` |" not in asked

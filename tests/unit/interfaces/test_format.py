@@ -29,6 +29,7 @@ from ish.interfaces.format import (
     symbol_of,
     with_credits,
 )
+from tests.unit.interfaces.owner_words import OWNER_WORDS
 
 
 class TestCutLeft:
@@ -1844,6 +1845,40 @@ class TestTheTableOfIsh:
         assert out.startswith(
             f"# q\n\n{self.TABLE}\n\nIt is a wiki. [^1]\n\n## Sources"
         )
+
+    @pytest.mark.parametrize("written", OWNER_WORDS)
+    def test_the_words_of_an_owner_mark_up_nothing(self, written: str) -> None:
+        """The words are data, wherever a line of 80 columns breaks them."""
+        from dataclasses import replace
+
+        from ish.application.overview import Contents, Part, table
+        from ish.domain.text import fences
+        from ish.interfaces.format import (
+            flat_text,
+            format_answer,
+            format_brief,
+            format_chat,
+        )
+
+        answer = self._answer("It is a wiki.")
+        for lead in range(81):
+            words = f"{'x' * lead} {written} and so on"
+            block = table(Contents(words, (Part("docs", 1, words),)))
+            assert block is not None
+            told = replace(answer, blocks=(block, *answer.blocks[1:]))
+            for text, cited in (
+                (format_answer(told, "q", lambda c: ""), 2),
+                (format_chat(told, "q", lambda c: "", brief=True)[0], 1),
+                (flat_text(told)[0], 0),
+                (format_brief(told), 0),
+            ):
+                assert fences(text) == []
+                assert len(citations(text)) == cited
+                assert "](" not in text
+                lines = text.split("\n")
+                assert sum(line.startswith("|") for line in lines) == 3
+                opened = [line for line in lines if line.startswith("[")]
+                assert opened in ([], ["[^1]: a.adoc:1-2"])
 
     def test_a_table_alone_lists_no_sources(self) -> None:
         from ish.interfaces.format import format_answer

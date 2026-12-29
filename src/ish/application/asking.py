@@ -7,8 +7,8 @@ citation is looked up. The rest is decided here, once.
 
 A question about the whole tree takes another way to its sources. The
 session counts what the tree holds, and ``overview.table()`` opens the
-answer with it. The model then writes once, from the front page of each
-part. It gets no search of its own, because a passage that it finds inside
+answer with it. The model then writes from the front page of each part
+alone. It gets no search of its own, because a passage that it finds inside
 a part does not say what the part is for.
 """
 
@@ -126,7 +126,9 @@ def ask(
     For a question about the whole tree, *contents* says what the tree
     holds. The answer then opens with that as a table, which *on_block*
     gets before the search. The model reads the front page of each part
-    and what a person pinned, and it writes once. A tree with no front page
+    and what a person pinned, and it asks for no search. A check of the claims
+    can still give it a turn to repair one. A claim that cites a file which the
+    model opened by itself is unconfirmed. A tree with no front page
     asks no model, and the table is the answer. *contents* counts every
     chunk, so no other question calls it. *brief* says that the model was
     told to write a short answer alone.
@@ -203,7 +205,7 @@ def ask(
         # A pin says what no part is for, so alone it is nothing to answer from.
         pinned = pinned if pages else ()
         # A file that a model reads by itself is no source here.
-        options["lookup"] = None
+        options |= {"lookup": None, "given_only": True}
 
     def titled(chunk: Chunk) -> str:
         page = f", front page of {part_of[chunk]}" if chunk in part_of else ""
@@ -244,8 +246,9 @@ def _is_overview(typed: str, reading: "Reading | None") -> bool:
 
     An answer from chunks that were read before is no new overview.
     """
-    again = reading is not None and bool(reading.only)
-    return not again and asks_for_overview(typed)
+    if reading is None:
+        return asks_for_overview(typed)
+    return not reading.only and asks_for_overview(typed, later=reading.later)
 
 
 def _held(typed: str, contents: CountContents) -> Contents | None:

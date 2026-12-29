@@ -42,7 +42,7 @@ from ish.application.answer import (
     SourceNumbers,
 )
 from ish.application.filters import Filters, parse_query, parse_under
-from ish.application.overview import asks_for_overview
+from ish.application.overview import asks_for_overview, counted
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ranking import fuse_rankings
@@ -147,6 +147,8 @@ class Reading:
     # The words that a person typed, with no history above them. A query can
     # be the words of a model. Empty for an answer to no new question.
     question: str = field(default="", compare=False)
+    # Whether the chat has an earlier turn, which such words can lean on.
+    later: bool = field(default=False, compare=False)
     # The table that opened the last answer, and the front pages that it read,
     # for a full answer in its place.
     table: AnswerBlock | None = field(default=None, compare=False)
@@ -617,6 +619,7 @@ class Chat:
             pinned=steering.pins,
             stop=stop,
             question=question,
+            later=bool(turns or self._prior),
             **self._same(session),
         )
         answer = self._ask(asked, reading, self.brief)
@@ -750,7 +753,7 @@ class Chat:
         A question about the whole tree names its subject, so search for it
         as it is and ask no model.
         """
-        if asks_for_overview(question):
+        if asks_for_overview(question, later=True):
             return (question,)
         room = max(MAX_QUERY_CHARS - len(question) - 1, 0)
         joined = (question, f"{turns[-1].question[:room]} {question}".strip())
@@ -847,11 +850,12 @@ def said(answer: Answer) -> str:
 
     Keep only the parts that cite a chunk. The model reads the history
     again in the next turn, and a part with no citation must not come
-    back to it as something the chat already said.
+    back to it as something the chat already said. The table of a whole
+    tree cites none, because ish counted it, so name its parts first.
     """
     if not answer.covered:
         return NOT_COVERED
-    text = ""
+    text = counted(answer.own) if answer.own is not None else ""
     for part in answer.parts:
         piece = part.text.strip()
         if not part.cites or not piece:

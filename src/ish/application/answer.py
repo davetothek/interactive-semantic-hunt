@@ -22,6 +22,8 @@ from ish.application.grounding import (
     challenge_note,
     repair_note,
     review,
+    supported,
+    supported_block,
 )
 from ish.application.ports.language_model import (
     SEARCHES_A_TURN,
@@ -374,6 +376,7 @@ class AnswerQuestion:
         repairs: int = 1,
         challenge: bool = False,
         lookup: Callable[[str], tuple[Chunk, str] | None] | None = None,
+        given_only: bool = False,
         search_chunks: int = CHUNKS_A_SEARCH,
         searches_a_turn: int = SEARCHES_A_TURN,
         preview_chars: int = PREVIEW_CHARS,
@@ -440,7 +443,9 @@ class AnswerQuestion:
         ``path:first-last``. Turn such a citation into a source through
         *lookup*, which returns those lines as a chunk with its text, or
         None for lines that are not there. The check then finds each quote
-        in the lines that the model names, as in any other source.
+        in the lines that the model names, as in any other source. With
+        *given_only*, only what this answer read is a source. Set apart a claim
+        that cites something else alone, as one that fails the check.
 
         Give each call of the model *conversation*, the id of the calls
         that belong together, so a backend that keeps a session can
@@ -485,6 +490,7 @@ class AnswerQuestion:
         self._repairs = repairs
         self._challenge = challenge
         self._lookup = lookup
+        self._given_only = given_only
         # The lines the model cited by path, by the reference it wrote.
         self._refs: dict[str, tuple[Chunk, str]] = {}
         # What one answer has read, so no chunk is read twice. Each text
@@ -588,12 +594,14 @@ class AnswerQuestion:
             reply.output_tokens,
             turns,
         )
+        failures = checked.failures if checked else ()
+        if self._given_only:
+            reply, lost = supported(reply, by_id)
+            failures += lost
         parts = tuple(_part(p, by_id) for p in reply.passages) if reply.covered else ()
         blocks = tuple(_block(b, by_id) for b in reply.blocks) if reply.covered else ()
         terms = self._named(reply, texts, kept) if reply.covered else ()
-        unconfirmed = (
-            tuple(_unconfirmed(f, by_id) for f in checked.failures) if checked else ()
-        )
+        unconfirmed = tuple(_unconfirmed(f, by_id) for f in failures)
         return Answer(
             parts=parts,
             blocks=blocks,
@@ -731,7 +739,15 @@ class AnswerQuestion:
             return {}
         by_id = {i: chunk for i, (chunk, _) in self._numbered(texts).items()}
         give = self._on_block
-        return {"on_block": lambda block: give(_block(block, by_id))}
+
+        def show(block: Block) -> None:
+            kept: Block | None = block
+            if self._given_only:
+                kept, _lost = supported_block(block, by_id)
+            if kept is not None:
+                give(_block(kept, by_id))
+
+        return {"on_block": show}
 
     def _resolve(self, reply: Reply) -> None:
         """Turn each ``path:first-last`` the reply cites into the lines it names."""

@@ -1266,7 +1266,8 @@ class Conversation:
         """Answer *question* in the light of the chat so far.
 
         Give *write* the text shown so far each time a block comes, and
-        *step* what the model does until the first block. Raise
+        *step* what the answer does until the first block. While only the
+        table of ish shows, give each step to *write*, below that table. Raise
         ``NothingToRead`` with the shared text for a tree with no index, and
         ``Stopped`` after ``stop()``. *stop* is the handle of ``begin()``.
         """

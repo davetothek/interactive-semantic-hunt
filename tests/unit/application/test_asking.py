@@ -8,10 +8,16 @@ from typing import Any
 import pytest
 
 from ish.application import asking
-from ish.application.answer import Answer, AnswerBlock, SourceNumbers
+from ish.application.answer import (
+    UNCONFIRMED,
+    Answer,
+    AnswerBlock,
+    SourceNumbers,
+)
 from ish.application.candidates import KINDS
 from ish.application.chat import Reading
 from ish.application.glossary import Glossary
+from ish.application.grounding import NO_QUOTE
 from ish.application.overview import Contents, Part, table
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.language_model import (
@@ -21,6 +27,7 @@ from ish.application.ports.language_model import (
     Passage,
     Quote,
     Reply,
+    Row,
     Verdicts,
 )
 from ish.domain.chunk import Chunk
@@ -534,14 +541,93 @@ class TestAQuestionAboutTheWholeTree:
         assert (answer.turns, answer.searches) == (1, ())
         assert answer.sources == (WIKI_PAGE, DOCS_PAGE)
 
-    def test_a_file_the_model_read_by_itself_is_no_source(self) -> None:
-        passages = (Passage("It boots.", ("boot.md:1-2",)), Passage("Pages.", ("1",)))
+    @staticmethod
+    def _opens_a_file(*blocks: Block) -> ChatModel:
+        """Return a model that cites *blocks*, with a file that it opened itself."""
+        said = tuple(passage for block in blocks for passage in block.passages)
+        return ChatModel(Reply(said, covered=True, blocks=blocks))
+
+    def test_a_claim_from_a_file_the_model_opened_is_unconfirmed(self) -> None:
+        """It stood in the answer with no mark, as if a front page said it."""
+        opened = ("boot.md:1-2",)
+        blocks = (
+            Block("summary", passages=(Passage("It boots.", opened),)),
+            Block(
+                "prose",
+                passages=(Passage("Pages.", ("1",)), Passage("It runs.", opened)),
+            ),
+            Block(
+                "table",
+                columns=("Name", "Value"),
+                rows=(Row(("a", "1"), ("2", *opened)), Row(("b", "2"), opened)),
+            ),
+            Block("table", columns=("Name",), rows=(Row(("c",), opened),)),
+        )
         answer = Whole().ask(
-            model=ChatModel(Reply(passages, covered=True)),
-            lookup=lambda ref: (BOOT, BOOT.text),
+            model=self._opens_a_file(*blocks), lookup=lambda ref: (BOOT, BOOT.text)
         )
         assert BOOT not in answer.sources
-        assert [part.cites for part in answer.parts] == [(), (WIKI_PAGE,)]
+        assert [(b.kind, [p.text for p in b.parts]) for b in answer.blocks[1:]] == [
+            ("prose", ["Pages."]),
+            ("table", []),
+        ]
+        assert [row.cells for row in answer.blocks[2].rows] == [("a", "1")]
+        assert [part.text for part in answer.parts] == ["Pages.", "a | 1"]
+        assert [part.text for part in answer.unconfirmed] == [
+            "It boots.",
+            "It runs.",
+            "Name: b; Value: 2",
+            "Name: c",
+        ]
+        assert {(p.basis, p.note, p.cites) for p in answer.unconfirmed} == {
+            (UNCONFIRMED, NO_QUOTE, ())
+        }
+
+    def test_an_answer_with_no_layout_follows_the_same_rule(self) -> None:
+        passages = (
+            Passage("In short, "),
+            Passage("pages.", ("1",)),
+            Passage(" It boots.", ("boot.md:1-2",)),
+        )
+        answer = Whole().ask(model=ChatModel(Reply(passages, covered=True)))
+        assert [part.text for part in answer.parts] == ["In short, ", "pages."]
+        assert [part.text for part in answer.unconfirmed] == [" It boots."]
+
+    def test_no_claim_of_a_front_page_leaves_the_table(self) -> None:
+        passage = Passage("It boots.", ("boot.md:1-2",))
+        answer = Whole().ask(model=ChatModel(Reply((passage,), covered=True)))
+        assert (answer.covered, answer.blocks, answer.parts) == (True, (TABLE,), ())
+        assert [part.text for part in answer.unconfirmed] == ["It boots."]
+
+    def test_a_streamed_block_reads_as_it_does_in_the_answer(self) -> None:
+        """A window showed the claim, and the end of the answer took it back."""
+        opened = Passage("It boots.", ("boot.md:1-2",))
+        blocks = (
+            Block("summary", passages=(opened,)),
+            Block("prose", passages=(Passage("Pages.", ("1",)), opened)),
+        )
+
+        class Streaming(ChatModel):
+            def answer(self, question, sources, *, on_block, **named):
+                for block in blocks:
+                    on_block(block)
+                return super().answer(question, sources)
+
+        said = tuple(p for block in blocks for p in block.passages)
+        shown: list[AnswerBlock] = []
+        model = Streaming(Reply(said, covered=True, blocks=blocks))
+        answer = Whole().ask(model=model, on_block=shown.append)
+        assert tuple(shown) == answer.blocks
+        assert len(shown) == 2
+
+    def test_a_later_question_that_names_a_server_is_no_overview(self) -> None:
+        """A chat about one server got the table of the whole tree."""
+        whole, asked = Whole(), "What does this server do?"
+        reading = Reading(queries=(asked,), question=asked, later=True)
+        assert whole.ask(reading=reading).own is None
+        assert whole.asked == []
+        assert whole.ask(reading=replace(reading, later=False)).own == TABLE
+        assert whole.ask(asked).own == TABLE
 
     def test_a_pin_with_no_front_page_asks_no_model(self) -> None:
         """A pin alone says what no part is for."""
@@ -628,6 +714,13 @@ class TestAnAnswerWithNoTable:
     def test_a_tree_that_counts_nothing_answers(self) -> None:
         answer = Whole(Contents("All of the team.")).ask()
         assert (answer.own, answer.sources) == (None, (BOOT,))
+
+    def test_a_tree_with_no_index_gives_no_table_of_zeros(self) -> None:
+        """The answer said that the sources cover it, with 0 in each row."""
+        whole = Whole(replace(HELD, sources=(Part("docs", 0, under="/docs"),)))
+        whole.fetch = lambda *given, **named: asking.Fetched([])  # type: ignore[method-assign]
+        answer = whole.ask()
+        assert (answer.covered, answer.own, answer.blocks) == (False, None, ())
 
     @pytest.mark.parametrize("error", [ChunkSourceError("no about"), OSError("down")])
     def test_a_server_that_does_not_say_what_it_holds(self, error, caplog) -> None:
