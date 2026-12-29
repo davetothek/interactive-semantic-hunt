@@ -43,6 +43,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In Neovim, `:Ish search` and `:Ish ask` say that they look for an index when that takes
   a moment. A second press while you wait opens no second window and asks no second
   question of the model.
+- In Neovim, the bar of a refresh leaves the statusline when the refresh ends. A late
+  answer about the index could put it back until the next refresh.
 - In Neovim, you can mark several results in the list, with `shift-Tab` or `alt-a`, and
   `Enter` sends them to the quickfix list. The list took no mark.
 

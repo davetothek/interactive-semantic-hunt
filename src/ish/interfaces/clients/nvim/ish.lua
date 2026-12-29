@@ -1016,6 +1016,11 @@ local function watch(server, path)
       return finish(false)
     end
     server.status(path, function(state)
+      -- An answer can arrive after the end of the watch. No later answer
+      -- would take away what it shows.
+      if timer:is_closing() then
+        return
+      end
       if state.refreshing then
         told = true
         show(state.refreshing)

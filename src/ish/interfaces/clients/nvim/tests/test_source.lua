@@ -136,6 +136,21 @@ check('a later search reads this tree, unasked', { choose('auto'), asked_to_buil
   1,
 })
 
+-- An answer about the index can arrive after the watch of a refresh ended.
+do
+  local asked_status = {}
+  local timer = ish._internal.watch({ status = function(_, cb) table.insert(asked_status, cb) end }, '/tree')
+  vim.wait(3000, function() return #asked_status == 2 end, 5)
+  asked_status[1]({ refreshing = 'Reading 33 of 100 files' })
+  local during = ish.statusline()
+  asked_status[1]({})
+  local ended = { timer:is_closing(), ish.statusline() }
+  asked_status[2]({ refreshing = 'Reading 34 of 100 files' })
+  check('a late answer leaves no bar in the statusline', { during, ended, ish.statusline() }, { 'ish ███░░░░░ 33%', { true, '' }, '' })
+  asked_status[2]({ chunks = 5 })
+  check('a late answer sets no mark in the statusline', ish.statusline(), '')
+end
+
 -- The reply of search_code, through a stand-in for the process of ish-mcp.
 local function fake_server()
   local sent, stdout = {}, nil
