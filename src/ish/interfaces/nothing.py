@@ -32,7 +32,8 @@ def typing_filter(query: str, offered: Offered) -> bool:
     """Return True while the last word of *query* is a filter word half typed.
 
     A search of that word finds nothing or the wrong thing. A front end that
-    searches while a person types keeps the results it shows until then.
+    searches while a person types keeps the results it shows until then. A
+    folder is whole with or without the slashes at its ends, as in ``under``.
     """
     if not query or query[-1].isspace():
         return False
@@ -42,7 +43,8 @@ def typing_filter(query: str, offered: Offered) -> bool:
     typed = value.rpartition(",")[2].casefold()
     if not typed:
         return True
-    names = [name.casefold() for name in offered(f"{key}:")]
+    typed = typed.strip("/")
+    names = [name.casefold().strip("/") for name in offered(f"{key}:")]
     return typed not in names and any(name.startswith(typed) for name in names)
 
 

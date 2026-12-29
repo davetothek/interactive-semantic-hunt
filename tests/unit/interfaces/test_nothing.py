@@ -45,6 +45,25 @@ class TestAFilterWordHalfTyped:
     def test_any_other_text_is(self, query: str) -> None:
         assert not typing_filter(query, offered)
 
+    @pytest.mark.parametrize(
+        ("query", "typing"),
+        [
+            ("under:/", True),
+            ("under:/do", True),
+            ("under:/docs", False),
+            ("under:/docs/", False),
+            ("under:/docs/gui", True),
+            ("under:do", True),
+            ("under:docs", False),
+        ],
+    )
+    def test_a_folder_needs_no_slash_at_its_ends(
+        self, query: str, typing: bool
+    ) -> None:
+        """A search under ``/docs`` reads that folder, as one under ``/docs/`` does."""
+        folders = ["/docs/", "/docs/guide/", "/src/"]
+        assert typing_filter(query, lambda key: folders) is typing
+
     def test_a_key_alone_needs_no_names(self) -> None:
         assert typing_filter("type:", unknown)
         assert not typing_filter("type:c", unknown)
