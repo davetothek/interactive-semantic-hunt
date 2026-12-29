@@ -890,9 +890,9 @@ test("a search that failed shows its reason and runs again", async () => {
   page.view.setRefreshing(undefined);
   await settle();
   assert.equal(local.waiting.length, 1, "a refresh repeats no other failure");
-  page.receive({ type: "retry" });
   await page.send({ type: "retry" });
-  assert.equal(local.waiting.length, 2);
+  await page.send({ type: "retry" });
+  assert.equal(local.waiting.length, 2, "a second press starts no second search");
   assert.match(page.state().notices, /Trying again…/);
   assert.deepEqual(page.calls, [], "the side was chosen, so only the search runs again");
   local.waiting[1](found("a.py"));
