@@ -12,10 +12,12 @@ memory reaches the model.
 """
 
 import atexit
+import contextlib
 import json
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -47,10 +49,12 @@ from ish.application.ports.language_model import (
     Title,
     Verdicts,
 )
+from ish.domain.stop import Stop, Stopped
 
 log = logging.getLogger(__name__)
 
 EXECUTABLE = DEFAULT_CLAUDE
+_POSIX = os.name == "posix"
 TIMEOUT_SECONDS = 600
 # The alias claude resolves to its newest Sonnet. The backend receives
 # text only when allowed_language_models names it, so a default model
@@ -297,19 +301,14 @@ def run_whole(
     cwd: str,
     env: Mapping[str, str],
     timeout: float,
+    stop: Stop | None = None,
 ) -> dict:
-    """Run claude with *args* in *cwd*, and return the reply it writes at its end."""
+    """Run claude with *args* in *cwd*, and return the reply it writes at its end.
+
+    A person ends claude through *stop*, and the call raises ``Stopped``.
+    """
     try:
-        done = programs.run(
-            list(args),
-            input=prompt,
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            env=dict(env),
-            timeout=timeout,
-            check=False,
-        )
+        done = _finished(args, prompt, cwd, dict(env), timeout, stop)
     except subprocess.TimeoutExpired as exc:
         raise LanguageModelError(
             f"claude did not answer within {timeout:g} s."
@@ -321,6 +320,46 @@ def run_whole(
         raise LanguageModelError(
             f"claude exited {done.returncode} without a JSON reply: {detail}"
         ) from exc
+
+
+def _finished(
+    args: Sequence[str],
+    prompt: str,
+    cwd: str,
+    env: dict[str, str],
+    timeout: float,
+    stop: Stop | None,
+) -> subprocess.CompletedProcess[str]:
+    """Run claude to its end, and return what it wrote."""
+    if stop is None:
+        return programs.run(
+            list(args),
+            input=prompt,
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            env=env,
+            timeout=timeout,
+            check=False,
+        )
+    stop.check()
+    with subprocess.Popen(
+        args,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        env=env,
+        start_new_session=_POSIX,
+    ) as process:
+        try:
+            with stop.ends(lambda: _kill(process, group=_POSIX)):
+                out, errors = process.communicate(prompt, timeout)
+        except BaseException:
+            _kill(process, group=_POSIX)
+            raise
+    return subprocess.CompletedProcess(args, process.returncode, out, errors)
 
 
 class ClaudeCliLanguageModel:
@@ -384,6 +423,7 @@ class ClaudeCliLanguageModel:
         sources: Sequence[Source],
         on_block: OnBlock | None = None,
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer *question* from *sources* in the JSON the schema fixes.
 
@@ -399,6 +439,8 @@ class ClaudeCliLanguageModel:
             _grounded.SCHEMA,
             _grounded.prompt(question, told),
             on_block,
+            stop=stop,
+            conversation=conversation,
             reads=True,
             persist=persist,
             session=session,
@@ -422,6 +464,7 @@ class ClaudeCliLanguageModel:
         on_block: OnBlock | None = None,
         notes: Sequence[str] = (),
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer, or ask for searches, in the JSON the schema fixes.
 
@@ -437,6 +480,8 @@ class ClaudeCliLanguageModel:
             _grounded.STEP_SCHEMA,
             _grounded.step_prompt(question, told, searched, turns_left, notes),
             on_block,
+            stop=stop,
+            conversation=conversation,
             reads=True,
             persist=persist,
             session=session,
@@ -509,6 +554,18 @@ class ClaudeCliLanguageModel:
         for old in gone:
             self._delete(old.session)
 
+    def _abandon(self, conversation: str) -> None:
+        """Delete the session of *conversation*, whose last call a person stopped.
+
+        That session holds the stopped question, so a later question must
+        not resume it. The next call of the conversation starts a new one.
+        """
+        with self._lock:
+            before = self._conversations.pop(conversation, None)
+        gone = {self._session, before.session if before else ""} - {""}
+        for session in gone:
+            self._delete(session)
+
     def forget(self) -> None:
         """Delete every session this model kept on disk, and its directory."""
         with self._lock:
@@ -547,13 +604,14 @@ class ClaudeCliLanguageModel:
             cache_read_tokens=read,
         )
 
-    def check(self, claims: Sequence[Claim]) -> Verdicts:
+    def check(self, claims: Sequence[Claim], stop: Stop | None = None) -> Verdicts:
         """Judge each claim against its quotes, in the JSON the schema fixes."""
         structured, read, wrote, cost = self._run(
             "check",
             self._prompts.check,
             _grounded.CHECK_SCHEMA,
             _grounded.check_prompt(claims),
+            stop=stop,
         )
         verdicts = _grounded.parse_verdicts(
             json.dumps(structured), f"claude {self.model_name}", claims, read, wrote
@@ -561,7 +619,11 @@ class ClaudeCliLanguageModel:
         return replace(verdicts, cost_usd=cost)
 
     def select(
-        self, question: str, candidates: Sequence[Source], limit: int
+        self,
+        question: str,
+        candidates: Sequence[Source],
+        limit: int,
+        stop: Stop | None = None,
     ) -> Selection:
         """Choose at most *limit* candidates, in the JSON the schema fixes."""
         structured, read, wrote, cost = self._run(
@@ -569,6 +631,7 @@ class ClaudeCliLanguageModel:
             self._prompts.select,
             _grounded.SELECT_SCHEMA,
             _grounded.select_prompt(question, candidates, limit),
+            stop=stop,
         )
         selection = _grounded.parse_ids(
             json.dumps(structured),
@@ -579,13 +642,14 @@ class ClaudeCliLanguageModel:
         )
         return replace(selection, cost_usd=cost)
 
-    def query(self, question: str, history: str) -> Query:
+    def query(self, question: str, history: str, stop: Stop | None = None) -> Query:
         """Write one search query, in the JSON the schema fixes."""
         structured, read, wrote, cost = self._run(
             "query",
             self._prompts.query,
             _grounded.QUERY_SCHEMA,
             _grounded.query_prompt(question, history),
+            stop=stop,
         )
         query = _grounded.parse_query(
             json.dumps(structured), f"claude {self.model_name}", read, wrote
@@ -613,6 +677,8 @@ class ClaudeCliLanguageModel:
         prompt: str,
         on_block: OnBlock | None = None,
         *,
+        stop: Stop | None = None,
+        conversation: str = "",
         reads: bool = False,
         persist: bool = False,
         session: str = "",
@@ -628,7 +694,8 @@ class ClaudeCliLanguageModel:
         write the call there under *kind*, the method that made it. With
         *persist*, keep the session on disk. With *session*, resume it,
         and take *spent_usd*, what the session cost before, off the cost
-        claude reports, which is that of the whole session.
+        claude reports, which is that of the whole session. When *stop*
+        ends the call, forget the session of *conversation*.
         """
         tools = reads and self._tree is not None
         if tools:
@@ -640,23 +707,28 @@ class ClaudeCliLanguageModel:
             cwd = str(self._tree) if tools else (self._home_dir() if kept else empty)
             # claude says that it compacted a session only in its stream,
             # so a call that resumes one streams with no reader too.
-            if on_block is None and not session:
-                args = self._command(
-                    kind, system, schema, tools=tools, persist=persist, session=session
-                )
-                body = self._whole(args, prompt, cwd)
-            else:
+            stream = None
+            if on_block is not None or session:
                 stream = _grounded.BlockStream(on_block or _unread)
-                args = self._command(
-                    kind,
-                    system,
-                    schema,
-                    stream=True,
-                    tools=tools,
-                    persist=persist,
-                    session=session,
+            args = self._command(
+                kind,
+                system,
+                schema,
+                stream=stream is not None,
+                tools=tools,
+                persist=persist,
+                session=session,
+            )
+            self._session = ""
+            try:
+                body = (
+                    self._whole(args, prompt, cwd, stop)
+                    if stream is None
+                    else self._streamed(args, prompt, cwd, stream.feed, stop)
                 )
-                body = self._streamed(args, prompt, cwd, stream.feed)
+            except Stopped:
+                self._abandon(conversation)
+                raise
         failed = bool(body.get("is_error")) or "structured_output" not in body
         used = usage_of(body)
         self._session = str(body.get("session_id") or "")
@@ -713,7 +785,9 @@ class ClaudeCliLanguageModel:
         )
         return body["structured_output"], used.read, used.wrote, cost
 
-    def _whole(self, args: list[str], prompt: str, cwd: str) -> dict:
+    def _whole(
+        self, args: list[str], prompt: str, cwd: str, stop: Stop | None = None
+    ) -> dict:
         """Run one call in *cwd*, and return the reply claude writes at its end."""
         return run_whole(
             args,
@@ -721,6 +795,7 @@ class ClaudeCliLanguageModel:
             cwd=cwd,
             env=environment(os.environ, self._options.prompt_cache),
             timeout=self._timeout,
+            stop=stop,
         )
 
     def _command(
@@ -756,14 +831,20 @@ class ClaudeCliLanguageModel:
         prompt: str,
         cwd: str,
         on_json: Callable[[str], None],
+        stop: Stop | None = None,
     ) -> dict:
         """Run one call in *cwd* and stream it, and return the reply at its end.
 
         Give *on_json* each piece of the structured output as claude
         writes it. Stop claude when the call takes longer than the timeout
         or the reader stops it, so no process outlives the question.
+        With *stop*, claude leads a process group of its own, and a stop
+        ends each process of the group.
         """
         late = threading.Event()
+        group = stop is not None and _POSIX
+        stop = stop or Stop()
+        stop.check()
         with tempfile.TemporaryFile("w+") as errors:
             process = subprocess.Popen(
                 args,
@@ -773,27 +854,30 @@ class ClaudeCliLanguageModel:
                 text=True,
                 cwd=cwd,
                 env=environment(os.environ, self._options.prompt_cache),
+                start_new_session=group,
             )
-            timer = threading.Timer(self._timeout, _stop, (process, late))
+            timer = threading.Timer(self._timeout, _stop, (process, late, group))
             timer.start()
             body: dict | None = None
             try:
-                assert process.stdin is not None and process.stdout is not None
-                process.stdin.write(prompt)
-                process.stdin.close()
-                for line in process.stdout:
-                    event = _event(line)
-                    if _compacted(event):
-                        self._compacted = True
-                    if event.get("type") == "result":
-                        body = event
-                    elif piece := _structured_piece(event):
-                        on_json(piece)
-                process.wait()
+                with stop.ends(lambda: _kill(process, group=group)):
+                    assert process.stdin is not None and process.stdout is not None
+                    process.stdin.write(prompt)
+                    process.stdin.close()
+                    for line in process.stdout:
+                        event = _event(line)
+                        self._session = str(event.get("session_id") or self._session)
+                        if _compacted(event):
+                            self._compacted = True
+                        if event.get("type") == "result":
+                            body = event
+                        elif piece := _structured_piece(event):
+                            on_json(piece)
+                    process.wait()
             finally:
                 timer.cancel()
                 if process.poll() is None:
-                    process.kill()
+                    _kill(process, group=group)
                     process.wait()
             if late.is_set():
                 raise LanguageModelError(
@@ -808,10 +892,24 @@ class ClaudeCliLanguageModel:
         return body
 
 
-def _stop(process: subprocess.Popen, late: threading.Event) -> None:
+def _stop(process: subprocess.Popen, late: threading.Event, group: bool) -> None:
     """Stop *process*, which has run past its time, and say so."""
     late.set()
-    process.kill()
+    _kill(process, group=group)
+
+
+def _kill(process: subprocess.Popen, *, group: bool) -> None:
+    """Kill *process*, and with *group* each process of the group it leads.
+
+    ``claude`` can be a script that starts another program. That child holds
+    the pipes open, and it goes on at the cost of the person.
+    """
+    if not group:
+        process.kill()
+        return
+    # macOS refuses a signal to a group whose processes all ended.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
 
 
 def _event(line: str) -> dict:

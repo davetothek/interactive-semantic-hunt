@@ -12,6 +12,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from ish.domain.stop import Stop
+
 # Queries one step may ask for that ish runs. A model that asks for more
 # has the rest dropped, so the instruction names this number.
 SEARCHES_A_TURN = 3
@@ -289,7 +291,14 @@ OnBlock = Callable[[Block], None]
 
 @runtime_checkable
 class LanguageModel(Protocol):
-    """Contract for answering a question from given sources."""
+    """Contract for answering a question from given sources.
+
+    Each call of a turn takes *stop*, the handle of a person who may no
+    longer wait. A backend registers how it ends its own request with
+    ``stop.ends()``. The work then ends at once, and the call raises
+    ``Stopped``. A call after the stop starts no request. ``title`` takes
+    none, because it runs after the turn.
+    """
 
     model_name: str
     """Name of the model that writes the answer."""
@@ -300,6 +309,7 @@ class LanguageModel(Protocol):
         sources: Sequence[Source],
         on_block: OnBlock | None = None,
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer *question* from *sources* only.
 
@@ -326,6 +336,7 @@ class LanguageModel(Protocol):
         on_block: OnBlock | None = None,
         notes: Sequence[str] = (),
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer from *sources*, or ask for more searches first.
 
@@ -340,7 +351,7 @@ class LanguageModel(Protocol):
         """
         ...
 
-    def check(self, claims: Sequence[Claim]) -> Verdicts:
+    def check(self, claims: Sequence[Claim], stop: Stop | None = None) -> Verdicts:
         """Judge whether the quotes of each claim state it.
 
         Read each claim against its own quotes alone, with no knowledge
@@ -350,7 +361,11 @@ class LanguageModel(Protocol):
         ...
 
     def select(
-        self, question: str, candidates: Sequence[Source], limit: int
+        self,
+        question: str,
+        candidates: Sequence[Source],
+        limit: int,
+        stop: Stop | None = None,
     ) -> Selection:
         """Choose at most *limit* of *candidates* worth reading in full.
 
@@ -360,7 +375,7 @@ class LanguageModel(Protocol):
         """
         ...
 
-    def query(self, question: str, history: str) -> Query:
+    def query(self, question: str, history: str, stop: Stop | None = None) -> Query:
         """Write one search query for *question*, read in the light of *history*.
 
         *history* is the earlier turns of a chat. The query names what the

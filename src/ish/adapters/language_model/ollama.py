@@ -37,6 +37,7 @@ from ish.application.ports.language_model import (
     Verdicts,
 )
 from ish.domain.address import shown_url
+from ish.domain.stop import Stop
 
 # The window the daemon gives the model. Ollama starts a model with a
 # window of a few thousand tokens and drops what does not fit without a
@@ -112,6 +113,7 @@ class OllamaLanguageModel:
         sources: Sequence[Source],
         on_block: OnBlock | None = None,
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer *question* from *sources* in the JSON the schema fixes.
 
@@ -122,6 +124,7 @@ class OllamaLanguageModel:
             self._prompts.answer,
             _grounded.SCHEMA,
             _grounded.prompt(question, sources),
+            stop,
         )
         return _grounded.parse(text, f"Ollama model {self.model_name}", read, wrote)
 
@@ -134,6 +137,7 @@ class OllamaLanguageModel:
         on_block: OnBlock | None = None,
         notes: Sequence[str] = (),
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer, or ask for searches, in the JSON the schema fixes.
 
@@ -143,41 +147,49 @@ class OllamaLanguageModel:
             self._prompts.step,
             _grounded.STEP_SCHEMA,
             _grounded.step_prompt(question, sources, searched, turns_left, notes),
+            stop,
         )
         return _grounded.parse_step(
             text, f"Ollama model {self.model_name}", read, wrote
         )
 
-    def check(self, claims: Sequence[Claim]) -> Verdicts:
+    def check(self, claims: Sequence[Claim], stop: Stop | None = None) -> Verdicts:
         """Judge each claim against its quotes, in the JSON the schema fixes."""
         text, read, wrote = self._chat(
             self._prompts.check,
             _grounded.CHECK_SCHEMA,
             _grounded.check_prompt(claims),
+            stop,
         )
         return _grounded.parse_verdicts(
             text, f"Ollama model {self.model_name}", claims, read, wrote
         )
 
     def select(
-        self, question: str, candidates: Sequence[Source], limit: int
+        self,
+        question: str,
+        candidates: Sequence[Source],
+        limit: int,
+        stop: Stop | None = None,
     ) -> Selection:
         """Choose at most *limit* candidates, in the JSON the schema fixes."""
         text, read, wrote = self._chat(
             self._prompts.select,
             _grounded.SELECT_SCHEMA,
             _grounded.select_prompt(question, candidates, limit),
+            stop,
         )
         return _grounded.parse_ids(
             text, f"Ollama model {self.model_name}", limit, read, wrote
         )
 
-    def query(self, question: str, history: str) -> Query:
+    def query(self, question: str, history: str, stop: Stop | None = None) -> Query:
         """Write one search query, in the JSON the schema fixes."""
         text, read, wrote = self._chat(
             self._prompts.query,
             _grounded.QUERY_SCHEMA,
             _grounded.query_prompt(question, history),
+            stop,
         )
         return _grounded.parse_query(
             text, f"Ollama model {self.model_name}", read, wrote
@@ -193,7 +205,11 @@ class OllamaLanguageModel:
         )
 
     def _chat(
-        self, system: str, schema: dict[str, object], prompt: str
+        self,
+        system: str,
+        schema: dict[str, object],
+        prompt: str,
+        stop: Stop | None = None,
     ) -> tuple[str, int, int]:
         """Send one chat turn, and return its text and token counts."""
         body = self._post(
@@ -206,7 +222,8 @@ class OllamaLanguageModel:
                     {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
                 ],
-            }
+            },
+            stop,
         )
         message = body.get("message") or {}
         return (
@@ -215,10 +232,12 @@ class OllamaLanguageModel:
             int(body.get("eval_count") or 0),
         )
 
-    def _post(self, payload: dict[str, object]) -> dict:
-        """Send one chat request and return the decoded reply."""
+    def _post(self, payload: dict[str, object], stop: Stop | None = None) -> dict:
+        """Send one chat request, which *stop* ends, and return the decoded reply."""
         try:
-            return post(self.host, "/api/chat", payload, timeout=self._timeout)
+            return post(
+                self.host, "/api/chat", payload, timeout=self._timeout, stop=stop
+            )
         except _http.Timeout as exc:
             raise LanguageModelError(
                 f"Ollama at {self._shown} did not answer within {self._timeout:g} s."
