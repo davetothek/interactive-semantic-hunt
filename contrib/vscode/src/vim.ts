@@ -105,6 +105,7 @@ export const EDIT_KEYS: Hints = [
 export const VIM_CSS = `
   #mode, #bars .vim-bar { display: none; }
   body:not(.ish-vim) .vim { display: none !important; }
+  body.ish-vim .standard { display: none !important; }
   body.ish-vim #mode { display: flex; justify-content: flex-end; font-size: 11px;
     font-family: var(--vscode-editor-font-family); }
   #mode .insert { color: var(--vscode-descriptionForeground); }

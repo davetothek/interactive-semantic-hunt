@@ -912,6 +912,61 @@ test("a kept search runs again at once, and goes away on request", async () => {
   assert.equal(page.posted.filter((message) => message.type === "fill").at(-1)?.text, "reset cause");
 });
 
+test("a cleared query looks as an empty one at once, and the search that runs draws nothing", async () => {
+  const store = recents("reset cause");
+  const page = await withResults(store.host);
+  page.receive({ type: "again", text: "slow" });
+  await settle();
+  assert.match(page.state().facets, /searching…/);
+  await page.send({ type: "clear" });
+  const cleared = page.state();
+  assert.equal(cleared.list, "");
+  assert.equal(cleared.facets, "");
+  assert.match(cleared.notices, /Type what the code does/);
+  assert.match(cleared.recent, /data-again="reset cause"/);
+  const count = page.posted.length;
+  page.local.waiting[1](found("late.py"));
+  await settle();
+  assert.equal(page.posted.length, count);
+  assert.equal(page.local.waiting.length, 2);
+  // A page that opens again starts with the empty field.
+  page.receive({ type: "ready" });
+  assert.equal(page.posted.filter((message) => message.type === "fill").at(-1)?.text, "");
+});
+
+test("a cleared query is kept when its results are in view, and else not", async () => {
+  const store = recents();
+  const page = await withResults(store.host);
+  await page.send({ type: "clear" });
+  assert.deepEqual(store.kept, ["watchdog"]);
+  assert.match(page.state().recent, /data-again="watchdog"/);
+  // No result, a search that runs, and a text that waits for its search.
+  await page.type("walrus");
+  page.local.waiting[1]({ lines: [] });
+  await settle();
+  await page.send({ type: "clear" });
+  await page.type("one");
+  page.local.waiting[2](found("a.py"));
+  await settle();
+  await page.type("one two");
+  await page.send({ type: "clear" });
+  assert.deepEqual(store.kept, ["watchdog"]);
+});
+
+test("a text that is cleared in the pause before its search starts none", async () => {
+  const store = recents();
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), { ...store.host, debounceMs: () => 20 });
+  await page.send({ type: "again", text: "one" });
+  local.waiting[0](found("a.py"));
+  await settle();
+  page.receive({ type: "query", text: "one two" });
+  await page.send({ type: "clear" });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(local.waiting.length, 1);
+  assert.deepEqual(store.kept, []);
+});
+
 test("the pressed facet goes back to All", async () => {
   const page = await withResults();
   await page.send({ type: "facet", name: "doc" });

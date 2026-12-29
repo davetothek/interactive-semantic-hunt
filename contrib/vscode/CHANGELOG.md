@@ -34,6 +34,9 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Changed
 
+- `Esc` clears the query of the Search view when no list and no key card is open. The
+  undo key brings the query back, and a query with results stays in the recent searches.
+  Under the keymap `vim`, `Esc` still goes to the normal mode.
 - The Search view and the picker keep their results while a filter word is half typed.
 - When no server answers a search, the Search view says how to ask again.
 - A click on a type above the results gives the focus back to the query field. A click

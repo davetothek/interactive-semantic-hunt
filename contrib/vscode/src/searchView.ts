@@ -295,6 +295,14 @@ export class SearchView implements vscode.WebviewViewProvider {
         this.moved = false;
         this.pause.then(() => void this.run(this.typed, { typing: true }));
         return;
+      case "clear":
+        if (this.listing.length > 0 && !this.busy && !this.pause.waiting) {
+          // The list in view answers the query that goes, so an Esc by mistake loses nothing.
+          this.remember();
+        }
+        this.typed = "";
+        void this.run("");
+        return;
       case "preview":
         this.preview(index, message.version);
         return;

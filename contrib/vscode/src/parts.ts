@@ -38,10 +38,11 @@ export function barsHtml(
   );
 }
 
-/** One part of the key card: its heading, its keys, and the ones that `vim` adds. */
+/** One part of the key card: its heading, its keys, and the ones that each keymap adds. */
 export interface KeyGroup {
   title: string;
   keys: Hints;
+  standard?: Hints;
   vim?: Hints;
 }
 
@@ -55,9 +56,9 @@ export function keyCard(groups: readonly KeyGroup[]): string {
       .map(([key, does]) => `<dt${mark}>${escapeHtml(key)}</dt><dd${mark}>${escapeHtml(does)}</dd>`)
       .join("");
   const parts = groups.map(
-    ({ title, keys, vim = [] }) =>
+    ({ title, keys, standard = [], vim = [] }) =>
       `<section${keys.length === 0 ? ' class="vim"' : ""}><h2>${escapeHtml(title)}</h2>` +
-      `<dl>${rows(keys, "")}${rows(vim, ' class="vim"')}</dl></section>`,
+      `<dl>${rows(keys, "")}${rows(standard, ' class="standard"')}${rows(vim, ' class="vim"')}</dl></section>`,
   );
   return `<div id="help" role="region" aria-label="Keys" hidden>${parts.join("")}</div>`;
 }

@@ -7,7 +7,7 @@ import * as vm from "node:vm";
 
 import { page } from "../src/chat";
 import { searchPage } from "../src/searchPage";
-import { canvas, measuring, pageScript } from "./page_script";
+import { canvas, deleting, measuring, pageScript } from "./page_script";
 
 type Listener = (event: unknown) => void;
 
@@ -106,6 +106,7 @@ function started(html: string, fieldId: string, tagName: string) {
       getElementById: byId,
       createElement: canvas,
       hasFocus: () => true,
+      execCommand: deleting(() => byId(fieldId)),
       body,
       addEventListener: (name: string, listener: Listener) => listeners.set(name, listener),
     },
@@ -228,18 +229,6 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
     assert.equal(view.field.value, "a []");
   });
 
-  test(`${name}: under standard, Esc and the letters stay with the field`, () => {
-    const view = open();
-    view.keymap("standard");
-    view.type("one two");
-    for (const key of ["Escape", "b", "x"]) {
-      const event = view.press(key);
-      assert.ok(!event.defaultPrevented && !event.stopped, key);
-    }
-    assert.equal(view.field.value, "one two");
-    assert.equal(view.body.dataset.ishMode, undefined);
-  });
-
   test(`${name}: a change to standard leaves the normal mode at once`, () => {
     const view = open();
     view.keymap("vim");
@@ -330,6 +319,50 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
     assert.match(html, /<dt class="vim">/);
   });
 }
+
+test("the Chat view: under standard, Esc and the letters stay with the field", () => {
+  const view = chat();
+  view.keymap("standard");
+  view.type("one two");
+  for (const key of ["Escape", "b", "x"]) {
+    const event = view.press(key);
+    assert.ok(!event.defaultPrevented && !event.stopped, key);
+  }
+  assert.equal(view.field.value, "one two");
+  assert.equal(view.body.dataset.ishMode, undefined);
+});
+
+test("the Search view: under standard, the letters stay with the field, and Esc clears it once", () => {
+  const view = search();
+  view.keymap("standard");
+  view.type("one two");
+  for (const key of ["b", "x"]) {
+    const event = view.press(key);
+    assert.ok(!event.defaultPrevented && !event.stopped, key);
+  }
+  assert.equal(view.field.value, "one two");
+  view.sent.length = 0;
+  const clears = view.press("Escape");
+  assert.ok(clears.defaultPrevented && clears.stopped);
+  assert.equal(view.field.value, "");
+  assert.deepEqual(view.sent, [{ type: "clear" }]);
+  assert.equal(view.body.dataset.ishMode, undefined);
+  // An empty field leaves Esc to VS Code.
+  const free = view.press("Escape");
+  assert.ok(!free.defaultPrevented && !free.stopped);
+  assert.deepEqual(view.sent, [{ type: "clear" }]);
+});
+
+test("the Search view: under vim, Esc clears the query in no mode", () => {
+  const view = search();
+  view.keymap("vim");
+  view.type("one two");
+  view.sent.length = 0;
+  view.keys("Escape", "Escape", "Escape");
+  assert.equal(view.field.value, "one two");
+  assert.deepEqual(view.sent, []);
+  assert.equal(view.body.dataset.ishMode, "normal");
+});
 
 test("the Search view: j and k move the highlight, and Enter opens", () => {
   const view = search();
