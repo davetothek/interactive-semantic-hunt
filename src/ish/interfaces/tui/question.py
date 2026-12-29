@@ -34,9 +34,9 @@ def pasted(text: str) -> str:
 class QuestionField(ModalField, TextArea):
     """The question of a chat, with the keys and the look of the query field.
 
-    Enter sends the question. Shift+Enter and alt+Enter write a new line in
-    a terminal that tells them from Enter. A backslash at the end of the
-    line and Enter write one in every terminal.
+    Enter sends the question. Alt+Enter writes a new line, and Shift+Enter
+    does in a terminal that tells it from Enter. A backslash at the end of
+    the line and Enter write one in every terminal.
     """
 
     # The colors of ``Input``, which draws the query field.
