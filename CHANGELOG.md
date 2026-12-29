@@ -22,6 +22,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   covers the end of a view.
 - In view Trees of the window, a long message in the Daemon card wraps inside the card. It
   ran into the card beside it.
+- In the window, the question field has the focus after a click on Chat, after a click on
+  a kept chat, and after `alt+Enter` in Search.
 
 ## 0.31.0 - 2026-12-28
 

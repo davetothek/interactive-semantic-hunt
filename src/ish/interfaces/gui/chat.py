@@ -1172,7 +1172,7 @@ class ChatView:
                         on_change=lambda e: self.show_slash(e.value or ""),
                     )
                     .props(
-                        'borderless autogrow rows=1 aria-label="Question" '
+                        'borderless autogrow rows=1 autofocus aria-label="Question" '
                         "role=combobox aria-autocomplete=list aria-expanded=false "
                         f"aria-controls={self.slash_list.html_id}"
                     )
@@ -2449,14 +2449,15 @@ class ChatView:
     def open_kept(self, kept: StoredChat) -> None:
         """Go on with the chat *kept*, unless the view shows it already.
 
+        Either way the question takes the focus, for the next line.
+
         The chat the view shows keeps the text of each source of its
         answers. A resume of it would show its turns as kept, with no
         text, so a click on it moves the focus to the question alone.
         """
-        if self.conversation is not None and self.conversation.chat.id == kept.id:
-            self.question.run_method("focus")
-            return
-        self.resume(kept)
+        if self.conversation is None or self.conversation.chat.id != kept.id:
+            self.resume(kept)
+        self.question.run_method("focus")
 
     def resume(self, kept: StoredChat) -> None:
         """Show the turns of the chat *kept*, and go on with it.
