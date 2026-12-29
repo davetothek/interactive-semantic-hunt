@@ -2548,9 +2548,10 @@ end)()
 
 -- ---------------------------------------------------------------------
 -- What only the main loop and a screen show. A second Neovim, with a screen,
--- gets the keys that a person types.
+-- gets the keys that a person types. It keeps no swap file, because two runs
+-- of these checks at the same time would use the same one.
 ;(function()
-local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '--headless', '--embed' }, { rpc = true })
+local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '-n', '--headless', '--embed' }, { rpc = true })
 vim.rpcrequest(child, 'nvim_ui_attach', 80, 24, vim.empty_dict())
 local function in_child(code, ...)
   return vim.rpcrequest(child, 'nvim_exec_lua', code, { ... })
@@ -2715,9 +2716,10 @@ end)()
 -- ---------------------------------------------------------------------
 -- A result shows from its first line, a few lines below the top. A second
 -- Neovim with a screen measures it, because one with no screen can put the
--- cursor on the first line of each view.
+-- cursor on the first line of each view. It keeps no swap file, because two
+-- runs of these checks at the same time open a buffer of the same name.
 ;(function()
-local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '--headless', '--embed' }, { rpc = true })
+local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '-n', '--headless', '--embed' }, { rpc = true })
 vim.rpcrequest(child, 'nvim_ui_attach', 100, 30, vim.empty_dict())
 local function in_child(code, ...)
   return vim.rpcrequest(child, 'nvim_exec_lua', code, { ... })

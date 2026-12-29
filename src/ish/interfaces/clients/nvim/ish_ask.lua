@@ -14,7 +14,7 @@
 -- window the question came from, so the answer stays in view. They are
 -- set on the buffer, where no global mapping of the same key reaches.
 -- `q` closes the answer. While it waits, ctrl+c stops it. A closed answer
--- stops its command too, so no model writes for nobody.
+-- stops its command too, so no model works on an answer that nobody reads.
 --
 --   vim.keymap.set('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
 --     { desc = 'Ask ish a question' })
