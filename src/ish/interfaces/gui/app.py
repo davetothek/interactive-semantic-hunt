@@ -1864,6 +1864,17 @@ def _listens() -> bool:
     return Server.instance.started
 
 
+def _still_serves(_record: logging.LogRecord) -> bool:
+    """Return True unless a second ctrl+c ended the server of the window at once.
+
+    The server then cancels each task that runs, and logs a traceback for it.
+    """
+    from nicegui.server import Server
+
+    server = getattr(Server, "instance", None)
+    return server is None or not server.force_exit
+
+
 def run(
     session: Any, *, config_path: Path, native: bool, port: int | None = None
 ) -> None:
@@ -1902,6 +1913,8 @@ def run(
             await announce(port, _listens)
 
         served.on_startup(say)
+    errors = logging.getLogger("uvicorn.error")
+    errors.addFilter(_still_serves)
     try:
         ui.run(
             window.build,
@@ -1916,4 +1929,5 @@ def run(
             window_size=(1280, 800) if native else None,
         )
     finally:
+        errors.removeFilter(_still_serves)
         end_guard()

@@ -14,6 +14,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   F1, the settings on F2, and each list. Before, the terminal went blank behind them.
   Under `ansi-dark` and `ansi-light`, the text of the window goes dim, and its borders
   and its marked row keep their colors.
+- `ish gui --browser` ends with one line after a second `ctrl+c`, also while it still
+  stops. It wrote a traceback of its web server.
 
 ## 0.31.0 - 2026-12-28
 
