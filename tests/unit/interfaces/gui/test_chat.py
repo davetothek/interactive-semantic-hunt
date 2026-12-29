@@ -26,6 +26,7 @@ from nicegui.testing.user_interaction import UserInteraction
 
 from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
+from ish.application.overview import Contents, Part, table
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
 from ish.domain.chunk import Chunk
 from ish.interfaces import clipboard, updates
@@ -36,7 +37,7 @@ from ish.interfaces.conversation import (
     READ_AGAIN,
     Conversation,
 )
-from ish.interfaces.format import CLOSEST_LEAD
+from ish.interfaces.format import CLOSEST_LEAD, format_chat
 from ish.interfaces.gui import app, chat, home, theme
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Reread
@@ -60,6 +61,7 @@ from tests.unit.interfaces.gui.test_app import (
     with_server,
 )
 from tests.unit.interfaces.gui.test_palette import run_title
+from tests.unit.interfaces.owner_words import OWNER_WORDS
 
 
 def press(user: User, key: str, **modifiers: bool) -> None:
@@ -184,6 +186,26 @@ class TestReplyHtml:
                 assert not any(k.startswith("on") or k == "href" for k in attrs)
                 if tag == "button" or "data-ish-cite" in attrs:
                     assert tag == "button" and attrs["data-ish-cite"] in tokens
+
+    @pytest.mark.parametrize("written", OWNER_WORDS)
+    def test_the_words_of_an_owner_mark_up_nothing(self, written: str) -> None:
+        """Three backticks in the sentence of a source hid the whole reply in code."""
+        chips = {1: chat.Chip("tok", "tip"), 2: chat.Chip("tok-2", "tip")}
+        page = Chunk(Path("a.md"), "t", "section", "markdown", "a", 1, 2)
+        said = (AnswerPart("It is a wiki.", (page,)),)
+        for lead in range(0, 81, 5):
+            words = f"{'x' * lead} {written} and so on"
+            block = table(Contents(words, (Part("docs", 1, words),)))
+            assert block is not None
+            answer = Answer(
+                said, True, (page,), blocks=(block, AnswerBlock("prose", said))
+            )
+            text = format_chat(answer, "q", lambda c: "", brief=True, sources=False)[0]
+            html = chat.reply_html(text, chips)
+            assert (html.count("<table>"), html.count("<tr>")) == (1, 2)
+            assert html.count('class="ish-cite"') == 1
+            assert "<pre" not in html
+            assert "ish-link" not in html
 
     def test_a_link_shows_as_text_and_an_image_loads_nothing(self) -> None:
         html = chat.reply_html(

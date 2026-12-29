@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerBlock, AnswerPart, Reason
+from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow, Reason
 from ish.application.chat import Chat, NothingToRead, Reading
 from ish.application.files import Files
 from ish.application.filters import Filters
@@ -62,6 +62,7 @@ from ish.interfaces.conversation import (
     standing,
     steer,
     steering_words,
+    stopped_text,
     suggestions,
     taken,
     unpin,
@@ -71,6 +72,7 @@ from ish.interfaces.conversation import (
 from ish.interfaces.copies import Opening
 from ish.interfaces.plain import plain
 from ish.interfaces.python.session import Reach, Reread
+from ish.interfaces.stream import CHANGED
 from ish.settings import Settings
 from tests.unit.interfaces import copy_rule
 
@@ -1134,3 +1136,91 @@ class TestAnEmptyChat:
             "Where does the program start?",
             "How do I run the tests?",
         )
+
+
+class TestTheTableOfAWholeTree:
+    """A window shows the parts of a tree that ish counted, in each form."""
+
+    TABLE = AnswerBlock(
+        "table",
+        columns=("Part", "Chunks"),
+        rows=(AnswerRow(("`docs/`", "80")),),
+        own=True,
+    )
+    SHOWN = "| Part    | Chunks |\n|---------|--------|\n| `docs/` | 80     |"
+
+    class Whole(Session):
+        """Open each answer with the table, as ``asking.ask()`` does."""
+
+        def ask(self, question: str, *, on_block=None, reading=None, **kw) -> Answer:
+            answer = super().ask(question, reading=reading, **kw)
+            said = AnswerBlock("prose", parts=answer.parts)
+            if on_block is not None:
+                step = kw["on_step"]
+                step("Searching")
+                on_block(TestTheTableOfAWholeTree.TABLE)
+                step("Reading 3 chunks")
+                step("sonnet writing\x1b[2J the answer")
+                on_block(said)
+                step("sonnet checking the claims")
+            blocks = (TestTheTableOfAWholeTree.TABLE, said)
+            return replace(answer, blocks=blocks)
+
+    def _conversation(self) -> Conversation:
+        return Conversation(self.Whole(), brief=True)
+
+    def test_a_short_reply_opens_with_it(self) -> None:
+        shown: list[str] = []
+        reply = self._conversation().reply(
+            "What does this tree do?", write=shown.append
+        )
+        assert reply.text == f"{self.SHOWN}\n\nThe watchdog resets the board. [1]"
+        assert reply.cited == [WATCHDOG]
+        assert shown == []
+
+    def test_the_full_reply_streams_it_and_goes_on(self) -> None:
+        conversation = self._conversation()
+        conversation.reply("What does this tree do?")
+        shown: list[str] = []
+        reply = conversation.more(write=shown.append)
+        assert any(self.SHOWN in text for text in shown)
+        assert shown[-1] in reply.text
+        assert reply.text.count("| `docs/` | 80     |") == 1
+        assert CHANGED not in reply.text
+        assert reply.text.rstrip().endswith("The watchdog resets the board. [1]")
+
+    def test_the_step_under_way_shows_below_it(self) -> None:
+        """The table shows at once, and a model then writes for half a minute."""
+        conversation = self._conversation()
+        conversation.reply("What does this tree do?")
+        shown: list[str] = []
+        steps: list[str] = []
+        reply = conversation.more(write=shown.append, step=steps.append)
+        assert steps == ["Searching"]
+        _head, table, reading, writing, said = shown
+        assert reading == f"{table}\n\u280b Reading 3 chunks\n"
+        # A step names the model of a server, so it holds no control character.
+        assert writing == f"{table}\n\u280b sonnet writing[2J the answer\n"
+        # The words of the model take the place of the step.
+        assert said.startswith(table)
+        assert "\u280b" not in said + reply.text
+
+    def test_a_stop_takes_the_step_away_and_keeps_the_table(self) -> None:
+        text = f"# q\n\n{self.SHOWN}\n"
+        waiting = f"{text}\n\u280b sonnet writing the answer\n"
+        assert stopped_text(waiting, "Stopped.") == f"{text}\n\nStopped."
+        assert stopped_text(text, "Stopped.") == f"{text}\n\nStopped."
+
+    def test_a_stop_keeps_a_line_of_the_model_with_the_same_mark(self) -> None:
+        text = "# q\n\u280b is a pattern of dots.\n\nIt has three.\n"
+        assert stopped_text(text, "") == text
+
+    def test_a_kept_chat_holds_it_and_the_history_names_its_parts(self) -> None:
+        conversation = self._conversation()
+        reply = conversation.reply("What does this tree do?")
+        assert self.SHOWN in reply.markdown
+        conversation.reply("and the watchdog?")
+        asked, _given = conversation.session.asked[-1]
+        assert "The watchdog resets the board." in asked
+        assert "A: The index holds `docs/` (chunks: 80). The watchdog" in asked
+        assert "| `docs/` |" not in asked

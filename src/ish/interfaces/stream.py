@@ -79,6 +79,14 @@ class StreamedAnswer:
         """Return True once a block of the answer has been shown."""
         return bool(self._shown)
 
+    @property
+    def opening(self) -> bool:
+        """Return True while the table of ish is all that shows.
+
+        The model has written nothing then, so a view still says what runs.
+        """
+        return all(block.own for block in self._shown)
+
     def links(self) -> dict[int, str]:
         """Return the link of each source numbered so far, by its number.
 

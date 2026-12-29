@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerPart, Reason
+from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow, Reason
 from ish.application.chat import (
     CHARS_PER_TOKEN,
     HISTORY_HEADING,
+    NO_CLAIM,
     NOT_COVERED,
     Chat,
     Models,
@@ -1120,3 +1121,102 @@ class TestTitleOf:
 
     def test_a_model_that_fails_writes_no_title(self) -> None:
         assert title_of(Titler(fails=True), self._turn()) == ""
+
+
+OVERVIEW = "What does this tree do?"
+TABLE = AnswerBlock(
+    "table",
+    columns=("Part", "Chunks"),
+    rows=(AnswerRow(("`docs`", "80")),),
+    own=True,
+)
+
+
+class TestAQuestionAboutTheWholeTree:
+    """The history above a question hid that it asks about the tree itself."""
+
+    def test_the_reading_holds_the_words_that_a_person_typed(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked)
+        chat.ask("why")
+        chat.ask(f"  {OVERVIEW} ")
+        text, reading, _brief = asked.calls[1]
+        assert text.startswith(HISTORY_HEADING)
+        assert reading.question == OVERVIEW
+
+    def test_no_model_writes_a_query_for_it(self) -> None:
+        """The question names its subject, and an overview runs no such query."""
+
+        def write(question: str, history: str) -> str:
+            raise AssertionError("a model wrote a query")
+
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked, write_query=write)
+        chat.ask("why")
+        assert chat.ask(OVERVIEW).searched == (OVERVIEW,)
+
+    def test_more_carries_the_table_of_the_last_answer(self) -> None:
+        pages = ((WATCHDOG, "`docs`"),)
+        brief = replace(_answer("Short.", WATCHDOG), blocks=(TABLE,), pages=pages)
+        asked = Asked(brief, _answer("Long.", WATCHDOG))
+        chat = Chat(asked)
+        chat.ask(OVERVIEW)
+        chat.more()
+        reading = asked.calls[1][1]
+        assert (reading.only, reading.table) == ((WATCHDOG,), TABLE)
+        assert reading.pages == pages
+
+    def test_the_history_names_the_parts_and_then_the_cited_claims(self) -> None:
+        """The next question read "The answer cited no source" of the overview."""
+        held = "The index holds `docs` (chunks: 80)."
+        answer = replace(_answer("It holds pages.", WATCHDOG), blocks=(TABLE,))
+        assert said(answer) == f"{held} It holds pages."
+        assert said(replace(answer, parts=())) == held
+
+    def test_the_next_question_and_its_query_read_the_parts(self) -> None:
+        histories: list[str] = []
+
+        def write(question: str, history: str) -> str:
+            histories.append(history)
+            return "query"
+
+        overview = replace(_answer("x"), parts=(), blocks=(TABLE,), sources=())
+        asked = Asked(overview, _answer("B.", RESET))
+        chat = Chat(asked, write_query=write)
+        chat.ask(OVERVIEW)
+        chat.ask("what is in docs")
+        for text in (*histories, asked.calls[1][0]):
+            assert "A: The index holds `docs` (chunks: 80)." in text
+            assert NO_CLAIM not in text
+
+    def test_the_title_reads_the_parts(self) -> None:
+        overview = replace(_answer("x"), parts=(), blocks=(TABLE,))
+        model = Titler("The tree")
+        assert title_of(model, Turn(OVERVIEW, overview, "", True)) == "The tree"
+        assert model.calls == [
+            f"Q: {OVERVIEW}\nA: The index holds `docs` (chunks: 80)."
+        ]
+
+    @pytest.mark.parametrize("prior", ["", "Q: hello\nA: hi"])
+    def test_the_reading_says_when_the_chat_has_an_earlier_turn(
+        self, prior: str
+    ) -> None:
+        asked = Asked(*[_answer("A.", WATCHDOG)] * 4)
+        chat = Chat(asked, prior=prior, conversation="kept")
+        chat.ask("why")
+        chat.retry()
+        chat.ask("and then")
+        chat.retry()
+        first = bool(prior)
+        assert [reading.later for _text, reading, _brief in asked.calls] == [
+            first,
+            first,
+            True,
+            True,
+        ]
+
+    def test_a_later_question_about_a_server_gets_a_query(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG), _answer("B.", RESET))
+        chat = Chat(asked, write_query=lambda question, history: "the ish server")
+        chat.ask("how does the server start")
+        assert chat.ask("What does this server do?").searched == ("the ish server",)

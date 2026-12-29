@@ -936,7 +936,8 @@ def answer_tail(
     if answer.covered:
         lines += _render_terms(answer.terms, numbers, mark)
         cited = list(numbers)
-        if sources:
+        # The table that ish wrote cites nothing, so alone it has no list.
+        if sources and (cited or answer.own is None):
             lines += [SOURCES_HEADING, ""]
     else:
         cited = list(answer.sources)
@@ -982,20 +983,42 @@ def _credit_paragraphs(cited: Sequence[Chunk], credit_of: CreditOf | None) -> li
     return [line for credit in credits for line in ("", credit)]
 
 
+def flat_text(answer: "Answer") -> tuple[str, list[Chunk]]:
+    """Return an answer as one text with ``[n]`` markers, and the cited chunks.
+
+    The text has no layout, but for the table that ish wrote of a whole
+    tree, which comes first.
+    """
+    text, cited = number_citations(answer)
+    return _below_own(answer, text), cited
+
+
+def _below_own(answer: "Answer", text: str) -> str:
+    """Return *text* below the table that ish wrote for *answer*, when it has one.
+
+    A form that shows the short answer alone, or the claims alone, calls
+    it. The table answers the question, so no form leaves it out.
+    """
+    if answer.own is None:
+        return text
+    own = "\n".join(_render(answer.own, {}, spaced))
+    return f"{own}\n\n{text}" if text else own
+
+
 def format_brief(answer: "Answer") -> str:
     """Return the short answer alone, as plain text with no citations.
 
     A brief answer is for a reader who wants the fact and not the proof,
     such as a prompt or a script. The same question without brevity
     gives the sources. For a question the documents do not cover, say
-    so in one line.
+    so in one line. Keep the table that ish wrote of a whole tree above it.
     """
     if not answer.covered:
         return NOT_COVERED_TEXT.split(".")[0] + "."
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
     text = number_citations(_of_parts(parts), mark=_unmarked)[0]
-    return _fill(text)
+    return _below_own(answer, _fill(text))
 
 
 def format_chat(
@@ -1017,7 +1040,8 @@ def format_chat(
     Mark a citation as `` [n]``, and list the sources as a numbered list
     of links. A brief reply is the short answer and one item for each
     source it cites, so a short reply stays checkable, with the credits of
-    these sources. A full reply is
+    these sources. The table that ish wrote of a whole tree stays above
+    it. A full reply is
     the answer as ``answer_text`` writes it. A question the sources do
     not cover says so in one line.
     """
@@ -1038,7 +1062,7 @@ def format_chat(
     summary = next((b for b in answer.blocks if b.kind == "summary"), None)
     parts = summary.parts if summary else answer.parts
     text, cited = number_citations(_of_parts(parts), mark=spaced)
-    lines = [_fill(text)]
+    lines = [_below_own(answer, _fill(text))]
     if cited and sources:
         lines.append("")
         for n, c in enumerate(cited, 1):
@@ -1277,7 +1301,8 @@ def layout_data(answer: "Answer") -> tuple[list[dict[str, object]], list[Chunk]]
     Number the citations in reading order, as ``format_answer`` prints
     them, so a client that shows the data and one that shows the text
     agree on what ``[n]`` means. An answer with no layout is one prose
-    block.
+    block. ``own`` marks the table that ish wrote of a whole tree, which
+    cites nothing because it is no claim of a model.
     """
     from ish.application.answer import AnswerBlock
 
@@ -1286,6 +1311,8 @@ def layout_data(answer: "Answer") -> tuple[list[dict[str, object]], list[Chunk]]
     data: list[dict[str, object]] = []
     for block in blocks:
         entry: dict[str, object] = {"kind": block.kind, "heading": block.heading}
+        if block.own:
+            entry["own"] = True
         if block.kind in ("steps", "gaps"):
             entry["items"] = [
                 f"{_claimed(p)}{_marks(p.cites, numbers)}" for p in block.parts
@@ -1393,7 +1420,10 @@ def _render(
 def _table(
     block: "AnswerBlock", numbers: dict[Chunk, int], mark: Callable[[int], str]
 ) -> list[str]:
-    """Render a table with a column of citations, padded to line up in a terminal."""
+    """Render a table with a column of citations, padded to line up in a terminal.
+
+    The table that ish wrote cites nothing, so it has no such column.
+    """
     width = max([len(block.columns)] + [len(r.cells) for r in block.rows])
     head = [*block.columns, *[""] * (width - len(block.columns)), "Sources"]
     body = [
@@ -1405,7 +1435,9 @@ def _table(
         for r in block.rows
     ]
     cells = [[_cell(c) for c in row] for row in [head, *body]]
-    sizes = [max(len(row[i]) for row in cells) for i in range(width + 1)]
+    if block.own:
+        cells = [row[:-1] for row in cells]
+    sizes = [max(len(row[i]) for row in cells) for i in range(len(cells[0]))]
     lines = []
     for n, row in enumerate(cells):
         lines.append(
