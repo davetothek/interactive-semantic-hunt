@@ -13,8 +13,9 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from pathlib import Path
 
-# Model name prefix -> (document prefix, query prefix).
-# Match on the start of the name, so a tag such as ":latest" still hits.
+# Part of a model name -> (document prefix, query prefix).
+# Match anywhere in the name, so a tag such as ":latest" and the path of a
+# repository still hit.
 _CONVENTIONS: dict[str, tuple[str, str]] = {
     "nomic-embed-text": ("search_document: ", "search_query: "),
     "nomic-ai/nomic-embed-text": ("search_document: ", "search_query: "),
@@ -22,7 +23,22 @@ _CONVENTIONS: dict[str, tuple[str, str]] = {
         "",
         "Represent this sentence for searching relevant passages: ",
     ),
+    "embeddinggemma": ("title: none | text: ", "task: search result | query: "),
 }
+
+
+# The models whose vectors carry LABELED in their stored name. An index can
+# hold vectors that such a model made with no prefix, and a search must not
+# compare the two.
+_LABELED_APART = ("embeddinggemma",)
+LABELED = "+task"
+
+
+def stored_name(model_name: str) -> str:
+    """Return the name that an index keeps the vectors of *model_name* under."""
+    name = model_name.lower()
+    apart = any(known in name for known in _LABELED_APART)
+    return model_name + LABELED if apart else model_name
 
 
 def prefixes_for(model_name: str) -> tuple[str, str]:

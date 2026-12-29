@@ -11,10 +11,12 @@ from collections.abc import Mapping
 SCHEMA_VERSION = "5"
 MIGRATES_FROM = "4"
 
-# Bump when anything changes the meaning of a stored vector, such as the
-# task prefixes the embedder applies. A vector of another version is
-# never mixed with one of this version: an index drops them, and the
-# shared store of a repository takes a new name.
+# Bump when anything changes the meaning of the stored vectors of every
+# model, such as the text that the embedder gets. A vector of another
+# version is never mixed with one of this version: an index drops them,
+# and the shared store of a repository takes a new name. A change for one
+# model, such as its task prefixes, needs no bump. ``stored_name()`` of
+# the embedders gives its vectors a name of their own.
 VECTORS_VERSION = "1"
 
 # Bump when ``terms_of()`` gives other words for a name. A refresh then

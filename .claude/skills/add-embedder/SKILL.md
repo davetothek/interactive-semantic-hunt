@@ -90,8 +90,11 @@ dependency: the hook prompts on `uv add`.
 
 When the model was trained with a task prefix for documents and another for
 queries, add a row to `_CONVENTIONS` in `_prefixes.py`, keyed by model name.
-A new prefix changes what a stored vector means, so bump `VECTORS_VERSION` in
-`adapters/vector_store/sqlite/_schema.py` and say so in the changelog.
+A new prefix changes what the stored vectors of that model mean, so add the
+model to `_LABELED_APART` in the same file. Its vectors then get a stored name
+of their own, and only an index of that model embeds again. Say so in the
+changelog. Do not bump `VECTORS_VERSION` in
+`adapters/vector_store/sqlite/_schema.py`, which makes every index embed again.
 
 ## 5. Test
 

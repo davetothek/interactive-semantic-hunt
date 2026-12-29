@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The embedding models `embeddinggemma` and `embeddinggemma-2` get the task labels that
+  they were trained with. The next refresh of an index that uses one of them embeds its
+  chunks again. Run `ish index` on such a tree after the update. Until then, a search by
+  meaning finds nothing in it. `docs/configuration.md` compares both with the default.
+
 ### Changed
 
 - A search looks for the words of the query in the text of 200 candidates, not

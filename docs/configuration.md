@@ -814,6 +814,38 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
   embedding model that is not on the machine. `--refresh` and `ish daemon` name the tree in one warning
   and refresh the other trees.
 
+## Use another embedding model
+
+`model` names the embedding model. Two others put the right place in the first 5
+more often than the default `nomic-embed-text`, in two public projects. Each cell
+counts the questions, of 40, whose right place is first, in the first 5, and in the
+first 10:
+
+| Project | `nomic-embed-text` | `embeddinggemma:300m` | `embeddinggemma-2:270m` |
+|---|---|---|---|
+| LevelDB, C++ | 21, 26, 30 | 19, 32, 36 | 21, 30, 32 |
+| httpx, Python | 21, 31, 35 | 27, 36, 38 | 25, 37, 38 |
+| Tokens a second, on one processor | 1,780 | 1,490 | 1,140 |
+| Size on the disk | 274 MB | 622 MB | 304 MB |
+| License | Apache 2.0 | the Gemma terms | Apache 2.0 |
+
+The two find about as much as each other. Take `embeddinggemma-2:270m` for its
+license and its size, or `embeddinggemma:300m` for a faster index run. Both also
+read many languages, so a question in English can find a text in another language.
+
+```toml
+model = "embeddinggemma-2:270m"
+```
+
+A change of `model` embeds every chunk again. Run `ish index` after it. Until
+that run ends, a search by meaning misses the files that it has not reached.
+
+`embeddinggemma-2` needs a newer Ollama than 0.32.15. An older one refuses the
+download and says so. `embeddinggemma:300m` reads at most 2048 tokens of a text.
+Remove `context_tokens` from the config file when it holds a larger number. The
+Gemma terms are not an open-source license, so read them before you use that model
+at work.
+
 ## Read more of each chunk
 
 A chunk is capped at 8,000 characters because Ollama serves an embedding

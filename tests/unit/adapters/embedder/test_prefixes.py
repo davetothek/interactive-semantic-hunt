@@ -2,7 +2,13 @@
 
 import pytest
 
-from ish.adapters.embedder._prefixes import PrefixingEmbedder, prefixes_for
+from ish.adapters.embedder._prefixes import (
+    _CONVENTIONS,
+    LABELED,
+    PrefixingEmbedder,
+    prefixes_for,
+    stored_name,
+)
 
 
 class TestPrefixTable:
@@ -28,11 +34,48 @@ class TestPrefixTable:
         assert document == ""
         assert query.startswith("Represent this sentence")
 
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "embeddinggemma",
+            "embeddinggemma:300m",
+            "ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf",
+            "google/embeddinggemma-300m",
+            "embeddinggemma-2:270m",
+            "google/embeddinggemma-2",
+        ],
+    )
+    def test_embeddinggemma_names_the_task_on_both_sides(self, model: str) -> None:
+        assert prefixes_for(model) == (
+            "title: none | text: ",
+            "task: search result | query: ",
+        )
+
     def test_unknown_model_gets_nothing(self) -> None:
         assert prefixes_for("all-MiniLM-L6-v2") == ("", "")
 
     def test_empty_name_gets_nothing(self) -> None:
         assert prefixes_for("") == ("", "")
+
+
+class TestStoredName:
+    """Verify that vectors with and without the prefixes stay apart."""
+
+    def test_a_new_convention_names_its_vectors_apart(self) -> None:
+        """An index can hold vectors that a model made before its row was here."""
+        with_the_first_release = {
+            "nomic-embed-text",
+            "nomic-ai/nomic-embed-text",
+            "mxbai-embed-large",
+        }
+        later = set(_CONVENTIONS) - with_the_first_release
+        assert {stored_name(model) for model in later} == {
+            model + LABELED for model in later
+        }
+
+    @pytest.mark.parametrize("model", ["nomic-embed-text", "bge-m3", ""])
+    def test_another_model_keeps_its_name(self, model: str) -> None:
+        assert stored_name(model) == model
 
 
 class Spy(PrefixingEmbedder):
