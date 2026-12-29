@@ -63,6 +63,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Fixed
 
+- A server of ish that stops as it starts gives its reason alone. The extension also
+  raised an error that nothing handled.
 - The Search view takes no focus from the editor when its page loads beside it.
 - A list of sources that you opened in the Chat view stays open when the view draws the
   chat again.
