@@ -155,7 +155,7 @@ from ish.interfaces.vocabulary import (
     sentence,
     side_words,
 )
-from ish.interfaces.worker import DaemonWorker, RunningReply
+from ish.interfaces.worker import DaemonWorker, RunningReply, in_thread
 from ish.settings import Settings, keymap_of
 
 log = logging.getLogger("ish.gui")
@@ -1013,6 +1013,8 @@ class ChatView:
         # The question and the reply of an answer that failed, which a new
         # turn for that question takes the place of.
         self._failed_shown: list[Any] = []
+        # True while the chat shows what /about said, which is no turn.
+        self._about_shown = False
         # The way on below the last failed answer, while no question follows it.
         self._way_on: Any = None
         # That answer, while it waits for a person to set a language model.
@@ -1901,7 +1903,9 @@ class ChatView:
 
     def show_hello(self) -> None:
         """Say in an empty chat what it reads, or that the open tree has no index."""
-        if self.turns or self._failed_shown or self._running is not None:
+        if self.turns or self._failed_shown or self._about_shown:
+            return
+        if self._running is not None:
             return
         self._drop_hello()
         self.hello.set_visibility(True)
@@ -2118,11 +2122,12 @@ class ChatView:
     async def about(self, line: str, value: str) -> None:
         """Say in the chat what the tree holds, as ``/about`` does.
 
-        Show *line* now, and count on a thread, because a server can take a
-        second. This is no turn, so each command about the last answer still
-        means that answer.
+        Show *line* now, and count on a thread of its own, because a server can
+        take a minute, and the lists and the next question wait for no count. This
+        is no turn, so each command about the last answer still means that answer.
         """
         self._take_filters()
+        self._about_shown = True
         run = self._conversation().about
         self._drop_hello()
         with self.messages:
@@ -2137,7 +2142,8 @@ class ChatView:
         self.follow(always=True)
         try:
             loop = asyncio.get_running_loop()
-            text = await self.home.lister.submit(loop, run, value)
+            reply = await in_thread(loop, run, value, name="ish-gui-about")
+            text = reply.shown
         except Exception as exc:
             text = str(exc)
             told.classes("ish-level-fail")
@@ -3006,6 +3012,7 @@ class ChatView:
         self.home.source_texts.clear()
         self._last_shown = []
         self._failed_shown = []
+        self._about_shown = False
         self.turns = []
         self._chips = {}
         self.panel_turn, self.selected = None, None

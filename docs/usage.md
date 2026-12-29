@@ -320,8 +320,10 @@ chunk that passes, and of the doc of the tree only the first paragraph:
   the group shows in full.
 
 `/about NAME` shows the doc of one source, folder, or group in full, and the parts
-below it. An unknown name gets the names that there are. A filter word after
-`/about`, such as `/about type:code`, counts for that call alone.
+below it. A part with no part below it shows its types, such as `code` and `doc`. When
+a source and a folder of the tree have the same name, `/about docs` is the source and
+`/about docs/` the folder. An unknown name gets the names that there are. A filter word
+after `/about`, such as `/about type:code`, counts for that call alone.
 
 `/about` is no turn of the chat. So `/more`, `/why`, `/pin N`, and `/open N` still
 mean the last answer. [Say what a tree holds](configuration.md#say-what-a-tree-holds)

@@ -476,9 +476,10 @@ test("the Stop button stops the answer with a follow-up in the field, and Enter 
 
 /**
  * The page with *height* pixels of turns in a pane of 400. The last
- * question is at *asked* and takes *tall* pixels.
+ * question is at *asked* and takes *tall* pixels. The line of an `/about`
+ * is at *aside*.
  */
-function scrolling(height: number, asked: number, at: number, tall = 40) {
+function scrolling(height: number, asked: number, at: number, tall = 40, aside = 0) {
   const page = started();
   let top = at;
   const turns = Object.defineProperty(
@@ -488,7 +489,10 @@ function scrolling(height: number, asked: number, at: number, tall = 40) {
     { get: () => top, set: (to: number) => void (top = Math.max(0, Math.min(to, turns.scrollHeight - 400))) },
   ) as Element & { scrollHeight: number; clientHeight: number; scrollTop: number };
   Object.assign(page.element("list"), {
-    querySelectorAll: () => [{ offsetTop: 20, offsetHeight: 40 }, { offsetTop: asked, offsetHeight: tall }],
+    querySelectorAll: (selector: string) =>
+      selector.endsWith(".aside")
+        ? [{ offsetTop: aside, offsetHeight: 40 }]
+        : [{ offsetTop: 20, offsetHeight: 40 }, { offsetTop: asked, offsetHeight: tall }],
   });
   /** Show the turns, which then take *next* pixels. */
   const show = (next: number, data: Record<string, unknown>) => {
@@ -538,6 +542,24 @@ test("a short reply to a tall question shows whole", () => {
   const { turns, show } = scrolling(1100, 460, 700, 600);
   show(1200, { scroll: "reply" });
   assert.equal(turns.scrollTop, 800);
+});
+
+test("an answer above an /about shows from its question, and an /about from its line", () => {
+  // The page put the line of the /about at the top, with the new answer above it.
+  const { turns, show } = scrolling(1300, 460, 100, 40, 900);
+  show(1300, { scroll: "turn" });
+  assert.equal(turns.scrollTop, 452);
+  show(2500, { scroll: "reply" });
+  assert.equal(turns.scrollTop, 452);
+  show(2500, { scroll: "end" });
+  show(2600, { scroll: "about" });
+  assert.equal(turns.scrollTop, 892);
+});
+
+test("an /about leaves a person who scrolled where they are", () => {
+  const { turns, show } = scrolling(1300, 460, 100, 40, 900);
+  show(1500, { scroll: "about" });
+  assert.equal(turns.scrollTop, 100);
 });
 
 test("a reply leaves a person who scrolled where they are, and a question shows the end", () => {

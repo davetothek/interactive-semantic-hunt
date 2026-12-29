@@ -1,6 +1,7 @@
 """Test the decoding of a source file."""
 
 import codecs
+from collections.abc import Iterator
 
 import pytest
 
@@ -91,6 +92,27 @@ class TestOtherEncodings:
         with pytest.raises(UnicodeDecodeError) as caught:
             decode(raw, ["shift_jis"])
         assert caught.value.encoding == "utf-8"
+
+
+class TestTheStartOfAFile:
+    @pytest.mark.parametrize(
+        "codec", ["utf-8", "utf-8-sig", "utf-16", "utf-32", "shift_jis"]
+    )
+    def test_a_character_that_the_cut_divides_is_left_out(self, codec: str) -> None:
+        text = "\u8a9e\r\n" * 3
+        raw = text.encode(codec)
+
+        for end in range(4, len(raw) + 1):
+            start = decode(raw[:end], ("shift_jis",), cut=True)
+            assert "\u8a9e\n\u8a9e\n\u8a9e\n".startswith(start)
+        assert decode(raw, ("shift_jis",), cut=True) == decode(raw, ("shift_jis",))
+
+    def test_a_byte_that_no_encoding_reads_is_still_an_error(self) -> None:
+        with pytest.raises(UnicodeDecodeError):
+            decode(b"caf\xe9 au lait", cut=True)
+        # A whole file ends in no part of a character.
+        with pytest.raises(UnicodeDecodeError):
+            decode("\u8a9e".encode()[:-1])
 
 
 class TestCheckEncodings:
@@ -190,6 +212,28 @@ class TestFencedLines:
             Fence(2, 15, "~~~~"),
             Fence(16, 21, "```", closed=False),
         ]
+
+    def test_the_lines_read_each_block_once(self, monkeypatch) -> None:
+        text = "```\na\n```\nb\n" * 500 + "~~~\n"
+        found = _Counted(fences(text))
+        monkeypatch.setattr("ish.domain.text.fences", lambda _text: found)
+
+        flags = fenced_lines(text)
+
+        assert flags == [True, True, True, False] * 500 + [True, False]
+        # A count of the lines times the blocks is 2,000 times as much.
+        assert found.read == len(found)
+
+
+class _Counted(list[Fence]):
+    """A list that counts the items that a reader takes from it."""
+
+    read = 0
+
+    def __iter__(self) -> Iterator[Fence]:
+        for item in super().__iter__():
+            self.read += 1
+            yield item
 
 
 class TestAFenceInABlockquote:

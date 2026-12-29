@@ -1957,7 +1957,8 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         """Show in *told* what ``/about`` says for *value*, or why it does not."""
         run = self.conversation.about
         try:
-            text = await self._lister.submit(asyncio.get_running_loop(), run, value)
+            reply = await self._lister.submit(asyncio.get_running_loop(), run, value)
+            text = reply.shown
         except Exception as exc:
             told.add_class("failed")
             text = str(exc)

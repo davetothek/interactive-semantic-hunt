@@ -10,12 +10,16 @@ from ish.application.about import (
     MAX_DOC_BYTES,
     MAX_DOC_CHARS,
     MAX_NAMES,
+    MAX_NESTED,
+    MAX_STEPS,
     MAX_SUMMARY_CHARS,
     NO_DOC,
     Docs,
+    can_name,
     describe,
     doc_from,
     no_part,
+    part_name,
     shown,
     summary_of,
 )
@@ -35,6 +39,32 @@ def write(top: Path, files: dict[str, str]) -> Path:
     return top
 
 
+class TestTheNameOfAPart:
+    @pytest.mark.parametrize(
+        ("typed", "name"),
+        [
+            ("src", "src"),
+            (" ./src ", "src"),
+            ("src/.", "src"),
+            ("src//gen/./boot", "src/gen/boot"),
+            ("/src", "src"),
+            # A slash at the end names a folder.
+            ("src/", "src/"),
+            ("./src//", "src/"),
+            (".", ""),
+            ("./", ""),
+            ("/", ""),
+            ("", ""),
+            # A name that leads out stays, and names no part.
+            ("../src", "../src"),
+        ],
+    )
+    def test_a_path_as_a_person_types_it_names_the_part(
+        self, typed: str, name: str
+    ) -> None:
+        assert part_name(typed) == name
+
+
 class TestTheSummary:
     @pytest.mark.parametrize(
         ("text", "summary"),
@@ -52,6 +82,7 @@ class TestTheSummary:
             ("# Title\n\n```\ncode\n\nmore\n```\n\nWords.\n", "Words."),
             ("# Title\n\n- one\n- two\n\n> said\n\n| a |\n|---|\n\nWords.\n", "Words."),
             ("# Title\n\nWords.\n- one\n", "Words."),
+            ("- ```\n  make\n  ```\n\nWords.\n", "Words."),
             # The words of a later section describe that section alone.
             ("# Title\n\n## Parts\n\nThe parts.\n", ""),
             ("# Title\n", ""),
@@ -133,8 +164,23 @@ class TestTheShownText:
             # A tag shows as text.
             ("a <b>bold</b> <!-- x --> 1 < 2", "a ‹b›bold‹/b› ‹!-- x --› 1 < 2"),
             ("<script\nsrc=x>", "‹script\nsrc=x›"),
-            # A mark in a code span that no run closes is outside of code.
-            ("a ` b [1]", "a ` b (1)"),
+            ("<1@a.example>", "‹1@a.example›"),
+            # A character reference stands for the character it names.
+            ("&#91;1&#93; &lbrack;1&#x5d;", "＆#91;1＆#93; ＆lbrack;1＆#x5d;"),
+            ("R&D, a & b; &c", "R&D, a & b; &c"),
+            # A code span that a view can read in another way is words.
+            ("a ` b [1]", "a ' b (1)"),
+            ("a \\`[1]` b", "a \\'(1)' b"),
+            ("Run `make\nall` [1] `end`.", "Run 'make\nall' (1) `end`."),
+            ("a `` ` `` and ```b[1]```", "a `` ` `` and `b[1]`"),
+            ("[](\\)`[1]`", "\\ `[1]`"),
+            ("https://a.example/`b`", "https://a.example/ `b`"),
+            ("https://a.example/ `b`", "https://a.example/ `b`"),
+            # A row of a table ends a cell at each bar, also in code.
+            ("`a|b` c", "`a|b` c"),
+            ("|a|\n|-|\n|`b|[1]\\|c`|", "|a|\n|-|\n|`b\\|[1]\\|c`|"),
+            # A fence that no block of code has is words.
+            ("a ~~~ ```", "a ~ '''"),
         ],
     )
     def test_a_mark_that_misleads_is_written_as_words(
@@ -174,17 +220,40 @@ class TestTheShownText:
     @pytest.mark.parametrize(
         ("text", "seen"),
         [
-            ("a\n\n```c\nint a[1];", "a\n\n```c\nint a[1];\n```"),
-            ("a\n\n~~~~\n```\nb", "a\n\n~~~~\n```\nb\n~~~~"),
-            # A fence in an item closes in the item.
-            ("1. a\n\n   ```\n   b", "1. a\n\n   ```\n   b\n   ```"),
-            # A quote ends its own fence.
-            ("> ```\n> b", "> ```\n> b"),
-            ("```\na\n```\n[1]", "```\na\n```\n(1)"),
+            ("```\na[1]\n```\n[1]", "```\na[1]\n```\n\n(1)"),
+            ("a\n```c\nint a[1];", "a\n\n```c\nint a[1];\n```"),
+            ("~~~~ python x\n```\nb", "````python\n```\nb\n````"),
+            ("```\n\ta\n\n  b\n```", "```\n\ta\n\n  b\n```"),
+            ("```<b>&#91;\n```", "```\n```"),
+            # A block in an item of a list, and on the line of the item.
+            ("1. a\n\n   ```\n   b\n     c", "1. a\n\n```\nb\n  c\n```"),
+            ("- ```\n  make\n  ```\n\nNext [1].", "```\nmake\n```\n\nNext (1)."),
+            ("- a\n\n  - ```\n    b\n- c", "- a\n\n```\nb\n```\n\n- c"),
+            ("-     ```\n-\n  ```\n  b", "-     '''\n-\n\n```\nb\n```"),
+            # The words of the item go on below its block, and are no code there.
+            (
+                "10. a\n\n    ```\n    b\n    ```\n\n    c\n     d\n11. e",
+                "10. a\n\n```\nb\n```\n\nc\n d\n11. e",
+            ),
+            # A quote ends its own block.
+            ("> ```\n> b[1]\nc", "```\nb[1]\n```\n\nc"),
+            ("> ```\n> b\n\n```", "```\nb\n```\n\n```\n```"),
+            # Four spaces are too many for a fence, at its start and at its end.
+            ("a\n\n    ```\n[1]", "a\n\n    '''\n(1)"),
+            ("```\nmake\n    ```\n", "````\nmake\n    ```\n````"),
+            ("``` a`b\n[1]", "''' a'b\n(1)"),
         ],
     )
-    def test_an_open_block_of_code_is_closed(self, text: str, seen: str) -> None:
-        assert shown(text) == seen
+    def test_each_block_of_code_is_written_in_one_form(
+        self, text: str, seen: str
+    ) -> None:
+        assert shown(doc_from(text).text) == seen
+
+    def test_a_block_in_too_many_quotes_is_words(self) -> None:
+        quotes = "> " * MAX_NESTED
+
+        assert shown(f"{quotes}```\n[1]") == "```\n```\n\n(1)"
+        assert shown(f"{quotes}> ```\n[1]") == f"{quotes}> '''\n(1)"
 
 
 class TestWhichFile:
@@ -290,6 +359,48 @@ class TestWhichFile:
 
         assert self.docs(top)(name) == NO_DOC
 
+    @pytest.mark.parametrize("name", ["a/" * 16_000 + "a", "a" * 32_000])
+    def test_a_name_that_no_part_can_have_makes_no_path(
+        self, tmp_path: Path, monkeypatch, name: str
+    ) -> None:
+        looked: list[object] = []
+        monkeypatch.setattr(os.path, "isfile", lambda path: bool(looked.append(path)))
+        monkeypatch.setattr(Docs, "_spot", lambda *_of: looked.append("a path"))
+
+        assert Docs(tmp_path, Files())(name) == NO_DOC
+        assert not can_name(name)
+        assert looked == []
+
+    def test_the_longest_name_looks_at_a_few_files(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        name = "/".join(["a"] * MAX_STEPS)
+        looked: list[object] = []
+        monkeypatch.setattr(os.path, "isfile", lambda path: bool(looked.append(path)))
+
+        assert can_name(name)
+        assert Docs(tmp_path, Files())(name) == NO_DOC
+        # One in each directory above the part, and two of the part itself.
+        assert 0 < len(looked) <= MAX_STEPS + len(tmp_path.parents) + 2
+
+    def test_a_folder_with_the_name_of_a_source_has_its_own_doc(
+        self, tmp_path: Path
+    ) -> None:
+        specs = write(tmp_path / "specs", {".ish/about.md": "The source."})
+        top = write(tmp_path / "repo", {"docs/.ish/about.md": "The plans."})
+        files = Files(base=tmp_path / "names", places={specs: "docs"})
+        read = self.docs(top, files=files, sources=("docs",))
+
+        assert read("docs").text == "The source."
+        assert read("docs/").text == "The plans."
+        # The file with the name of the source describes the source.
+        write(top, {".ish/about/docs.md": "The source, from here."})
+        write(top, {".ish/about/src.md": "The code."})
+        read = self.docs(top, files=files, sources=("docs",))
+        assert read("docs").text == "The source, from here."
+        assert read("docs/").text == "The plans."
+        assert read("src/").text == read("src").text == "The code."
+
     def test_each_file_is_read_once(self, tmp_path: Path) -> None:
         top = write(tmp_path, {".ish/about.md": WIKI})
         read = self.docs(top)
@@ -313,6 +424,25 @@ class TestTheGate:
         assert read("") == NO_DOC
         assert str(top / ".ish/about.md") in caplog.text
         assert read("src").text == "The front page."
+
+    def test_a_folder_that_is_a_link_out_of_the_tree_has_no_doc(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        write(
+            tmp_path / "out",
+            {".ish/about.md": "secret", ".ish/about/x.md": "secret", "x/a.md": "a"},
+        )
+        top = write(tmp_path / "repo", {"src/.ish/about.md": "The code."})
+        (top / "linked").symlink_to(tmp_path / "out")
+        (top / "same").symlink_to(top / "src")
+        read = Docs(top, Files())
+
+        assert read("linked") == read("linked/x") == NO_DOC
+        assert str(top / "linked/.ish/about.md") in caplog.text
+        # A link that stays in the tree is a folder of the tree.
+        assert read("same").text == "The code."
+        # A person who opens the link opens the tree that it leads to.
+        assert Docs(top / "linked", Files())("").text == "secret"
 
     def test_a_server_gives_no_doc_from_outside_what_it_serves(
         self, tmp_path: Path
@@ -352,6 +482,15 @@ class TestTheGate:
 
         assert doc.cut
         assert doc.text.splitlines()[-1] == line.strip()
+        # A line end of UTF-16 takes two bytes, and the bound can split it.
+        for codec in ("utf-16-le", "utf-16-be", "utf-32"):
+            mark = "" if codec == "utf-32" else "\ufeff"
+            wide = (mark + line * (MAX_DOC_BYTES // 40)).encode(codec)
+            (top / ".ish/about.md").write_bytes(wide)
+            doc = Docs(top, Files())("")
+            assert doc.cut
+            assert doc.text.splitlines()[-1] == line.strip()
+            assert len(doc.text) > MAX_DOC_CHARS - 2 * len(line)
         # A text of wide characters ends inside the bound of the bytes.
         for wide in ("\U0001f680", "\u4e2d"):
             (top / ".ish/about.md").write_text(wide * MAX_DOC_BYTES)
@@ -361,7 +500,7 @@ class TestTheGate:
 def reader(**docs: str):
     """Return what reads each of *docs* by its name, ``_`` for the whole tree."""
     texts = {name.replace("__", "/"): text for name, text in docs.items()}
-    return lambda name: doc_from(texts.get(name or "_", ""))
+    return lambda name: doc_from(texts.get(name.rstrip("/") or "_", ""))
 
 
 def source(name: str, chunks: int, about: str = "") -> Part:
@@ -477,6 +616,23 @@ class TestWhatACallShows:
         assert about.doc.text == BOARD.strip()
         assert about.held.about == "Each board of the product."
         assert about.groups == ()
+
+    def test_a_folder_with_the_name_of_a_source_reads_its_directory(self) -> None:
+        docs = {"docs": "The source.", "docs/": "The plans."}
+        both = Contents(sources=(source("docs", 2),), folders=(folder("docs", 1),))
+        held = Contents(folders=(folder("docs", 1),), narrowed=True)
+
+        def read(name: str):
+            return doc_from(docs.get(name, ""))
+
+        about = describe(both, read)
+        assert about.held.sources[0].about == "The source."
+        assert about.held.folders[0].about == "The plans."
+        # A filter that passes the folder alone shows the doc of the folder.
+        about = describe(held, read)
+        assert (about.of, about.doc.text) == ("docs", "The plans.")
+        about = describe(Contents(root="/docs"), read, name="docs/")
+        assert (about.of, about.doc.text) == ("docs/", "The plans.")
 
     def test_a_place_that_was_opened_is_the_whole(self) -> None:
         held = Contents(folders=(folder("docs/boot", 1),), root="/docs", narrowed=True)

@@ -37,6 +37,7 @@ from ish.interfaces.mcp.chats import (
     Chats,
     Outcome,
 )
+from ish.interfaces.mcp.server import chat_result
 from ish.interfaces.python.api import Reach
 from ish.settings import Settings
 
@@ -505,6 +506,16 @@ class TestAbout:
         assert (outcome.chat, outcome.turn, len(chats)) == ("", None, 0)
         assert session.described_with == [("docs", {})]
         assert (session.asked, session.prepared) == ([], [])
+
+    def test_the_note_comes_beside_the_line(self) -> None:
+        session = Described()
+        session.reached = Reach(missing="The tree has no index yet.", beside=True)
+        outcome = call(Chats(), session, command="/about docs")
+        assert outcome.note == "The tree has no index yet."
+        assert "no index" not in outcome.said
+        reply = chat_result(outcome, str, str, lambda _: "")
+        for told in (json.loads(reply), reply.meta):
+            assert (told["markdown"], told["note"]) == (True, outcome.note)
 
     def test_it_counts_under_the_filters_of_the_chat_and_of_the_call(self) -> None:
         chats, session = Chats(), Described()

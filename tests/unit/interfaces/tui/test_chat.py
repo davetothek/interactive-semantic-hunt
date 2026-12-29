@@ -2087,6 +2087,17 @@ class TestTheCommandsThatKeepAChat:
 
         run(body)
 
+    def test_about_shows_what_its_counts_leave_out(self) -> None:
+        async def body() -> None:
+            session = Described()
+            session.reached = Reach(unread="A newer ish wrote the index of docs.")
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await typed(app, pilot, "/about docs")
+                await settled(app, pilot, "\n\n> A newer ish wrote the index of docs.")
+
+        run(body)
+
     def test_about_an_unknown_part_says_so_in_its_place(self) -> None:
         async def body() -> None:
             app = ChatApp(Described())

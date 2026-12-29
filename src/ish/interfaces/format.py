@@ -1012,6 +1012,8 @@ def format_about(about: "About") -> str:
     Show the doc that ``describe()`` chose, then the groups of sources, then the
     table of the parts with their counts, as an answer about the whole tree has it.
     The summary of the tree comes first when the doc is that of one part alone.
+    A filter leaves the doc of the whole tree out, so then say nothing of a doc that
+    is not there.
     """
     from ish.application.about import shown
     from ish.application.overview import code_of, owner_words, table
@@ -1019,9 +1021,12 @@ def format_about(about: "About") -> str:
     held = about.held
     shows = []
     if not about.doc or about.of != about.name:
-        place = code_of(about.name) if about.name else "this tree"
         sentence = owner_words(held.about)
-        shows.append(sentence or f"No doc says what {place} holds.")
+        if sentence:
+            shows.append(sentence)
+        elif about.name or not held.narrowed:
+            place = code_of(about.name) if about.name else "this tree"
+            shows.append(f"No doc says what {place} holds.")
     if about.doc and about.of != about.name:
         shows.append(f"Each chunk that passes is in {code_of(about.of)}.")
     if about.doc:

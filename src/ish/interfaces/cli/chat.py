@@ -185,6 +185,12 @@ def _say(text: str) -> None:
     sys.stderr.write(f"{plain(text)}\n")
 
 
+def _failed(exc: Exception) -> None:
+    """Log why a reply failed. The chat goes on."""
+    log.error("%s", exc)
+    log.debug("Traceback:", exc_info=True)
+
+
 def _list(text: str) -> None:
     """Write *text* on stdout as lines, without control characters."""
     sys.stdout.write(f"{plain(text)}\n")
@@ -262,17 +268,13 @@ class _Loop:
             return
         except Exception as exc:
             self.ticker[0].stop()
-            log.error("%s", exc)
-            log.debug("Traceback:", exc_info=True)
+            _failed(exc)
             return
         finally:
             with self.line_lock:
                 self.replying = False
         self.ticker[0].stop()
-        if turn.note != self.noted:
-            self.noted = turn.note
-            if turn.note:
-                log.warning("%s", turn.note)
+        self._note(turn.note)
         if turn.searched and turn.searched != (turn.question,):
             # A follow-up searched for what a model wrote. Show it, so a
             # person can tell why the reply read what it read.
@@ -308,14 +310,24 @@ class _Loop:
     def about(self, value: str) -> None:
         """Say on stdout what the tree holds, as ``/about`` does, or why not."""
         try:
-            text = plain(about(self.session, self.chat, value, self.narrowing))
+            told = about(self.session, self.chat, value, self.narrowing)
+            self._note(told.note)
+            text = plain(told.text)
+            sys.stdout.write(f"{self._drawn(text) if self.draw else text}\n\n")
         except ValueError as exc:
             _say(str(exc))
         except KeyboardInterrupt:
             # A server can take its time. The chat goes on.
             sys.stderr.write("ish: stopped\n")
-        else:
-            sys.stdout.write(f"{self._drawn(text) if self.draw else text}\n\n")
+        except Exception as exc:
+            _failed(exc)
+
+    def _note(self, note: str | None) -> None:
+        """Warn with *note*, what a reply leaves out, unless it was said last."""
+        if note != self.noted:
+            self.noted = note
+            if note:
+                log.warning("%s", note)
 
     def _drawn(self, text: str) -> str:
         """Return the Markdown *text* drawn for the terminal, its sources grey."""

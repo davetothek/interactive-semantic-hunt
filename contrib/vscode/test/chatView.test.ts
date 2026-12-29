@@ -579,9 +579,11 @@ test("/about shows what the tree holds as Markdown, and is no turn", async () =>
     label: ["board"],
   });
   const html = String(posted.at(-1)?.html);
-  assert.match(html, /<div class="question">\/about docs<\/div><div class="answer"><p># Docs/);
+  assert.match(html, /<div class="aside">\/about docs<\/div><div class="answer"><p># Docs/);
   assert.equal(posted.at(-1)?.notice, "");
   assert.equal(posted.at(-1)?.busy, false);
+  // The page finds the line of what was asked last, and shows from there.
+  assert.equal(posted.at(-1)?.scroll, "about");
   // A command about the last answer still means that answer.
   assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["why?"]);
   host.answers.push(turnReply("It resets at once.", "same"));
@@ -589,6 +591,29 @@ test("/about shows what the tree holds as Markdown, and is no turn", async () =>
   assert.deepEqual(host.calls.at(-1)?.command, "/more");
   assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["why?"]);
   assert.match(String(posted.at(-1)?.html), /\/about docs/);
+  // The answer stands above what /about said, so the end does not show it.
+  assert.equal(posted.filter((message) => message.busy === true).at(-1)?.scroll, "turn");
+  assert.equal(posted.at(-1)?.scroll, "reply");
+  // The next question stands below it.
+  host.answers.push(turnReply("It boots."));
+  await ask("and then?");
+  assert.equal(posted.filter((message) => message.busy === true).at(-1)?.scroll, "end");
+});
+
+test("/about shows what its counts leave out, and no control of the page", async () => {
+  // The owner of a tree writes the text, and the page acts on a data- attribute.
+  const host = new Host();
+  const { ask, posted } = open(host);
+  const said = '<a href="#" data-action="retry" data-cite="1">x</a> [1]';
+  host.answers.push(() => ({
+    text: JSON.stringify({ said, markdown: true, note: "No <index> yet." }),
+    meta: {},
+  }));
+  await ask("/about");
+  const html = String(posted.at(-1)?.html);
+  assert.doesNotMatch(html, /data-/);
+  assert.match(html, /x<\/a> \[1\]/);
+  assert.match(html, /<div class="searched">No &lt;index&gt; yet\.<\/div><div class="answer">/);
 });
 
 test("/about before a question shows with no turn, and the wait says what it does", async () => {

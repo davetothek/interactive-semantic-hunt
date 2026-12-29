@@ -268,8 +268,11 @@ _SPAN = re.compile(r"(?<![`\\])`(?![\s`])[^`|]*(?<!\s)`(?!`)")
 _OPENS = re.compile(r"(?<!\S)(?:\[|~{3})")
 # The marks of a heading, a quote, a list, or a rule at the start of a text.
 _LEADING = re.compile(r"\A(?:[#>]+\s*|[*+=_-]+(?:\s+|$))+")
-_TAG = re.compile(r"<(?=[A-Za-z/!?])([^<>]*)(>?)")
-_PLAIN = str.maketrans("`[]|", "'()/")
+# A tag, or an address that a view makes a link of.
+_TAG = re.compile(r"<(?=[A-Za-z/!?]|[^\s<>]*@)([^<>]*)(>?)")
+# The start of a character reference, such as "&#91;" for "[".
+_REFERENCE = re.compile(r"&(?=#?\w+;)")
+_PLAIN = str.maketrans("`[]", "'()")
 
 
 def owner_words(text: str) -> str:
@@ -278,7 +281,9 @@ def owner_words(text: str) -> str:
     A view reads the whole answer as Markdown. So these words must open no
     block of code, look like no citation, define no footnote and no link, and
     end no cell. Write another character for such a mark, because a view that
-    reads the text twice drops an escape. Keep a code span that is whole.
+    reads the text twice drops an escape. Do so for the start of a character
+    reference too, because a view writes the mark that it names. Keep a code
+    span that is whole.
     """
     line = _LEADING.sub("", words_of(text))
     shown: list[str] = []
@@ -291,9 +296,19 @@ def owner_words(text: str) -> str:
 
 
 def _unmarked(text: str) -> str:
-    """Return *text*, which holds no code to keep, with no mark of a block or a link."""
+    """Return *text*, which holds no code to keep, with no mark and no cell."""
+    return unmarked(text).replace("|", "/")
+
+
+def unmarked(text: str) -> str:
+    """Return *text*, which holds no code to keep, with no mark of code or a link.
+
+    A tag, a bracket, a backtick, and a fence show as other characters, and so
+    does the start of a character reference, which can stand for each of them.
+    """
     shown = _TAG.sub(lambda tag: f"‹{tag[1]}{'›' if tag[2] else ''}", text)
-    return re.sub(r"~{3,}", "~", shown).translate(_PLAIN)
+    shown = _REFERENCE.sub("＆", re.sub(r"~{3,}", "~", shown))
+    return shown.translate(_PLAIN)
 
 
 def counted(block: AnswerBlock) -> str:

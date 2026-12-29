@@ -110,10 +110,12 @@ export interface ChatHost extends OpenHost {
 }
 
 /**
- * Where the page scrolls to: the end of the chat, or a reply that arrived.
- * With neither, the turns stay where they are, or at their end.
+ * Where the page scrolls to: the end of the chat, a reply that arrived, or
+ * what an `/about` said. `turn` is the last turn while an `/about` stands
+ * below it, so the end of the chat does not show it. With none, the turns
+ * stay where they are, or at their end.
  */
-type Scroll = "end" | "reply";
+type Scroll = "end" | "reply" | "about" | "turn";
 
 /** What a new chat can keep of the chat that it follows. */
 type Carried = Pick<Conversation, "root" | "local" | "mode" | "model" | "models">;
@@ -1026,7 +1028,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   ): Promise<void> {
     this.busy = true;
     this.stopping = false;
-    this.show("end");
+    const below = chat.asides?.some((aside) => aside.after >= chat.turns.length);
+    this.show(below ? "turn" : "end");
     try {
       const standing = await this.answer(chat, turn, args);
       if (restore !== undefined && standing === "again") {
@@ -1219,6 +1222,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     try {
       const said = await this.command(chat, line);
       aside.html = await rendered(said.said ?? "");
+      aside.note = said.note;
     } catch (error) {
       const message = reason(error);
       aside.error = lacksChat(message)
@@ -1229,7 +1233,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       }
     } finally {
       this.busy = false;
-      this.show("reply");
+      this.show("about");
     }
   }
 

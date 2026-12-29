@@ -627,7 +627,11 @@ ish takes the first of these for a part:
 3. its `about` in the `[[sources]]` table, or `about` in the config file for the tree
 
 A README is no doc here. ish reads no doc from the repository of a source with a
-`url`. Describe such a source in the tree that names it.
+`url`. Describe such a source in the tree that names it. A source that you open by
+itself does not show the doc of the tree that names it.
+
+When a source and a folder of the tree have the same name, the first and the third are
+those of the source. Describe the folder in `<folder>/.ish/about.md`.
 
 ish treats a doc as text that a stranger can have written:
 

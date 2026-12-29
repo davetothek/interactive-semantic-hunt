@@ -1784,6 +1784,64 @@ class TestTheCommandsThatKeepAChat:
 
         simulate(session, test, tmp_path)
 
+    def test_about_shows_what_its_counts_leave_out(self, tmp_path: Path) -> None:
+        session = FakeSession(stored=False)
+        describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/about docs")
+            [told] = user.find(marker="about").elements
+            [note] = re.findall("<blockquote>(.*?)</blockquote>", told.content, re.S)
+            assert "has no index yet" in note
+
+        simulate(session, test, tmp_path)
+
+    def test_the_end_of_an_index_run_leaves_about_on_the_view(
+        self, tmp_path: Path
+    ) -> None:
+        """The hello of an empty chat took the place of what /about said."""
+        session = FakeSession(stored=False)
+        describing(session)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await user.should_see("has no index yet")
+            assert window.missing
+            await sent(window, "/about docs")
+            await window.index_tree()
+            assert not window.missing
+            assert (view.messages.visible, view.hello.visible) == (True, False)
+            # A new chat starts with the hello again.
+            with user:
+                view.new_chat()
+            assert (view.messages.visible, view.hello.visible) == (False, True)
+
+        simulate(session, test, tmp_path)
+
+    def test_a_slow_about_holds_neither_the_lists_nor_the_next_question(
+        self, tmp_path: Path
+    ) -> None:
+        """A silent server kept the chat busy and a new tree unlisted for a minute."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+        gate = threading.Event()
+        asked = describing(session, gate)
+
+        async def test(user: User, window: app.Window) -> None:
+            counting = asyncio.create_task(sent(window, "/about docs"))
+            await user.should_see(COUNTING, marker="about")
+            await window.load_filters()
+            await sent(window, "first?")
+            await sent(window, "second?")
+            turns = window.chat_view.conversation.chat.turns
+            assert [turn.question for turn in turns] == ["first?", "second?"]
+            assert not asked
+            gate.set()
+            await counting
+            assert asked
+
+        simulate(session, test, tmp_path)
+
     def test_about_an_unknown_part_says_so_in_its_place(self, tmp_path: Path) -> None:
         session = FakeSession()
         describing(session)

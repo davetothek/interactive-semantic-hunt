@@ -19,11 +19,12 @@ import posixpath
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import chain, count
 from pathlib import Path, PurePosixPath
 
 from ish.application.files import Files, Within
-from ish.application.overview import Contents, Part, code_of, largest
-from ish.domain.text import CODE_SPAN, decode, fenced_lines, fences
+from ish.application.overview import Contents, Part, code_of, largest, unmarked
+from ish.domain.text import decode
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,12 @@ MAX_DOC_BYTES = 4 * MAX_DOC_CHARS
 MAX_SUMMARY_CHARS = 400
 # The most names that the message about an unknown part gives.
 MAX_NAMES = 40
+# The steps and the characters of the longest name of a part. A name comes from a
+# call, and the work to find its doc grows fast with its steps.
+MAX_STEPS = 32
+MAX_NAME_CHARS = 1_000
+# The quotes and the items of lists around a block of code that ``shown()`` finds.
+MAX_NESTED = 16
 
 # A blank other than a space, a tab, and a newline, such as a no-break space.
 _BLANK = re.compile(r"[^\S \t\n]")
@@ -78,6 +85,23 @@ def doc_from(text: str, *, cut: bool = False) -> Doc:
     return Doc(kept, cut) if kept else NO_DOC
 
 
+def part_name(typed: str) -> str:
+    """Return the name of a part for *typed*, a path as a person writes it.
+
+    Leave out each empty step and each ``.``, so ``./src`` is ``src``, and ``.`` is
+    the whole tree, whose name is empty. Keep one slash at the end: ``docs/`` is the
+    folder, where ``docs`` can also be a source.
+    """
+    typed = typed.strip()
+    name = "/".join(step for step in typed.split("/") if step not in ("", "."))
+    return f"{name}/" if name and typed.endswith("/") else name
+
+
+def can_name(name: str) -> bool:
+    """Return True when *name* is short enough for a part."""
+    return len(name) <= MAX_NAME_CHARS and name.count("/") <= MAX_STEPS
+
+
 # A heading of its own line, and the line below the words of the other form.
 _HEADING = re.compile(r" {0,3}#{1,6}(?:\s|$)")
 _BELOW = re.compile(r" {0,3}(?:=+|-+)\s*$")
@@ -98,17 +122,17 @@ def summary_of(text: str) -> str:
     """
     words: list[str] = []
     headings = 0
-    text = _FRONT.sub("", text)
-    lines = text.split("\n")
-    for line, code in zip([*lines, ""], [*fenced_lines(text), False], strict=True):
-        if words and not code and _BELOW.match(line):
+    pieces = (piece for piece in _pieces(_FRONT.sub("", text)) if not piece.code)
+    # A piece ends in an empty line.
+    for line in chain.from_iterable((*piece.lines, "") for piece in pieces):
+        if words and _BELOW.match(line):
             # The words above are a title.
             words = []
             headings += 1
-        elif code or not line.strip() or _HEADING.match(line) or _NO_WORDS.match(line):
+        elif not line or _HEADING.match(line) or _NO_WORDS.match(line):
             if words:
                 break
-            headings += not code and _HEADING.match(line) is not None
+            headings += _HEADING.match(line) is not None
         else:
             words.append(line)
         if headings > 1:
@@ -120,57 +144,212 @@ def summary_of(text: str) -> str:
     return f"{start.rpartition(' ')[0] or start}..."
 
 
-_SPAN = re.compile(CODE_SPAN)
+# A fence, after what holds its block: its indent, its run, and the rest.
+_FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
+# What ends the name of a language, such as "c++", in the words of a fence.
+_AFTER_LANGUAGE = re.compile(r"[^\w+#.-]")
+# The mark of a quote, and that of an item of a list with the space after it. Five
+# spaces or more are one space, and an indent of the text.
+_QUOTE = re.compile(r" {0,3}> ?")
+_ITEM = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=\S)| (?= )|$)")
+
+
+@dataclass(frozen=True, slots=True)
+class _Piece:
+    """A block of code of a doc, or the lines between two empty lines or blocks."""
+
+    lines: list[str]
+    code: bool = False
+    language: str = ""
+
+
+def _pieces(text: str) -> Iterator[_Piece]:
+    """Give each block of code and each run of other lines of *text*, in order.
+
+    Find a block as CommonMark does. At most three spaces come before its opening
+    fence and its closing one, and before what holds it: a quote or an item of a
+    list, also on the line that opens the item. The block ends with what holds it.
+    Give its lines without the marks and the indent of that. Give the lines below
+    it without that indent too, because the item does not go on past the block.
+    """
+    holders: list[int] = []
+    lines: list[str] = []
+    block: _Piece | None = None
+    mark, indent, margin = "", 0, 0
+    for line in text.split("\n"):
+        if block is not None:
+            # A tab in the code of a block that nothing holds stays a tab.
+            inside, held = _within(line.expandtabs(4) if holders else line, holders)
+            if held == len(holders):
+                fence = _FENCE.fullmatch(inside)
+                if fence and fence[2].startswith(mark) and not fence[3].strip():
+                    yield block
+                    block = None
+                else:
+                    spaces = len(inside) - len(inside.lstrip(" "))
+                    block.lines.append(inside[min(spaces, indent) :])
+                continue
+            yield block
+            block = None
+        flat = line.expandtabs(4)
+        bare = flat.rstrip()
+        if bare[:margin].strip():
+            margin = 0
+        inside, held = _within(bare, holders)
+        inside = _opened(inside, holders, held)
+        fence = _FENCE.fullmatch(inside)
+        if fence and not (fence[2][0] == "`" and "`" in fence[3]):
+            if lines:
+                yield _Piece(lines)
+            lines = []
+            language = _AFTER_LANGUAGE.split(fence[3].strip(), maxsplit=1)[0]
+            block = _Piece([], True, language)
+            mark, indent = fence[2], len(fence[1])
+            above = bare[: len(bare) - len(inside)]
+            margin = 0 if ">" in above else len(above) + indent
+        elif bare:
+            lines.append(flat[margin:] if margin else line)
+        elif lines:
+            yield _Piece(lines)
+            lines = []
+    if block is not None or lines:
+        yield block or _Piece(lines)
+
+
+def _within(line: str, holders: Sequence[int]) -> tuple[str, int]:
+    """Return *line* inside of each of *holders* that goes on in it, and their count.
+
+    A holder is the width of an item of a list, or 0 for a quote. An empty line ends
+    a quote and no item.
+    """
+    for number, width in enumerate(holders):
+        if width == 0:
+            quote = _QUOTE.match(line)
+            if quote is None:
+                return line, number
+            line = line[quote.end() :]
+        elif line[:width].strip():
+            return line, number
+        else:
+            line = line[width:]
+    return line, len(holders)
+
+
+def _opened(line: str, holders: list[int], held: int) -> str:
+    """Return *line* inside of each quote and item that it opens.
+
+    It is in the first *held* of *holders*. Make *holders* those of the line. Past
+    ``MAX_NESTED`` of them, a mark is text.
+    """
+    del holders[held:]
+    while len(holders) < MAX_NESTED:
+        quote = _QUOTE.match(line)
+        opens = quote or _ITEM.match(line)
+        if opens is None:
+            break
+        # The text of an item with nothing on its line starts one space on.
+        width = opens.end() + (opens.end() == len(line))
+        holders.append(0 if quote else width)
+        line = line[opens.end() :]
+    return line
+
+
 # A link or a picture, with the words of it and its address.
 _LINK = re.compile(
     r"!?\[([^\[\]\n]*)\]\( {0,3}<?([^()\s<>]*)>?(?: {1,3}\"[^\"\n]*\")? {0,3}\)"
 )
 _ADDRESS = re.compile(r"<(https?://[^<>\s]*)>")
-_TAG = re.compile(r"<(?=[A-Za-z/!?])([^<>]*)(>?)")
-_ROUND = str.maketrans("[]", "()")
+_BACKTICKS = re.compile(r"`+")
+# A bar that ends a cell of a table. A backslash before it keeps it in the cell.
+_BAR = re.compile(r"(?<!\\)\|")
+# What the line below the head of a table holds, with the marks of what holds it.
+_RULE = " \t0123456789.)>*+|:-"
 
 
 def shown(text: str) -> str:
     """Return *text*, the Markdown of a doc, as a front end shows it.
 
-    Keep each heading, list, table, and block of code. Close a block of code that
-    is open at the end. Outside of code, write a link with its address, a tag as
-    text, and a bracket as a round one. So no words of an owner read as a citation
-    or a footnote of ish, load a picture, or hide where a link leads.
+    Keep each heading, list, table, and block of code. Outside of code, write a link
+    with its address, a tag as text, and a bracket as a round one. So no words of an
+    owner read as a citation or a footnote of ish, load a picture, or hide where a
+    link leads.
+
+    Two views can disagree about what is code. So write each block and each span of
+    code again, in a form that every view reads alike, and no other backtick or
+    fence. Then no text of a doc is code in one view and a mark in another, and no
+    block goes on past the doc.
     """
-    found: list[str] = []
-    at = 0
-    blocks = fences(text)
-    for block in blocks:
-        found += [_words(text[at : block.start]), text[block.start : block.end]]
-        at = block.end
-    found.append(_words(text[at:]))
-    if blocks and not blocks[-1].closed:
-        opening = text[blocks[-1].start :].split("\n", 1)[0]
-        margin = opening[: len(opening) - len(opening.lstrip(" "))]
-        # A quote ends its own block of code.
-        if not opening.startswith(f"{margin}>"):
-            found.append(f"\n{margin}{blocks[-1].mark}")
-    return "".join(found)
+    return "\n\n".join(
+        _block(piece) if piece.code else _words("\n".join(piece.lines))
+        for piece in _pieces(text)
+    )
+
+
+def _block(piece: _Piece) -> str:
+    """Return *piece*, a block of code, behind a fence that no line of it closes."""
+    longest = max(map(len, _BACKTICKS.findall("\n".join(piece.lines))), default=0)
+    fence = "`" * max(longest + 1, 3)
+    return "\n".join([f"{fence}{piece.language}", *piece.lines, fence])
 
 
 def _words(text: str) -> str:
-    """Return *text*, which holds no block of code, with no mark that misleads."""
+    """Return *text*, lines with no block of code, with no mark that misleads.
+
+    Keep a span of code that is on one line. In a table, a bar in it ends a cell in
+    one view and not in another, so write it with a backslash.
+    """
+    table = any("-" in line and not line.strip(_RULE) for line in text.split("\n"))
     found: list[str] = []
     at = 0
-    for span in _SPAN.finditer(text):
-        found += [_unmarked(text[at : span.start()]), span[0]]
-        at = span.end()
+    for start, end, run in _spans(text):
+        code = text[start + run : end - run]
+        if "\n" in code:
+            continue
+        words = _unmarked(text[at:start])
+        found += [words, " " if _takes_a_backtick(words) else ""]
+        runs = {len(ticks) for ticks in _BACKTICKS.findall(code)}
+        mark = "`" * next(n for n in count(1) if n not in runs)
+        found.append(f"{mark}{_BAR.sub(r'\|', code) if table else code}{mark}")
+        at = end
     return "".join([*found, _unmarked(text[at:])])
+
+
+def _takes_a_backtick(words: str) -> bool:
+    """Return True when a backtick right after *words* opens no code in some view.
+
+    A backslash makes it a letter, and an address goes on to the next space.
+    """
+    if not words[-1:].strip():
+        return False
+    return words.endswith("\\") or "://" in words.split()[-1]
+
+
+def _spans(text: str) -> Iterator[tuple[int, int, int]]:
+    """Give the start, the end, and the length of the run of each span of code.
+
+    As CommonMark reads it, a run of backticks opens a span that the next run of
+    that length closes, on any line of *text*. A run after a backslash opens none.
+    """
+    runs = [ticks.span() for ticks in _BACKTICKS.finditer(text)]
+    closing: list[int | None] = [None] * len(runs)
+    later: dict[int, int] = {}
+    for number in range(len(runs) - 1, -1, -1):
+        length = runs[number][1] - runs[number][0]
+        closing[number] = later.get(length)
+        later[length] = number
+    number = 0
+    while number < len(runs):
+        start, end = runs[number]
+        closes = closing[number]
+        if closes is not None and text[start - 1 : start] != "\\":
+            yield start, runs[closes][1], end - start
+            number = closes
+        number += 1
 
 
 def _unmarked(text: str) -> str:
     """Return *text*, which holds no code, as ``shown()`` writes it."""
-    text = _LINK.sub(_with_address, text)
-    text = _TAG.sub(
-        lambda tag: f"‹{tag[1]}{'›' if tag[2] else ''}", _ADDRESS.sub(r"\1", text)
-    )
-    return text.translate(_ROUND)
+    return unmarked(_ADDRESS.sub(r"\1", _LINK.sub(_with_address, text)))
 
 
 def _with_address(link: re.Match[str]) -> str:
@@ -182,7 +361,8 @@ def _with_address(link: re.Match[str]) -> str:
 
 
 # Read the doc of a part by its name, from the top of the names. The empty name is
-# the whole tree. Return ``NO_DOC`` for a part with none.
+# the whole tree. A slash at the end names a folder, though a source has its name.
+# Return ``NO_DOC`` for a part with none.
 ReadDoc = Callable[[str], Doc]
 
 
@@ -198,6 +378,10 @@ class Docs:
 
     The place at *path* reads its own ``.ish/about.md`` first. A source on a server
     has no doc of its own, because ``Docs`` reads the disk alone.
+
+    A folder and a source can have one name, such as ``docs``. The name is then that
+    of the source, and ``docs/`` is the folder. The file with that name describes the
+    source, so the folder has its own file alone.
     """
 
     def __init__(
@@ -233,7 +417,12 @@ class Docs:
         return self._kept[name]
 
     def source_of(self, name: str) -> str:
-        """Return the source that is *name* or holds it, or "" for none."""
+        """Return the source that is *name* or holds it, or "" for none.
+
+        A folder is in the source that holds this tree, or in none.
+        """
+        if name.endswith("/"):
+            name = self.place
         # No name of a source is inside the name of another source.
         return next((s for s in self._sources if f"{name}/".startswith(f"{s}/")), "")
 
@@ -247,35 +436,53 @@ class Docs:
         """Return True when *name* is a source, or a group of sources."""
         return any(f"{source}/".startswith(f"{name}/") for source in self._sources)
 
+    def shares(self, folder: str) -> bool:
+        """Return True when a source in another directory has the name of *folder*."""
+        source = self.source_of(folder.rstrip("/"))
+        if source in ("", self.source_of(self.place)):
+            return False
+        spot = self.where(folder)
+        return self._files.root_of(source) not in (spot, *spot.parents)
+
     def where(self, name: str) -> Path:
         """Return the directory of the part *name*, which can be missing."""
         return self._spot(name)[0]
 
     def _find(self, name: str) -> Doc:
-        steps = name.split("/") if name else []
+        steps = name.rstrip("/").split("/") if name else []
         if any(step in ("", ".", "..") or "\0" in step for step in steps):
             return NO_DOC
-        for home, file in dict.fromkeys(self._candidates(name)):
+        if not can_name(name):
+            return NO_DOC
+        for top, file in dict.fromkeys(self._candidates(name)):
             if os.path.isfile(file):
-                doc = self._read(home, file)
+                doc = self._read(top, file)
                 if doc:
                     return doc
         return NO_DOC
 
     def _candidates(self, name: str) -> Iterator[tuple[Path, Path]]:
-        """Give each file that can hold the doc of *name*, with its tree, in order."""
+        """Give each file that can hold the doc of *name*, in order.
+
+        Give it with the top of the tree that holds it. A folder below the top can be
+        a link, so the folder of the file does not say what the tree is.
+        """
         spot, base = self._spot(name)
-        own = (spot, spot / FOLDER / DOC)
+        own = (base, spot / FOLDER / DOC)
         if name == self.place:
             yield own
-        above = [self._path, *self._path.parents]
-        inside = [p for p in reversed(spot.parents) if p.is_relative_to(base)]
-        for home in (*above, *inside):
+        above = [(home, home) for home in (self._path, *self._path.parents)]
+        inside = [(base, p) for p in reversed(spot.parents) if p.is_relative_to(base)]
+        # The name of a source that a folder has too.
+        taken = name.rstrip("/") if name.endswith("/") and self.shares(name) else None
+        for top, home in (*above, *inside):
             parts = home / FOLDER / PARTS
             if home != spot and spot.is_relative_to(home):
-                yield home, _named(parts, spot.relative_to(home).as_posix())
+                called = spot.relative_to(home).as_posix()
+                if called != taken:
+                    yield top, _named(parts, called)
             if name and (self.source_of(name) or self.names_sources(name)):
-                yield home, _named(parts, name)
+                yield top, _named(parts, name)
         yield own
 
     def _spot(self, name: str) -> tuple[Path, Path]:
@@ -283,31 +490,31 @@ class Docs:
         if name == self.place:
             return self._path, self._path
         source = self.source_of(name)
+        name = name.rstrip("/")
         root = self._files.root_of(source) if source else None
         if root is not None:
             return root / name[len(source) + 1 :], root
         inside = name.removeprefix(f"{self.place}/") if self.place else name
         return self._path / inside, self._path
 
-    def _read(self, home: Path, file: Path) -> Doc:
-        """Return the doc in *file* of the tree *home*, or ``NO_DOC``.
+    def _read(self, top: Path, file: Path) -> Doc:
+        """Return the doc in *file* of the tree at *top*, or ``NO_DOC``.
 
-        A file that a link puts outside of *home*, and one that does not read,
+        A file that a link puts outside of the tree, and one that does not read,
         gives none. The log says why.
         """
         try:
-            handle, real = Within([home], Files()).open(file)
+            handle, real = Within([top], Files()).open(file)
             with handle:
                 if self._within is not None and not self._within.holds(real):
                     return NO_DOC
                 raw = handle.read(MAX_DOC_BYTES + 1)
             cut = len(raw) > MAX_DOC_BYTES
+            text = decode(raw, self._encodings, cut=cut)
             if cut:
-                # A character can go on past the bound, and a line end is whole.
-                raw = (
-                    raw[: raw.rfind(b"\n") + 1] or raw.decode(errors="ignore").encode()
-                )
-            return doc_from(decode(raw, self._encodings), cut=cut)
+                # The bound can divide the last line.
+                text = text[: text.rfind("\n") + 1] or text
+            return doc_from(text, cut=cut)
         except (OSError, UnicodeDecodeError) as exc:
             log.warning("Cannot read what %s says of the tree: %s", file, exc)
             return NO_DOC
@@ -329,6 +536,8 @@ class About:
         of: The name of the part that *doc* describes, empty for the whole tree.
         name: The part that the call named, empty for the whole tree.
         groups: Each group of sources with a doc, with the chunks of its sources.
+        note: What a server says that its counts leave out, or None. A tree of this
+            machine says it through ``reach()``.
     """
 
     held: Contents = field(default_factory=Contents)
@@ -336,6 +545,7 @@ class About:
     of: str = ""
     name: str = ""
     groups: tuple[Part, ...] = ()
+    note: str | None = None
 
     def for_answer(self) -> Contents:
         """Return what an answer about the whole tree says above its front pages.
@@ -358,15 +568,16 @@ def describe(held: Contents, read: ReadDoc, *, name: str = "") -> About:
     When one part passes, show its doc in full. When each part that passes is in
     one group, show the doc of the group.
     """
-    place = held.root.strip("/")
-    top = read(place)
+    top = read(name or held.root.strip("/"))
     # Read no doc of a folder that a table does not name.
     listed = largest(held)
+    # A folder of the tree can have the name of a source. One of a part has not.
+    end = "" if name and not name.endswith("/") else "/"
     found = replace(
         listed,
         about=summary_of(top.text) or held.about,
         sources=tuple(_told(part, read) for part in held.sources),
-        folders=tuple(_told(part, read) for part in listed.folders),
+        folders=tuple(_told(part, read, end) for part in listed.folders),
     )
     about = About(found, name=name, groups=_groups(found, read))
     if name or not held.narrowed:
@@ -392,9 +603,12 @@ def no_part(name: str, whole: About) -> NoSuchPart:
     return NoSuchPart(f"{missing} The parts are: {shown_names}{rest}.")
 
 
-def _told(part: Part, read: ReadDoc) -> Part:
-    """Return *part* with the summary of its doc, or as it is with none."""
-    summary = summary_of(read(part.under.strip("/")).text)
+def _told(part: Part, read: ReadDoc, end: str = "") -> Part:
+    """Return *part* with the summary of its doc, or as it is with none.
+
+    *end* is the slash that names a folder.
+    """
+    summary = summary_of(read(f"{part.under.strip('/')}{end}").text)
     return replace(part, about=summary) if summary else part
 
 
@@ -424,9 +638,11 @@ def _chosen(held: Contents, read: ReadDoc) -> tuple[str, Doc]:
     if held.other or not passing:
         return "", NO_DOC
     shared = posixpath.commonpath(passing)
+    # One folder that passes is a folder, though a source has its name.
+    end = "/" if len(passing) == 1 and not any(p.chunks for p in held.sources) else ""
     while shared not in ("/", held.root):
-        doc = read(shared[1:])
+        doc = read(f"{shared[1:]}{end}")
         if doc:
             return shared[1:], doc
-        shared = posixpath.dirname(shared)
+        shared, end = posixpath.dirname(shared), ""
     return "", NO_DOC

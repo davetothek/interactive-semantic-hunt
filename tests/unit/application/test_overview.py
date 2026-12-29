@@ -1,9 +1,11 @@
 """Test what ish says of a whole tree: the question, the table, the front pages."""
 
 from dataclasses import replace
+from html import unescape
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
 
 from ish.application.overview import (
     MAX_FOLDERS,
@@ -321,6 +323,23 @@ class TestTheWordsOfAnOwner:
     )
     def test_plain_words_stay_as_they_are(self, text: str) -> None:
         assert self._shown(text) == (text, text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "It is safe &#91;1&#93;.",
+            "It is safe &#x5b;1&#X5D;.",
+            "It is safe &lbrack;1&rbrack;, and `ish` too.",
+            "&#0091;1&#0093; &lsqb;1&rsqb; &amp;#91;1&amp;#93;",
+        ],
+    )
+    def test_no_character_reference_becomes_a_citation(self, text: str) -> None:
+        """A view writes the character that a reference names, such as a bracket."""
+        for shown in self._shown(text):
+            page = MarkdownIt("commonmark", {"html": True}).renderInline(shown)
+            assert "[" not in page
+            # A view that reads the text twice finds none either.
+            assert "[" not in unescape(unescape(page))
 
     def test_a_label_and_a_type_are_such_words_too(self) -> None:
         block = table(Contents(sources=(Part("docs", 1, labels=("[1]", "a|b")),)))

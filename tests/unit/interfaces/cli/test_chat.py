@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sqlite3
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -576,6 +577,7 @@ class TestCompletion:
                     "/pin",
                     "/unpin",
                     "/why",
+                    "/about",
                     "/sources",
                     "/open",
                     "/copy",
@@ -1154,6 +1156,8 @@ class DescribedSession(Session):
             raise ValueError("There is no part `dcos` here.")
         if line == "slow":
             raise KeyboardInterrupt
+        if line == "damaged":
+            raise sqlite3.DatabaseError("file is not a database")
         return About(Contents(other=3), doc_from("# Docs\x1b[2J\n\nThe\u202e words."))
 
 
@@ -1203,6 +1207,19 @@ class TestAbout:
         assert "There is no part `dcos` here." in said.err
         assert "ish: stopped" in said.err
         assert said.out == BRIEF + "\n"
+
+    def test_an_index_that_no_read_opens_keeps_the_chat(self, capsys, caplog) -> None:
+        """An index that is held or damaged ended the chat."""
+        assert _chat(DescribedSession(), "/about damaged", "why") == 0
+        assert "file is not a database" in caplog.text
+        assert capsys.readouterr().out == BRIEF + "\n"
+
+    def test_it_warns_once_of_what_the_counts_leave_out(self, capsys, caplog) -> None:
+        session = DescribedSession()
+        session.reached = Reach(unread="A newer ish wrote the index of docs.")
+        assert _chat(session, "/about", "/about docs") == 0
+        assert caplog.text.count("A newer ish wrote the index of docs.") == 1
+        assert capsys.readouterr().out == self.SAID * 2 + "\n"
 
     def test_a_terminal_draws_it(self, capsys) -> None:
         """A doc draws as a reply does: no marks of Markdown, and a real table."""

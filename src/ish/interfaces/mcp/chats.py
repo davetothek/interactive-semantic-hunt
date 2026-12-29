@@ -115,7 +115,8 @@ class Outcome:
     *models* too. ``/edit`` with no question gives the *question* to
     change, and no turn. ``/why`` gives the *reasons* of the last
     answer, and *numbers*, the number of each cited source in its reply.
-    ``/about`` gives the line *said* as Markdown, and *markdown* says so.
+    ``/about`` gives the line *said* as Markdown, and *markdown* says so. Its
+    *note* says what the counts leave out.
     """
 
     chat: str
@@ -129,6 +130,7 @@ class Outcome:
     reasons: tuple[Reason, ...] = ()
     numbers: tuple[Chunk, ...] = ()
     markdown: bool = False
+    note: str | None = None
 
 
 class _Held:
@@ -321,8 +323,10 @@ class Chats:
             return self._steer(session, named, narrowing, *steered)
         if word == ABOUT:
             held = self._reading(session, named, narrowing)
-            said = about(session, held.chat, value, narrowing)
-            return Outcome(named, held.chat, said=said, markdown=True)
+            told = about(session, held.chat, value, narrowing)
+            return Outcome(
+                named, held.chat, said=told.text, markdown=True, note=told.note
+            )
         if word in ABOUT_THE_CHAT or (word in PINNING and not question):
             return self._about(session, named, word, value)
         if not about_the_last and not question:

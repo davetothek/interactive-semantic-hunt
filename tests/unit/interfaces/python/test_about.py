@@ -1,5 +1,6 @@
 """Test what both sessions say for ``/about``: the doc that is shown, and the counts."""
 
+import contextlib
 import json
 from collections.abc import Mapping
 from dataclasses import replace
@@ -9,10 +10,11 @@ from typing import Any
 import pytest
 
 from ish import bootstrap
-from ish.application.about import About, NoSuchPart
+from ish.application.about import About, Docs, NoSuchPart
 from ish.application.answer import Answer
 from ish.application.ports.chunk_source import ChunkSourceError, SourceTooOld
 from ish.application.ports.language_model import Reply
+from ish.interfaces.format import format_about
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.remote import RemoteIsh
@@ -67,6 +69,9 @@ FILES = {
     "sys/README.md": "# SYS\n\nThe parts.\n",
     "hw/README.md": "# HW\n\nThe parts.\n",
     "hw/pins.py": "def pins():\n    pass\n",
+    # No index run reads this tree.
+    "new/.ish/about.md": "Not read yet.\n",
+    "new/.ish/about/board.md": "Each board.\n",
 }
 
 
@@ -226,6 +231,8 @@ class TestAbout:
             ("board/SYS", "# SYS", "The system board.", {}),
             ("board/HW", "", "The hardware.", {}),
             (" /src/ ", "# Source", "The tools.", {"gen/": ("", 1)}),
+            ("./src", "# Source", "The tools.", {"gen/": ("", 1)}),
+            ("src//.", "# Source", "The tools.", {"gen/": ("", 1)}),
             ("lib", "", "", {}),
         ],
     )
@@ -234,10 +241,52 @@ class TestAbout:
     ) -> None:
         about = session.described(name)
 
-        assert about.name == name.strip(" /")
+        assert about.name == name.strip(" ./")
         assert first_line(about) == title
         assert about.held.about == sentence
         assert counts(about) == parts
+
+    def test_a_name_of_no_step_is_the_whole_tree(self, session) -> None:
+        for name in (".", "./", "/"):
+            about = session.described(name)
+            assert about.name == ""
+            assert format_about(about) == format_about(session.described())
+
+    @pytest.mark.parametrize("name", ["a/" * 15_000, "a" * 30_000])
+    def test_a_long_name_costs_no_more_than_a_short_one(
+        self, session, monkeypatch, name: str
+    ) -> None:
+        """A name of 16,000 steps held the server for hours."""
+        made: list[str] = []
+        spot = Docs._spot
+
+        def spotted(docs: Docs, name: str) -> tuple[Path, Path]:
+            made.append(name)
+            return spot(docs, name)
+
+        monkeypatch.setattr(Docs, "_spot", spotted)
+        with pytest.raises(NoSuchPart, match="There is no part"):
+            session.described(name)
+
+        assert made
+        assert max(map(len, made)) < 20
+
+    @pytest.mark.parametrize(
+        ("name", "kinds"),
+        [
+            ("lib", {"code": 1}),
+            ("docs/boot", {"doc": 1}),
+            ("board/HW", {"doc": 1, "code": 1}),
+            ("board/HW type:code", {"code": 1}),
+        ],
+    )
+    def test_a_part_with_no_part_below_it_gives_its_types(
+        self, session, name: str, kinds: dict[str, int]
+    ) -> None:
+        held = session.described(name).held
+
+        assert (held.sources, held.folders, held.other) == ((), (), 0)
+        assert {kind: count for kind, count in held.types if count} == kinds
 
     def test_a_name_with_a_filter_counts_what_passes(self, session) -> None:
         about = session.described("docs", type=("code",))
@@ -271,6 +320,172 @@ class TestAbout:
         listed = session.entries("types")
 
         assert sum(entry["chunks"] for entry in listed) == 9
+
+
+LINES = [
+    "",
+    "docs",
+    "docs/",
+    "docs/boot",
+    "boot",
+    "board",
+    "board/",
+    "board/SYS",
+    "src",
+    "src/gen",
+    "lib",
+    "type:doc",
+    "label:board",
+    "under:docs",
+    "docs type:code",
+    "lib type:doc",
+]
+
+
+class TestTheSameFromAServer:
+    """A server counted a source twice, and left the groups of some trees out."""
+
+    @staticmethod
+    def said(session: Session, line: str) -> str:
+        """Return what ``/about`` shows for *line*, or why it shows nothing."""
+        try:
+            return format_about(session.described(line))
+        except NoSuchPart as exc:
+            return str(exc)
+
+    @pytest.fixture()
+    def both(self, request, top: Path, settings: Settings, monkeypatch):
+        """Return the sessions of one place: here, and from a server that runs there."""
+        place = top / request.param
+        served = IshTools(settings, place, over_http=True)
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda _: Wire(served))
+        with Ish(place, settings=settings) as here:
+            yield here, RemoteIsh(Settings(remote="https://docs.example.invalid/mcp"))
+        served.close()
+
+    @pytest.mark.parametrize("both", ["tree", "docs", "hw", "new"], indirect=True)
+    @pytest.mark.parametrize("line", ["", "type:doc", "label:board", "docs", "board"])
+    def test_the_rows_add_up_to_the_chunks(self, both, line: str) -> None:
+        here, server = both
+        kept = sum(entry["chunks"] for entry in here.about(line)[1]["types"])
+        assert kept > 0
+
+        for session in (here, server):
+            held = session.described(line).held
+            rows = (*held.sources, *held.folders)
+            assert sum(part.chunks for part in rows) + held.other == kept
+
+    @pytest.mark.parametrize(
+        "both", ["tree", "docs", "docs/boot", "hw", "new"], indirect=True
+    )
+    def test_each_line_shows_the_same(self, both) -> None:
+        here, server = both
+
+        shown = {line: self.said(server, line) for line in LINES}
+
+        assert shown == {line: self.said(here, line) for line in LINES}
+
+    @pytest.mark.parametrize("both", ["docs"], indirect=True)
+    def test_a_source_that_was_opened_is_counted_once(self, both) -> None:
+        for session in both:
+            held = session.described().held
+
+            assert [(part.name, part.under) for part in held.folders] == [
+                ("boot/", "/docs/boot")
+            ]
+            assert [part.name for part in held.sources] == ["board/SYS", "board/HW"]
+            assert (held.root, held.other) == ("/docs", 1)
+
+        # An older client reads no folder, and its rows add up too.
+        told = both[1].about()
+        named = sum(entry["chunks"] for entry in told["sources"])
+        assert (told["part"], told["chunks"], named) == ("docs", 5, 5)
+
+    @pytest.mark.parametrize("both", ["new"], indirect=True)
+    def test_a_tree_with_an_index_of_its_sources_alone_names_its_groups(
+        self, both
+    ) -> None:
+        for session in both:
+            about = session.described()
+
+            assert about.doc.text == "Not read yet."
+            assert [(group.name, group.chunks) for group in about.groups] == [
+                ("board/", 3)
+            ]
+
+
+class TestAFolderWithTheNameOfASource:
+    @pytest.fixture()
+    def named(self, top: Path) -> Settings:
+        """Return settings where a tree and a source each have a folder ``docs``."""
+        for name, text in {
+            "tree/docs/.ish/about.md": "The plans of the tree.\n",
+            "tree/docs/plan.md": "# Plan\n\nThe plan.\n",
+            "firmware/docs/notes.md": "# Notes\n\nThe notes.\n",
+            "firmware/main.py": "def main():\n    pass\n",
+        }.items():
+            (top / name).parent.mkdir(parents=True, exist_ok=True)
+            (top / name).write_text(text)
+        settings = of_the_user(
+            Settings(
+                git=False, sources=(f"docs={top}/docs", f"firmware={top}/firmware")
+            )
+        )
+        bootstrap.refresh_indexes(settings, top / "tree", create=True)
+        return settings
+
+    @pytest.fixture(params=["here", "server"])
+    def opened(self, request, top: Path, named: Settings, monkeypatch):
+        """Return what opens a place, here or from a server that runs there."""
+        with contextlib.ExitStack() as stack:
+
+            def opens(place: str) -> Session:
+                if request.param == "here":
+                    return stack.enter_context(Ish(top / place, settings=named))
+                served = IshTools(named, top / place, over_http=True)
+                stack.callback(served.close)
+                monkeypatch.setattr(
+                    bootstrap, "build_chunk_source", lambda _: Wire(served)
+                )
+                return RemoteIsh(Settings(remote="https://docs.example.invalid/mcp"))
+
+            yield opens
+
+    def test_each_row_shows_its_own_doc(self, opened) -> None:
+        about = opened("tree").described()
+
+        assert counts(about)["docs"] == ("The specifications.", 2)
+        assert counts(about)["docs/"] == ("The plans of the tree.", 1)
+
+    def test_a_slash_at_the_end_opens_the_folder(self, opened) -> None:
+        session = opened("tree")
+
+        about = session.described("docs/")
+        assert (about.name, about.of) == ("docs/", "docs/")
+        assert about.doc.text == "The plans of the tree."
+        assert sum(count for _kind, count in about.held.types) == 1
+        assert (about.held.root, about.held.sources) == ("/docs", ())
+        # The name alone is that of the source, and so is a slash with no folder.
+        assert first_line(session.described("docs")) == "# Docs"
+        assert session.described("docs/boot/").name == "docs/boot"
+        assert session.described("firmware/").name == "firmware"
+        # A filter that leaves out each chunk of the folder leaves the folder.
+        assert session.described("docs/ type:code").name == "docs/"
+
+    @pytest.mark.parametrize("narrowing", ["", "type:code", "label:none"])
+    def test_a_filter_does_not_change_which_part_a_name_is(
+        self, opened, narrowing: str
+    ) -> None:
+        """A filter left no chunk in the folder, so the name went to the source."""
+        about = opened("firmware").described(f"docs {narrowing}")
+
+        assert (about.name, about.doc.text) == ("firmware/docs", "")
+
+    def test_a_filter_that_passes_the_folder_alone_shows_its_doc(self, opened) -> None:
+        about = opened("tree").described(lang=("markdown",), under="docs/plan.md")
+
+        assert counts(about) == {"docs/": ("The plans of the tree.", 1)}
+        assert about.doc.text == "The plans of the tree."
 
 
 def opening(answer: Answer) -> list[str]:
@@ -310,6 +525,15 @@ class TestTheTreeOfThisMachine:
             assert ish.described("docs").name == "docs"
             assert ish.described("board/SYS").name == "board/SYS"
 
+    def test_a_tree_of_files_alone_gives_its_types(self, top: Path) -> None:
+        alone = of_the_user(Settings(git=False))
+        bootstrap.refresh_indexes(alone, top / "hw", create=True)
+        with Ish(top / "hw", settings=alone) as ish:
+            held = ish.described().held
+
+        assert (held.folders, held.other) == ((), 0)
+        assert {kind: n for kind, n in held.types if n} == {"code": 1, "doc": 1}
+
     def test_a_filter_of_the_settings_counts_as_any_other(
         self, top: Path, settings: Settings
     ) -> None:
@@ -335,9 +559,6 @@ class TestTheTreeOfThisMachine:
         alone = of_the_user(Settings(git=False))
         with Ish(top / "tree/src/gen", settings=alone) as ish:
             assert not ish.described().doc
-        (top / "new").mkdir()
-        (top / "new/.ish").mkdir()
-        (top / "new/.ish/about.md").write_text("Not read yet.\n")
         with Ish(top / "new", settings=alone) as ish:
             about, listed = ish.about()
         assert about.doc.text == "Not read yet."
@@ -363,6 +584,7 @@ class TestAnOlderServer:
         about = older.described("docs")
         assert (about.name, about.doc.text) == ("docs", "")
         assert counts(about) == {"docs": ("The specifications.", 2)}
+        assert format_about(about).startswith("The specifications.\n\n| Part ")
 
         about = older.described("board", lang=("python",))
         assert counts(about) == {"board/HW": ("The hardware.", 1)}
@@ -373,9 +595,26 @@ class TestAnOlderServer:
         with pytest.raises(NoSuchPart, match="no part `dcos` here. The parts are"):
             older.described("dcos")
 
-        # An agent asks the server itself, and learns that it is too old.
-        with pytest.raises(SourceTooOld):
-            older.about("docs")
+    @pytest.mark.parametrize(
+        "older",
+        [("query",), ("query", "lang", "under", "type")],
+        indirect=True,
+        ids=["no-name", "no-filter"],
+    )
+    def test_the_tool_says_the_same_of_a_name(self, older) -> None:
+        """The docs say that a call can name a source of such a server."""
+        told = older.about("docs")
+        (docs,) = told["sources"]
+        assert (told["part"], told["chunks"]) == ("docs", 2)
+        assert docs["about"] == told["about"] == "The specifications."
+
+        assert older.about("board/", lang=("python",))["chunks"] == 1
+        assert older.about("board/SYS type:code")["chunks"] == 0
+
+        # An unknown name gives the error beside the whole tree, as a new server does.
+        told = older.about("dcos")
+        assert told["error"].startswith("There is no part `dcos` here. The parts are")
+        assert (told["about"], told["chunks"]) == ("All of the product.", 9)
 
 
 class TestTheReplyOfAServer:
@@ -425,12 +664,16 @@ class TestTheReplyOfAServer:
         held = self.described().held
 
         assert (held.more, held.other) == ((3, 2), 1)
-        assert held.folders[0].under == "/src"
+        assert (held.root, held.folders[0].under) == ("", "/src")
+        # A server can run in a source.
+        told |= {"part": "docs/boot"}
+        held = self.described().held
+        assert (held.root, held.folders[0].under) == ("/docs/boot", "/docs/boot/src")
 
     @pytest.mark.parametrize(
         "sent",
         [
-            {"doc": ["x"], "doc_of": 4, "doc_cut": "yes"},
+            {"doc": ["x"], "doc_of": 4, "doc_cut": "yes", "part": 7, "note": ["x"]},
             {"more_folders": {"count": "many"}},
             {"more_folders": 7},
         ],
@@ -441,6 +684,14 @@ class TestTheReplyOfAServer:
         about = self.described()
 
         assert (about.doc.text, about.of, about.held.more) == ("", "", (0, 0))
+        assert about.note is None
+
+    @pytest.mark.parametrize("chunks", [9, 0])
+    def test_what_its_counts_leave_out_is_the_note(self, told, chunks: int) -> None:
+        told |= {"chunks": chunks, "note": "A newer ish wrote the index of docs."}
+        told["entries"] = []
+
+        assert self.described().note == "A newer ish wrote the index of docs."
 
     @pytest.mark.parametrize("sent", [{"groups": "x"}, {"folders": [{"name": 1}]}])
     def test_a_list_of_another_shape_fails(self, told, sent) -> None:

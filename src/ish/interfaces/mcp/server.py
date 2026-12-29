@@ -38,6 +38,7 @@ from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.freshness import last_check, no_daemon
 from ish.application.grepable import listing, parse_grepable
+from ish.application.overview import Part
 from ish.application.ports.channel import DaemonRecord, Unreachable
 from ish.application.ports.chunk_source import (
     MAX_QUERY_CHARS,
@@ -854,9 +855,14 @@ class IshTools:
         index and no refresh. List the chunks once. Over HTTP, count only the
         chunks that the gate passes. ``held()`` counts what the store holds,
         and the store of a tree above this one holds more, so take the count
-        from the types. Name the indexes that the counts leave out. For a
-        part that is not here, say so in ``error`` beside the counts of the
-        whole tree: a server beside it can hold the part.
+        from the types. A tree with no index counts nothing, and still names the
+        groups of the sources beside it. Name the indexes that the counts leave out.
+
+        ``part`` names what the reply is about: the part that the call names, or the
+        place in a source that this tree is. The folders then count what this source
+        holds, and ``sources`` names it too. For a part that is not here, say so in
+        ``error`` beside the counts of the whole tree: a server beside it can hold
+        the part.
         """
         session = self._session_for(root)
         error = ""
@@ -867,6 +873,9 @@ class IshTools:
             asked["query"] = parse_query(asked["query"])[1].words()
             about, counts = session.about(**asked)
         held: dict[str, Any] = {"about": about.held.about, "chunks": 0}
+        part = about.name or about.held.root.strip("/")
+        if part:
+            held["part"] = part
         if error:
             held["error"] = error
         elif about.doc:
@@ -875,6 +884,9 @@ class IshTools:
                 held["doc_of"] = about.of
             if about.doc.cut:
                 held["doc_cut"] = True
+        groups = [_entry(part) for part in about.groups]
+        if groups:
+            held["groups"] = groups
         if session.held() or any(asked.values()):
             for kind in ("types", "labels"):
                 held[kind] = {
@@ -885,15 +897,8 @@ class IshTools:
             sources = self._for_client(counts["sources"])
             if sources:
                 held["sources"] = sources
-            for key, parts in (
-                ("folders", about.held.folders),
-                ("groups", about.groups),
-            ):
-                if parts:
-                    held[key] = [
-                        {"name": p.name, "about": p.about, "chunks": p.chunks}
-                        for p in parts
-                    ]
+            if about.held.folders:
+                held["folders"] = [_entry(part) for part in about.held.folders]
             count, chunks = about.held.more
             if count:
                 held["more_folders"] = {"count": count, "chunks": chunks}
@@ -2027,7 +2032,8 @@ def chat_result(
     the model of the settings. ``pinned`` is each source that the next
     answers read whatever the search finds. ``/why`` gives ``reasons``
     in the reply, one for each source the last answer read. ``/about`` gives
-    ``said`` as Markdown, and ``markdown`` says so. With
+    ``said`` as Markdown, and ``markdown`` says so, with the ``note`` of what its
+    counts leave out. With
     *credit_of*, each source of a turn has its ``credit``, when it has one.
     """
     chat = outcome.held
@@ -2062,6 +2068,7 @@ def chat_result(
             said["markdown"] = True
         if outcome.reasons:
             said["reasons"] = _reasons(outcome, link, kind_of, base, files, copy)
+        said = noted(said, outcome.note)
         reply = said | dict(extra or {})
         # The filters of _meta are data, and the filters of the text are words.
         return Reply(json.dumps(reply, ensure_ascii=False), said | state)
@@ -2239,6 +2246,11 @@ def result_entries(
 def credited(entry: dict[str, Any], credit: str) -> dict[str, Any]:
     """Return *entry* with *credit* as ``credit``, or as it is when there is none."""
     return entry | {"credit": credit} if credit else entry
+
+
+def _entry(part: Part) -> dict[str, Any]:
+    """Return *part*, a folder or a group of sources, as an entry of ``about``."""
+    return {"name": part.name, "about": part.about, "chunks": part.chunks}
 
 
 def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:

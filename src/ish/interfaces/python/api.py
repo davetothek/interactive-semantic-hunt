@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import replace
-from functools import wraps
+from functools import cache, wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -2631,43 +2631,72 @@ class Ish:
 
         *fill* is that of ``_counted()``.
         """
-        from ish.application.about import describe, no_part
+        from ish.application.about import describe, no_part, part_name
 
-        name, _typed = parse_query(line)
+        wanted = part_name(parse_query(line)[0])
         filters = self.filters_of(line, **narrowing)
         chunks = self._to_count(filters, fill=fill)
         counts = Counter(chunk.path for chunk in chunks)
-        wanted = name.strip().strip("/")
         if not wanted:
-            return describe(self._counts_of(docs, filters, counts), docs), chunks
-        part = self._part(docs, wanted, counts)
-        if not part:
-            # A filter can leave out each chunk of a folder that is there.
-            every = self._to_count(Filters(), fill=False) if filters else chunks
-            whole = Counter(chunk.path for chunk in every)
-            part = self._part(docs, wanted, whole)
-            if not part:
-                about = describe(self._counts_of(docs, Filters(), whole), docs)
-                raise no_part(wanted, about)
-        inside = self._inside(docs, part, counts)
-        about = describe(self._counts_of(docs, filters, inside, part), docs, name=part)
-        return about, [chunk for chunk in chunks if chunk.path in inside]
+            held = self._with_types(self._counts_of(docs, filters, counts), chunks)
+            return describe(held, docs), chunks
 
-    def _part(self, docs: "Docs", wanted: str, counts: Mapping[Path, int]) -> str:
+        @cache
+        def every() -> Mapping[Path, int]:
+            """Count the chunks of each file, those that the filters leave out too."""
+            if not filters:
+                return counts
+            return Counter(c.path for c in self._to_count(Filters(), fill=False))
+
+        part = self._part(docs, wanted, counts, every)
+        if not part:
+            whole = self._counts_of(docs, Filters(), every())
+            raise no_part(wanted, describe(whole, docs))
+        inside = self._inside(docs, part, counts)
+        chunks = [chunk for chunk in chunks if chunk.path in inside]
+        held = self._counts_of(docs, filters, inside, part)
+        return describe(self._with_types(held, chunks), docs, name=part), chunks
+
+    def _with_types(self, held: "Contents", chunks: Sequence[Chunk]) -> "Contents":
+        """Return *held*, or the types of its *chunks* when it names no part.
+
+        A row of other files alone says nothing. A client of a server counts so too.
+        """
+        if held.sources or held.folders:
+            return held
+        return replace(held, other=0, types=tuple(self._types_of(chunks).items()))
+
+    def _part(
+        self,
+        docs: "Docs",
+        wanted: str,
+        counts: Mapping[Path, int],
+        every: Callable[[], Mapping[Path, int]],
+    ) -> str:
         """Return the part that a person calls *wanted*, or "" for none.
 
-        A part is a source, a group of sources, a folder that holds one of the files
-        in *counts*, or what has a doc. In a source, a name is first that of a
-        folder of the source, as a table shows it.
+        A part is a source, a group of sources, a folder that holds a file of the
+        index, or what has a doc. In a source, a name is first that of a folder of
+        the source, as a table shows it. With a slash at the end, it is first that
+        of a folder of this tree, where a source has the name too.
+
+        *counts* gives the files that pass the filters, and *every* all of them. Try
+        a name in both before the next one, so a filter never changes what it names.
         """
-        names = [wanted]
-        if docs.place:
-            names.insert(0, f"{docs.place}/{wanted}")
+        from ish.application.about import can_name
+
+        if not can_name(wanted):
+            return ""
+        plain = wanted.rstrip("/")
+        names = [f"{docs.place}/{plain}", plain] if docs.place else [plain]
+        if wanted.endswith("/") and not docs.place and docs.shares(wanted):
+            names.insert(0, wanted)
         for name in names:
             if (
                 docs.names_sources(name)
                 or docs(name)
                 or self._inside(docs, name, counts)
+                or self._inside(docs, name, every())
             ):
                 return name
         return ""
@@ -2713,7 +2742,7 @@ class Ish:
                 in_sources[source] += count
             else:
                 in_tree[path] = count
-        root = f"/{place}" if place else ""
+        root = f"/{place.rstrip('/')}" if place else ""
         folders, other = folders_of(in_tree, top, root)
         whole = self._given.federate and not filters and not self._on_a_server
 
@@ -2821,11 +2850,16 @@ class Ish:
 
     def _types_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:
         """Return each type, built-in ones first, with the chunks it holds."""
+        counts = self._types_of(chunks)
+        return [{"name": name, "chunks": count} for name, count in counts.items()]
+
+    def _types_of(self, chunks: Sequence[Chunk]) -> dict[str, int]:
+        """Return how many of *chunks* each type holds, the built-in types first."""
         counts = dict.fromkeys(completion.types(self.settings), 0)
         for chunk in chunks:
             kind = self._words.categorize(chunk)
             counts[kind] = counts.get(kind, 0) + 1
-        return [{"name": name, "chunks": count} for name, count in counts.items()]
+        return counts
 
     def _indexes(self) -> list[Path]:
         """Return the tree of each index a search here reads.

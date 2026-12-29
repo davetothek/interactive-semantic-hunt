@@ -140,6 +140,8 @@ test("a command that steers replies with its line, the filters, and the models",
   assert.throws(() => parseSaid("broken"), /not JSON/);
   // A command with no chat keeps none, so its reply names none.
   assert.deepEqual(parseSaid('{"said": "Filters: type:doc"}'), { said: "Filters: type:doc" });
+  assert.deepEqual(parseSaid('{"said": "x", "note": "No index."}'), { said: "x", note: "No index." });
+  assert.deepEqual(parseSaid('{"said": "x", "note": 3}'), { said: "x" });
   assert.throws(() => parseSaid("null"), /no object/);
 });
 

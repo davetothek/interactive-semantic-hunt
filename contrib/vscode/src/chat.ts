@@ -104,6 +104,8 @@ export interface Said {
   models?: string[];
   /** The name of the server that searched, when a server did. */
   host?: string;
+  /** What the counts of `/about` leave out. */
+  note?: string;
 }
 
 /** The note of a turn: how it was asked, then the note of the reply. */
@@ -146,6 +148,8 @@ export interface Aside {
   html?: string;
   /** Why the server says nothing. */
   error?: string;
+  /** What the counts leave out. */
+  note?: string;
   /** How many turns stand above it. */
   after: number;
 }
@@ -669,6 +673,9 @@ export function parseSaid(reply: string, meta?: unknown): Said {
   const host = (data.server as { host?: unknown } | null | undefined)?.host;
   if (typeof host === "string" && host !== "") {
     said.host = host;
+  }
+  if (typeof data.note === "string") {
+    said.note = data.note;
   }
   const extra = parseMeta(meta);
   if (extra?.filters !== undefined) {
@@ -1207,15 +1214,21 @@ export function turnsHtml(
   return told(0) + shown.join("");
 }
 
-/** One `/about`: the line of the person, then the reply, or why there is none. */
+/**
+ * One `/about`: the line of the person, then the reply, or why there is
+ * none. It marks no source, and the owner of a tree writes the text, so it
+ * keeps no `data-` attribute.
+ */
 function asideHtml(aside: Aside): string {
-  const line = `<div class="question">${escapeHtml(aside.line)}</div>`;
+  const line = `<div class="aside">${escapeHtml(aside.line)}</div>`;
   if (aside.error !== undefined) {
     return `${line}<div class="error">${escapeHtml(aside.error)}</div>`;
   }
-  return aside.html === undefined
-    ? `${line}<div class="waiting">${ICON_LOADING}<span>Counting what the tree holds</span></div>`
-    : `${line}<div class="answer">${aside.html}</div>`;
+  if (aside.html === undefined) {
+    return `${line}<div class="waiting">${ICON_LOADING}<span>Counting what the tree holds</span></div>`;
+  }
+  const note = aside.note === undefined ? "" : `<div class="searched">${escapeHtml(aside.note)}</div>`;
+  return `${line}${note}<div class="answer">${linkCitations(aside.html, 0)}</div>`;
 }
 
 /**
@@ -1306,7 +1319,7 @@ export function page(nonce: string): string {
     color: var(--ish-accent); background: var(--ish-tint);
     border: 1px solid var(--vscode-contrastBorder, transparent); }
   #turns { flex: 1; overflow-y: auto; padding: 12px 14px; position: relative; }
-  .question { align-self: flex-end; margin: 14px 0 8px auto; max-width: 88%; width: fit-content;
+  .question, .aside { align-self: flex-end; margin: 14px 0 8px auto; max-width: 88%; width: fit-content;
     padding: 6px 12px; border-radius: 12px 12px 3px 12px; line-height: 1.5; white-space: pre-wrap;
     background: var(--vscode-chat-requestBackground, var(--ish-chip));
     border: 1px solid var(--vscode-contrastBorder, transparent); }
@@ -2027,11 +2040,12 @@ ${PARTS_SCRIPT}
   function atEnd() {
     return turns.scrollTop !== placed && turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
   }
-  // Put the last question at the top. Of a question taller than a third of
-  // the pane, show the end in that third, so the start of the answer shows.
-  // The scroll stops at the end of the turns, so a short reply shows whole.
-  function showReply() {
-    const asked = Array.from(list.querySelectorAll(":scope > .question")).at(-1);
+  // Put the last question at the top, or the last line of an /about. Of one
+  // taller than a third of the pane, show the end in that third, so the start
+  // of the answer shows. The scroll stops at the end of the turns, so a short
+  // reply shows whole.
+  function showReply(line) {
+    const asked = Array.from(list.querySelectorAll(":scope > " + line)).at(-1);
     if (asked === undefined) { return; }
     const end = asked.offsetTop + asked.offsetHeight;
     turns.scrollTop = Math.max(asked.offsetTop - 8, end - turns.clientHeight / 3);
@@ -2133,8 +2147,10 @@ ${PARTS_SCRIPT}
     send.title = busy ? "Stop" : "Ask";
     send.setAttribute("aria-label", send.title);
     // A person who scrolled away from the end stays there when a reply arrives.
-    if (data.scroll === "reply") {
-      if (follow) { showReply(); }
+    if (data.scroll === "reply" || data.scroll === "about") {
+      if (follow) { showReply(data.scroll === "about" ? ".aside" : ".question"); }
+    } else if (data.scroll === "turn") {
+      showReply(".question");
     } else if (follow || data.scroll === "end") {
       turns.scrollTop = turns.scrollHeight;
     }

@@ -29,7 +29,7 @@ front end too. ``pin()`` and ``unpin()`` run ``/pin`` and ``/unpin``,
 runs ``/export``. Source N is the source that a reply marks ``[N]``,
 so each front end gives the sources of the last reply it showed.
 
-``about()`` runs ``/about`` in every chat front end, and gives the Markdown
+``about()`` runs ``/about`` in every chat front end, and gives the reply
 that each one renders. It asks no model and adds no turn.
 
 ``Conversation.delete_chat()`` deletes a kept chat for each window, and
@@ -84,7 +84,7 @@ from ish.interfaces.format import (
     symbol_of,
 )
 from ish.interfaces.plain import plain, plain_line
-from ish.interfaces.python.session import Session
+from ish.interfaces.python.session import Session, joined
 from ish.interfaces.stream import StreamedAnswer
 from ish.interfaces.vocabulary import (
     CHAT_HELP,
@@ -867,19 +867,23 @@ def about(
     chat: Chat,
     value: str = "",
     narrowing: Mapping[str, Any] | None = None,
-) -> str:
-    """Run ``/about`` with *value*, and return the Markdown to show.
+) -> "Reply":
+    """Run ``/about`` with *value*, and return the reply to show.
 
     Say what the tree of *session* holds, or the part that *value* names. Count
     under the filters that the next question has: a filter word in *value*, then
-    those of *chat*, then *narrowing*. Ask no model, and add no turn, so the last
+    those of *chat*, then *narrowing*. The note of the reply says what the counts
+    leave out, as that of a turn does. Ask no model, and add no turn, so the last
     answer stays the last one. Raise ``ValueError`` with one line for an unknown
     name, and for a tree or a server that does not say.
     """
     given = Reading(filters=chat.filters).narrowed(narrowing or {})
     filters = {word: given[word] for word in QUERY_WORDS if given.get(word)}
     try:
-        return format_about(session.described(value, **filters))
+        told = session.described(value, **filters)
+        # Ask after the count, because only an open finds an index to leave out.
+        note = joined(session.reach().note, told.note)
+        return Reply(format_about(told), [], note=note)
     except (ChunkSourceError, StoreUnreadable, OSError) as exc:
         raise ValueError(str(exc)) from exc
 
@@ -1215,7 +1219,7 @@ class Conversation:
         session = self.session
         return why(self._chat, self._cited, session.files, session.kind_of)
 
-    def about(self, value: str = "") -> str:
+    def about(self, value: str = "") -> Reply:
         """Run ``/about`` with *value*, as ``about()`` does. It can take a second."""
         return about(self.session, self._chat, value, self.narrowing())
 
