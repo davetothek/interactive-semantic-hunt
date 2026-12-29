@@ -584,6 +584,7 @@ class TestCompletion:
                     "/export",
                     "/tree",
                     "/server",
+                    "/search",
                     "/help",
                     "/quit",
                 ],

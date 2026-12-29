@@ -77,7 +77,14 @@ from ish.interfaces.format import (
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
-from ish.interfaces.vocabulary import CHAT_HELP, ChatAction, Index, index_words
+from ish.interfaces.vocabulary import (
+    CHAT_HELP,
+    SEARCH_COMMAND,
+    SEARCH_HELP,
+    ChatAction,
+    Index,
+    index_words,
+)
 
 # The commands that steer the next question, which ``steer()`` runs.
 STEERING = ("/model", "/type", "/label", "/under")
@@ -230,6 +237,7 @@ CHAT_COMMANDS = (
     ),
     # With no argument in its usage, Enter runs a command chosen in the list.
     ChatCommand("/server", "", "read the server. /server NAME reads one of several"),
+    ChatCommand(SEARCH_COMMAND, "", SEARCH_HELP),
     ChatCommand("/help", "", "these commands"),
     ChatCommand("/quit", "", "end the chat"),
 )
