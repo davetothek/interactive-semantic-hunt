@@ -666,6 +666,7 @@ local function preview_of(place, failed)
     title = ' ' .. clean(place.path) .. ' ' .. note .. credit,
     -- The lines of the result. The previewer of the client marks them.
     ish_span = { first = source.first, last = source.last, words = place.words },
+    ish_server = place.server,
     do_not_cache = true,
   }
 end
@@ -767,7 +768,7 @@ local function open_places(entries, how)
     local buffer = open_one(place, how, why)
     if buffer then
       local source = file_of(place)
-      mark.place(buffer, source.first, source.last, place.words)
+      mark.place(buffer, source.first, source.last, place.words, place.server)
     end
   end)
 end
@@ -1087,10 +1088,10 @@ end
 -- The namespace of the match in the preview.
 local PREVIEW_NS = vim.api.nvim_create_namespace('ish.preview')
 
--- Mark the lines of *span*, `{ first, last, words }`, in the preview
--- *buffer* as an opened result marks them, and take any earlier mark away.
--- No line gets a background.
-local function draw_match(buffer, span)
+-- Mark the lines of *span*, `{ first, last, words }`, in the preview *buffer*
+-- as an opened result marks them, and take any earlier mark away. With
+-- *server* true, the result is one of a server. No line gets a background.
+local function draw_match(buffer, span, server)
   if not buffer or not vim.api.nvim_buf_is_valid(buffer) then
     return
   end
@@ -1100,7 +1101,7 @@ local function draw_match(buffer, span)
   end
   for index, line in ipairs(vim.api.nvim_buf_get_lines(buffer, span.first - 1, span.last, false)) do
     vim.api.nvim_buf_set_extmark(buffer, PREVIEW_NS, span.first + index - 2, 0, {
-      number_hl_group = mark.group(line, span.words),
+      number_hl_group = mark.group(line, span.words, server),
     })
   end
 end
@@ -1151,7 +1152,7 @@ local function list_previewer(builtin)
   -- result in its own namespace, which fzf-lua never clears.
   function Class:preview_buf_post(entry, min_winopts)
     Class.super.preview_buf_post(self, entry, min_winopts)
-    draw_match(self.preview_bufnr, entry.ish_span)
+    draw_match(self.preview_bufnr, entry.ish_span, entry.ish_server)
     -- The number column carries the mark, so the preview shows it.
     local window = self.win and self.win.preview_winid
     if window and vim.api.nvim_win_is_valid(window) then

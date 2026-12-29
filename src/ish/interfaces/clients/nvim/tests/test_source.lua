@@ -24,6 +24,37 @@ local function check(name, got, want)
   end
 end
 
+-- The Python source holds the values that every front end of ish shares. The
+-- checks read them there, so a copy in the client cannot drift. `python` is
+-- global, because a Lua chunk takes at most 200 local names.
+python = {}
+
+-- Return the text of the block that starts with *head*, up to *close*.
+function python.block(file, head, close)
+  local source = '\n' .. table.concat(vim.fn.readfile(vim.fn.fnamemodify(here, ':h:h') .. '/' .. file), '\n')
+  local _, from = source:find('\n' .. head, 1, true)
+  assert(from, head .. ' is not in ' .. file)
+  return source:sub(from + 1, source:find('\n' .. close, from, true))
+end
+
+-- Return the `"key": "value"` pairs of the dict *name*.
+function python.dict(file, name)
+  local found = {}
+  for key, value in python.block(file, name .. ' = {', '}'):gmatch('"([%w_]+)": "([^"]+)"') do
+    found[key] = value
+  end
+  return found
+end
+
+-- Return the colors of the palette *name* by role.
+function python.palette(name)
+  local found = {}
+  for role, color in python.block('palettes.py', name .. ' = Palette(', ')'):gmatch('([%w_]+)="(#%x+)"') do
+    found[role] = color
+  end
+  return found
+end
+
 local server = require('utils.ish_server')
 local asked_to_build = 0
 local remote_asked = 0
@@ -739,6 +770,10 @@ do
   mark.place(buffer, 3, 5, { '4' })
   check('a line that holds a word has the color of a hit', drawn_as(buffer),
     { { 'IshMatchNumber', false }, { 'IshHitNumber', false }, { 'IshMatchNumber', false } })
+  mark.clear()
+  mark.place(buffer, 3, 5, { '4' }, true)
+  check('a hit in a result of a server has the accent of the server', drawn_as(buffer),
+    { { 'IshMatchNumber', false }, { 'IshServerHitNumber', false }, { 'IshMatchNumber', false } })
 end
 mark.clear()
 check('a hit starts a word, in any case', {
@@ -811,22 +846,52 @@ end
 check('no file was made by a name', vim.uv.fs_stat(scratch .. '/x'), nil)
 mark.clear()
 
--- The groups take their color from the color scheme, and a user keeps a group.
-check('the groups of a side are default links', {
-  vim.api.nvim_get_hl(0, { name = 'IshLocal', link = true }).link,
-  vim.api.nvim_get_hl(0, { name = 'IshServer', link = true }).link,
-}, { 'DiagnosticOk', 'DiagnosticInfo' })
+-- The accents are those of `palettes.py`, and a user keeps a group.
 local function color_of(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
-check('both numbers are bold, and the color alone tells a hit', {
+do
+  local function accents()
+    return { ('#%06x'):format(color_of('IshLocal').fg), ('#%06x'):format(color_of('IshServer').fg) }
+  end
+  local mode = vim.o.background
+  local paper, ink = python.palette('PAPER'), python.palette('INK')
+  check('the palette of the test reads both accents', { paper.primary, paper.secondary, ink.primary, ink.secondary },
+    { '#b4460a', '#0b6e7f', '#f0894a', '#4fb8c9' })
+  vim.o.background = 'light'
+  check('a light background gives the accents of Paper', accents(), { paper.primary, paper.secondary })
+  vim.o.background = 'dark'
+  check('a later dark background gives the accents of Ink', accents(), { ink.primary, ink.secondary })
+  check('the groups of a side are default groups', {
+    vim.api.nvim_get_hl(0, { name = 'IshLocal' }).default, vim.api.nvim_get_hl(0, { name = 'IshServer' }).default,
+  }, { true, true })
+  vim.cmd.colorscheme('desert')
+  vim.cmd.colorscheme('default')
+  check('the accents are back after a color scheme', accents(), { ink.primary, ink.secondary })
+  vim.o.background = mode
+end
+check('each number is bold, and the color alone tells a hit', {
   color_of('IshMatchNumber').bold, color_of('IshMatchNumber').fg == color_of('Normal').fg,
-  color_of('IshHitNumber').bold, color_of('IshHitNumber').fg == color_of('DiagnosticSignWarn').fg,
+  color_of('IshHitNumber').bold, color_of('IshHitNumber').fg == color_of('IshLocal').fg,
+  color_of('IshServerHitNumber').bold, color_of('IshServerHitNumber').fg == color_of('IshServer').fg,
   color_of('IshMatchNumber').fg ~= color_of('IshHitNumber').fg,
-}, { true, true, true, true, true })
-check('no number has a background', { color_of('IshMatchNumber').bg, color_of('IshHitNumber').bg }, {})
+}, { true, true, true, true, true, true, true })
+check('no number has a background', { color_of('IshMatchNumber').bg, color_of('IshHitNumber').bg, color_of('IshServerHitNumber').bg }, {})
+check('the quiet parts take the color of a comment, and no slant', {
+  color_of('IshQuiet').fg == color_of('Comment').fg, color_of('IshQuiet').italic, color_of('IshTrack').fg == color_of('NonText').fg,
+}, { true, nil, true })
 vim.api.nvim_set_hl(0, 'IshLocal', { fg = '#ff0000' })
 mark.highlights()
 check('a group of the user stays', vim.api.nvim_get_hl(0, { name = 'IshLocal' }).fg, 0xff0000)
-vim.api.nvim_set_hl(0, 'IshLocal', { link = 'DiagnosticOk' })
+check('a hit takes the accent that the user set', color_of('IshHitNumber').fg, 0xff0000)
+do
+  local mode = vim.o.background
+  -- A new background loads a named color scheme again, which clears each group.
+  vim.g.colors_name = nil
+  vim.o.background = mode == 'dark' and 'light' or 'dark'
+  check('a group of the user stays when the background changes', color_of('IshLocal').fg, 0xff0000)
+  vim.o.background = mode
+end
+vim.api.nvim_set_hl(0, 'IshLocal', {})
+mark.highlights()
 
 -- ---------------------------------------------------------------------
 -- The list: the client owns the preview and the open.
@@ -1262,6 +1327,10 @@ do
   view:preview_buf_post(entry)
   details = vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4]
   check('a line of the match that holds a word of the query is a hit', details.number_hl_group, 'IshHitNumber')
+  entry.ish_server = true
+  view:preview_buf_post(entry)
+  details = vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4]
+  check('a hit of a server has the accent of the server in the preview', details.number_hl_group, 'IshServerHitNumber')
   local pane = vim.api.nvim_get_current_win()
   vim.wo[pane].number = false
   view.win = { preview_winid = pane }
