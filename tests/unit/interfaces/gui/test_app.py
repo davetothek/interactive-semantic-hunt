@@ -1657,10 +1657,12 @@ class TestChat:
                 if len(follows) >= 3:
                     break
                 await asyncio.sleep(0.02)
-            # The question goes to the end. A growing reply follows while
-            # the box remembers that the person is at the end.
-            assert "if (true ||" in follows[0]
-            assert all("if (false ||" in code for code in follows[1:])
+            # The question goes to the end. A growing reply shows from that
+            # question, while the box remembers that the person is there.
+            asked = [e.id for e in user.find(marker="asked").elements]
+            assert "if (!(true ||" in follows[0]
+            assert all("if (!(false ||" in code for code in follows[1:])
+            assert all(f"getHtmlElement({asked[0]})" in code for code in follows[1:])
             assert all('e.dataset.ishFollow === "yes"' in code for code in follows)
 
         simulate(session, test, tmp_path)

@@ -1879,17 +1879,22 @@ def run(
     from nicegui import app as served
     from nicegui import native as natively
 
-    # Close the window when the server stops. The server ends the process
-    # by its stop signal, which skips the exit hooks that would close it,
-    # and the window lived on, empty.
-    # NiceGUI hands a hook of one parameter the app, so it gets none.
-    served.on_shutdown(lambda: close_windows())
     window = Window(
         session,
         config_path=config_path,
         desktop_dark=theme.desktop_prefers_dark(),
         native=native,
     )
+
+    # Close the window when the server stops. The server ends the process
+    # by its stop signal, which skips the exit hooks that would close it.
+    # NiceGUI hands a hook of one parameter the app, so it gets none.
+    def close() -> None:
+        # A model can work in a process of its own, and nobody reads it now.
+        window.chat_view.close()
+        close_windows()
+
+    served.on_shutdown(close)
     port = port or natively.find_open_port()
     served.add_middleware(OwnWindowOnly, port=port)
     # NiceGUI starts its processes before it calls a startup hook.

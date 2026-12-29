@@ -23,6 +23,9 @@ small again. The size stays while the window is open.
 
 ``/new`` starts a new chat, as ``ctrl+n`` does.
 
+While an answer runs, the button of the question is Stop, and Esc stops the
+answer too. A question sent then stays in the field.
+
 The commands that steer the chat work as in the chat of the terminal.
 ``/type`` and ``/label`` set the filters of the window, which every view
 shares, and a question takes them as the filters of the chat. So do the
@@ -59,6 +62,7 @@ from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredTurn
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
+from ish.domain.stop import Stop
 from ish.domain.text import fences
 from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
@@ -76,6 +80,7 @@ from ish.interfaces.conversation import (
     REPLACING,
     STEERING,
     TYPES,
+    WAIT,
     Conversation,
     KeptText,
     Reply,
@@ -93,6 +98,7 @@ from ish.interfaces.conversation import (
     read_kept,
     retried_question,
     standing,
+    stopped_text,
     suggestions,
     without_sources,
 )
@@ -127,7 +133,7 @@ from ish.interfaces.vocabulary import (
     sentence,
     side_words,
 )
-from ish.interfaces.worker import DaemonWorker
+from ish.interfaces.worker import DaemonWorker, RunningReply
 from ish.settings import Settings, keymap_of
 
 log = logging.getLogger("ish.gui")
@@ -163,23 +169,49 @@ IMAGE_TAG = "img"
 # The tags whose text is code, where a ``[1]`` is no citation.
 CODE_TAGS = frozenset({"code", "pre"})
 
-# Keep the end of the chat in view. The box that scrolls is the column of
-# the messages or a box above it, as the layout of the browser makes it.
-# It remembers at each scroll whether the person is at the end, before a
-# reply grows, because growing text moves the end away and scrolls nothing.
+# Keep the chat in view. The box that scrolls is the column of the messages
+# or a box above it, as the layout of the browser makes it. A new question
+# goes to the end. When its answer comes, the question goes to the top, so
+# the person reads the answer from its first line. Of a question taller than
+# a third of the box, only the end shows, in that third. A short answer shows
+# whole, at the end.
+#
+# The box moves only while the person is at the end, or where it put the last
+# question. It remembers that at each scroll, before a reply grows, because
+# growing text moves the end away and scrolls nothing. A person who goes to
+# the end of a long answer follows the end from then on.
 FOLLOW_SCRIPT = """
 requestAnimationFrame(() => {
   let e = getHtmlElement(ID);
   while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement;
   if (!e) return;
+  const placed = () => e.dataset.ishPlaced !== undefined
+    && Math.abs(e.scrollTop - Number(e.dataset.ishPlaced)) < 2;
   if (!e.dataset.ishFollow) {
     e.dataset.ishFollow = "yes";
     e.addEventListener("scroll", () => {
       const away = e.scrollHeight - e.scrollTop - e.clientHeight > 40;
-      e.dataset.ishFollow = away ? "no" : "yes";
+      e.dataset.ishFollow = away && !placed() ? "no" : "yes";
     });
   }
-  if (ALWAYS || e.dataset.ishFollow === "yes") e.scrollTop = e.scrollHeight;
+  if (!(ALWAYS || e.dataset.ishFollow === "yes")) return;
+  const asked = ALWAYS ? null : getHtmlElement(ASKED);
+  if (ALWAYS) delete e.dataset.ishPlaced;
+  if (e.dataset.ishPlaced !== undefined) {
+    if (!placed()) e.scrollTop = e.scrollHeight;
+    return;
+  }
+  if (asked) {
+    const box = asked.getBoundingClientRect();
+    const top = box.top - e.getBoundingClientRect().top + e.scrollTop;
+    const start = Math.max(top - 8, top + box.height - e.clientHeight / 3);
+    if (start < e.scrollHeight - e.clientHeight - 1) {
+      e.scrollTop = start;
+      e.dataset.ishPlaced = e.scrollTop;
+      return;
+    }
+  }
+  e.scrollTop = e.scrollHeight;
 });
 """
 
@@ -194,7 +226,8 @@ CHIP_SCRIPT = """(event) => {
 # whether the list of the commands shows at the moment of the key. While
 # it shows, the arrows move its mark, and Tab and Enter take the marked
 # line, with the text the field holds. Else Enter sends the question, and
-# Shift+Enter writes a new line. Esc closes the list, or cancels /edit.
+# Shift+Enter writes a new line. Esc closes the list, cancels /edit, or stops
+# the answer that runs. Esc that only leaves the insert mode says so.
 # Under the keymap vim, ``ishField`` takes the keys of the normal mode
 # first, scrolls the chat, and sends each other action of the window. A key
 # that an input method composes is left alone, apart from a dead key that
@@ -213,10 +246,11 @@ COMPOSER_KEYS_SCRIPT = """(event) => {
     else if (action === "bottom") chat.scrollTop = chat.scrollHeight;
     else emit({vim: action});
   };
+  const inserts = !!event.target.closest(".ish-vim") && !event.target.readOnly;
   if (window.ishField && ishField.key(event, open, act)) return;
   if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Escape") {
-    emit({escape: true, list: open});
+    emit({escape: true, list: open, inserts});
     return;
   }
   const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
@@ -264,7 +298,7 @@ VIM_HINTS = {
 
 # The keys that ``?`` adds under the keymap vim.
 VIM_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("Esc",), "the normal mode, from the question"),
+    (("Esc",), "the normal mode, from the question, and there it stops the answer"),
     (("i", "a", "I", "A"), "type at the cursor, after it, at the start or end"),
     (("h", "l", "0", "^", "$"), "move by character, or to an end of the line"),
     (("w", "b", "e", "ge"), "move by word"),
@@ -600,8 +634,13 @@ KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     ((CHATS_KEY,), "hide or show the chats"),
     ((SOURCES_KEY,), "hide or show the sources"),
     ((OPEN_KEY,), "commands"),
-    (("Esc",), "close the list of the commands, or cancel /edit"),
+    (("Esc",), "close the list of the commands, cancel /edit, or stop the answer"),
 )
+
+# The icon and the name of the button of the question, and the hint beside it,
+# by what the button does.
+SEND = ("arrow_upward", "Send", "Enter to send · Shift+Enter for a new line")
+STOP = ("stop", "Stop", "Esc to stop")
 
 # What the list of the kept chats names the group of the pinned ones.
 PINNED = "Pinned"
@@ -901,6 +940,11 @@ class ChatView:
         # The chat of the question asked last, which can be a chat that the
         # view left before its answer came.
         self._asking: Conversation | None = None
+        # The answer that runs in the chat of the view, which Stop ends.
+        self._running: RunningReply | None = None
+        # The handle of each answer that runs, also of a chat that the view
+        # left, for the end of the window.
+        self._stops: set[Stop] = set()
         # True while the field holds the last question for /edit.
         self.editing = False
         # True while the question field is large. It lasts while the window
@@ -1204,8 +1248,10 @@ class ChatView:
                         .mark("chat-filters")
                     )
                     ui.space()
-                    ui.label("Enter to send · Shift+Enter for a new line").classes(
-                        "ish-muted text-xs ish-line ish-send-hint"
+                    self.send_hint = (
+                        ui.label()
+                        .classes("ish-muted text-xs ish-line ish-send-hint")
+                        .mark("send-hint")
                     )
                     with (
                         ui.button(on_click=self.toggle_large)
@@ -1220,13 +1266,62 @@ class ChatView:
                     self.large_button.on(
                         "mousedown", js_handler="(e) => e.preventDefault()"
                     )
-                    ui.button(icon="arrow_upward", on_click=self.ask).props(
-                        'unelevated round dense aria-label="Send"'
-                    ).classes("ish-send shrink-0").mark("send")
+                    self.send_button = (
+                        ui.button(on_click=self._send_clicked)
+                        .props("unelevated round dense")
+                        .classes("ish-send shrink-0")
+                        .mark("send")
+                    )
+                    # The keyboard element ignores the keys of a button, and a
+                    # click on Send leaves the focus there.
+                    self.send_button.on("keydown.esc", self.stop_answer)
+                    self._show_send()
             for mode, keys in VIM_HINTS.items():
                 with ui.row().classes(f"w-full ish-vim-keys ish-vim-{mode}"):
                     for key, does in keys:
                         ui.html(f"<b>{html.escape(key)}</b> {html.escape(does)}")
+
+    def _send_clicked(self) -> Coroutine[Any, Any, None] | None:
+        """Send the question, or stop the answer that runs.
+
+        Return the question to send, which NiceGUI awaits in the slot of the
+        button.
+        """
+        if self._running is None:
+            return self.ask()
+        self.stop_answer()
+        return None
+
+    def _show_send(self) -> None:
+        """Show Stop on the button while an answer runs, and Send otherwise."""
+        icon, label, hint = SEND if self._running is None else STOP
+        self.send_hint.set_text(hint)
+        self.send_button.props(f'icon={icon} aria-label="{label}" title="{label}"')
+
+    def stop_answer(self) -> None:
+        """Stop the answer that runs in the chat of the view, if one does.
+
+        Take the next question at once. The thread that answers can still
+        wait for the end of a call, and the next question then waits for it.
+        """
+        if self._running is None or self.conversation is None:
+            return
+        said = self.conversation.stop()
+        if not said:
+            # The answer is kept already, and shows in a moment.
+            return
+        self._running.end(said)
+        self._runs(None)
+
+    def _runs(self, running: RunningReply | None) -> None:
+        """Take *running* as the answer that runs in the chat of the view."""
+        self._running = running
+        self._show_send()
+
+    def close(self) -> None:
+        """Stop each answer that runs, as the window ends and nobody reads one."""
+        for stop in tuple(self._stops):
+            stop.stop()
 
     def toggle_large(self) -> None:
         """Make the question field large, or small again."""
@@ -1635,8 +1730,10 @@ class ChatView:
         if key.get("escape"):
             if self._slash and key.get("list", True):
                 self.close_slash()
-            else:
+            elif self.editing:
                 self.cancel_edit()
+            elif not key.get("inserts"):
+                self.stop_answer()
         elif "move" in key:
             self.move_slash(int(key["move"]))
         elif key.get("pick"):
@@ -1728,17 +1825,32 @@ class ChatView:
 
         The text never reads as a command, so a query that starts with a
         slash is asked as it is. A question that the field holds stays.
+        While an answer runs, ask nothing. *question* stays where the person
+        typed it.
         """
+        if self._waits():
+            return
         conversation = self._conversation()
         await self._run(
-            question, lambda show, step: conversation.reply(question, show, step)
+            question,
+            lambda show, step, stop: conversation.reply(question, show, step, stop),
         )
+
+    def _waits(self) -> bool:
+        """Return True while an answer runs, and say that a new line waits for it."""
+        if self._running is None:
+            return False
+        ui.notify(WAIT)
+        return True
 
     async def ask(self) -> None:
         """Answer the question in the field, a block at a time, or run its command."""
         line = (self.question.value or "").strip()
         if not line:
             self.cancel_edit()
+            return
+        # A new chat waits for no answer. Any other line stays in the field.
+        if command_of(line)[0] != "/new" and self._waits():
             return
         self.question.set_value("")
         if self.vim:
@@ -1749,7 +1861,7 @@ class ChatView:
         if editing and not line.startswith("/"):
             await self._run(
                 line,
-                lambda show, step: conversation.edit(line, show, step),
+                lambda show, step, stop: conversation.edit(line, show, step, stop),
                 turn=standing(conversation.chat),
             )
         elif word == "/retry":
@@ -1770,7 +1882,8 @@ class ChatView:
             ui.notify(f"{word} is no command. Use {', '.join(COMMANDS)}.")
         else:
             await self._run(
-                line, lambda show, step: conversation.reply(line, show, step)
+                line,
+                lambda show, step, stop: conversation.reply(line, show, step, stop),
             )
 
     def _conversation(self) -> Conversation:
@@ -1891,9 +2004,33 @@ class ChatView:
         The person can leave the chat before the answer comes. The answer
         then ends in the chat that asked for it, and the store keeps it
         there. The chat that the view shows gets no part of it.
+
+        A stop ends the reply at once. The blocks that showed stay, above the
+        text that says so, and no chat keeps them.
         """
         self._take_filters()
         conversation = self._asking = self._conversation()
+        running = RunningReply(conversation.begin(question, turn))
+        self._stops.add(running.stop)
+        self._runs(running)
+        try:
+            await self._show_run(conversation, running, question, run, turn)
+        finally:
+            self._stops.discard(running.stop)
+            # After a stop or in a new chat, another answer can be the one
+            # that runs.
+            if self._running is running:
+                self._runs(None)
+
+    async def _show_run(
+        self,
+        conversation: Conversation,
+        running: RunningReply,
+        question: str,
+        run: Callable[..., Reply],
+        turn: str,
+    ) -> None:
+        """Show the reply that *run* writes for *conversation*, as ``_run()`` says."""
         steps = StepLog()
         with self.messages:
             asked = ui.label(question).classes("ish-asked").mark("asked")
@@ -1911,13 +2048,17 @@ class ChatView:
                 )
         self.follow(always=True)
         loop = self._loop = asyncio.get_running_loop()
+        blocks = ""
 
         def shown(text: str) -> None:
-            if self.conversation is not conversation:
+            nonlocal blocks
+            # The thread wrote this before the stop, and it comes after.
+            if self.conversation is not conversation or running.stop.stopped:
                 return
             stepping.cancel()
+            blocks = text
             reply.set_content(reply_html(text))
-            self.follow()
+            self.show_reply(asked)
 
         def show(text: str) -> None:
             loop.call_soon_threadsafe(shown, text)
@@ -1927,10 +2068,14 @@ class ChatView:
 
         try:
             try:
-                answered = await self._asker.submit(loop, run, show, step)
+                answered = await running.result(
+                    self._asker.submit(loop, run, show, step, running.stop)
+                )
             except Exception as exc:
                 if self.conversation is conversation:
                     raise
+                if running.stop.stopped:
+                    return
                 log.warning("The answer in a chat that you left failed: %s", exc)
                 return
             finally:
@@ -1956,6 +2101,12 @@ class ChatView:
             self._failed_reply([asked, answer], turn)
             if self.home.remote_on and needs_login(exc):
                 self.home.ask_sign_in()
+            return
+        if running.said:
+            if self.conversation is conversation:
+                reply.set_content(reply_html(stopped_text(blocks, running.said)))
+                self._failed_reply([asked, answer], turn)
+                self.show_reply(asked)
             return
         if self.conversation is not conversation:
             await self._late(conversation)
@@ -1988,7 +2139,7 @@ class ChatView:
         with answer:
             self._actions(answered.markdown, answered.cited, answered.usage)
         shown_turn.answer = answered.markdown
-        self.follow()
+        self.show_reply(asked)
         # The store keeps the title the rerank model wrote after the first
         # answer, which names the chat in place of its first question.
         self._title = conversation.title() or self._title
@@ -2122,19 +2273,25 @@ class ChatView:
         self.home.copy(copy_text(text), "Copied the answer.")
 
     def follow(self, always: bool = False) -> None:
-        """Keep the end of the chat in view as a reply grows.
+        """Keep the chat in view as it grows, while the person did not scroll away.
 
-        Follow it only while the person is at the end, so a streaming reply
-        does not pull away a person who scrolled up to read. Whether they
-        are is known before the reply grows: the box remembers it at each
-        scroll, and growing text scrolls nothing. A question always goes
-        to the end.
+        With *always*, go to the end, as a question does when it is sent.
+        Otherwise keep the end in view, or the question that a reply put at
+        the top.
         """
-        self.messages.client.run_javascript(
-            FOLLOW_SCRIPT.replace("ID", str(self.messages.id)).replace(
-                "ALWAYS", "true" if always else "false"
-            )
-        )
+        self._scroll(always=always)
+
+    def show_reply(self, asked: Any) -> None:
+        """Show the reply to the question element *asked* from its first line.
+
+        Move only a person who did not scroll away, as ``FOLLOW_SCRIPT`` says.
+        """
+        self._scroll(asked=asked.id)
+
+    def _scroll(self, *, always: bool = False, asked: int = 0) -> None:
+        script = FOLLOW_SCRIPT.replace("ID", str(self.messages.id))
+        script = script.replace("ALWAYS", "true" if always else "false")
+        self.messages.client.run_javascript(script.replace("ASKED", str(asked)))
 
     # ------------------------------------------------------------------
     # The sources
@@ -2419,7 +2576,8 @@ class ChatView:
     def on_key(self, event: KeyEventArguments) -> None:
         """Answer a key outside a text field, while Chat shows and no dialog is open.
 
-        ``ctrl+n`` starts a new chat, and ``?`` shows the keys. The
+        ``ctrl+n`` starts a new chat, Esc stops the answer that runs, and
+        ``?`` shows the keys. The
         question field takes ``ctrl+n`` itself, because the keyboard
         element ignores a key while a field has the focus.
         """
@@ -2430,6 +2588,8 @@ class ChatView:
         modifiers = event.modifiers
         if modifiers.ctrl and event.key.name == "n":
             self.new_chat()
+        elif event.key.name == "Escape":
+            self.stop_answer()
         elif event.key.name == "F1" or (
             event.key.name == "?" and not (modifiers.ctrl or modifiers.alt)
         ):
@@ -2526,6 +2686,8 @@ class ChatView:
         self._chips = {}
         self.panel_turn, self.selected = None, None
         self._title = ""
+        # The answer of the chat before is no answer of this one.
+        self._runs(None)
         # No turn is left to edit, so the next line is a new question.
         self.editing = False
         # A draft stays, and u no longer reaches the chat before.

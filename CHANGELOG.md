@@ -8,8 +8,24 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- Esc or ctrl+c stops an answer in the chat of the terminal, and the box of the
+  question says so while an answer runs. In the window, Send becomes a Stop button
+  then, and Esc stops too. The model ends at once, also while it thinks. The part that
+  shows stays on the screen, `/retry` asks the question again, and the chat does not
+  keep the stopped answer. Under the keymap `vim`, Esc goes to the normal mode first.
+- In the chat of the terminal, PageUp and PageDown scroll the chat while the small
+  question field has the focus.
+
 ### Changed
 
+- When an answer comes in the chat of the terminal or of the window, its question goes
+  to the top, and the answer shows from its first line. A short answer shows whole. A
+  person who scrolled up keeps the place, and one at the end follows the answer.
+- ctrl+c in the chat of the terminal ends the chat only when no answer runs.
+- The window keeps a question that you send while an answer runs in the field, and
+  says why. Before, the question waited for its turn.
 - The window draws the dark mode of the scheme `gruvbox` in its hard background
   everywhere: the page, the chat, the preview, and each card. A line divides them. The
   open chat in the list, the fields, and a block of code in an answer are one step
@@ -17,6 +33,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the chat of the terminal or the window ends, the model that still answers ends
+  too.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and
   Enter, and in tmux. In the chat it writes a new line, and in the picker it asks
   about the query. Before, it read as Enter there, so the chat sent a question that

@@ -555,16 +555,29 @@ wheel scrolls each box. To resize the boxes, drag the border between two
 of them, or use alt and an arrow. A size that you set stays when you go to
 another tree or to the server with `ctrl+r`.
 
+While an answer runs, the box of the question says `esc stop`, and Esc or
+ctrl+c stops the answer. The model ends at once, so it costs nothing more.
+The part of the answer that shows stays on the screen, above the text
+`Stopped. /retry asks it again.`. The stopped answer is no part of the chat:
+no later question reads it, and the kept chat does not hold it. When
+`/retry`, `/edit`, or `/more` is stopped, the last answer stays. A question
+sent while an answer runs stays in the field.
+
+When an answer comes, its question goes to the top of the chat, so you read
+the answer from its first line. A short answer shows whole. The chat keeps
+its place when you scroll up, and follows the end again when you go there.
+
 A reply lists no sources of its own, at any width. The Sources box lists
 them, for a new reply and for a reply of a kept chat.
 
 | key | what it does |
 |---|---|
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
-| Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode of the keymap `vim`, and ctrl+q otherwise |
+| Esc | cancel `/edit`, and keep the last question, or stop the answer that runs. Esc never ends the chat. With nothing to cancel or stop, a notice names the key that quits: `q` in the normal mode of the keymap `vim`, and ctrl+q otherwise |
 | ctrl+g | make the question field large, or small again. Enter sends the question in both sizes |
 | `\` then Enter, alt+Enter, Shift+Enter | a new line in the question. The backslash works in every terminal, at the end of a line. For Shift+Enter in tmux, see below |
 | up, down | move between the lines of the question. While the list of the commands shows, move in that list |
+| PageUp, PageDown | scroll the chat a page. In a question of several lines, go to its first or last line first. In a large question field, move in the question |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
@@ -583,6 +596,7 @@ them, for a new reply and for a reply of a kept chat.
 | drag, ctrl+c | select a part of the marked source with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
 | F1, ctrl+/ | list the keys |
 | F2 | the settings, as in the picker. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
+| ctrl+c | stop the answer that runs. With none, end the chat |
 | ctrl+q | end the chat |
 
 Esc on the list of sources or the filters gives the focus back to the
@@ -954,8 +968,8 @@ the model never reads back a claim that no chunk made. It stays in memory,
 and the chat writes none of it to disk. In the line chat, Ctrl-C during
 a reply stops that reply, and the chat goes on. Ctrl-C at the prompt ends
 the chat with the exit code 130. In the chat window, Ctrl-C copies the
-selected text when text is selected. With no text selected, Ctrl-C ends
-the chat with 130. Ctrl-Q or `/quit` ends it with 0. `ish remote chat`
+selected text when text is selected. With no text selected, Ctrl-C stops
+the answer that runs, and with no answer it ends the chat with 130. Ctrl-Q or `/quit` ends it with 0. `ish remote chat`
 chats about the tree of a server the same way: the server returns chunks, and the answers and the model stay on
 this machine. The server gets the searches, so it sees each query the
 model wrote, as it sees any query, and never an answer.
@@ -1388,7 +1402,7 @@ where a letter is a command and types nothing. The prompt changes from
 `❯` to `❮`, and the status line shows `-- NORMAL --` or `-- INSERT --`.
 The cursor is a beam in the insert mode and a block in the normal mode.
 Esc of the insert mode never quits. In the chat, Esc of the normal mode
-never quits either. A notice names `q`, the key that quits, so a second
+stops the answer that runs, and never quits either. A notice names `q`, the key that quits, so a second
 Esc from habit does not lose the chat. In the picker, Esc of the normal
 mode quits, as in fzf. Esc on a list or the filters goes to the normal
 mode in the field. Esc after the first keys of a command, such as `g` or
@@ -1480,7 +1494,7 @@ for example, ticks a filter.
 | `yy` | copy `path:line` of the highlighted result, as `ctrl+y` does | copy the last reply, new or kept, as Markdown, as `--copy` gives it: the answer, each citation as `[^n]`, and below it the list of its sources |
 | `i`, `a`, `I`, `A`, `/` | back to the query | back to the question |
 | `q` | quit | quit |
-| Esc | quit | show a notice that names `q` |
+| Esc | quit | stop the answer that runs, or show a notice that names `q` |
 | `?` | list the keys | list the keys |
 
 `yy` copies through the terminal, with OSC 52. A terminal that does not
@@ -1856,6 +1870,13 @@ Label fields below the question, which Search shows as chips. `/why`
 shows its lines in the chat, and `/fork` opens the new chat as a click
 on a kept chat does.
 
+While an answer runs, the Send button is a Stop button. The button or Esc
+stops the answer, and the model ends at once. The part that shows stays,
+above the text `Stopped. /retry asks it again.`, and the chat does not hold
+it. A question sent while an answer runs stays in the field, but `/new`
+starts a new chat at once. When an answer comes, its question goes to the
+top, as in the chat of the terminal.
+
 `ctrl+g`, or the button beside Send, makes the question field large, and
 small again. The large field takes about 40 % of the height of the window,
 and less in a low window, so the chat keeps room. The small field grows
@@ -1886,7 +1907,8 @@ shows both options, and a change takes effect at once. "as keymap says"
 removes an override.
 
 The question starts in the insert mode. Esc goes to the normal mode.
-While the list of the commands is open, Esc closes the list first. The
+While the list of the commands is open, Esc closes the list first. Esc of
+the normal mode stops the answer that runs. The
 prompt changes from `❯` to `❮`, `-- NORMAL --` shows above the question,
 and the cursor is a block. Enter asks in both modes, and Shift+Enter
 writes a new line in the insert mode alone. The normal mode changes no
