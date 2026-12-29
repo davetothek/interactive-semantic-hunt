@@ -72,8 +72,8 @@ query.
 **Task prefixes.** Some models expect a label that says whether a text is a
 document or a query. `ish` adds `search_document:` to each chunk and
 `search_query:` to each query for `nomic-embed-text`. On this repository this
-moved top-1 accuracy from 62 % to 75 %. `mxbai-embed-large` and
-`embeddinggemma` get the labels of their own.
+moved top-1 accuracy from 62 % to 75 %. `mxbai-embed-large`,
+`embeddinggemma`, and `embeddinggemma-2` get the labels of their own.
 
 **Vectors are keyed by content.** A vector is stored under the hash of its
 text, not under a path. A renamed file embeds nothing.
