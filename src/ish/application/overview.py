@@ -275,9 +275,12 @@ _TAG = re.compile(r"<(?=[A-Za-z/!?]|[^\s<>]*@)([^<>]*)(>?)")
 # A character reference, such as "&#91;" for "[", and the start of one.
 _REFERENCE = re.compile(r"&(#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]*;)")
 _STARTS_REFERENCE = re.compile(r"&(?=#?\w+;)")
-# The characters that mark up a text where they stand in words. A reference to one
-# names the character alone, so it is written with a backslash.
-_MARKS_UP = frozenset("*_#+-=|~\\")
+# The characters that mark up a text anywhere, and those that do so at the start of
+# a line. A reference to one names the character alone, so write a backslash.
+_MARKS_UP = frozenset("*_\\")
+_MARKS_UP_A_LINE = frozenset("#+->")
+# What comes before such a character at the start of a line.
+_AT_START = re.compile(r"[ \t>*+\-\d.)]*")
 _PLAIN = str.maketrans("`[]", "'()")
 
 
@@ -295,7 +298,8 @@ def owner_words(text: str) -> str:
     start = 0
     for span in _SPAN.finditer(line):
         if not _OPENS.search(span[0].strip("`")):
-            shown += [_unmarked(line[start : span.start()]), span[0]]
+            words = _unmarked(line[start : span.start()])
+            shown += [words, " " if takes_a_backtick(words) else "", span[0]]
             start = span.end()
     return "".join([*shown, _unmarked(line[start:])])
 
@@ -323,14 +327,32 @@ def _named(reference: re.Match[str]) -> str:
     name = reference[1]
     if name[0] != "#" and name not in html5:
         return reference[0]
+    text, at = reference.string, reference.start()
     shown = []
     for char in unescape(reference[0]):
+        marks = char in _MARKS_UP or (
+            char in _MARKS_UP_A_LINE
+            and _AT_START.fullmatch(text, text.rfind("\n", 0, at) + 1, at) is not None
+        )
         if char.isspace():
             # A plain one at the start of a line is the indent of a block.
             shown.append("\xa0")
+        elif char == "|":
+            # A plain one ends a cell, and a view can show the backslash before it.
+            shown.append("│")
         elif char.isprintable():
-            shown.append(f"\\{char}" if char in _MARKS_UP else char)
+            shown.append(f"\\{char}" if marks else char)
     return "".join(shown)
+
+
+def takes_a_backtick(words: str) -> bool:
+    """Return True when a backtick right after *words* opens no code in some view.
+
+    A backslash makes it a letter, and an address goes on to the next space.
+    """
+    if not words[-1:].strip():
+        return False
+    return words.endswith("\\") or "://" in words.split()[-1]
 
 
 def counted(block: AnswerBlock) -> str:

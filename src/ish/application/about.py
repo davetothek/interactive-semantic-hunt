@@ -19,11 +19,18 @@ import posixpath
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import chain, count, pairwise
+from itertools import count, pairwise
 from pathlib import Path, PurePosixPath
 
 from ish.application.files import Files, Within
-from ish.application.overview import Contents, Part, code_of, largest, unmarked
+from ish.application.overview import (
+    Contents,
+    Part,
+    code_of,
+    largest,
+    takes_a_backtick,
+    unmarked,
+)
 from ish.domain.text import decode
 
 log = logging.getLogger(__name__)
@@ -122,9 +129,7 @@ def summary_of(text: str) -> str:
     """
     words: list[str] = []
     headings = 0
-    pieces = (piece for piece in _pieces(_FRONT.sub("", text)) if not piece.code)
-    # A piece ends in an empty line.
-    for line in chain.from_iterable((*piece.lines, "") for piece in pieces):
+    for line in _own_lines(_FRONT.sub("", text)):
         if words and _BELOW.match(line):
             # The words above are a title.
             words = []
@@ -144,6 +149,23 @@ def summary_of(text: str) -> str:
     return f"{start.rpartition(' ')[0] or start}..."
 
 
+def _own_lines(text: str) -> Iterator[str]:
+    """Give the lines of *text* outside of code, lists, and quotes.
+
+    An empty line stands for each of those, and between two paragraphs.
+    """
+    for piece in _pieces(text):
+        if piece.code or piece.held:
+            continue
+        for line in piece.lines:
+            starts = _QUOTE.match(line) or _ITEM.match(line)
+            # The lines below the first one of an item go on with the item.
+            if starts and not _BELOW.match(line):
+                break
+            yield line
+        yield ""
+
+
 # A fence, after what holds its block: its indent, its run, and the rest.
 _FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 # What ends the name of a language, such as "c++", in the words of a fence.
@@ -152,6 +174,8 @@ _AFTER_LANGUAGE = re.compile(r"[^\w+#.-]")
 # spaces or more are one space, and an indent of the text.
 _QUOTE = re.compile(r" {0,3}> ?")
 _ITEM = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=\S)| (?= )|$)")
+# Each mark of an item on a line of marks, with the space after it.
+_ITEM_MARK = re.compile(r"(?:[-*+]|\d{1,9}[.)]) *")
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,13 +183,15 @@ class _Piece:
     """A block of code of a doc, or the lines between two empty lines or blocks.
 
     *above* is what comes before the opening fence of a block in an item of a list:
-    the indent of the item, or its mark when the block opens on that line.
+    the indent of the item, or its mark when the item starts with the block. *held*
+    says that the lines go on with an item of a list or a quote.
     """
 
     lines: list[str]
     code: bool = False
     language: str = ""
     above: str = ""
+    held: bool = False
 
 
 def _pieces(text: str) -> Iterator[_Piece]:
@@ -178,9 +204,9 @@ def _pieces(text: str) -> Iterator[_Piece]:
     leaves the quote, because each line of it needs the mark.
     """
     holders: list[int] = []
-    lines: list[str] = []
+    words = _Piece([])
     block: _Piece | None = None
-    mark, indent = "", 0
+    mark, indent, item = "", 0, ""
     for line in text.split("\n"):
         flat = line.expandtabs(4)
         if block is not None:
@@ -199,23 +225,31 @@ def _pieces(text: str) -> Iterator[_Piece]:
             block = None
         bare = flat.rstrip()
         inside, held = _within(bare, holders)
+        goes_on = held == len(holders)
         inside = _opened(inside, holders, held)
+        above = bare[: len(bare) - len(inside)]
         fence = _FENCE.fullmatch(inside)
         if fence and not (fence[2][0] == "`" and "`" in fence[3]):
-            if lines:
-                yield _Piece(lines)
-            lines = []
+            if item and goes_on:
+                # The item starts with the block, one line below its mark.
+                words.lines.pop()
+                above = item + above[len(item) :]
+            if words.lines:
+                yield words
+            words = _Piece([])
             language = _AFTER_LANGUAGE.split(fence[3].strip(), maxsplit=1)[0]
-            above = bare[: len(bare) - len(inside)]
             block = _Piece([], True, language, "" if ">" in above else above)
             mark, indent = fence[2], len(fence[1])
         elif bare:
-            lines.append(line)
-        elif lines:
-            yield _Piece(lines)
-            lines = []
-    if block is not None or lines:
-        yield block or _Piece(lines)
+            if not words.lines:
+                words = _Piece([], held=held > 0)
+            words.lines.append(line)
+        elif words.lines:
+            yield words
+            words = _Piece([])
+        item = "" if inside or ">" in above else above
+    if block is not None or words.lines:
+        yield block or words
 
 
 def _from_column(line: str, column: int) -> str:
@@ -302,26 +336,37 @@ def shown(text: str) -> str:
     An empty line comes before it, and each of its lines has the indent of the
     item. So a view that finds no item there reads code too: a block, or lines
     with the indent of code.
+
+    A page tool can take the lines between two rules at the start of a page for
+    data, whatever is in them. So start with no such rule.
     """
-    return "\n\n".join(
+    page = "\n\n".join(
         _block(piece) if piece.code else _words("\n".join(piece.lines))
         for piece in _pieces(text)
     )
+    if not page.startswith("---"):
+        return page
+    first, end, rest = page.partition("\n")
+    return f"{'***' if not first.strip('- ') else f'\\{first}'}{end}{rest}"
 
 
 def _block(piece: _Piece) -> str:
     """Return *piece*, a block of code, behind a fence that no line of it closes.
 
-    The mark of an item is on a line of its own above the fence, because
-    ``fences()`` reads a fence only at the start of a line.
+    ``fences()`` reads a fence only at the start of a line. So each mark of an item
+    that starts with the block is on a line of its own, with a no-break space,
+    because a view can find no item in a mark alone.
     """
     longest = max(map(len, _BACKTICKS.findall("\n".join(piece.lines))), default=0)
     fence = "`" * max(longest + 1, 3)
     inside = " " * len(piece.above)
     lines = [f"{inside}{line}" if line else "" for line in piece.lines]
-    mark = [piece.above.rstrip()] if piece.above.strip() else []
-    opens = f"{inside}{fence}{piece.language}"
-    return "\n".join([*mark, opens, *lines, inside + fence])
+    marks = "".join(
+        f"{' ' * mark.start()}{mark[0]}\xa0\n\n"
+        for mark in _ITEM_MARK.finditer(piece.above)
+    )
+    opens = f"{marks}{inside}{fence}{piece.language}"
+    return "\n".join([opens, *lines, inside + fence])
 
 
 def _words(text: str) -> str:
@@ -354,7 +399,7 @@ def _written(text: str, table: int | None) -> str:
             inner = [line.strip() for line in lines]
             code = " ".join([first.rstrip(), *inner, last.lstrip()])
         words = _unmarked(text[at:start])
-        found += [words, " " if _takes_a_backtick(words) else ""]
+        found += [words, " " if takes_a_backtick(words) else ""]
         ends += words.count("\n")
         runs = {len(ticks) for ticks in _BACKTICKS.findall(code)}
         mark = "`" * next(n for n in count(1) if n not in runs)
@@ -402,16 +447,6 @@ def _cells(head: str) -> int:
     """Return how many cells *head* has, the first line of a table."""
     cells = _BAR.split(head.strip())
     return len(cells) - (not cells[0]) - (len(cells) > 1 and not cells[-1])
-
-
-def _takes_a_backtick(words: str) -> bool:
-    """Return True when a backtick right after *words* opens no code in some view.
-
-    A backslash makes it a letter, and an address goes on to the next space.
-    """
-    if not words[-1:].strip():
-        return False
-    return words.endswith("\\") or "://" in words.split()[-1]
 
 
 def _spans(text: str) -> Iterator[tuple[int, int, int]]:

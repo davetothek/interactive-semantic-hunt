@@ -83,6 +83,9 @@ class TestTheSummary:
             ("# Title\n\n- one\n- two\n\n> said\n\n| a |\n|---|\n\nWords.\n", "Words."),
             ("# Title\n\nWords.\n- one\n", "Words."),
             ("- ```\n  make\n  ```\n\nWords.\n", "Words."),
+            # The words of an item go on below its block, and describe the item.
+            ("# Title\n\n1. Do:\n\n   ```\n   x\n   ```\n\n   Then wait.\n", ""),
+            ("# Title\n\n- a\n\n  b\n\n  Title\n  -----\n\nWords.\n", "Words."),
             # The words of a later section describe that section alone.
             ("# Title\n\n## Parts\n\nThe parts.\n", ""),
             ("# Title\n", ""),
@@ -172,7 +175,12 @@ class TestTheShownText:
             ("a\n\n&nbsp;&nbsp;&nbsp;&#32;b", "a\n\n\xa0\xa0\xa0\xa0b"),
             ("&amp;#91;1&amp;#93;", "＆#91;1＆#93;"),
             ("a&#10;&#96;&#96;&#96;&#x202e;&#0;b&none;", "a\xa0'''\ufffdb＆none;"),
-            ("&#42;a&#42; &#124; &#92;`b`", "\\*a\\* \\| \\\\ `b`"),
+            ("&#42;a&#42; &#124; &#92;`b`", "\\*a\\* │ \\\\ `b`"),
+            ("a &equals; b &#126; c &#43; d &gt; e", "a = b ~ c + d > e"),
+            ("&gt; 5\n- &#35; x &#35;", "\\> 5\n- \\# x #"),
+            # A page tool reads what stands between two such lines as data.
+            ("---\n[a](b)\n---\n\n---", "***\na (b)\n---\n\n---"),
+            ("---- x", "\\---- x"),
             ("R&D, a & b; &c", "R&D, a & b; &c"),
             # A code span that a view can read in another way is words.
             ("a ` b [1]", "a ' b (1)"),
@@ -247,15 +255,27 @@ class TestTheShownText:
             ("1. a\n\n   ```\n   b\n     c", "1. a\n\n   ```\n   b\n     c\n   ```"),
             (
                 "1. ```\n   make\n   ```\n2. Next [1].",
-                "1.\n   ```\n   make\n   ```\n\n2. Next (1).",
+                "1. \xa0\n\n   ```\n   make\n   ```\n\n2. Next (1).",
             ),
             (
                 "- a\n\n  - ```\n    b\n\n    c\n- d",
-                "- a\n\n  -\n    ```\n    b\n\n    c\n    ```\n\n- d",
+                "- a\n\n  - \xa0\n\n    ```\n    b\n\n    c\n    ```\n\n- d",
             ),
-            ("-     ```\n-\n  ```\n  b", "-     '''\n-\n\n  ```\n  b\n  ```"),
+            (
+                "- a\n- 10.  ```\n       b",
+                "- a\n\n- \xa0\n\n  10.  \xa0\n\n       ```\n       b\n       ```",
+            ),
+            # The line of the mark holds nothing else, and the block is below it.
+            ("a\n-\n  ```\n  b\n- c", "a\n\n- \xa0\n\n  ```\n  b\n  ```\n\n- c"),
+            (
+                "-\n  1. ```\n     b",
+                "- \xa0\n\n  1. \xa0\n\n     ```\n     b\n     ```",
+            ),
+            ("-\n- ```\n  b", "-\n\n- \xa0\n\n  ```\n  b\n  ```"),
+            ("> -\n>   ```\n>   b", "> -\n\n```\nb\n```"),
+            ("-     ```\n-\n  ```\n  b", "-     '''\n\n- \xa0\n\n  ```\n  b\n  ```"),
             # A tab in a block is one, also when the item takes a part of it.
-            ("- ```\n  a:\n  \tb\n\tc", "-\n  ```\n  a:\n  \tb\n    c\n  ```"),
+            ("- ```\n  a:\n  \tb\n\tc", "- \xa0\n\n  ```\n  a:\n  \tb\n    c\n  ```"),
             # What goes on below the block keeps its place in the lists.
             (
                 "- a\n    - b\n\n        ```\n        c\n        ```\n\n    - d\n- e",
