@@ -18,7 +18,7 @@ from textual.style import Style
 from textual.visual import RenderOptions, Visual
 
 from ish.interfaces.format import cell_width, cut_left
-from ish.interfaces.plain import plain_line
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.results import tag_of
 from ish.interfaces.tui.theme import NO_TEXT
 
@@ -236,6 +236,18 @@ def credit_line(credit: str) -> Callable[[int], Content]:
         return fit(Content.styled(credit, QUIET), width)
 
     return lay
+
+
+def reason(text: str, step: str = "", *, failed: bool = False) -> Content:
+    """Return what an empty box says: *text*, then the next *step* in a quiet color.
+
+    A box wraps the text at its width. With *failed*, the text has the color of
+    an error.
+    """
+    said = Content.styled(plain(text), "$error" if failed else "$foreground")
+    if not step:
+        return said
+    return Content.assemble(said, "\n\n", (plain(step), "$text-muted"))
 
 
 def spread(left: Content, right: Content, width: int) -> Content:

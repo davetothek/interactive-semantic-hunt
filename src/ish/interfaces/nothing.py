@@ -15,6 +15,9 @@ from ish.application.filters import FILTER_KEYS, parse_query
 # list for ``under`` holds only the top folders, so it cannot refuse a value.
 _NAMED = {"lang": "language", "type": "type", "label": "label"}
 
+# What a list of every chunk says when the index holds none.
+EMPTY_INDEX = "The index holds no chunk yet."
+
 # Returns each value that a filter key such as ``lang:`` takes, or nothing when
 # nobody can tell, such as for a server that does not answer.
 Offered = Callable[[str], Sequence[str]]

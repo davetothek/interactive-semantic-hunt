@@ -39,7 +39,7 @@ from ish.interfaces.palettes import READABLE, contrast
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
-from ish.interfaces.tui.app import IshApp
+from ish.interfaces.tui.app import IshApp, PickList
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import StatusLine
 from ish.interfaces.tui.question import QuestionField
@@ -158,6 +158,9 @@ class FakeSession:
     def candidates(self, text: str) -> list[str]:
         return completion.candidates(text, Settings(), Path("."))
 
+    def values(self, key: str) -> list[str]:
+        return completion.values(key, Settings(), Path("."))
+
     def warm(self) -> None:
         return None
 
@@ -248,6 +251,11 @@ def unreadable(found: OptionList, y: int) -> list[str]:
             if ratio < min(READABLE, own):
                 faded.append(f"{text!r} reads at {ratio:.2f}")
     return faded
+
+
+def empty_text(app: IshApp) -> str:
+    """Return why the box of the results is empty, or nothing."""
+    return app.query_one(PickList).said.plain
 
 
 def status_text(app: IshApp) -> str:

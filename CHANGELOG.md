@@ -45,8 +45,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - Enter on the list of sources in the chat of the terminal opens the marked source. The
   key bar says `↵ open` while the list has the focus.
 
+- In the picker, `ctrl+y` copies the command that builds the index of a tree that has
+  none.
+
 ### Changed
 
+- In the picker, the box of the results says why it is empty, and what helps: the filter
+  to remove, or the value that names no language, type, or label. The preview said
+  "No results found.".
+- In the picker, the results stay while you write a filter word such as `type:co`.
+- In the picker, each count has a noun, such as `28 results · 2 ms`.
+- An embedder that does not answer no longer ends the picker. The box of the results
+  shows the reason, and the next key searches again.
+- The command that a tree with no index names quotes a path with a space, so a shell
+  reads it as one path.
 - In the window, each copy says what it copied, such as `Copied chat.py:303`, for 2
   seconds. An arrow key in the list of results moves the mark and no longer scrolls the
   list away from it.

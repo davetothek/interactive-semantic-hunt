@@ -15,11 +15,15 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.content import Content
 from textual.css.query import NoMatches
+from textual.strip import Strip
+from textual.visual import Visual
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish import programs
 from ish.application.filters import parse_query, refused
+from ish.application.freshness import command_in
+from ish.application.ports.embedder import EmbedderFailed
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import Around, shown_around
 from ish.application.progress import Progress
@@ -36,6 +40,7 @@ from ish.interfaces.format import (
     lexer_of,
     symbol_of,
 )
+from ish.interfaces.nothing import EMPTY_INDEX, nothing_found, typing_filter
 from ish.interfaces.places import (
     NOTHING,
     Carried,
@@ -88,6 +93,7 @@ from ish.interfaces.tui.rows import (
     group_heading,
     group_item,
     kind_tag,
+    reason,
     result_line,
 )
 from ish.interfaces.tui.source import SourcePane
@@ -97,6 +103,8 @@ from ish.interfaces.vocabulary import (
     HelpGroup,
     Index,
     Shared,
+    copies_the_command,
+    counted,
     index_words,
     nothing_to_ask,
     sentence,
@@ -137,11 +145,35 @@ PICKER_VIM_KEYS: Help = {
 }
 
 
+# What the box of the results says when nothing needs a reason.
+NO_TEXT = Content("")
+
+
 class PickList(ResultList):
-    """The list of the picker. The query keeps the focus, also on a click."""
+    """The list of the picker. The query keeps the focus, also on a click.
+
+    A list with no row says why it is empty, in place of its rows.
+    """
+
+    said = NO_TEXT
 
     def focus_on_click(self) -> bool:
         return False
+
+    def say(self, said: Content) -> None:
+        """Show *said* while the list has no row, or nothing for an empty text."""
+        self.said = said
+        self.refresh()
+
+    def render_line(self, y: int) -> Strip:
+        """Draw a line of the text of an empty list, a cell from each border."""
+        width = self.scrollable_content_region.width
+        lines = self.said.wrap(max(1, width - 2)) if not self.option_count else []
+        if y >= len(lines):
+            return super().render_line(y)
+        style = self.get_visual_style("option-list--option")
+        line = Content.assemble(" ", lines[y])
+        return Visual.to_strips(self, line, width, 1, style, pad=True)[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +367,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         )
         self._current_results: list[Match] = []
         self._all_chunks: list[Chunk] = []
+        # Whether the box shows an answer, which a filter word half typed keeps.
+        self._answered = False
+        # Each value of a filter key, once the search thread read it.
+        self._names: dict[str, Sequence[str]] = {}
+        # What the session says of a tree with no index, or empty.
+        self._missing = ""
         # Whether the results show a score: a search does, a listing not.
         self._scored = False
         # The result each row of the list shows, or None for the heading
@@ -614,6 +652,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             ]
             back = 1
         self.key_bar(keys, front=len(shared), back=back)
+        if self._missing:
+            # The text names the key that copies, which follows the mode.
+            self._show_missing()
 
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
         """Return the key of each shared action the picker answers."""
@@ -679,15 +720,16 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if self._pane() is None:
             return
         self._index_ready = True
-        count = f" · {len(self._all_chunks):,} chunks"
+        count = f" · {counted(len(self._all_chunks), 'chunk')}"
         level = "$success" if state is Index.UP_TO_DATE else "$warning"
         self._state = Content.assemble(
             (index_words(state), level), (count, "$text-muted")
         )
         self.show_status()
         typed = self.query_one(Input).value
-        if typed.strip():
-            # Something was typed while the index opened. Answer it.
+        if typed.strip() or not self._all_chunks:
+            # Something was typed while the index opened. Answer it. A search
+            # also says why there is nothing to list.
             self.do_search(typed)
             return
         self._say("Index built. Ready to search!")
@@ -698,9 +740,20 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._state = Content.styled(index_words(Index.NO_INDEX), "$warning")
         self.show_status()
         self._say(str(missing))
+        self._missing = str(missing)
+        self._show_missing()
         if self.arrived:
             # A query that came along can hide the text of the preview.
             self.notify(plain(str(missing)), severity="warning", markup=False)
+
+    def _show_missing(self) -> None:
+        """Say in the box of the results that the tree has no index.
+
+        Name the key that copies the command of the text, when it names one.
+        """
+        key = self.shared_keys(normal=self.modes.normal)[Shared.COPY]
+        step = copies_the_command(key) if command_in(self._missing) else ""
+        self.query_one(PickList).say(reason(self._missing, step))
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
@@ -708,26 +761,38 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self.show_status()
         self._say(f"Error building index:\n{error}")
 
-    def _show_listing(self, chunks: Sequence[Chunk], described: str = "") -> None:
+    def _show_listing(
+        self,
+        chunks: Sequence[Chunk],
+        described: str = "",
+        empty: Content = NO_TEXT,
+    ) -> None:
         """List the chunks the filters allow, one page at a time.
 
         Mount at most ``limit`` rows. A large tree holds far more chunks
         than a reader can look through, and one widget for each costs
         seconds before the first keystroke: 11,543 chunks took 2.4 s.
         Say how many there are, so a short list is not read as the whole
-        index.
+        index. *empty* says why no chunk passes the filters.
         """
         shown = list(chunks[: self.limit])
-        self._populate_results([Match(c, 0.0) for c in shown], show_scores=False)
+        self._populate_results(
+            [Match(c, 0.0) for c in shown],
+            show_scores=False,
+            empty=empty,
+        )
+        count = counted(len(chunks), "chunk")
         self._show_count(
-            f"{len(shown):,} of {len(chunks):,}"
-            if len(chunks) > len(shown)
-            else f"{len(chunks):,}"
+            f"{len(shown):,} of {count}" if len(chunks) > len(shown) else count
         )
         self._show_filters(described)
 
-    def _populate_results(self, results: list[Match], *, show_scores: bool) -> None:
+    def _populate_results(
+        self, results: list[Match], *, show_scores: bool, empty: Content = NO_TEXT
+    ) -> None:
         """Show *results* in the list, and the first in the preview.
+
+        With no result, show *empty* in the box of the list, and no preview.
 
         Show a score bar only for search results. The plain chunk
         listing has no meaningful scores.
@@ -737,14 +802,16 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         fail the worker on the way out.
         """
         try:
-            self.query_one(ResultList)
+            box = self.query_one(PickList)
         except NoMatches:
             return
+        self._answered = True
         self._current_results = results
         self._scored = show_scores
+        box.say(NO_TEXT if results else empty)
         self._show_rows(0)
         if not results:
-            self._say("No results found.")
+            self._say("")
 
     def _tag(self, chunk: Chunk) -> str:
         """Return the kind column of *chunk*, in the kind style of the settings."""
@@ -911,6 +978,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
         self._generation += 1
         mine = self._generation
+        if self._server and self._half_typed(query):
+            return
         if self._server and not text:
             # A server lists nothing for filters alone.
             self._populate_results([], show_scores=False)
@@ -930,7 +999,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 # No words to search for, so list what the filters allow.
                 chunks = await self._off_loop(self._listing_if_current, mine, query)
                 if chunks is not None:
-                    self._show_listing(chunks, described)
+                    empty = NO_TEXT if chunks else await self._why_empty(query)
+                    self._show_listing(chunks, described, empty)
                 return
 
             # Search off the event loop, so the interface keeps drawing.
@@ -942,22 +1012,60 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 raise
             self._show_count("")
             return
+        except EmbedderFailed as exc:
+            self._show_failure(not_searched(self.place, exc))
+            return
         except Exception as exc:
             if not self._server:
                 raise
-            self._show_count("")
-            self.notify(
-                not_searched(self.place, exc),
-                severity="error",
-                markup=False,
-                timeout=15,
-            )
+            failed = not_searched(self.place, exc)
+            self._show_failure(failed)
+            self.notify(failed, severity="error", markup=False, timeout=15)
             return
         if results is None:
             return
         took = round((time.perf_counter() - started) * 1000)
-        self._populate_results(results, show_scores=True)
-        self._show_count(f"{len(results)} · {took} ms")
+        empty = NO_TEXT if results else await self._why_empty(query)
+        self._populate_results(results, show_scores=True, empty=empty)
+        self._show_count(f"{counted(len(results), 'result')} · {took} ms")
+
+    def _show_failure(self, failed: str) -> None:
+        """Show why the search failed, in place of the results before it."""
+        self._populate_results([], show_scores=False, empty=reason(failed, failed=True))
+        self._show_count("")
+
+    async def _why_empty(self, query: str) -> Content:
+        """Return why *query* found nothing, with the filters of the settings too.
+
+        A person removes only a filter that the query holds, so the next step
+        names no other one.
+        """
+        words, typed = parse_query(query)
+        used = typed if self._server else self.session.filters_of(query)
+        whole = f"{words} {used.words()}".strip()
+        if not whole:
+            return reason(EMPTY_INDEX)
+        why = await self._off_loop(nothing_found, whole, self._offered)
+        return reason(why.text, why.step if typed else "")
+
+    def _offered(self, key: str) -> Sequence[str]:
+        """Return each value of the filter *key*, read once.
+
+        Call it on the search thread, because a read can walk the tree. For a
+        server give none, because the names of this machine are not its names.
+        """
+        if self._server:
+            return ()
+        if key not in self._names:
+            self._names[key] = self.session.values(key)
+        return self._names[key]
+
+    def _half_typed(self, query: str) -> bool:
+        """Return True when *query* ends in a filter word that is not complete yet.
+
+        The box then keeps the answer that it shows, so there must be one.
+        """
+        return self._answered and typing_filter(query, self._offered)
 
     def _off_loop(self, function, *arguments):
         """Run *function* on the search thread, keeping the interface live."""
@@ -970,8 +1078,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         thread, so work queued for a query nobody wants any more would
         still be done, and the query that matters would wait behind it.
         Typing 14 characters ran 14 searches, all of them to the end.
+        Search for no filter word that is half typed.
         """
-        if generation != self._generation:
+        if generation != self._generation or self._half_typed(query):
             return None
         if self._server:
             found, _total = find(
@@ -981,8 +1090,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         return list(self.session.search(query, self.limit))
 
     def _listing_if_current(self, generation: int, query: str) -> list[Chunk] | None:
-        """List the chunks, unless a later keystroke has replaced this."""
-        if generation != self._generation:
+        """List the chunks, unless a later keystroke has replaced this.
+
+        List nothing for a filter word that is half typed.
+        """
+        if generation != self._generation or self._half_typed(query):
             return None
         return self.session.chunks(query)
 
@@ -1204,13 +1316,19 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self.exit(AskThis(query))
 
     def action_copy_place(self) -> None:
-        """Copy the path and the first line of the highlighted result."""
+        """Copy what ``action_copy()`` does."""
         self.action_copy()
 
     def action_copy(self) -> None:
-        """Copy the path and the first line of the highlighted result."""
+        """Copy the path and the first line of the highlighted result.
+
+        In a tree with no index, copy the command that makes one.
+        """
         index = self._highlighted_result()
         if index is None:
+            command = command_in(self._missing)
+            if command:
+                self.copy(plain_line(command), "the command")
             return
         chunk = self._current_results[index].chunk
         # A paste can end in a terminal.

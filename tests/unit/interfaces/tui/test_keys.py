@@ -37,6 +37,7 @@ from tests.unit.interfaces.tui.fakes import (
     _until,
     ask,
     chunk,
+    empty_text,
     lines,
     status_text,
     two_files,
@@ -1363,9 +1364,11 @@ class TestTheViewOfThePreview:
                 await _ready(app, pilot)
                 await pilot.press("alt+j")
                 await pilot.pause()
-                return str(app.query_one("#preview-pane", Static).content)
+                await _until(lambda: empty_text(app))
+                shown = str(app.query_one("#preview-pane", Static).content)
+                return shown, empty_text(app)
 
-        assert run(body()) == "No results found."
+        assert run(body()) == ("", "The index holds no chunk yet.")
 
 
 class TestTheSecondKeyOfTheKeys:

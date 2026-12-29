@@ -1218,7 +1218,7 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - A status line: the tree, the state of its index, and the place it
   reads: this machine, or the host of the server.
 - The query box, with the filters of the query at its right, and the
-  count and time of the search on its border.
+  count and time of the search on its border, such as `28 results · 2 ms`.
 - The results, one line each: the kind, the name, the path and the first
   line, and a bar of five cells for the score. A part that does not fit
   ends in `…`.
@@ -1232,6 +1232,20 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - A key bar. A click on a key runs it, and so does a click on the key of a
   border. In a narrow window, the bar leaves out the least important keys.
 
+With nothing to list, the box of the results says why, and below it what
+helps:
+
+- No result: the words and the filters that found nothing, or the filter
+  value that names no language, type, or label. On a server, the box does
+  not judge a name, because this machine does not know the names there.
+- No index: the text of [A tree with no index](#a-tree-with-no-index).
+  `ctrl+y` copies the command that it names. The picker builds no index.
+- A search that failed: the reason, in the color of an error, in place of
+  the results of the query before. An embedder that does not answer is one.
+
+The results stay while you write a filter word, such as `type:co`. The
+picker searches again when the word is complete, or after a space.
+
 Below 120 columns the results stand above the preview, and the list is
 flat. At 120 columns and more the two stand side by side, and the list
 groups the results by file. A resize lays the picker out again.
@@ -1242,7 +1256,7 @@ groups the results by file. A resize lays the picker out again.
 | `enter` | open the highlighted result in this terminal: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
 | click, double click | mark a result and show its preview, or open it. The query keeps the focus |
 | `tab` | finish a filter word |
-| `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
+| `ctrl+y` | copy `path:line` of the highlighted result, in every keymap. In a tree with no index, copy the command that makes one |
 | `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works too, unless the terminal or the desktop keeps that key for itself. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
 | `ctrl+r` | list the trees and the server, to search another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | `ctrl+g` | group the results by file, or list them flat |
