@@ -13,6 +13,7 @@ from nicegui import ui
 
 from ish.interfaces.gui import config, theme
 from ish.interfaces.gui.home import GONE, Home
+from ish.interfaces.gui.keys import tip
 from ish.settings import KEYMAPS, KEYS, SECTIONS, WINDOW, ConfigError
 
 # Options the window applies at once. Every other option applies when
@@ -191,9 +192,11 @@ class SettingsView:
                         "blur", lambda _e, f=f, w=field: self.save_text(f, w.value)
                     )
                     self._widgets[f.name] = field
-                ui.button(icon="restart_alt", on_click=lambda f=f: self.reset(f)).props(
-                    "flat dense round"
-                ).tooltip("Use the default").mark(f"reset-{f.name}")
+                reset = ui.button(
+                    icon="restart_alt", on_click=lambda f=f: self.reset(f)
+                )
+                reset.props("flat dense round").mark(f"reset-{f.name}")
+                tip(reset, "Use the default", name=f"Use the default of {f.name}")
         self._setting_rows[f.name] = row
 
     def show_value(self, name: str, value: Any) -> None:
