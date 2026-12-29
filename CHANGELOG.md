@@ -8,6 +8,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The embedding model `embeddinggemma` gets the task labels that it was trained with.
+  The next refresh of an index that uses this model embeds its chunks again.
+
 ### Changed
 
 - A search looks for the words of the query in the text of 200 candidates, not

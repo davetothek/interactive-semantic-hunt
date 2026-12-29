@@ -28,6 +28,21 @@ class TestPrefixTable:
         assert document == ""
         assert query.startswith("Represent this sentence")
 
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "embeddinggemma",
+            "embeddinggemma:300m",
+            "ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf",
+            "google/embeddinggemma-300m",
+        ],
+    )
+    def test_embeddinggemma_names_the_task_on_both_sides(self, model: str) -> None:
+        assert prefixes_for(model) == (
+            "title: none | text: ",
+            "task: search result | query: ",
+        )
+
     def test_unknown_model_gets_nothing(self) -> None:
         assert prefixes_for("all-MiniLM-L6-v2") == ("", "")
 
