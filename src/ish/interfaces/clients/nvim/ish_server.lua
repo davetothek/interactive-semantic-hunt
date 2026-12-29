@@ -549,6 +549,15 @@ M.indexed = {}
 -- under way, and a no stands until Neovim starts again.
 M.build_answers = {}
 
+-- The choice that a command waits for, for each tree: `line` tells the person
+-- what it waits for, and `shown` whether the screen has that line.
+local waits = {}
+local LOOKING = 'ish: looking for an index of this tree.'
+local QUESTION = 'ish: answer the question about the index of this tree first.'
+-- How long a choice takes before its line shows, in milliseconds. A resident
+-- process answers in less, and a line would then only flash.
+local LOOKING_MS = 300
+
 --- Ask *question*, which has the answers yes and no, and call *after* with
 --- the answer. The person types a whole word, so no letter of it reaches the
 --- buffer as a command. An empty Enter gives *default*. Esc and any other
@@ -600,6 +609,9 @@ M._agree_to_build = agree_to_build
 local function agreed(cwd, after)
   if M.build_answers[cwd] ~= nil then
     return after(M.build_answers[cwd])
+  end
+  if waits[cwd] then
+    waits[cwd].line = QUESTION
   end
   M._agree_to_build(cwd, function(build)
     if M.build_answers[cwd] == nil then
@@ -688,10 +700,34 @@ end
 --- why the choice is nowhere, or why a process gave no answer, and what to do.
 --- A no that the person gives now needs no word. A kept no does, because the
 --- command then shows nothing.
+---
+--- A choice that takes a moment says so, because a command that shows nothing
+--- looks dead. While it waits, another command for the same tree repeats that
+--- line and does nothing more, so no window and no answer comes twice. Its
+--- *callback* never runs.
 function M.choose_aloud(cwd, mode, callback)
+  local function show(wait)
+    wait.shown = true
+    vim.api.nvim_echo({ { wait.line } }, false, {})
+  end
+  if waits[cwd] then
+    return show(waits[cwd])
+  end
+  local wait = { line = LOOKING, shown = false }
+  waits[cwd] = wait
+  vim.defer_fn(function()
+    -- The question to the person needs no line, and a line would cover it.
+    if waits[cwd] == wait and wait.line == LOOKING and not wait.shown then
+      show(wait)
+    end
+  end, LOOKING_MS)
   -- An index does not help a command that goes to the server alone.
   local refused = M.build_answers[cwd] == false and (mode or vim.g.ish_source) ~= 'remote'
   M.choose(cwd, mode, function(choice, lost)
+    waits[cwd] = nil
+    if wait.shown then
+      vim.api.nvim_echo({ { '' } }, false, {})
+    end
     if lost then
       vim.notify('ish: ' .. lost, vim.log.levels.WARN)
     elseif not choice and refused then

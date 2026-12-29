@@ -2788,6 +2788,30 @@ check('a question after a kept no says why it does nothing',
 check('a large question after a kept no says it once',
   after_no(function() ask_module.ask('why', { cwd = '/tree', large = true }) end), { {}, no_index, 1 })
 
+-- Run *command* twice while the choice waits, and return how often *count* ran.
+local function twice(command, count)
+  local held = {}
+  local choose_now = server.choose
+  server.choose = function(_, _, cb) table.insert(held, cb) end
+  command()
+  command()
+  server.choose = choose_now
+  for _, cb in ipairs(held) do cb({ use_local = true, use_remote = false }) end
+  return count()
+end
+do
+  local pick, picks, asks = ish._pick, 0, 0
+  ish._pick = function() picks = picks + 1 end
+  check('a second search adds no list while the first one waits',
+    twice(function() ish.search({ cwd = '/tree' }) end, function() return picks end), 1)
+  ish._pick = pick
+  vim.system = function() asks = asks + 1; return {} end
+  check('a second question adds no run while the first one waits',
+    twice(function() ask_module.ask('why', { cwd = '/tree' }) end, function() return asks end), 1)
+  vim.system = kept.system
+  vim.cmd('silent! only')
+end
+
 -- The rows of one search for *text*.
 local rows, options
 package.loaded['fzf-lua'].fzf_live = function(fn, o)
@@ -2918,6 +2942,51 @@ check('a process that answers no index still leads to the question', chosen('loc
 check('a process of the server that hangs leaves this tree, with why', chosen('auto', HAS, 'hang'),
   { HERE, { 'ish: ish remote mcp gave no answer in 1 s. The next command starts it again.' }, 2 })
 check('the next command asks the server again', fresh.server_up, nil)
+
+-- What a command says while it waits for the choice, and a second command.
+do
+  local LOOKING = 'ish: looking for an index of this tree.'
+  local echoed, echo = {}, vim.api.nvim_echo
+  vim.api.nvim_echo = function(chunks) table.insert(echoed, chunks[1][1]) end
+  chosen('local', HAS)
+  vim.wait(350)
+  check('a choice that is quick shows no line', echoed, {})
+
+  runs, told, acts, echoed = {}, {}, {}, {}
+  fresh.local_server.job, fresh.local_server.patience = nil, 250
+  local first, second, other = 0, 0, 0
+  fresh.choose_aloud('/tree', 'local', function() first = first + 1 end)
+  check('the first command shows no line at once', echoed, {})
+  fresh.choose_aloud('/tree', 'local', function() second = second + 1 end)
+  check('a second command says at once that the first one waits', echoed, { LOOKING })
+  vim.wait(2000, function() return first > 0 end, 5)
+  check('a second command adds no run', { first, second, #runs }, { 1, 0, 2 })
+  check('the end of the wait takes the line away', echoed, { LOOKING, '' })
+
+  echoed, acts, fresh.local_server.job = {}, {}, nil
+  fresh.choose_aloud('/tree', 'local', function() first = first + 1 end)
+  fresh.choose_aloud('/other', 'local', function() other = other + 1 end)
+  vim.wait(2000, function() return #echoed > 0 end, 5)
+  check('a command that waits says so after a moment', echoed[1], LOOKING)
+  vim.wait(2000, function() return first > 1 and other > 0 end, 5)
+  check('the next command, and one for another tree, run', { first, other }, { 2, 1 })
+
+  -- The question to the person takes the place of the wait.
+  local answer
+  local asked, chose = 0, 0
+  acts, echoed = { '{"exists": false}' }, {}
+  fresh.local_server.job, fresh.local_server.patience, fresh.build_answers = nil, 2000, {}
+  fresh._agree_to_build = function(_, after) asked = asked + 1; answer = after end
+  fresh.choose_aloud('/tree', 'local', function() chose = chose + 1 end)
+  vim.wait(2000, function() return answer ~= nil end, 5)
+  vim.wait(350)
+  check('no line covers the question about an index', echoed, {})
+  fresh.choose_aloud('/tree', 'local', function() chose = chose + 1 end)
+  check('a second command points at the question', { echoed, asked }, { { 'ish: answer the question about the index of this tree first.' }, 1 })
+  answer(true)
+  check('the answer runs the first command alone', chose, 1)
+  vim.api.nvim_echo = echo
+end
 
 -- A search whose process ends has no result, and that is no "no results".
 runs, acts = {}, { 'end' }

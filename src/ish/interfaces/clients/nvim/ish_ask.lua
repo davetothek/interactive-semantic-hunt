@@ -255,29 +255,16 @@ local function ask_at(choice, question, opts)
   end)
 end
 
--- Whether a large question waits for the choice of its source.
-local choosing = false
-
 -- Choose where to ask, then open the window of a large question. The choice
 -- can end with no source, and a question typed before it would be lost.
 local function ask_large(text, opts)
-  -- A second press of the key would put a second window on top of the first.
-  if not choosing then
-    choosing = true
-    require('utils.ish_server').choose_aloud(opts.cwd, opts.source, function(choice)
-      choosing = false
-      if choice then
-        compose(text, function(question)
-          ask_at(choice, question, opts)
-        end)
-      end
-    end)
-  end
-  -- The first choice of a session starts a process, and a key that shows
-  -- nothing looks dead.
-  if choosing then
-    vim.api.nvim_echo({ { 'ish: looking for an index of this tree.' } }, false, {})
-  end
+  require('utils.ish_server').choose_aloud(opts.cwd, opts.source, function(choice)
+    if choice then
+      compose(text, function(question)
+        ask_at(choice, question, opts)
+      end)
+    end
+  end)
 end
 
 --- Ask *question* and show the answer in a split. With no question, ask

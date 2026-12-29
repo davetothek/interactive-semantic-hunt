@@ -40,6 +40,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   says so when that does not help. A process that ended while the client asked about the
   index no longer leads to the offer to build one. When the process names its fault, such
   as a config file that does not parse, the client shows it.
+- In Neovim, `:Ish search` and `:Ish ask` say that they look for an index when that takes
+  a moment. A second press while you wait opens no second window and asks no second
+  question of the model.
 - In Neovim, you can mark several results in the list, with `shift-Tab` or `alt-a`, and
   `Enter` sends them to the quickfix list. The list took no mark.
 

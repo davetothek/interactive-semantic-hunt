@@ -195,7 +195,9 @@ starts at the first preview. Before a search or a question, the client asks
 `ish-mcp` whether the tree has an index. When that process ends first, or
 gives no answer in 10 seconds, the client starts it again and asks once more.
 After a second failure it says so, and names the fault when the process wrote
-one, such as a config file that does not parse.
+one, such as a config file that does not parse. While you wait, one line says
+that ish looks for an index. Another search or question about the same tree
+shows that line again and adds nothing.
 
 `ish_link.lua` opens a source of an answer at the lines it
 names. Bind it to `gf`:
