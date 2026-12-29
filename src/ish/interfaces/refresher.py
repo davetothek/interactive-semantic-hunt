@@ -29,6 +29,7 @@ from contextlib import AbstractContextManager
 from functools import partial
 from typing import Any
 
+from ish import bootstrap
 from ish.application.ports.vector_store import StoreBusy
 from ish.application.progress import WAIT, Progress, ProgressCallback
 from ish.interfaces.python.api import Ish
@@ -85,7 +86,9 @@ class Refresher:
         From now on a question reads what is there, and fills no index in
         memory. Run the work on a thread that no question waits on.
         The work caps the threads of numpy, runs *before*, and refreshes
-        with each step to *on_step*. Then it gives the reach of the tree
+        with each step to *on_step*. After *before* it loads what a later read
+        or answer needs, because an update of ish can move a module while the
+        program stays open. Once the refresh ends, it gives the reach of the tree
         to *on_ready*, and loads the embedding model of a tree with an
         index, so the first question does not wait for it. It gives a
         failure of the refresh to *on_error*, and a failure of the model
@@ -158,6 +161,7 @@ class Refresher:
                 try:
                     cap_blas_threads()
                     before()
+                    bootstrap.load_readers()
                     step = partial(self._step, on_step)
                     while not self._refresh(step):
                         step(Progress(WAIT))

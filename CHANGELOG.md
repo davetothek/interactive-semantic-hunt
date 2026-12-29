@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- `ish` starts faster. `ish --version` takes less than half the time, and a search
+  or `ish list` about 40 ms less. A command loads a parser, a language model, or the
+  picker only when it uses one.
+
 ## 0.31.0 - 2026-12-28
 
 ### Added

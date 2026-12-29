@@ -1,12 +1,17 @@
 """Test the entry point of `ish`: the first word names the program to run."""
 
+import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from ish.interfaces import daemon
+from ish import bootstrap
+from ish.adapters.language_model import LANGUAGE_MODELS
+from ish.adapters.parser import PARSERS
+from ish.interfaces import daemon, installed, updates
 from ish.interfaces.cli import complete, run
 from ish.interfaces.cli import main as search_program
 from ish.interfaces.mcp import server
@@ -129,6 +134,38 @@ class TestTheSearchProgram:
         assert capsys.readouterr().out == "type:"
 
 
+class TestVersion:
+    """The version alone skips the parser of the line, and says the same."""
+
+    @pytest.mark.parametrize("word", ["--version", "-V"])
+    def test_it_prints_what_the_search_program_prints(
+        self, word: str, project: Path, capsys
+    ) -> None:
+        path = updates.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"checked": time.time(), "latest": "99.0.0"}))
+        assert run([word]) == 0
+        alone = capsys.readouterr()
+        with pytest.raises(SystemExit) as stopped:
+            search_program.main([word])
+        assert stopped.value.code == 0
+        assert alone == capsys.readouterr()
+        assert "99.0.0" in alone.out
+
+    def test_a_failure_is_one_line_as_in_the_search_program(
+        self, monkeypatch, capsys
+    ) -> None:
+        def broken() -> str:
+            raise RuntimeError("no version")
+
+        monkeypatch.setattr(installed, "version", broken)
+        assert run(["--version"]) == 1
+        alone = capsys.readouterr()
+        assert alone.err == "ish: no version\n"
+        assert search_program.main(["--version"]) == 1
+        assert capsys.readouterr() == alone
+
+
 def _loaded(code: str) -> set[str]:
     """Return the ish modules a fresh interpreter holds after *code*.
 
@@ -231,6 +268,83 @@ class TestWhatACommandImports:
             "    pass"
         )
         apart = ("ish.interfaces.cli.remote", "ish.adapters.chunk_source")
+        assert not [name for name in loaded if name.startswith(apart)]
+
+    @pytest.mark.parametrize(
+        "words", [["search", "load config"], ["list", "types"]], ids=" ".join
+    )
+    def test_a_read_of_an_index_imports_only_what_it_uses(
+        self, project: Path, monkeypatch, words: list[str]
+    ) -> None:
+        """Each search imported every parser, each model, and the picker."""
+
+        class Fake:
+            model_name = "fake"
+
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Fake())
+        assert run(["index", str(project), "--here"]) == 0
+        loaded = _loaded(
+            "from ish import bootstrap\n"
+            "class Fake:\n"
+            "    model_name = 'fake'\n"
+            "    def embed_query(self, text):\n"
+            "        return [1.0, 0.0]\n"
+            "bootstrap.build_embedder = lambda settings: Fake()\n"
+            "from ish.interfaces.cli import run\n"
+            f"assert run({[*words, str(project)]!r}) == 0"
+        )
+        assert "ish.adapters.vector_store.sqlite.reader" in loaded
+        backends = {
+            build.__module__
+            for build in (
+                *(language.build for language in PARSERS.values()),
+                *LANGUAGE_MODELS.values(),
+            )
+        }
+        assert len(backends) == len(PARSERS) + len(LANGUAGE_MODELS)
+        assert not loaded & backends
+        apart = (
+            "ish.adapters.language_model.",
+            "ish.adapters.parser._ooxml",
+            "ish.adapters.parser._tree_sitter",
+            "ish.adapters.parser._structured",
+            "ish.adapters.parser.asciidoc",
+            "ish.adapters.parser.pdf",
+            "ish.adapters.service_manager.launchd",
+            "ish.adapters.service_manager.task_scheduler",
+            "ish.application.answer",
+            "ish.application.asking",
+            "ish.application.candidates",
+            "ish.application.grounding",
+            "ish.application.ports.chunk_source",
+            "ish.application.ports.indexer",
+            "ish.application.ports.language_model",
+            "ish.application.sources",
+            "ish.interfaces.cli.actions",
+            "ish.interfaces.places",
+            "ish.interfaces.processes",
+            "ish.interfaces.refresher",
+            "ish.interfaces.vocabulary",
+        )
+        assert not [name for name in loaded if name.startswith(apart)]
+
+    @pytest.mark.parametrize("word", ["--version", "-V"])
+    def test_the_version_alone_imports_no_search(self, word: str) -> None:
+        """A shell prompt and an editor ask for the version again and again."""
+        loaded = _loaded(
+            f"from ish.interfaces.cli import run\nassert run([{word!r}]) == 0"
+        )
+        assert "ish.interfaces.cli.version" in loaded
+        apart = (
+            "ish.bootstrap",
+            "ish.adapters",
+            "ish.interfaces.cli.main",
+            "ish.interfaces.cli.args",
+            "ish.interfaces.python",
+        )
         assert not [name for name in loaded if name.startswith(apart)]
 
     def test_a_local_mcp_server_imports_no_remote_client(self) -> None:
