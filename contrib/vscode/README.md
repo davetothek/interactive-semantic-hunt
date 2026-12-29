@@ -105,7 +105,7 @@ so, and `Enter` searches and asks.
 | `Ctrl+Y` | copy `path:line` |
 | `Alt+Enter` | take the query to the Chat view as a question |
 | `Tab` | finish a filter word |
-| `Esc` | close the list of filter words or the key card. With none open, clear the query. The undo key brings the query back. With an empty query, `Esc` stays with VS Code |
+| `Esc` | close the list of filter words or the key card. With none open, clear the query. The undo key brings the query back. With an empty query, or before [the keymap](#the-keys-of-vim) is known, `Esc` stays with VS Code |
 | `F1` | show or hide the key card, which lists these keys |
 | right click | show the menu of the result |
 
@@ -153,11 +153,14 @@ config, run `ish: Restart the server`. The views take the new value at
 the next search or question. An ish that does not give the keymap changes
 nothing, so the views stay `standard`.
 
+Until a server of the folder gives the keymap, Esc clears no query in the
+Search view, because the config can ask for `vim`. Set `ish.keymap` to
+`standard` to clear the query with Esc in that state too.
+
 Under `vim`, a field starts in the insert mode. Esc closes an open list
 or the key card first, then goes to the normal mode, and clears no query. In
 the normal mode, a letter is a command and types nothing. The prompt changes
-from `❯` to `❮`,
-`-- NORMAL --` shows, the cursor is a block, and the key bar names the
+from `❯` to `❮`, `-- NORMAL --` shows, the cursor is a block, and the key bar names the
 keys of the mode. A click on an empty place of the view leaves the keys
 active. The keys that edit the text are
 [those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim):

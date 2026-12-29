@@ -164,6 +164,7 @@ export class SearchView implements vscode.WebviewViewProvider {
   private readonly pause: Pause;
   /** The keys of the query field. */
   private keymap: KeymapName = "standard";
+  private known = false;
 
   constructor(private readonly host: SearchHost) {
     this.pause = new Pause(() => host.debounceMs());
@@ -230,6 +231,12 @@ export class SearchView implements vscode.WebviewViewProvider {
     this.sendKeymap();
   }
 
+  /** Take whether the setting or a server gave the keymap. Until then Esc clears no query. */
+  setKnown(known: boolean): void {
+    this.known = known;
+    this.sendKeymap();
+  }
+
   /** Take a change of the setting `ish.preview`. */
   previewChanged(): void {
     this.post();
@@ -237,7 +244,7 @@ export class SearchView implements vscode.WebviewViewProvider {
 
   private sendKeymap(): void {
     if (this.ready) {
-      void this.view?.webview.postMessage({ type: "keymap", keymap: this.keymap });
+      void this.view?.webview.postMessage({ type: "keymap", keymap: this.keymap, known: this.known });
     }
   }
 

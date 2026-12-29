@@ -517,6 +517,16 @@ test("the keymap reaches the page once it listens, and each change after", () =>
   assert.deepEqual(keymaps(), ["standard", "vim", "vim"]);
 });
 
+test("the page learns whether the keymap is known, at the start and with each change", () => {
+  const { view, posted, receive } = started(() => ({}));
+  const known = () => posted.filter((message) => message.type === "keymap").map((m) => m.known);
+  assert.deepEqual(known(), [false]);
+  view.setKnown(true);
+  assert.deepEqual(known(), [false, true]);
+  receive({ type: "ready" });
+  assert.deepEqual(known(), [false, true, true]);
+});
+
 test("J and K scroll the editor in view half its height, within the file", () => {
   const { receive } = started(() => ({}));
   const revealed: number[] = [];

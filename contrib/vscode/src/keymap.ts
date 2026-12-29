@@ -14,6 +14,11 @@ export interface KeymapView {
   /** The folder that the view reads. */
   folder(): string | undefined;
   setKeymap(name: KeymapName): void;
+  /**
+   * Told when it changes whether the keymap is known: the setting names it,
+   * or a server of the folder gave it. A view starts with one not known.
+   */
+  setKnown?(known: boolean): void;
 }
 
 export class Keymap {
@@ -23,6 +28,8 @@ export class Keymap {
   private readonly learned = new Map<KeymapView, KeymapName>();
   /** The keymap that each view has. */
   private readonly used = new Map<KeymapView, KeymapName>();
+  /** Whether each view was told that its keymap is known. */
+  private readonly sure = new Map<KeymapView, boolean>();
 
   constructor(
     private readonly setting: () => KeymapSetting,
@@ -51,10 +58,16 @@ export class Keymap {
       const told = folder === undefined ? undefined : this.told.get(folder);
       const learned = told ?? this.learned.get(view) ?? "standard";
       this.learned.set(view, learned);
-      const name = set === "vim" || set === "standard" ? set : learned;
+      const fixed = set === "vim" || set === "standard";
+      const name = fixed ? set : learned;
       if (name !== (this.used.get(view) ?? "standard")) {
         this.used.set(view, name);
         view.setKeymap(name);
+      }
+      const known = fixed || told !== undefined;
+      if (known !== (this.sure.get(view) ?? false)) {
+        this.sure.set(view, known);
+        view.setKnown?.(known);
       }
     }
   }

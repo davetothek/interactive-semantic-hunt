@@ -435,6 +435,25 @@ test("Try again asks a server that did not answer, and a second press starts not
   }
 });
 
+test("the Search view learns that the keymap is known, from a setting that names it", () => {
+  const { last, send } = drawn("ish.search");
+  const change = (keymap: string | undefined) => {
+    values.keymap = keymap;
+    for (const listener of configured) {
+      listener({ affectsConfiguration: (key: string) => key === "ish.keymap" } as never);
+    }
+  };
+  send({ type: "ready" });
+  assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: false });
+  try {
+    change("standard");
+    assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: true });
+  } finally {
+    change(undefined);
+  }
+  assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: false });
+});
+
 test("the end of the extension stops the process that reads the sources", async () => {
   const { picker, far } = await searched("reset");
   picker.accept(far);
