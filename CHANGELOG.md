@@ -34,8 +34,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   source view, or of the open source of Chat, as `path:line`. It works in the query and
   in the question too. A text field with a selection keeps its `ctrl+y`.
 - In the window, a double click on a result opens it, as Enter does.
-- In the window, each icon has a tooltip with what it does and its key, and a name for
-  a screen reader.
+- In the window, each icon has a tooltip with what it does, and a name for a screen
+  reader. The tooltip names the key too when the icon has one. Send and Stop beside the
+  question show their name alone.
 
 ### Changed
 

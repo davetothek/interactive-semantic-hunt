@@ -1811,7 +1811,8 @@ marked result of Search, the file of the source view, or the open source of
 Chat. The browser keeps `ctrl+y` for its redo while no source shows, and
 while a text field has a selection.
 
-An icon says on hover what it does, and names its key when it has one.
+An icon says on hover what it does, and names its key when it has one. Send
+and Stop beside the question show their name alone.
 
 ### Search in the window
 
