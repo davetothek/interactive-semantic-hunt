@@ -2436,7 +2436,17 @@ def _parse(argv: list[str] | None, prog: str):
             f"Every request must carry ${TOKEN_VARIABLE} as a bearer token."
         ),
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="store_true",
+        help="Show the version and exit. This opens no index.",
+    )
+    args = parser.parse_args(argv)
+    if args.version:
+        print(f"{prog} {installed_version()}")
+        parser.exit()
+    return args
 
 
 def _warn_of_a_tree_that_sets_sign_in(root: Path) -> None:

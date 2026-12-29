@@ -18,6 +18,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   empty prompt says what a query can hold.
 - In Neovim, `ctrl+c` in the window of an answer stops an answer that you wait for. `q`
   closes the window.
+- `ish-mcp --version` shows the version and exits.
 - In Neovim, a second `:Ish ask` in a tab uses the window of the answer again. The
   earlier answer stays a buffer, and `ctrl+^` shows it.
 - In Neovim, `F1` in the list of results shows the keys of ish in a window. `F1`, `q`,

@@ -408,6 +408,18 @@ class TestCompleteFilter:
 class TestEntryPoint:
     """Verify the process wrapper."""
 
+    @pytest.mark.parametrize("flag", ["-V", "--version"])
+    def test_the_version_ends_the_program_before_it_opens_a_tree(
+        self, monkeypatch, tmp_path: Path, capsys, flag: str
+    ) -> None:
+        (tmp_path / "ish.toml").write_text("= x")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("ish.interfaces.installed.version", lambda: "9.9.9")
+        with pytest.raises(SystemExit) as stopped:
+            main([flag])
+        assert stopped.value.code == 0
+        assert capsys.readouterr().out == "ish-mcp 9.9.9\n"
+
     def test_a_config_that_does_not_read_is_one_line(
         self, monkeypatch, tmp_path: Path, capsys
     ) -> None:
