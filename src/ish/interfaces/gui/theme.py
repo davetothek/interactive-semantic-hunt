@@ -57,13 +57,15 @@ CODE_PANE = "ish-code-pane"
 TEXT_FONT = '"Inter", system-ui, "Segoe UI", Roboto, sans-serif'
 CODE_FONT = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace'
 
+# Gruvbox. The dark mode draws the page and each pane in the hard
+# background, and a line divides them.
 DARK = Palette(
     background="#1d2021",
-    panel="#282828",
-    field="#32302f",
+    panel="#1d2021",
+    field="#282828",
     border="#3c3836",
     divider="#32302f",
-    chip="#363332",
+    chip="#32302f",
     text="#ebdbb2",
     muted="#a89984",
     primary="#fe8019",
@@ -522,6 +524,29 @@ def _swatch(name: str, dark: Palette, light: Palette) -> str:
     return f".{swatch_class(name)} {{ background: linear-gradient(90deg, {stops}); }}"
 
 
+def raised_on_page(palette: Palette) -> str:
+    """Return the color of what stands raised on the page: the row of the open chat.
+
+    It is the color of a pane. A scheme can draw the page and a pane in one
+    color. The color of a field then keeps the edge.
+    """
+    return _apart(palette.panel, palette.background, palette)
+
+
+def inset_in_pane(palette: Palette) -> str:
+    """Return the color of what lies inset in a pane: a block of code in an answer.
+
+    It is the color of the page, or the color of a field where the page and
+    a pane share one color.
+    """
+    return _apart(palette.background, palette.panel, palette)
+
+
+def _apart(surface: str, ground: str, palette: Palette) -> str:
+    """Return *surface*, or the color of a field when it is the color of *ground*."""
+    return surface if surface != ground else palette.field
+
+
 def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
     """Return the variables and the code colors of one mode."""
     roles = [
@@ -534,6 +559,8 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
         for accent in ACCENTS
         for name in HIGHLIGHTS
     ]
+    inset = inset_in_pane(palette)
+    roles += [f"--ish-raised: {raised_on_page(palette)};", f"--ish-inset: {inset};"]
     # Quasar writes its own brand colors into the style of the body,
     # which outweighs a class unless the class marks them important.
     quasar = [
@@ -548,10 +575,10 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
             f"--q-dark-page: {palette.background} !important;",
         ]
     # The code of a scheme sits on its pane, as text does. The pane of a
-    # preview is a panel, and a block in an answer has the color of the page.
+    # preview is a panel, and a block in an answer is inset in its pane.
     syntax = palette.syntax
     style = get_style_by_name(syntax) if isinstance(syntax, str) else syntax
-    grounds = (palette.panel, palette.background)
+    grounds = (palette.panel, inset)
     fitted = code_colors(style, *grounds, text=palette.text).style
     code = _code_rules(fitted, f"{selector} .{CODE_CLASS}")
     pane = f"{selector} .{CODE_CLASS} {{ background: transparent; }}"
@@ -670,13 +697,13 @@ pre {{ line-height: 125%; }}
 .ish-answer th, .ish-answer td {{
   border: 1px solid var(--ish-border); padding: 2px 8px; text-align: left;
 }}
-.ish-answer th {{ background: var(--ish-background); }}
+.ish-answer th {{ background: var(--ish-inset); }}
 .ish-answer td:first-child {{ font-family: {CODE_FONT}; }}
 .ish-answer code {{
   background: var(--ish-chip); padding: 0 4px; border-radius: 4px;
 }}
 .ish-answer pre {{
-  background: var(--ish-background); padding: 8px; border-radius: 8px;
+  background: var(--ish-inset); padding: 8px; border-radius: 8px;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }}
 .ish-answer .{CODE_CLASS} {{ border-radius: 8px; }}
@@ -1164,7 +1191,7 @@ body .q-card.ish-palette {{
   flex-wrap: nowrap; min-width: 0; width: 100%; text-align: left;
 }}
 .q-btn.ish-chat-row.ish-on {{
-  background: var(--ish-panel); box-shadow: 0 1px 2px var(--ish-lift);
+  background: var(--ish-raised); box-shadow: 0 1px 2px var(--ish-lift);
 }}
 .ish-chat-item {{ position: relative; width: 100%; }}
 .ish-chat-item .q-btn.ish-chat-row {{ padding-right: 34px; }}
@@ -1218,7 +1245,7 @@ body .q-btn.bg-primary.ish-danger {{ --q-primary: var(--ish-negative); }}
 .ish-reply .ish-answer {{ font-size: 15px; line-height: 1.7; }}
 .ish-reply .ish-answer :is(h1, h2, h3, h4) {{ line-height: 1.3; }}
 .ish-answer pre code {{ background: transparent; padding: 0; }}
-.ish-answer .{CODE_CLASS} pre {{ background: var(--ish-background); }}
+.ish-answer .{CODE_CLASS} pre {{ background: var(--ish-inset); }}
 .ish-link {{ color: var(--ish-secondary); }}
 /* A citation: a small chip in the accent. Hover and the keyboard show
    its source in the tip, above it. */

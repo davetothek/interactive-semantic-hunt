@@ -56,7 +56,7 @@ from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.results import LongLines
 from ish.interfaces.signals import exit_on_signal, terminated_as_interrupt
 from ish.interfaces.tui.cursor import with_beam
-from ish.interfaces.tui.keymap import Modes
+from ish.interfaces.tui.keymap import Modes, name_alt_enter
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import (
     ENDS,
@@ -556,6 +556,7 @@ class Framed[R](App[R]):
         alone. *carried* is what the window before this one gives it.
         """
         super().__init__()
+        name_alt_enter()
         register_themes(self)
         self._settings = settings
         # The settings that hold the keymap options, which F2 changes.
