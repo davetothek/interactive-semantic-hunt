@@ -235,14 +235,14 @@ above, and then moves each one:
 
 | What | Moves the similarity by |
 |---|---|
-| A test | −0.05, or +0.05 when the query asks for a test |
+| A test | −0.05, +0.05 when the query asks for a test, or 0 when it only says "to test", as in "trigger a fault to test the alarm" |
 | A document | −0.03 |
 | The words of the query in the text of the chunk | 0 to +0.08 |
 | The exact name, when the query is that one name | +1, so it comes first |
 | A name that holds every word of that one name | +0.15 |
 | The exact name, in a longer query | +0.08 |
 
-The index holds no text, so the search reads the 100 best candidates from
+The index holds no text, so the search reads the 200 candidates from
 their files, at most 2,000 characters each. BM25 scores the words among those
 candidates. Words such as `how` and `the` do not count, and only the first
 64 other words of a query do. A query that is one name reads no file. The search
@@ -259,7 +259,7 @@ this step:
 |---|---|---|
 | 90 over ish | 40 % | 60 % |
 | 40 over httpx | 45 % | 52 % |
-| 40 over LevelDB, never used to choose a value | 30 % | 45 % |
+| 40 over LevelDB | 30 % | 52 % |
 
 The score that `ish` shows is still the similarity, so the scores of a list
 can be out of order. Questions that a guide answers lose a little. `type:doc` finds the guide.

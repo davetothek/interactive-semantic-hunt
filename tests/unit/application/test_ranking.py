@@ -252,6 +252,40 @@ class TestReorder:
         )
         assert order == ["two", "one"]
 
+    @pytest.mark.parametrize("verb", ["to test", "To Test", "to benchmark"])
+    def test_the_verb_test_leaves_a_test_where_it_is(self, verb: str) -> None:
+        query = f"break the load {verb} the retry"
+        near = {"one": 0.74, "two": 0.71}
+        assert self._order(query, near, kinds={"two": "test"}) == ["one", "two"]
+        nearer = {"one": 0.71, "two": 0.74}
+        assert self._order(query, nearer, kinds={"two": "test"}) == ["two", "one"]
+
+    @pytest.mark.parametrize("noun", ["tests", "testing", "benchmarks", "a test"])
+    def test_a_noun_after_to_still_asks_for_a_test(self, noun: str) -> None:
+        order = self._order(
+            f"what does the build pass to {noun}",
+            {"one": 0.74, "two": 0.71},
+            kinds={"two": "test"},
+        )
+        assert order == ["two", "one"]
+
+    def test_the_verb_is_no_word_to_look_for_in_the_texts(self) -> None:
+        order = self._order(
+            "raise the alarm to test it",
+            {"one": 0.72, "two": 0.71},
+            kinds={"two": "test"},
+            texts={"one": "raise the alarm", "two": "test the alarm: raise, test"},
+        )
+        assert order == ["one", "two"]
+
+    def test_a_noun_beside_the_verb_still_asks_for_a_test(self) -> None:
+        order = self._order(
+            "which tests break the load to test the retry",
+            {"one": 0.74, "two": 0.71},
+            kinds={"two": "test"},
+        )
+        assert order == ["two", "one"]
+
     def test_the_words_of_the_text_decide_between_near_scores(self) -> None:
         order = self._order(
             "retry after a timeout",
@@ -421,6 +455,11 @@ class TestReorder:
             kinds={"Guide > Install": "doc"},
         )
         assert order == ["Install", "Guide > Install"]
+
+    def test_a_large_tree_gets_its_words_read_past_the_first_hundred(self) -> None:
+        scores = {f"c{at}": 0.8 - at / 10000 for at in range(160)}
+        order = self._order("find the word", scores, texts={"c150": "word"})
+        assert order[0] == "c150"
 
     def test_only_the_best_candidates_are_read(self) -> None:
         scores = {f"c{at}": 0.9 - at / 1000 for at in range(READ + 5)}

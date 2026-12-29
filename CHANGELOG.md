@@ -8,6 +8,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- A search looks for the words of the query in the text of 200 candidates, not
+  only of the first 100. So it finds a right place that stood further down.
+
+### Fixed
+
+- A question such as "how do I trigger a fault to test the alarm" no longer
+  lifts tests above the code. A question about a test still does.
+
 ## 0.32.0 - 2026-12-29
 
 ### Added
