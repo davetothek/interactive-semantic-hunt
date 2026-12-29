@@ -7,14 +7,17 @@ queries searched last and the trees.
 """
 
 import asyncio
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
 from nicegui import ui
 from nicegui.testing.user import User
 
 from ish.domain.chunk import Chunk
+from ish.domain.match import Match
 from ish.interfaces.gui import app, search, theme
 from ish.interfaces.gui import state as gui_state
 from ish.settings import Settings
@@ -753,6 +756,116 @@ class TestKeys:
             assert not window.key_bar.visible
 
         simulate(FakeSession(), test, tmp_path)
+
+
+class TestASearchThatFails:
+    """The results of the query before stayed, as if they answered this one."""
+
+    def test_the_reason_stands_where_the_results_would(self, tmp_path: Path) -> None:
+        reason = "the embedder does not answer at http://127.0.0.1:9"
+        session = FakeSession()
+
+        async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
+            view = window.search_view
+            assert labels(window) == ["alpha", "beta"]
+            session._fail_search = reason
+            await view.search_now("alpha")
+            assert view.results == []
+            assert not view.listing.default_slot.children
+            assert not view.listing.visible
+            assert view.query.props["aria-expanded"] == "false"
+            assert view.empty_box.visible
+            await user.should_see(f"The search failed: {reason}", marker="no-results")
+            await user.should_not_see("No results.")
+            # A long reason, such as one with a path, wraps in the list.
+            (said,) = user.find(marker="no-results").elements
+            assert "ish-wrap" in said.classes
+            # No source of the query before shows, and no key opens one.
+            assert not view.facet_row.visible
+            assert not view.head.visible
+            assert view.preview.content == ""
+            session._fail_search = ""
+            await view.search_now("alpha")
+            assert labels(window) == ["alpha"]
+            await user.should_not_see("The search failed", marker="no-results")
+
+        simulate(session, test, tmp_path)
+
+    @pytest.mark.parametrize("server", [False, True])
+    def test_a_value_error_of_the_search_says_why(
+        self, tmp_path: Path, server: bool
+    ) -> None:
+        """An index of another model raises one, and it read as a half-typed filter."""
+        reason = "The index holds 384-dimension vectors but the query has 768."
+        session, remote = with_server(), FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(server)
+            view = window.search_view
+            shown = "remote" if server else "alpha"
+            await typed(window, shown, shown)
+
+            def broken(_query: str, _limit: int | None = None) -> list[Match]:
+                raise ValueError(reason)
+
+            reader: Any = remote if server else session
+            setattr(reader, "find" if server else "search", broken)
+            # A filter that reads well leaves the error to the search.
+            await view.search_now(f"{shown} under:/src/")
+            assert view.results == []
+            await user.should_see(f"The search failed: {reason}", marker="no-results")
+            await user.should_see(f"The search failed: {reason}", marker="status")
+
+        simulate(session, test, tmp_path, connect=lambda: remote)
+
+    def test_a_half_typed_filter_asks_the_server_nothing(self, tmp_path: Path) -> None:
+        """The refusal of the server took the place of the results."""
+        remote = FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(True)
+            view = window.search_view
+            await typed(window, "remote", "remote")
+            asked = list(remote.found)
+            await view.search_now("remote under:/*")
+            assert remote.found == asked
+            assert labels(window) == ["remote"]
+            assert "failed" not in window.status.text
+
+        simulate(with_server(), test, tmp_path, connect=lambda: remote)
+
+    def test_a_search_of_the_tree_before_that_fails_says_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        session = FakeSession()
+        searches, fails = threading.Event(), threading.Event()
+
+        def search_(query: str, limit: int = 5) -> list[Match]:
+            searches.set()
+            assert fails.wait(5)
+            raise RuntimeError("no daemon")
+
+        session.search = search_  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.search_view
+            older = asyncio.create_task(view.search_now("alpha"))
+            await until(searches.is_set)
+            # Another tree opens meanwhile, as open_tree() tells the view.
+            view.forget(tree=True)
+            window.show_found("Opening")
+            fails.set()
+            await older
+            await user.should_see("No results.", marker="no-results")
+            assert window.status.text == "Opening"
+
+        simulate(session, test, tmp_path)
 
 
 class TestTheEmptyQuery:

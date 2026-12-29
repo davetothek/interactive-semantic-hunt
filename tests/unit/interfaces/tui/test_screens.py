@@ -6,12 +6,15 @@ that file wins over it, so the screen names the source and writes nothing.
 """
 
 import asyncio
+import html
+import re
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from textual import events
 from textual.app import App, ComposeResult
+from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 
@@ -548,3 +551,90 @@ class TestKeysThatComeTogether:
 
     def test_a_key_after_the_end_of_the_window_does_nothing(self) -> None:
         assert self.after(self.places([]), "q", "ctrl+q", "a")[0]
+
+
+def drawn_text(app: App) -> str:
+    """Return the text of the whole terminal, with the screen behind a box."""
+    svg = app.export_screenshot()
+    return html.unescape(re.sub(r"<[^>]+>", "", svg)).replace("\xa0", " ")
+
+
+class TestTheScreenBehindABox:
+    """The rule of the window for each screen drew the veil with no alpha.
+
+    F1, F2, and each list then stood on a blank terminal.
+    """
+
+    @pytest.mark.parametrize("theme", ["ish-ink", "ish-paper", "textual-dark"])
+    @pytest.mark.parametrize("key", ["f1", "f2"])
+    def test_a_veil_dims_the_window(self, theme: str, key: str) -> None:
+        async def body() -> None:
+            app = IshApp(FakeSession(), Path("/tree"), theme=theme)
+            async with app.run_test(size=(100, 30)) as pilot:
+                await _ready(app, pilot)
+                assert "alpha" in drawn_text(app)
+                await pilot.press(key)
+                await pilot.pause()
+                assert isinstance(app.screen, ModalScreen)
+                assert app.screen.styles.background.a == pytest.approx(0.6)
+                assert "alpha" in drawn_text(app)
+
+        run(body())
+
+    @pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light"])
+    @pytest.mark.parametrize("key", ["f1", "f2"])
+    def test_a_theme_of_the_terminal_dims_the_text_of_the_window(
+        self, theme: str, key: str
+    ) -> None:
+        """A color of the terminal has no value that a veil can mix."""
+
+        async def body() -> None:
+            app = IshApp(FakeSession(), Path("/tree"), theme=theme)
+            async with app.run_test(size=(100, 30)) as pilot:
+                await _ready(app, pilot)
+                window = app.screen
+                assert not window.rich_style.dim
+                await pilot.press(key)
+                await pilot.pause()
+                assert app.screen.styles.background.a == 0
+                assert "alpha" in drawn_text(app)
+                assert window.query_one("#results-list").rich_style.dim
+                assert not app.screen.query_one(Vertical).rich_style.dim
+                await pilot.press("escape")
+                await pilot.pause()
+                assert not window.query_one("#results-list").rich_style.dim
+
+        run(body())
+
+    def test_the_question_of_a_list_shows_the_list_behind_it(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session(), theme="ish-ink")
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                # More chats than the box of the question covers.
+                kept = [
+                    StoredChat(str(n), "/tree", 0, 0, title=f"Chat number {n}")
+                    for n in range(12)
+                ]
+
+                async def none(_chat: StoredChat) -> None:
+                    """Do nothing with a chat."""
+
+                await app.push_screen(
+                    ChatsScreen(
+                        lambda: kept,
+                        line=lambda chat: chat.name,
+                        pin=lambda chat: chat,
+                        delete=none,
+                        opened=none,
+                        warning="",
+                    )
+                )
+                await pilot.pause()
+                assert "Chat number 0" in drawn_text(app)
+                await app.push_screen(ConfirmScreen("Delete a chat", "Sure?"))
+                await pilot.pause()
+                shown = drawn_text(app)
+                assert "Sure?" in shown and "Chat number 0" in shown
+
+        run(body())

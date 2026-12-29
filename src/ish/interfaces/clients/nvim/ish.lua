@@ -1016,6 +1016,11 @@ local function watch(server, path)
       return finish(false)
     end
     server.status(path, function(state)
+      -- An answer can arrive after the end of the watch. No later answer
+      -- would take away what it shows.
+      if timer:is_closing() then
+        return
+      end
       if state.refreshing then
         told = true
         show(state.refreshing)
@@ -1066,7 +1071,7 @@ function M.search(opts)
 
   -- Choose this tree, the server, or both, before the picker opens. With
   -- no index and no server, the choice asks before it builds an index.
-  server.choose(opts.cwd, opts.source, function(choice)
+  server.choose_aloud(opts.cwd, opts.source, function(choice)
     if not choice then
       return
     end
@@ -1164,6 +1169,17 @@ local function write_note(write_line, note)
   write_line(clean(note) .. SEP .. 'note')
 end
 
+-- Write why a search shows no result: each of *notes*, or with none, that
+-- nothing matches *text*. An empty list looks like a search that did not run.
+local function write_nothing(write_line, text, notes)
+  if #notes == 0 then
+    notes = { 'No results for ' .. text }
+  end
+  for _, note in ipairs(notes) do
+    write_note(write_line, note)
+  end
+end
+
 -- Run ish itself, for when the server cannot be reached, in the folder
 -- of the search with an argument list. Lay the lines out on the main
 -- loop, where a row can use the functions of the editor. A run that
@@ -1185,9 +1201,10 @@ local function run_ish(text, opts, paint, write_line, write)
     end
     local rows = rows_of(lines, {}, {}, paint, { relative = true })
     vim.tbl_map(write_line, rows)
-    if #rows == 0 and result.code ~= 0 then
+    if #rows == 0 then
       local said = vim.trim(result.stderr or '')
-      write_note(write_line, said ~= '' and said:match('[^\n]*$') or ('ish stopped with code %d'):format(result.code))
+      write_nothing(write_line, text, result.code ~= 0
+        and { said ~= '' and said:match('[^\n]*$') or ('ish stopped with code %d'):format(result.code) } or {})
     end
     write(nil)
   end))
@@ -1233,12 +1250,8 @@ function M._pick(server, choice, opts)
         tell(notes)
         local rows = rows_of(lines, listed, far, paint, { query = text, words = words })
         vim.tbl_map(write_line, rows)
-        -- With no result, the picker shows why: a tree that reaches no
-        -- index, rather than a list that looks like no match.
         if #rows == 0 then
-          for _, note in ipairs(notes) do
-            write_note(write_line, note)
-          end
+          write_nothing(write_line, text, notes)
         end
         write(nil)
       end)
@@ -1266,11 +1279,13 @@ function M._pick(server, choice, opts)
         vim.env.NVIM_ISH_HEADER = nil
       end,
     },
-    fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1' },
+    -- Several rows can be marked, and Enter sends them to the quickfix list.
+    fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1', ['--multi'] = true },
     -- Tab finishes a filter word the way a shell does, and names the
     -- choices when it cannot finish one. The values are not guessable:
     -- `lang:` takes a parser name or an alias, `under:` takes a path.
-    keymap = { fzf = { ['tab'] = complete_bind() } },
+    -- With Tab taken, shift-Tab marks a row and goes to the next one.
+    keymap = { fzf = { ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down' } },
   })
 end
 

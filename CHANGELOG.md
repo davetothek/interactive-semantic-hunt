@@ -8,8 +8,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In Neovim, `ctrl+c` in the window of an answer stops an answer that you wait for. `q`
+  closes the window.
+
 ### Changed
 
+- The window draws the dark mode of the scheme `gruvbox` in its hard background
+  everywhere: the page, the chat, the preview, and each card. A line divides them. The
+  open chat in the list, the fields, and a block of code in an answer are one step
+  lighter.
+- `ish` starts faster. `ish --version` takes less than half the time, and a search
+  or `ish list` about 40 ms less. A command loads a parser, a language model, or the
+  picker only when it uses one.
 - The picker and the chat of the terminal start in the colors of ish: `ish-ink` on a
   dark terminal and `ish-paper` on a light one. They keep `ansi-dark` or `ansi-light`,
   the colors of the terminal, when the terminal does not name its background, when it
@@ -19,6 +31,53 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the terminal, alt+Enter works in every terminal that sends it as Escape and
+  Enter, and in tmux. In the chat it writes a new line, and in the picker it asks
+  about the query. Before, it read as Enter there, so the chat sent a question that
+  was not ready. The guide names the settings of tmux for Shift+Enter.
+- In Neovim, a result that you open, and a source that `gf` opens from an answer, shows
+  from its first line, a few lines below the top of the window. The first line stood at
+  the bottom of the window, with the rest of the result below it.
+- In Neovim, an answer that you close stops its `ish ask`, and so does the end of Neovim.
+  The command ran on, and its model with it.
+- In Neovim, a search and a question say why they do nothing after you said no to an
+  index: `ish: this tree has no index. :Ish index builds one.`
+- In Neovim, a search with no result says `No results for QUERY` in the list. A search
+  whose process ended says that it got no answer.
+- In Neovim, `:Ish search`, `:Ish ask`, and `:Ish ask!` work again after the `ish-mcp`
+  process hung or ended. The client starts it again after 10 seconds with no answer, and
+  says so when that does not help. A process that ended while the client asked about the
+  index no longer leads to the offer to build one. When the process names its fault, such
+  as a config file that does not parse, the client shows it.
+- In Neovim, `:Ish search` and `:Ish ask` say that they look for an index when that takes
+  a moment. A second press while you wait opens no second window and asks no second
+  question of the model.
+- In Neovim, the bar of a refresh leaves the statusline when the refresh ends. A late
+  answer about the index could put it back until the next refresh.
+- In Neovim, you can mark several results in the list, with `shift-Tab` or `alt-a`, and
+  `Enter` sends them to the quickfix list. The list took no mark.
+- In the picker and the chat of the terminal, the window shows dimmed behind the keys on
+  F1, the settings on F2, and each list. Before, the terminal went blank behind them.
+  Under `ansi-dark` and `ansi-light`, the text of the window goes dim, and its borders
+  and its marked row keep their colors.
+- `ish gui --browser` ends with one line when you press `ctrl+c` twice. The second press
+  wrote a traceback of the web server.
+- In the window, a search that fails clears the results of the query before, and says
+  why it failed in their place. A half-typed `under:` still keeps the results, now also
+  on the side of the server.
+- In the window and in the picker, a search says so when the index holds vectors of
+  another width than the model gives. Before, nothing showed. The picker ends with the
+  error, as for each other failure of a search on this machine.
+- In the picker, a half-typed `under:` shows no error of the server.
+- In the window, no empty strip stands above the views, and the status line no longer
+  covers the end of a view.
+- In view Trees of the window, a long message in the Daemon card wraps inside the card. It
+  ran into the card beside it.
+- In the window, the question field has the focus after a click on Chat, also while Chat
+  shows, after a click on a kept chat or on New chat, after `ctrl+n`, and after
+  `alt+Enter` in Search.
+- In the window, Read file shows a file of up to 2,000 lines whole, and scrolls to the
+  result. It left out each line more than 200 lines above the result.
 - A chat that you open from the picker of the terminal keeps the theme of the picker, also
   one that you chose with `ctrl+t` a moment before.
 

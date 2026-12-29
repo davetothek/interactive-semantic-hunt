@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
-from ish.application.answer import FOLLOWING, Answer, AnswerStep
 from ish.application.division import IndexLeft
 from ish.application.ports.daemon import NoDaemon
 from ish.application.ports.vector_store import (
@@ -28,7 +27,6 @@ from ish.application.ports.vector_store import (
 from ish.application.refresh import NotRefreshed, told
 from ish.domain.chunk import Chunk
 from ish.interfaces.busy import ProgressLine, Ticker
-from ish.interfaces.cli import actions
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
 from ish.interfaces.format import (
     CreditOf,
@@ -45,7 +43,6 @@ from ish.interfaces.format import (
     source_list,
 )
 from ish.interfaces.log import resolve_color, setup_logging
-from ish.interfaces.places import Carried, Opened, Refresh, in_turn
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.api import Ish
 from ish.interfaces.python.session import Session
@@ -53,7 +50,11 @@ from ish.interfaces.threads import cap_blas_threads
 from ish.settings import CONFIG_OPTION, Settings
 
 if TYPE_CHECKING:
+    # For the type checker alone. A search loads no code of an answer, of a
+    # chat, or of the picker.
+    from ish.application.answer import Answer, AnswerStep
     from ish.application.files import Files
+    from ish.interfaces.places import Carried, Opened
     from ish.interfaces.stream import StreamedAnswer
 
 log = logging.getLogger("ish.cli")
@@ -236,6 +237,8 @@ def _run_ask(args: CliArgs) -> int:
             ),
             copy=args.copy,
         )
+    from ish.interfaces.cli import actions
+
     cap_blas_threads()
     ticker = Ticker()
     with _one_read(args) as ish:
@@ -297,7 +300,7 @@ def answered(
     under: str = "",
     type: Sequence[str] = (),
     label: Sequence[str] = (),
-) -> tuple[Answer, str, SourceList | None]:
+) -> "tuple[Answer, str, SourceList | None]":
     """Answer *question* on *session*: the answer, its Markdown, and its sources.
 
     ``ish ask`` and ``ish remote ask`` both answer here. Show each step
@@ -344,7 +347,7 @@ def answered(
 
 
 def answer_markdown(
-    session: Session, question: str, answer: Answer, *, brief: bool
+    session: Session, question: str, answer: "Answer", *, brief: bool
 ) -> tuple[str, list[Chunk]]:
     """Return the Markdown that a pipe gets of *answer*, and its sources by number.
 
@@ -423,7 +426,7 @@ def after_answer(
     settings: Settings,
     session: Session,
     question: str,
-    answer: Answer,
+    answer: "Answer",
     *,
     brief: bool,
     copy: bool,
@@ -442,6 +445,7 @@ def after_answer(
     only when the store holds the answer.
     """
     from ish.interfaces import chat_log
+    from ish.interfaces.cli import actions
 
     kept = chat_log.keep_answer(session, question, answer, brief=brief)
     waits = actions.offered(settings, brief=brief)
@@ -571,8 +575,10 @@ def show_answer(
     sys.stderr.write(f"\n{usage}\n")
 
 
-def report_step(ticker: Ticker, step: AnswerStep) -> None:
+def report_step(ticker: Ticker, step: "AnswerStep") -> None:
     """Show *step* on the busy line, and leave a follow-up search standing."""
+    from ish.application.answer import FOLLOWING
+
     if step.stage == FOLLOWING:
         ticker.note(str(step))
     ticker.show(str(step))
@@ -615,6 +621,7 @@ def _run_tui(args: CliArgs) -> int:
     from ish.interfaces import updates
     from ish.interfaces.cli import opening
     from ish.interfaces.cli.terminal import tui_theme
+    from ish.interfaces.places import Opened, Refresh, in_turn
     from ish.interfaces.tui.app import AskThis, IshApp
 
     _sync_terminal_size()
@@ -625,7 +632,7 @@ def _run_tui(args: CliArgs) -> int:
     first = Opened(session, refresh=Refresh(session))
     places = opening.places(first, args.settings, args.overrides, chat=False)
 
-    def one(carried: Carried) -> Any:
+    def one(carried: "Carried") -> Any:
         """Run the picker on the place that shows."""
         nonlocal theme
         now = places.shown
@@ -684,7 +691,7 @@ def _run_tui(args: CliArgs) -> int:
     )
 
 
-def _root_of(now: Opened, first: Opened, args: CliArgs) -> Path:
+def _root_of(now: "Opened", first: "Opened", args: CliArgs) -> Path:
     """Return the path that the picker names for *now*.
 
     The place the line started on keeps the path of the line. A server
@@ -695,7 +702,7 @@ def _root_of(now: Opened, first: Opened, args: CliArgs) -> Path:
     return Path.cwd() if now.place.host is not None else now.place.path
 
 
-def _print_selection(chunk: Chunk, now: Opened) -> int:
+def _print_selection(chunk: Chunk, now: "Opened") -> int:
     """Print where *chunk*, the result that the person picked in *now*, opens.
 
     A path of a server names no file here, so print the copy that
@@ -789,6 +796,7 @@ def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -
     only the sources beside such a tree answer.
     """
     from ish.interfaces.cli import chat, opening
+    from ish.interfaces.places import Opened, Refresh
 
     cap_blas_threads()
     settings, narrowing = opening.for_chat_of_a_tree(args.settings)

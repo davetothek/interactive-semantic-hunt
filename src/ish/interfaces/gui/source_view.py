@@ -133,16 +133,15 @@ def part_of(text: str, first: int, last: int) -> Part:
     """Return the part of *text* to draw for a result on lines *first* to *last*.
 
     Keep the whole text when it is within the bounds. Otherwise keep at
-    most ``MAX_LINES`` lines and ``MAX_CHARS`` characters, from
-    ``CONTEXT_LINES`` above the result. Cut each line at
-    ``MAX_LINE_CHARS``.
+    most ``MAX_LINES`` lines, from ``CONTEXT_LINES`` above the result, and
+    at most ``MAX_CHARS`` characters. Cut each line at ``MAX_LINE_CHARS``.
     """
     if not text:
         return Part("", 1, 0, 0)
     # One pass at the speed of C, so a text of megabytes costs no list.
     total = text.count("\n") + (0 if text.endswith("\n") else 1)
     first = min(max(first, 1), total)
-    start = max(1, first - CONTEXT_LINES)
+    start = 1 if total <= MAX_LINES else max(1, first - CONTEXT_LINES)
     end = min(total, start + MAX_LINES - 1)
     lines = split_lines(lines_of(text, start, end) or "")
     kept = []

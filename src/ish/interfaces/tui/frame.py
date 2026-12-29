@@ -56,7 +56,7 @@ from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.results import LongLines
 from ish.interfaces.signals import exit_on_signal, terminated_as_interrupt
 from ish.interfaces.tui.cursor import with_beam
-from ish.interfaces.tui.keymap import Modes
+from ish.interfaces.tui.keymap import Modes, name_alt_enter
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import (
     ENDS,
@@ -86,11 +86,12 @@ WIDE = 120
 # its border, and the key bar.
 FRAME_ROWS = 5
 
-# The style of a box, a field, the status line, and the key bar.
+# The style of a box, a field, the status line, and the key bar. The rule
+# of Screen also reaches each box over the window, and it wins over the style
+# of the box. So it sets no background, which would hide the window.
 FRAME_CSS = """
 Screen {
     layout: vertical;
-    background: $background;
 }
 /* A theme of Textual selects with a half-clear tint, on which a color of
    code can vanish. Draw a selected text in one color. An ANSI theme has a
@@ -479,6 +480,11 @@ class Framed[R](App[R]):
     # fzf-style "previous result" key and adds nothing here.
     ENABLE_COMMAND_PALETTE = False
 
+    # The class that Textual styles a window behind a box by. Under an ANSI
+    # theme it draws the text of the window dim, because a veil cannot mix a
+    # color of the terminal.
+    SUSPENDED_SCREEN_CLASS = "-screen-suspended"
+
     BINDINGS: ClassVar = [
         # Textual keeps its own theme switcher on the command palette,
         # which these windows turn off. Without a key here there is no
@@ -550,6 +556,7 @@ class Framed[R](App[R]):
         alone. *carried* is what the window before this one gives it.
         """
         super().__init__()
+        name_alt_enter()
         register_themes(self)
         self._settings = settings
         # The settings that hold the keymap options, which F2 changes.

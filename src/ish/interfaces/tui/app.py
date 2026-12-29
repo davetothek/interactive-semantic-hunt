@@ -19,7 +19,7 @@ from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ish import programs
-from ish.application.filters import parse_query
+from ish.application.filters import parse_query, refused
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import Around, shown_around
 from ish.application.progress import Progress
@@ -205,8 +205,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         # focus, so the binding takes priority and the key means this.
         Binding("tab", "complete", "Complete", priority=True),
         # Priority, so the key asks in the normal mode and from the field.
-        # Ctrl+l is one byte in every terminal. Alt+enter reaches the
-        # picker as itself only from a terminal with the kitty protocol.
+        # Ctrl+l is one byte in every terminal. A desktop can keep
+        # alt+enter for itself, so the picker names ctrl+l first.
         Binding("ctrl+l", "ask", "Ask", priority=True),
         Binding("alt+enter", "ask", "Ask", priority=True),
     ]
@@ -873,6 +873,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             self._show_count("")
             self._say(self._type_to_search())
             return
+        if refused(used):
+            # A half-typed filter is not an error to report.
+            if self._server:
+                self._show_count("")
+            return
         if self._server:
             self._show_count(f"searching {self.place.name}…")
 
@@ -888,9 +893,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             started = time.perf_counter()
             results = await self._off_loop(self._search_if_current, mine, query)
         except ValueError:
-            # A half-typed expression is not an error to report.
-            if self._server:
-                self._show_count("")
+            # A server names each of its failures with an error of its own.
+            if not self._server:
+                raise
+            self._show_count("")
             return
         except Exception as exc:
             if not self._server:

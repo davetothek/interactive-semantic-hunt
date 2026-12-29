@@ -154,6 +154,7 @@ from ish.interfaces.places import (
 )
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
+from ish.interfaces.refresher import load_readers
 from ish.interfaces.results import whole_marks
 from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
@@ -281,7 +282,7 @@ CHAT_KEYS = (
     ("tab, enter", "take the marked command, or its value"),
     (LARGE_KEY, LARGE_HELP),
     ("\\ then enter", "a new line in the question, in every terminal"),
-    ("shift+enter", "the same, as alt+enter, where the terminal sends them"),
+    ("alt+enter", "the same; shift+enter too, where the terminal sends it"),
     ("tab", "move between the question and the sources"),
     ("ctrl+j, ctrl+k", "mark the next or the previous source"),
     ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
@@ -741,6 +742,8 @@ class ChatApp(Framed[Switch | None]):
                 on_model_error=self._model_failed,
                 name="ish-refresh",
             )
+        else:
+            load_readers()
         if self._resumed is not None:
             await self.go_on(self._resumed)
         if self._question and self._refresher is None:

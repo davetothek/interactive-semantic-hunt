@@ -190,11 +190,21 @@ export function facetsHtml(listing: readonly Entry[], facet: string, note: strin
 export interface Notice {
   text: string;
   level: "info" | "warn" | "error";
+  /** Whether the notice holds the button that installs ish. */
+  install?: boolean;
 }
+
+/** The label of each button that opens the dialog of the install. */
+export const INSTALL = "Install ish";
 
 export function noticesHtml(notices: readonly Notice[]): string {
   return notices
-    .map((notice) => `<div class="notice ${notice.level}">${escapeHtml(notice.text)}</div>`)
+    .map((notice) => {
+      const button = notice.install
+        ? `<button type="button" class="install" data-action="install">${INSTALL}</button>`
+        : "";
+      return `<div class="notice ${notice.level}">${escapeHtml(notice.text)}${button}</div>`;
+    })
     .join("");
 }
 
@@ -418,6 +428,11 @@ export function searchPage(nonce: string): string {
     overflow-wrap: anywhere; }
   .notice.warn { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
   .notice.error { color: var(--vscode-errorForeground); }
+  .install { display: block; margin-top: 8px; padding: 4px 12px; border-radius: 7px; cursor: pointer;
+    font: inherit; font-weight: 500; color: var(--ish-on); background: var(--ish-accent);
+    border: 1px solid var(--vscode-contrastBorder, transparent); }
+  .install:hover { filter: brightness(1.1); }
+  .install:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   .group { display: flex; align-items: baseline; padding: 10px 16px 3px; font-family: var(--ish-mono);
     font-size: 12px; white-space: nowrap; min-width: 0; }
   .folder { color: var(--ish-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0;
@@ -712,6 +727,9 @@ ${PAGE_KEYS_SCRIPT}
   facets.addEventListener("click", (event) => {
     const button = event.target.closest("[data-facet]");
     if (button !== null) { vscode.postMessage({ type: "facet", name: button.dataset.facet }); }
+  });
+  byId("notices").addEventListener("click", (event) => {
+    if (event.target.closest("[data-action]") !== null) { vscode.postMessage({ type: "install" }); }
   });
   byId("switch").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
