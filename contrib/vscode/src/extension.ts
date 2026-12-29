@@ -1303,8 +1303,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // The side is one setting. When it changes, by a menu, a command, or the
   // settings, each place that shows it reads it again: the status bar item,
-  // the Chat view, and the picker. A chat stays with its side, so the next
-  // question starts a new chat.
+  // the Chat view, and the picker. A chat stays with its side.
   const sideWatch = new SideWatch(
     () => settings().source,
     () => {
@@ -1323,8 +1322,7 @@ export function activate(context: vscode.ExtensionContext): void {
           }
           status.follow(root);
         }
-        chatView.newChat(false);
-        chatView.refresh();
+        chatView.sideChanged();
         status.update();
         await tellEach([() => searchView.sideChanged(), () => active?.resync()], (error) =>
           output.appendLine(`Cannot follow the change of the side: ${error}`),

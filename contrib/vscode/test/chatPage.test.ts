@@ -56,6 +56,7 @@ function started() {
   const window = new Map<string, (event: unknown) => void>();
   const sent: Array<Record<string, unknown>> = [];
   const bodyClasses = new Set<string>();
+  const timers: Array<{ run: () => void; after: number }> = [];
   const doc = {
     activeElement: null as unknown,
     getElementById: (id: string) => {
@@ -77,6 +78,8 @@ function started() {
       postMessage: (message: Record<string, unknown>) => sent.push(JSON.parse(JSON.stringify(message))),
     }),
     document: doc,
+    setTimeout: (run: () => void, after: number) => timers.push({ run, after }),
+    clearTimeout: (id?: number) => void (id !== undefined && delete timers[id - 1]),
     window: { addEventListener: (name: string, listener: (event: unknown) => void) => window.set(name, listener) },
   });
   const question = elements.get("question") as Element;
@@ -100,7 +103,7 @@ function started() {
     }
     return elements.get(id) as Element;
   };
-  return { element: byId, doc, bodyClasses, question, slash, sent, type, press, reply, slashMouse, window };
+  return { element: byId, doc, bodyClasses, question, slash, sent, type, press, reply, slashMouse, window, timers };
 }
 
 test("Tab on a filter word asks the server to finish it, and keeps the focus in the box", () => {
@@ -384,4 +387,106 @@ test("Tab finishes a filter word at the start of a line, and keeps the lines aro
   page.reply({ type: "completed", text: "why\ntype:co", completion: { text: "why\ntype:co", candidates: ["code", "config"] } });
   page.press("Enter");
   assert.equal(page.question.value, "why\ntype:code \nmore");
+});
+
+/** The page while an answer runs. */
+function answering() {
+  const page = started();
+  page.reply({ type: "turns", html: "", busy: true });
+  return page;
+}
+
+test("Enter with a follow-up while an answer runs keeps the text and the answer, and says to wait", () => {
+  const page = answering();
+  page.type("and then?");
+  assert.equal(page.press("Enter").defaultPrevented, true);
+  assert.deepEqual(page.sent, [{ type: "ready" }]);
+  assert.equal(page.question.value, "and then?");
+  assert.equal(page.element("notice").textContent, "Wait for the reply to finish.");
+  // The reply takes the line away, and Enter then asks the follow-up.
+  page.reply({ type: "turns", html: "", busy: false });
+  assert.equal(page.element("notice").textContent, "");
+  page.press("Enter");
+  assert.deepEqual(page.sent.at(-1), { type: "ask", text: "and then?", editing: false });
+});
+
+test("the Stop button stops the answer with a follow-up in the field, and Enter in an empty field does", () => {
+  const page = answering();
+  page.type("and then?");
+  page.element("ask").listeners.get("submit")?.({ preventDefault: () => undefined });
+  assert.deepEqual(page.sent, [{ type: "ready" }, { type: "stop" }]);
+  assert.equal(page.question.value, "and then?");
+  page.type("");
+  page.press("Enter");
+  assert.deepEqual(page.sent.at(-1), { type: "stop" });
+  assert.equal(page.sent.length, 3);
+});
+
+/** The page with *height* pixels of turns in a pane of 400, whose last question is at *asked*. */
+function scrolling(height: number, asked: number, at: number) {
+  const page = started();
+  let top = at;
+  const turns = Object.defineProperty(
+    Object.assign(page.element("turns"), { scrollHeight: height, clientHeight: 400 }),
+    "scrollTop",
+    // A browser stops at the end.
+    { get: () => top, set: (to: number) => void (top = Math.max(0, Math.min(to, turns.scrollHeight - 400))) },
+  ) as Element & { scrollHeight: number; clientHeight: number; scrollTop: number };
+  Object.assign(page.element("list"), { querySelectorAll: () => [{ offsetTop: 20 }, { offsetTop: asked }] });
+  /** Show the turns, which then take *next* pixels. */
+  const show = (next: number, data: Record<string, unknown>) => {
+    Object.defineProperty(page.element("list"), "innerHTML", {
+      configurable: true,
+      get: () => "",
+      set: () => void (turns.scrollHeight = next),
+    });
+    page.reply({ type: "turns", html: "", ...data });
+  };
+  return { ...page, turns, show };
+}
+
+test("a long reply shows from its question, and stays there as the view is drawn again", () => {
+  const { turns, show } = scrolling(500, 460, 100);
+  show(1500, { scroll: "reply" });
+  assert.equal(turns.scrollTop, 452);
+  show(1500, {});
+  assert.equal(turns.scrollTop, 452);
+});
+
+test("a reply a little longer than the pane keeps its question in view as the view is drawn again", () => {
+  const { turns, show } = scrolling(500, 460, 100);
+  show(880, { scroll: "reply" });
+  assert.equal(turns.scrollTop, 452);
+  show(880, {});
+  assert.equal(turns.scrollTop, 452);
+});
+
+test("a short reply shows whole", () => {
+  const { turns, show } = scrolling(500, 460, 100);
+  show(700, { scroll: "reply" });
+  assert.equal(turns.scrollTop, 300);
+});
+
+test("a reply leaves a person who scrolled where they are, and a question shows the end", () => {
+  const { turns, show } = scrolling(900, 860, 100);
+  show(1500, { scroll: "reply" });
+  assert.equal(turns.scrollTop, 100);
+  show(1600, { scroll: "end" });
+  assert.equal(turns.scrollTop, 1200);
+});
+
+test("a short message shows over the turns for two seconds, and leaves the notice alone", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", notice: "Change the question." });
+  view.reply({ type: "toast", text: "Copied the answer" });
+  assert.equal(view.element("toast").textContent, "Copied the answer");
+  assert.equal(view.element("notice").textContent, "Change the question.");
+  // A second message starts the two seconds again.
+  view.reply({ type: "toast", text: "Copied the answer" });
+  const waiting = view.timers.filter((timer) => timer !== undefined);
+  assert.deepEqual(waiting.map((timer) => timer.after), [2000]);
+  waiting[0].run();
+  assert.equal(view.element("toast").textContent, "");
+  // The message takes no place in the layout.
+  assert.match(page("n"), /#toast \{ position: absolute;/);
 });

@@ -103,6 +103,12 @@ export interface ChatHost extends OpenHost {
   signIn(): void;
 }
 
+/**
+ * Where the page scrolls to: the end of the chat, or a reply that arrived.
+ * With neither, the turns stay where they are, or at their end.
+ */
+type Scroll = "end" | "reply";
+
 /** What a turn says when a person stopped its answer. */
 export const STOPPED = "Stopped. /retry asks it again.";
 
@@ -191,6 +197,11 @@ export class ChatView implements vscode.WebviewViewProvider {
    * that chat starts.
    */
   private carried: Pick<Conversation, "root" | "local" | "model" | "models"> | undefined;
+  /**
+   * The chat that stays in view after the person chose another side. A
+   * new chat that follows it asks the side chosen, and not that of this one.
+   */
+  private outlived: Conversation | undefined;
   /** The line under the turns: what a command set, or why it failed. */
   private notice: string | undefined;
   /** The text the box takes once the page is ready. */
@@ -272,7 +283,7 @@ export class ChatView implements vscode.WebviewViewProvider {
         if (this.large) {
           this.sendSize();
         }
-        this.show(true);
+        this.show("end");
         this.sendFill();
         this.sendFocus();
         return;
@@ -282,8 +293,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   /**
    * Leave the chat in view, so the next question starts a new one. With
    * *keep*, the new chat keeps the side and the model of the chat it
-   * follows, as `/new` of `ish chat` keeps them. A change of the side
-   * keeps neither, so the new chat asks where the person chose.
+   * follows, as `/new` of `ish chat` keeps them. After a change of the
+   * side it keeps neither, so it asks where the person chose.
    */
   newChat(keep = true): void {
     if (this.waiting()) {
@@ -291,7 +302,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     const left = this.book.current;
     // A second /new before a question keeps what the first one kept.
-    this.carried = keep
+    this.carried = keep && (left === undefined || left !== this.outlived)
       ? left !== undefined
         ? { root: left.root, local: left.local, model: left.model, models: left.models }
         : this.carried
@@ -480,7 +491,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     const open = this.book.find(entry.chat);
     if (open !== undefined) {
       this.book.open(open);
-      this.show(true);
+      this.show("end");
       void this.learn(open);
       return;
     }
@@ -510,7 +521,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       });
     }
     this.book.adopt(chat);
-    this.show(true);
+    this.show("end");
     void this.learn(chat);
   }
 
@@ -576,21 +587,46 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.show();
   }
 
-  /** Show the chat in view again, as after a change of the side. */
+  /** Show the chat in view again, and find the side of the next one again. */
   refresh(): void {
     this.upcoming = undefined;
     this.show();
   }
 
   /**
+   * Take a change of the side. A chat that has turns stays in view and
+   * asks its own side, which the chip above the box names. The next new
+   * chat asks the side that the person chose.
+   */
+  sideChanged(): void {
+    const chat = this.book.current;
+    if (chat === undefined || chat.turns.length === 0) {
+      this.newChat(false);
+    } else {
+      const mode = this.host.mode();
+      const same = mode === (chat.local ? "local" : "remote");
+      this.outlived = same ? undefined : chat;
+      this.notice = same
+        ? undefined
+        : `This chat goes on with ${nextSideName(mode, chat.local)}. ` +
+          `A new chat asks ${nextSideName(mode, undefined)}.`;
+    }
+    this.refresh();
+  }
+
+  /**
    * Ask *text* as a question, in the chat in view or a new one. The text
    * never reads as a command, so a query that starts with a slash is
-   * asked as it is.
+   * asked as it is. The text comes from a search, so after a change of
+   * the side it starts a chat on the side that the search reads.
    */
   async ask(text: string): Promise<void> {
     const line = text.trim();
     if (line === "" || this.waiting()) {
       return;
+    }
+    if (this.book.current !== undefined && this.book.current === this.outlived) {
+      this.newChat();
     }
     this.notice = undefined;
     await this.question(line);
@@ -652,7 +688,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     return this.book.current?.root ?? this.host.root();
   }
 
-  private show(scroll = false): void {
+  private show(scroll?: Scroll): void {
     this.host.moved?.();
     const chat = this.book.current;
     const folder = path.basename(chat?.root ?? this.host.root() ?? "");
@@ -929,7 +965,7 @@ export class ChatView implements vscode.WebviewViewProvider {
   ): Promise<void> {
     this.busy = true;
     this.stopping = false;
-    this.show(true);
+    this.show("end");
     try {
       const standing = await this.answer(chat, turn, args);
       if (restore !== undefined && standing === "again") {
@@ -964,7 +1000,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     } finally {
       this.busy = false;
       this.stopping = false;
-      this.show(true);
+      this.show("reply");
     }
   }
 
@@ -1194,7 +1230,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       return;
     }
     await vscode.env.clipboard.writeText(copyOf(turn.markdown, turn.cited));
-    this.say("The answer is on the clipboard.");
+    void this.view?.webview.postMessage({ type: "toast", text: "Copied the answer" });
   }
 
   /** Open every cited source of turn *index*. */

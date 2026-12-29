@@ -215,6 +215,23 @@ function drawn(id: string) {
   return { last, send: (message: Record<string, unknown>) => send(message) };
 }
 
+test("a change of the side in the settings keeps the chat in view", async () => {
+  const { last, send } = drawn("ish.chat");
+  await until("side", () => String(last("turns")?.chips).includes(">asks the server</a>"));
+  send({ type: "ask", text: "why does it reset?" });
+  await until("answer", () => last("turns")?.scroll === "reply");
+  const changed = { affectsConfiguration: (key: string) => key === "ish.source" };
+  try {
+    values.source = "local";
+    configured.forEach((listener) => listener(changed as never));
+    await until("line of the side", () => String(last("turns")?.notice).startsWith("This chat goes on with the server."));
+    assert.ok(String(last("turns")?.html).includes("why does it reset?"));
+  } finally {
+    values.source = "remote";
+    configured.forEach((listener) => listener(changed as never));
+  }
+});
+
 test("with ish missing, the dialog of the install opens once by itself, then from a button alone", async () => {
   const warned: Array<{ modal: boolean; buttons: unknown[] }> = [];
   const real = fake.window.showWarningMessage;

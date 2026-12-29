@@ -256,7 +256,13 @@ no step while an answer runs, so the line says what an answer does.
 When the answer is there, the line names each step that ran, such as
 `searched · read 10 chunks · wrote the answer`.
 
+While the answer runs, you can write the next question. `Enter` then keeps
+the text in the field and says `Wait for the reply to finish.` A long
+answer shows from its question, and a short one shows whole. When you
+scrolled away from the end, the view stays where you are.
+
 While the answer runs, the button of the text box is a Stop button.
+`Enter` in an empty field does the same.
 Stop ends the answer: the view stops the server of the chat, and the
 next question starts it again. The server stops the model of the
 answer, such as `claude`, before it ends, so a stopped answer costs
@@ -290,7 +296,8 @@ line, the start of its text, and Open. A click on a chip, or on Open,
 opens the file and marks the lines of the source. Under each reply:
 
 - `Open the 3 cited` opens each cited source.
-- `Copy` puts the reply on the clipboard, as Markdown.
+- `Copy` puts the reply on the clipboard, as Markdown. The view says
+  `Copied the answer` for two seconds.
 - `/retry` asks the last question again, with a new search.
 - A grey line gives the time, the model, the chunks read, and the cost.
 
@@ -307,7 +314,7 @@ keys, and press Tab or Enter:
 | `/model NAME` | answer the next questions with another model of the settings. `/model` alone names the model and the choices |
 | `/type`, `/label`, `/under` | narrow the next searches. Each alone clears its filter |
 | `/more` | write the full answer of a brief one |
-| `/new` | start a new chat, with the side, the model, and the filters of the last one |
+| `/new` | start a new chat, with the side, the model, and the filters of the last one. After a change of the side, it asks the side you chose, with the model of the settings |
 
 The view asks ish for the commands of a chat once for each server, and
 lists those of them that it runs, in the words of `ish chat`. An ish of
@@ -341,7 +348,9 @@ The buttons of the view title:
 
 The filters stay with the workspace. The side is the setting `ish.source`,
 for Search and for Chat. A chat stays with the tree and the side of its
-first question, so a change of the side starts a new chat. The view holds the chats of
+first question. A change of the side leaves a chat with a question in view, and the
+next new chat asks the side you chose. `Alt+Enter` in a search starts that
+new chat. The view holds the chats of
 a window in memory, so a reload of the window forgets them. ish keeps
 each chat on this machine, as `ish chat` does, unless `keep_chats` is
 off, and the history opens a kept chat again. When the server

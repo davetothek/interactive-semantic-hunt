@@ -10,7 +10,7 @@ import { test } from "node:test";
 import type { Conversation, Filters, Turn } from "../src/chat";
 import type { Mode } from "../src/source";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
-import { documents, FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
+import { clipboard, documents, FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
 import type { ChatCommand, ToolReply } from "../src/server";
 import { LISTED } from "./fake_commands";
 
@@ -1042,4 +1042,108 @@ test("the size of the field stays over a question and a new page, until a person
   send({ type: "large" });
   view.toggleLarge();
   assert.deepEqual(sizes(), [true, true, false, true]);
+});
+
+test("a question shows the end of the chat, and its reply shows from the question", async () => {
+  const host = new Host();
+  const { ask, posted } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  const turns = posted.filter((message) => message.type === "turns");
+  assert.equal(turns.filter((message) => message.busy === true).at(-1)?.scroll, "end");
+  assert.equal(turns.at(-1)?.scroll, "reply");
+});
+
+test("a copy says so in a short message, and sets no notice", async () => {
+  const host = new Host();
+  const { ask, send, posted } = open(host);
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  send({ type: "copy", turn: 0 });
+  await settle();
+  assert.match(String(clipboard.at(-1)), /It resets\./);
+  assert.deepEqual(posted.at(-1), { type: "toast", text: "Copied the answer" });
+  assert.equal(posted.filter((message) => message.type === "turns").at(-1)?.notice, "");
+});
+
+/** A chat on this machine with one answer, after the person chose the server. */
+async function chatThenServer() {
+  const host = new Host();
+  const opened = open(host);
+  host.answers.push(turnReply("It resets."));
+  await opened.ask("why?");
+  host.setting = "remote";
+  host.local = false;
+  host.found = false;
+  opened.view.sideChanged();
+  await settle();
+  return { host, ...opened };
+}
+
+test("a change of the side keeps a chat that has turns, on the side the view names", async () => {
+  const { host, chat, ask, posted } = await chatThenServer();
+  assert.equal(chat()?.turns.length, 1);
+  assert.equal(posted.at(-1)?.notice, "This chat goes on with this machine. A new chat asks the server.");
+  assert.ok(sideLine(posted).includes(">asks this machine</a>"));
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  assert.equal(host.callSides.at(-1), true);
+  assert.equal(chat()?.turns.length, 2);
+});
+
+test("a new chat after a change of the side asks the side that the person chose", async () => {
+  const { host, view, chat, ask, posted } = await chatThenServer();
+  view.newChat();
+  await settle();
+  assert.equal(chat(), undefined);
+  assert.ok(sideLine(posted).includes(">asks the server</a>"));
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  assert.equal(host.callSides.at(-1), false);
+});
+
+test("a query asked from a search after a change of the side never goes to the side left", async () => {
+  const host = new Host();
+  host.setting = "remote";
+  host.local = false;
+  host.found = false;
+  const { view, chat, ask, send } = open(host);
+  send({ type: "ready" });
+  await settle();
+  host.answers.push(turnReply("It resets."));
+  await ask("why?");
+  assert.equal(host.callSides.at(-1), false);
+  host.setting = "local";
+  host.local = true;
+  host.found = true;
+  view.sideChanged();
+  await settle();
+  host.answers.push(turnReply("Here."));
+  await view.ask("where?");
+  assert.equal(host.callSides.at(-1), true);
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["where?"]);
+});
+
+test("a change of the side back to that of the chat takes the line away, and /new keeps the side", async () => {
+  const { host, view, ask, posted } = await chatThenServer();
+  host.setting = "local";
+  view.sideChanged();
+  await settle();
+  assert.equal(posted.at(-1)?.notice, "");
+  await ask("/new");
+  assert.ok(sideLine(posted).includes(">asks this machine</a>"));
+});
+
+test("a change of the side with no chat in view shows the new side", async () => {
+  const host = new Host();
+  const { view, chat, send, posted } = open(host);
+  send({ type: "ready" });
+  await settle();
+  host.setting = "remote";
+  host.found = false;
+  view.sideChanged();
+  await settle();
+  assert.equal(chat(), undefined);
+  assert.equal(posted.at(-1)?.notice, "");
+  assert.ok(sideLine(posted).includes(">asks the server</a>"));
 });
