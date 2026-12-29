@@ -26,7 +26,7 @@ from typing import Any
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
 
-from ish.application.filters import FILTER_KEYS, parse_query
+from ish.application.filters import FILTER_KEYS, parse_query, refused
 from ish.domain.match import Match
 from ish.interfaces.format import credit_lines, display_path, symbol_of
 from ish.interfaces.gui.home import (
@@ -557,16 +557,16 @@ class SearchView:
             # The index is still opening and held nothing before. It
             # answers the query itself when it is ready.
             return
-        words, _typed = parse_query(query)
+        words, typed = parse_query(query)
+        if refused(typed):
+            # A half-typed filter is not an error to report.
+            return
         loop = asyncio.get_running_loop()
         began = time.perf_counter()
         try:
             found = await self._searcher.submit(
                 loop, self._find_if_current, generation, query, bool(words)
             )
-        except ValueError:
-            # A half-typed filter is not an error to report.
-            return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
             if generation != self._generation:

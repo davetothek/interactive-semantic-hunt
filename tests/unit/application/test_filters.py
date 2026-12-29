@@ -12,6 +12,7 @@ from ish.application.filters import (
     build_result_filter,
     parse_query,
     parse_under,
+    refused,
     under_path,
 )
 from ish.application.ports.vector_store import file_test
@@ -455,3 +456,22 @@ class TestTheTestOfAFile:
     def test_no_other_filter_judges_a_file(self, filters: Filters) -> None:
         """A type and a language belong to a chunk, so a store must walk."""
         assert file_test(build_result_filter(filters, hidden=("test",))) is None
+
+
+class TestRefused:
+    """One question for each front end that searches while a person types."""
+
+    @pytest.mark.parametrize("query", ["under:/*", "alpha under:a|b", "under:../x"])
+    def test_a_value_that_under_does_not_take_is_refused(self, query: str) -> None:
+        _text, typed = parse_query(query)
+        assert refused(typed)
+        with pytest.raises(ValueError, match="'under' option"):
+            build_result_filter(typed)
+
+    @pytest.mark.parametrize(
+        "query", ["", "alpha", "under:", "under:/src/", "lang:c type:doc label:x"]
+    )
+    def test_every_other_filter_is_taken(self, query: str) -> None:
+        _text, typed = parse_query(query)
+        assert not refused(typed)
+        build_result_filter(typed)

@@ -28,7 +28,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ish gui --browser` ends with one line when you press `ctrl+c` twice. The second press
   wrote a traceback of the web server.
 - In the window, a search that fails clears the results of the query before, and says
-  why it failed in their place.
+  why it failed in their place. A half-typed `under:` still keeps the results, now also
+  on the side of the server.
+- In the window and in the picker, a search says so when the index holds vectors of
+  another width than the model gives. Before, nothing showed. The picker ends with the
+  error, as for each other failure of a search on this machine.
+- In the picker, a half-typed `under:` shows no error of the server.
 - In the window, no empty strip stands above the views, and the status line no longer
   covers the end of a view.
 - In view Trees of the window, a long message in the Daemon card wraps inside the card. It

@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
 from nicegui import ui
 from nicegui.testing.user import User
 
@@ -790,6 +791,53 @@ class TestASearchThatFails:
             await user.should_not_see("The search failed", marker="no-results")
 
         simulate(session, test, tmp_path)
+
+    @pytest.mark.parametrize("server", [False, True])
+    def test_a_value_error_of_the_search_says_why(
+        self, tmp_path: Path, server: bool
+    ) -> None:
+        """An index of another model raises one, and it read as a half-typed filter."""
+        reason = "The index holds 384-dimension vectors but the query has 768."
+        session, remote = with_server(), FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(server)
+            view = window.search_view
+            shown = "remote" if server else "alpha"
+            await typed(window, shown, shown)
+
+            def broken(_query: str, _limit: int | None = None) -> list[Match]:
+                raise ValueError(reason)
+
+            reader: Any = remote if server else session
+            setattr(reader, "find" if server else "search", broken)
+            # A filter that reads well leaves the error to the search.
+            await view.search_now(f"{shown} under:/src/")
+            assert view.results == []
+            await user.should_see(f"The search failed: {reason}", marker="no-results")
+            await user.should_see(f"The search failed: {reason}", marker="status")
+
+        simulate(session, test, tmp_path, connect=lambda: remote)
+
+    def test_a_half_typed_filter_asks_the_server_nothing(self, tmp_path: Path) -> None:
+        """The refusal of the server took the place of the results."""
+        remote = FakeRemote()
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            with user:
+                window.set_remote(True)
+            view = window.search_view
+            await typed(window, "remote", "remote")
+            asked = list(remote.found)
+            await view.search_now("remote under:/*")
+            assert remote.found == asked
+            assert labels(window) == ["remote"]
+            assert "failed" not in window.status.text
+
+        simulate(with_server(), test, tmp_path, connect=lambda: remote)
 
     def test_a_search_of_the_tree_before_that_fails_says_nothing(
         self, tmp_path: Path
