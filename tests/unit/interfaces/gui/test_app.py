@@ -34,6 +34,7 @@ import uvicorn
 from nicegui import ui
 from nicegui.elements.query import QueryElement
 from nicegui.testing.user import User
+from nicegui.testing.user_interaction import UserInteraction
 from nicegui.testing.user_simulation import user_simulation
 
 from ish import bootstrap
@@ -75,7 +76,7 @@ from ish.interfaces import daemon_control as control
 from ish.interfaces import install as installs
 from ish.interfaces import setup as setups
 from ish.interfaces.copies import Opening
-from ish.interfaces.gui import app, chat, daemon, home, search, source_view, theme
+from ish.interfaces.gui import app, chat, daemon, home, keys, search, source_view, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui import trees as trees_module
 from ish.interfaces.gui.pill import Pill
@@ -415,6 +416,12 @@ async def opened_all() -> None:
 
     tasks = [t for t in background_tasks.running_tasks if t.get_name() == app.OPEN_TASK]
     await asyncio.gather(*tasks)
+
+
+def help_key(user: User, window: app.Window) -> None:
+    """Press F1, or ``?`` outside a text field, as the page reports it."""
+    layout = window.anchor.client.layout
+    UserInteraction(user, {layout}, None).trigger(keys.KEYS_EVENT)
 
 
 async def view_read() -> None:

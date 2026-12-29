@@ -253,6 +253,14 @@ ACCENT_RULES: dict[str, tuple[tuple[str, ...], float]] = {
     # The side read, raised on the pane of the switch.
     ".ish-side .q-btn.ish-on.ish-side-local": (("panel",), TEXT),
     ".ish-side .q-btn.ish-on.ish-side-server": (("panel",), TEXT),
+    # A key of the bar, on the status line and on the chip under the mouse.
+    ".ish-key": (("panel",), TEXT),
+    ".ish-remote .ish-key": (("panel",), TEXT),
+    ".ish-key-entry:is(:hover, :focus-visible) .ish-key": (("chip",), TEXT),
+    ".ish-remote .ish-key-entry:is(:hover, :focus-visible) .ish-key": (
+        ("chip",),
+        TEXT,
+    ),
     # "Search all" below the facets, on the page of the results.
     ".q-btn.ish-search-all": (("background",), TEXT),
     ".ish-remote .q-btn.ish-search-all": (("background",), TEXT),

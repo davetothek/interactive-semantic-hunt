@@ -25,8 +25,24 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In the chat of the terminal, PageUp and PageDown scroll the chat while the small
   question field has the focus.
 
+- In the window, the status line of Chat shows its keys, as the one of Search does. Each
+  entry of both bars is a button that does what the key does. A narrow window drops
+  whole entries and keeps `f1`.
+- In the window, `F1` shows the keys of the view on a card in Search, Chat, Trees, and
+  Settings, and so does `?` outside a text field. The keys stand in groups, and the
+  same keys, Esc, and a click outside close the card.
+- In the window, `ctrl+y` copies the place of the marked result, of the file in the
+  source view, or of the open source of Chat, as `path:line`. It works in the query and
+  in the question too. A text field with a selection keeps its `ctrl+y`.
+- In the window, a double click on a result opens it, as Enter does.
+- In the window, each icon has a tooltip with what it does and its key, and a name for
+  a screen reader.
+
 ### Changed
 
+- In the window, each copy says what it copied, such as `Copied chat.py:303`, for 2
+  seconds. An arrow key in the list of results moves the mark and no longer scrolls the
+  list away from it.
 - In Neovim, the list of results looks like the picker of the terminal. A row shows the
   kind, the name, `path:line`, and a score bar. The header names the state of the index,
   its chunks, the side, and the keys. The prompt is `ish❯`.

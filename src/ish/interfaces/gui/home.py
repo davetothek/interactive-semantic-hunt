@@ -307,8 +307,27 @@ class Home(Protocol):
         """Open the source where *found* says it opens, or say why it cannot."""
         ...
 
-    def copy(self, text: str, done: str) -> None:
-        """Put *text* on the clipboard and show *done*, or say why it could not."""
+    def copy(self, text: str, what: str) -> None:
+        """Put *text* on the clipboard and name it as *what*, or say why it cannot."""
+        ...
+
+    def copy_place(self, chunk: Chunk) -> None:
+        """Copy the place of *chunk* as ``path:line``, the way an editor reads it."""
+        ...
+
+    def toggle_keys(self, view: str = "") -> None:
+        """Show the card of the keys of *view*, or hide it.
+
+        With no *view*, take the view that shows.
+        """
+        ...
+
+    def refresh_keys(self) -> None:
+        """Show in each key bar the actions that can act now, and those alone."""
+        ...
+
+    def open_palette(self) -> None:
+        """Show the command palette."""
         ...
 
 
@@ -360,21 +379,6 @@ document.addEventListener("keydown", (event) => {{
 }}, true);
 </script>
 """
-
-
-def keys_dialog(keys: Sequence[tuple[Sequence[str], str]], note: str) -> None:
-    """Show each key of *keys* and what it does in a dialog, which Esc closes."""
-    with ui.dialog() as dialog, ui.card().classes("ish-keys").mark("key-overlay"):
-        ui.label("Keys").classes("text-lg font-medium")
-        with ui.grid(columns="auto 1fr").classes("items-center gap-x-4 gap-y-2"):
-            for caps, what in keys:
-                with ui.row().classes("no-wrap gap-1"):
-                    for cap in caps:
-                        ui.label(cap).classes("ish-kbd")
-                ui.label(what)
-        ui.label(note).classes("ish-muted text-xs")
-    dialog.on("hide", dialog.delete)
-    dialog.open()
 
 
 def labelled(element: Any, label: str) -> Any:

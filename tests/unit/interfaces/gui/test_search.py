@@ -27,6 +27,7 @@ from tests.unit.interfaces.gui.test_app import (
     Opened,
     chunk,
     every_chunk,
+    help_key,
     labels,
     opened_all,
     ready,
@@ -566,22 +567,25 @@ class TestKeys:
         simulate(FakeSession(), test, tmp_path)
 
     def test_the_shared_keys_come_first_in_the_order_of_the_vocabulary(self) -> None:
-        shown = [what for _caps, what in search.KEYS[:5]]
-        assert shown == ["open", "copy", "ask", "complete", "keys"]
-        assert search.KEYS[0][0] == ("Enter",)
-        assert search.KEYS[2][0] == ("alt+Enter",)
-        assert search.KEYS[4][0] == ("F1", "?")
+        assert [(str(action), key) for action, key in search.SHARED_KEYS.items()] == [
+            ("open", "Enter"),
+            ("copy", "ctrl+y"),
+            ("ask", "alt+Enter"),
+            ("complete", "Tab"),
+            ("keys", "F1"),
+        ]
 
     def test_f1_shows_the_keys_outside_and_inside_the_query(
         self, tmp_path: Path
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
-            press(user, "F1")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
             for dialog in list(user.find(ui.dialog).elements):
                 dialog.close()
-            user.find(marker="query").trigger("keydown.f1")
+            window.search_view.query.run_method("focus")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
 
         simulate(FakeSession(), test, tmp_path)
@@ -590,10 +594,10 @@ class TestKeys:
         async def test(user: User, window: app.Window) -> None:
             await every_chunk(window)
             view = window.search_view
-            press(user, "?")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
             press(user, "j")
-            press(user, "?")
+            help_key(user, window)
             assert view.selected == 0
             assert len(user.find(marker="key-overlay").elements) == 1
             for dialog in list(user.find(ui.dialog).elements):
@@ -705,10 +709,16 @@ class TestKeys:
     def test_a_question_mark_shows_every_key(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            press(user, "?")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
-            for _caps, what in search.KEYS[search.BAR_KEYS :]:
-                await user.should_see(what, marker="key-overlay")
+            shown = {
+                label.text
+                for label in window.key_card.dialog.descendants()
+                if isinstance(label, ui.label)
+            }
+            for rows in search.KEYS.values():
+                for caps, what in rows:
+                    assert {*caps, what} <= shown
             for dialog in list(user.find(ui.dialog).elements):
                 dialog.close()
 
@@ -747,13 +757,18 @@ class TestKeys:
 
         simulate(FakeSession(), test, tmp_path, start=opened)
 
-    def test_the_key_bar_shows_with_search_alone(self, tmp_path: Path) -> None:
+    def test_each_key_bar_shows_with_its_view_alone(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert window.key_bar.visible
-            await user.should_see("preview", marker="keybar")
+
+            def shown() -> list[str]:
+                return [n for n, bar in window.key_bars.items() if bar.box.visible]
+
+            assert shown() == ["search"]
+            window.tabs.set_value("chat")
+            assert shown() == ["chat"]
             window.tabs.set_value("trees")
-            assert not window.key_bar.visible
+            assert shown() == []
 
         simulate(FakeSession(), test, tmp_path)
 

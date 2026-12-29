@@ -42,7 +42,7 @@ from ish.interfaces import install as installs
 from ish.interfaces import setup as setups
 from ish.interfaces.copies import OPENING, Opening
 from ish.interfaces.format import LEXERS, cut_left
-from ish.interfaces.gui import config, theme
+from ish.interfaces.gui import config, keys, theme
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.address import HOST, announce
 from ish.interfaces.gui.chat import LARGE_ICONS, PANEL_ACTIONS, ChatView
@@ -52,8 +52,18 @@ from ish.interfaces.gui.home import (
     SETTINGS,
     SETUP,
     View,
+    dialog_open,
 )
-from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action, Palette
+from ish.interfaces.gui.keys import tip
+from ish.interfaces.gui.palette import (
+    COMMANDS,
+    OPEN_HELP,
+    OPEN_KEY,
+    RECENT,
+    TREES,
+    Action,
+    Palette,
+)
 from ish.interfaces.gui.pill import UNREAD, Pill
 from ish.interfaces.gui.search import RECENT_QUERIES, SearchView
 from ish.interfaces.gui.settings import SettingsView
@@ -69,12 +79,17 @@ from ish.interfaces.places import (
     needs_login,
     short_path,
 )
+from ish.interfaces.plain import plain_line
 from ish.interfaces.python.session import Session, joined
 from ish.interfaces.results import LongLines, whole_marks
 from ish.interfaces.signals import hangup_terminates
 from ish.interfaces.vocabulary import (
+    HELP_LABELS,
     LARGE_KEY,
+    HelpGroup,
     Index,
+    Shared,
+    copied,
     index_words,
     name_of_server,
     sentence,
@@ -100,6 +115,22 @@ VIEWS = (
 )
 
 NAMES = tuple(name for name, _icon, _label in VIEWS)
+
+# What each place of the rail says on hover.
+VIEW_TIPS = {
+    "search": "Search the tree",
+    "chat": "Ask about the tree, or go on with a kept chat",
+    "trees": "Open, refresh, and watch a tree",
+}
+
+# The keys that work in every view, which end the card of the keys.
+EVERYWHERE: keys.Rows = (
+    ((OPEN_KEY,), OPEN_HELP),
+    (("F1", "?"), HELP_LABELS[Shared.KEYS]),
+)
+
+# How long a notice of a copy shows, in milliseconds.
+COPIED_MS = 2000
 
 # The views the window opens on: a place of the rail, or Settings.
 PLACES = (*NAMES, SETTINGS)
@@ -387,6 +418,13 @@ class Window:
         )
         self.settings_view = SettingsView(self)
         self.palette = Palette(self, self.palette_actions)
+        # The views with keys of their own, and the bar of each on the page.
+        self._keyed: dict[str, keys.KeyedView] = {
+            "search": self.search_view,
+            "chat": self.chat_view,
+        }
+        self.key_bars: dict[str, keys.KeyBar] = {}
+        self.key_card = keys.KeyCard()
         # Each view, in the order a change of tree or of side resets them.
         self._views: tuple[View, ...] = (
             self.trees_view,
@@ -406,6 +444,12 @@ class Window:
         # Every button and every notification takes its colors from roles.
         ui.button.default_props(theme.BUTTON_PROPS)
         ui.add_body_html(theme.NOTIFY_SCRIPT)
+        for script in (keys.HELP_SCRIPT, keys.COPY_SCRIPT, keys.FIT_SCRIPT):
+            ui.add_body_html(f"<script>{script}</script>")
+        ui.on(keys.KEYS_EVENT, self.toggle_keys)
+        ui.on(keys.COPY_EVENT, self._copy_shown)
+        # The bars of a page before this one are gone with it.
+        self.key_bars = {}
         self.settings_view.forget_fields()
         self.show_scheme(self.scheme)
         self.show_code_style(self.code_style)
@@ -431,26 +475,26 @@ class Window:
                     for name, icon, label in VIEWS:
                         tab = ui.tab(name, label=label, icon=icon)
                         tab.mark(f"view-{name}")
-                        if name == "chat":
-                            # The panel gives the question the focus only as
-                            # it shows, so a click while it shows does too.
-                            tab.on("click", self.chat_view.focus_question)
+                        tip(tab, VIEW_TIPS[name], name=label)
+                        # A panel gives its field the focus only as it shows,
+                        # so a click on the place that shows does too.
+                        tab.on("click", self.focus_field)
                 ui.space()
                 self.toggle = (
                     ui.button(
                         icon=theme.ICONS.get(self.mode, theme.ICONS["system"]),
                         on_click=self.cycle_mode,
                     )
-                    .props('flat round aria-label="Theme"')
-                    .tooltip("Theme: system, dark, light")
+                    .props("flat round")
                     .mark("theme")
                 )
+                tip(self.toggle, "Theme: system, dark, light", name="Theme")
                 self.gear = (
                     ui.button(icon="settings", on_click=self.open_settings)
-                    .props('flat round aria-label="Settings"')
-                    .tooltip("Settings")
+                    .props("flat round")
                     .mark("settings")
                 )
+                tip(self.gear, "Settings")
             with (
                 ui.tab_panels(self.tabs, value=SETUP if self.first_run else self.view)
                 .classes("grow h-full min-w-0")
@@ -468,12 +512,9 @@ class Window:
                     self.setup_view.build()
         with ui.footer().classes("ish-panel py-0 px-3 items-center no-wrap") as footer:
             self.footer = footer
-            (
-                ui.button(icon="menu", on_click=self.toggle_sidebar)
-                .props("flat dense round")
-                .tooltip("Show or hide the places")
-                .mark("sidebar")
-            )
+            menu = ui.button(icon="menu", on_click=self.toggle_sidebar)
+            menu.props("flat dense round").mark("sidebar")
+            tip(menu, "Show or hide the places")
             # The side the views read. Chat and Trees change it here, and
             # Search beside its query too.
             self.side_button = (
@@ -481,8 +522,7 @@ class Window:
                 .props("flat dense round")
                 .mark("remote")
             )
-            with self.side_button:
-                self.side_tip = ui.tooltip("")
+            self.side_tip = tip(self.side_button, "")
             # How fresh the index of the open tree is. A click opens Trees.
             self.fresh = (
                 ui.button(on_click=lambda: self.tabs.set_value("trees"))
@@ -506,7 +546,7 @@ class Window:
             # One line, cut with an ellipsis, and the whole text on hover.
             with (
                 ui.label(f"{sentence(index_words(Index.OPENING))}...")
-                .classes("ish-muted ish-line grow min-w-0")
+                .classes("ish-muted ish-line ish-status grow min-w-0")
                 .mark("status") as self.status
             ):
                 ui.tooltip().bind_text_from(self.status, "text")
@@ -517,8 +557,9 @@ class Window:
                 .mark("update")
             )
             self.update_button.set_visibility(False)
-            # The keys of Search, while Search shows.
-            self.key_bar = self.search_view.key_bar()
+            # The keys of a view, while that view shows.
+            for name, view in self._keyed.items():
+                self.key_bars[name] = keys.KeyBar(view.key_entries())
         self.palette.build()
         self._show_rail()
         self._show_remote()
@@ -876,8 +917,68 @@ class Window:
             return None
         return started, editor.opened_line(file, plan.words)
 
-    def copy(self, text: str, done: str) -> None:
-        """Put *text* on the clipboard and show *done*, or say why it could not.
+    # ------------------------------------------------------------------
+    # The keys and the copies
+    # ------------------------------------------------------------------
+
+    def toggle_keys(self, view: str = "") -> None:
+        """Show the card of the keys of *view*, or hide it.
+
+        With no *view*, take the view that shows. Another dialog keeps its
+        keys, and so does the Setup flow.
+        """
+        if self.key_card.shown:
+            self.key_card.close()
+            return
+        name = view or self.tabs.value
+        if name == SETUP or dialog_open(self.anchor.client):
+            return
+        keyed = self._keyed.get(name)
+        groups = dict(keyed.key_groups()) if keyed else {}
+        groups[HelpGroup.VIEW] = (*groups.get(HelpGroup.VIEW, ()), *EVERYWHERE)
+        # The button of a bar can hide, so draw in the slot that stays.
+        with self.anchor:
+            self.key_card.open(groups)
+
+    def refresh_keys(self) -> None:
+        """Show in each key bar the actions that can act now, and those alone."""
+        for bar in self.key_bars.values():
+            bar.refresh()
+
+    def open_palette(self) -> None:
+        """Show the command palette."""
+        self.palette.open()
+
+    def focus_field(self) -> None:
+        """Give the text field of the view that shows the focus, if it has one."""
+        view = self._keyed.get(self.tabs.value)
+        if view is not None:
+            view.focus_field()
+
+    def _copy_shown(self) -> None:
+        """Answer ``ctrl+y``: copy the place of the source that the person sees.
+
+        The source view covers the view behind it, so it comes first.
+        """
+        if self.source_view.shown:
+            self.source_view.copy_path()
+            return
+        view = self._keyed.get(self.tabs.value)
+        if view is not None and not dialog_open(self.anchor.client):
+            view.copy_path()
+
+    def copy_place(self, chunk: Chunk) -> None:
+        """Copy the place of *chunk* as ``path:line``, the way an editor reads it.
+
+        A paste can end in a terminal, so clean the name of the file.
+        """
+        line = chunk.start_line
+        self.copy(
+            plain_line(f"{chunk.path}:{line}"), plain_line(f"{chunk.path.name}:{line}")
+        )
+
+    def copy(self, text: str, what: str) -> None:
+        """Put *text* on the clipboard and name it as *what*, or say why it cannot.
 
         A tab of a browser copies through its page, because its clipboard
         is the one of the person, on the machine of the browser. A window
@@ -886,13 +987,13 @@ class Window:
         """
         if not self.native:
             _page_copy(text)
-            ui.notify(done)
+            _say_copied(what)
             return
         background_tasks.create(
-            self._copy_from_python(ui.context.slot, text, done), name="ish-gui-copy"
+            self._copy_from_python(ui.context.slot, text, what), name="ish-gui-copy"
         )
 
-    async def _copy_from_python(self, slot: Any, text: str, done: str) -> None:
+    async def _copy_from_python(self, slot: Any, text: str, what: str) -> None:
         """Copy *text* on the copy thread, and say in *slot* how it went."""
         loop = asyncio.get_running_loop()
         try:
@@ -907,7 +1008,7 @@ class Window:
             _not_copied(slot, exc)
             return
         with slot:
-            ui.notify(done)
+            _say_copied(what)
 
     # ------------------------------------------------------------------
     # Launcher
@@ -997,7 +1098,7 @@ class Window:
                     ui.label(found.line()).classes("font-mono text-sm grow")
                     ui.button(
                         "Copy",
-                        on_click=lambda: self.copy(found.line(), "Copied the command."),
+                        on_click=lambda: self.copy(found.line(), "the command."),
                     ).props("flat no-caps").mark("update-copy")
             else:
                 ui.label(
@@ -1318,7 +1419,7 @@ class Window:
         """Show Chat, and switch the size of the question, as ``ctrl+g`` does."""
         self.tabs.set_value("chat")
         self.chat_view.toggle_large()
-        self.chat_view.focus_question()
+        self.focus_field()
 
     def _new_chat(self) -> None:
         """Show Chat, and start a chat again, as ``ctrl+n`` in Chat does."""
@@ -1328,7 +1429,7 @@ class Window:
     async def _search_for(self, query: str) -> None:
         """Show Search, and search *query* again, as a click on a recent one does."""
         self.tabs.set_value("search")
-        self.search_view.query.run_method("focus")
+        self.focus_field()
         await self.search_view.use_query(query)
 
     # ------------------------------------------------------------------
@@ -1490,19 +1591,19 @@ class Window:
         if remote is not None:
             name = name_of_server(self.server_settings)
             self.search_view.show_side(name)
-            self.side_button.props(f'icon=dns aria-label="Search {side_words(None)}"')
+            self.side_button.props("icon=dns")
             self.side_button.classes(remove="ish-local", add="ish-server")
-            self.side_tip.set_text(f"Reading {name}. Click to read {side_words(None)}.")
+            does = f"Reading {name}. Click to read {side_words(None)}."
+            tip(self.side_button, does, name=f"Search {side_words(None)}")
             ui.query("body").classes(add="ish-remote")
             self.place.set_text(name)
             self.place_tip.set_text(name)
         else:
             self.search_view.show_side(None)
-            self.side_button.props('icon=computer aria-label="Search the server"')
+            self.side_button.props("icon=computer")
             self.side_button.classes(remove="ish-server", add="ish-local")
-            self.side_tip.set_text(
-                f"Reading {side_words(None)}. Click to read the server."
-            )
+            does = f"Reading {side_words(None)}. Click to read the server."
+            tip(self.side_button, does, name="Search the server")
             ui.query("body").classes(remove="ish-remote")
             shown = short_path(self.session.path)
             self.place.set_text(cut_left(shown, PLACE_CELLS))
@@ -1600,7 +1701,8 @@ class Window:
         # The tabs report their first value before the footer exists.
         if self.footer is not None:
             self.footer.set_value(not (shown == SETUP and self.first_run))
-            self.key_bar.set_visibility(shown == "search")
+            for name, bar in self.key_bars.items():
+                bar.box.set_visibility(shown == name)
             self._scope_found(shown == "search")
         if shown == SETTINGS:
             self.gear.classes(add="ish-active")
@@ -1784,6 +1886,11 @@ def close_windows(children: Callable[[], list[Any]] | None = None) -> None:
 def _page_copy(text: str) -> None:
     """Put *text* on the clipboard through the Clipboard API of the page."""
     ui.clipboard.write(text)
+
+
+def _say_copied(what: str) -> None:
+    """Say that *what* is on the clipboard."""
+    ui.notify(copied(what), timeout=COPIED_MS)
 
 
 def page_may_copy(environ: Mapping[str, str] = os.environ) -> bool:
