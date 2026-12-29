@@ -56,7 +56,9 @@ import { nextSideName } from "./side";
 import type { ChatCommand, Completion, ToolReply } from "./server";
 import type { Mode } from "./source";
 import type { KeymapName } from "./keymap";
-import { type OpenHost, openSource } from "./opening";
+import { copied } from "./keys";
+import { copyResult, type OpenHost, openSource } from "./opening";
+import type { RowAct } from "./parts";
 
 /** What the view asks of the extension. */
 export interface ChatHost extends OpenHost {
@@ -247,6 +249,10 @@ export class ChatView implements vscode.WebviewViewProvider {
         return;
       case "open":
         void this.open(message.turn ?? 0, message.n, message.source);
+        return;
+      case "openSide":
+      case "copyPlace":
+        this.runRow(message.type, message);
         return;
       case "openCited":
         void this.openCited(message.turn ?? 0);
@@ -1274,7 +1280,31 @@ export class ChatView implements vscode.WebviewViewProvider {
       return;
     }
     await vscode.env.clipboard.writeText(copyOf(turn.markdown, turn.cited));
-    void this.view?.webview.postMessage({ type: "toast", text: "Copied the answer" });
+    this.toast(copied("the answer"));
+  }
+
+  /** Show *text* over the turns for a short time. */
+  private toast(text: string): void {
+    void this.view?.webview.postMessage({ type: "toast", text });
+  }
+
+  /**
+   * Run *act* for the source that a button, a key, or the menu of a right
+   * click names, by its turn and its place in every source of the turn.
+   */
+  runRow(act: RowAct, { turn: index = 0, source: at }: { turn?: number; source?: number }): void {
+    if (at === undefined) {
+      return;
+    }
+    if (act === "open" || act === "openSide") {
+      void this.open(index, undefined, at, act === "openSide");
+    } else if (act === "copyPlace") {
+      const turn = this.book.current?.turns[index];
+      const source = turn === undefined ? undefined : sourcesOf(turn)[at];
+      if (source !== undefined) {
+        copyResult({ path: source.path, startLine: source.line }, (place) => this.toast(copied(place)));
+      }
+    }
   }
 
   /** Open every cited source of turn *index*. */
@@ -1290,9 +1320,10 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   /**
    * Open a source of turn *index*: cited source *n*, or entry *at* of
-   * every source, as each result of a search opens.
+   * every source, as each result of a search opens. With *beside*, open
+   * it to the side.
    */
-  private async open(index: number, n?: number, at?: number): Promise<void> {
+  private async open(index: number, n?: number, at?: number, beside = false): Promise<void> {
     const chat = this.book.current;
     const turn = chat?.turns[index];
     if (chat === undefined || turn === undefined) {
@@ -1312,7 +1343,7 @@ export class ChatView implements vscode.WebviewViewProvider {
         query: turn.searched[0] ?? turn.question,
       },
       this.host,
-      vscode.ViewColumn.One,
+      beside ? vscode.ViewColumn.Beside : vscode.ViewColumn.One,
     );
   }
 }

@@ -118,6 +118,26 @@
         "icon": "$(remote)"
       },
       {
+        "command": "ish.row.open",
+        "title": "Open",
+        "category": "ish"
+      },
+      {
+        "command": "ish.row.openSide",
+        "title": "Open to the Side",
+        "category": "ish"
+      },
+      {
+        "command": "ish.row.copyPlace",
+        "title": "Copy Path and Line",
+        "category": "ish"
+      },
+      {
+        "command": "ish.row.ask",
+        "title": "Ask About This",
+        "category": "ish"
+      },
+      {
         "command": "ish.refresh",
         "title": "Refresh the index",
         "category": "ish",
@@ -314,8 +334,46 @@
           "when": "false"
         },
         {
+          "command": "ish.row.open",
+          "when": "false"
+        },
+        {
+          "command": "ish.row.openSide",
+          "when": "false"
+        },
+        {
+          "command": "ish.row.copyPlace",
+          "when": "false"
+        },
+        {
+          "command": "ish.row.ask",
+          "when": "false"
+        },
+        {
           "command": "ish.searchSelection",
           "when": "editorHasSelection"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "ish.row.open",
+          "when": "webviewSection == 'ish.row'",
+          "group": "1_open@1"
+        },
+        {
+          "command": "ish.row.openSide",
+          "when": "webviewSection == 'ish.row'",
+          "group": "1_open@2"
+        },
+        {
+          "command": "ish.row.copyPlace",
+          "when": "webviewSection == 'ish.row'",
+          "group": "2_copy@1"
+        },
+        {
+          "command": "ish.row.ask",
+          "when": "webviewSection == 'ish.row' && ishAsk",
+          "group": "3_ask@1"
         }
       ],
       "editor/context": [

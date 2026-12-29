@@ -7,7 +7,7 @@ import * as vm from "node:vm";
 
 import { page } from "../src/chat";
 import { searchPage } from "../src/searchPage";
-import { pageScript } from "./page_script";
+import { canvas, measuring, pageScript } from "./page_script";
 
 type Listener = (event: unknown) => void;
 
@@ -104,6 +104,8 @@ function started(html: string, fieldId: string, tagName: string) {
     }),
     document: {
       getElementById: byId,
+      createElement: canvas,
+      hasFocus: () => true,
       body,
       addEventListener: (name: string, listener: Listener) => listeners.set(name, listener),
     },
@@ -112,6 +114,7 @@ function started(html: string, fieldId: string, tagName: string) {
       getSelection: () => selection.text,
     },
     navigator,
+    ...measuring(() => undefined),
     CSS: { escape: (value: string) => value },
     Event: class {
       constructor(readonly type: string) {}
@@ -298,11 +301,10 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
 
   test(`${name}: under vim, the keys that scroll keep the list of keys open`, () => {
     const view = open();
-    const box = name === "the Chat view" ? "help" : "main";
     view.keymap("vim");
     view.press("Escape");
     view.press("?");
-    view.byId(box).clientHeight = 200;
+    view.byId("help").clientHeight = 200;
     view.scrolled.length = 0;
     view.press("j");
     view.press("ArrowDown");
@@ -444,6 +446,41 @@ test("the Chat view: J and K select a source, o opens it, and Enter does not", (
   assert.deepEqual(marked(view), [{ turn: "0", source: "0" }]);
   view.keys("]", "f");
   assert.deepEqual(marked(view), [{ turn: "1", source: "0" }]);
+});
+
+test("the Chat view: ctrl+Enter and ctrl+y act on the source that J marked, in the normal mode alone", () => {
+  const view = answered();
+  view.type("why?");
+  view.press("Escape");
+  view.sent.length = 0;
+  // With no source marked, ctrl+y stays with VS Code.
+  const free = view.press("y", { ctrlKey: true });
+  assert.ok(!free.defaultPrevented && !free.stopped);
+  view.keys("J", "J");
+  const copy = view.press("y", { ctrlKey: true });
+  assert.ok(copy.defaultPrevented && copy.stopped);
+  view.press("Enter", { ctrlKey: true });
+  view.pressOn(view.at(), "Enter", { metaKey: true });
+  const source = { turn: 1, source: 1 };
+  assert.deepEqual(view.sent, [
+    { type: "copyPlace", ...source }, { type: "openSide", ...source }, { type: "openSide", ...source },
+  ]);
+  assert.equal(view.field.value, "why?");
+  // In the insert mode the source stays marked, and the keys belong to the field.
+  view.keys("i");
+  view.sent.length = 0;
+  assert.ok(!view.press("y", { ctrlKey: true }).defaultPrevented);
+  assert.equal(marked(view).length, 1);
+  view.press("Enter", { ctrlKey: true });
+  assert.deepEqual(view.sent, [{ type: "ask", text: "why?", editing: false }]);
+});
+
+test("the Chat view: ctrl+Enter in the normal mode asks while no source is marked", () => {
+  const view = answered();
+  view.type("why?");
+  view.press("Escape");
+  view.press("Enter", { ctrlKey: true });
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "why?", editing: false });
 });
 
 test("the Chat view: j, gg, and ctrl+d scroll the chat, and yy copies the last answer", () => {

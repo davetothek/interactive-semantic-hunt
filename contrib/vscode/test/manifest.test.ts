@@ -193,3 +193,23 @@ test("the page of the chat alone takes ctrl+g, and a command changes the size to
   assert.deepEqual(bindings, []);
   assert.match(source, /registerCommand\("ish\.largeQuestion", \(\) => chatView\.toggleLarge\(\)\)/);
 });
+
+test("the menu of a row has its four actions, on a row alone", () => {
+  const titles = new Map(
+    manifest.contributes.commands.map((c: { command: string; title: string }) => [c.command, c.title]),
+  );
+  const menu: Array<{ command: string; when: string }> = manifest.contributes.menus["webview/context"];
+  assert.deepEqual(menu.map((entry) => [titles.get(entry.command), entry.when]), [
+    ["Open", "webviewSection == 'ish.row'"],
+    ["Open to the Side", "webviewSection == 'ish.row'"],
+    ["Copy Path and Line", "webviewSection == 'ish.row'"],
+    ["Ask About This", "webviewSection == 'ish.row' && ishAsk"],
+  ]);
+  // The command palette has no row to name, so it shows none of the four.
+  const hidden = manifest.contributes.menus.commandPalette
+    .filter((entry: { when: string }) => entry.when === "false")
+    .map((entry: { command: string }) => entry.command);
+  for (const { command } of menu) {
+    assert.ok(hidden.includes(command), command);
+  }
+});

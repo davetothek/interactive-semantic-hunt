@@ -40,6 +40,7 @@ import {
   selectionSeed,
   sideName,
 } from "./pick";
+import type { RowAct, RowContext } from "./parts";
 import { STATUS_COMMAND, type StatusView } from "./status";
 import { StatusPoller } from "./statusPoller";
 import { type Filters, quoteSelection } from "./chat";
@@ -1279,6 +1280,7 @@ export function activate(context: vscode.ExtensionContext): void {
     setSide: (mode) => setSide(mode),
     ...servers.opens,
     ask: (query) => askAbout(query),
+    askAbout: (draft) => chatAbout(draft),
     refresh: (root) => {
       if (installed()) {
         refreshIndex(root);
@@ -1292,6 +1294,21 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(SearchView.id, searchView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
+  );
+
+  // The menu of a right click on a row gives the row that its page named.
+  const onRow = (act: RowAct) => (row?: RowContext) => {
+    if (row?.ishView === "search") {
+      searchView.runRow(act, row);
+    } else if (row?.ishView === "chat") {
+      chatView.runRow(act, row);
+    }
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand("ish.row.open", onRow("open")),
+    vscode.commands.registerCommand("ish.row.openSide", onRow("openSide")),
+    vscode.commands.registerCommand("ish.row.copyPlace", onRow("copyPlace")),
+    vscode.commands.registerCommand("ish.row.ask", onRow("askAbout")),
   );
 
   // The keys of the text fields: the setting, else what ish says.

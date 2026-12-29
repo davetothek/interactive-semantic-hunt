@@ -365,3 +365,20 @@ test("the end of the extension stops the process that reads the sources", async 
     }
   }
 });
+
+test("the menu of a row reaches the view that the row is in", async () => {
+  const { last, send } = drawn("ish.search");
+  const before = last("state")?.version as number;
+  send({ type: "query", text: "reset cause" });
+  await until("results", () => (last("state")?.version as number) > before && String(last("state")?.list).includes("far.py"));
+  const { list, version } = last("state") as { list: string; version: number };
+  const rows = [...list.matchAll(/data-vscode-context="([^"]*)"/g)].map(([, text]) => JSON.parse(text.replaceAll("&quot;", '"')));
+  assert.ok(rows.length > 0 && rows.every((row) => row.ishView === "search" && row.version === version));
+  commands.get("ish.row.copyPlace")?.(rows[0]);
+  await until("message", () => String(last("toast")?.text).startsWith("Copied "));
+  const chat = drawn("ish.chat");
+  commands.get("ish.row.ask")?.(rows[0]);
+  await until("text in the field", () => String(chat.last("fill")?.text).endsWith("reset cause"));
+  // A command with no row, as a keybinding of a person gives it, does nothing.
+  commands.get("ish.row.open")?.();
+});

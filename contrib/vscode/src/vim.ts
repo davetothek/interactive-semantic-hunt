@@ -2,8 +2,8 @@
 //
 // The rules are `editing.js` and `editing_field.js` of ish, which the
 // build copies from the Python package. Each page runs them as they are.
-// This module adds what both pages draw: the mode, the prompt, the block
-// cursor, and the keys of each mode.
+// This module adds what both pages draw: the mode, the prompt, and the
+// block cursor.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -67,20 +67,13 @@ function helpKey(event, normal, box) {
   return true;
 }`;
 
-/** The keys that a key bar names, each with what it does. */
+/** Keys, each with what it does, as the key card lists them. */
 export type Hints = ReadonlyArray<[string, string]>;
 
 /** The mode as Vim names it. The style shows the one of the field. */
 export const MODE_HTML =
   '<div id="mode" role="status"><span class="insert">-- INSERT --</span>' +
   '<span class="normal">-- NORMAL --</span></div>';
-
-/** The key bar of each mode. The texts are of this module, so none is escaped. */
-export function vimBars(insert: Hints, normal: Hints): string {
-  const bar = (mode: string, keys: Hints) =>
-    `<div class="vim-bar ${mode}">${keys.map(([key, does]) => `<span><b>${key}</b>${does}</span>`).join("")}</div>`;
-  return bar("insert", insert) + bar("normal", normal);
-}
 
 /** The keys that edit the text of a field, as the list of F1 gives them. */
 export const EDIT_KEYS: Hints = [
@@ -110,7 +103,7 @@ export const EDIT_KEYS: Hints = [
  * empty field draws the block at its start.
  */
 export const VIM_CSS = `
-  #mode, .vim-bar { display: none; }
+  #mode, #bars .vim-bar { display: none; }
   body:not(.ish-vim) .vim { display: none !important; }
   body.ish-vim #mode { display: flex; justify-content: flex-end; font-size: 11px;
     font-family: var(--vscode-editor-font-family); }
@@ -118,13 +111,10 @@ export const VIM_CSS = `
   #mode .normal { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); font-weight: 700; }
   body.ish-vim:not([data-ish-mode="normal"]) #mode .normal,
   body.ish-vim[data-ish-mode="normal"] #mode .insert { display: none; }
-  body.ish-vim #keys { display: none; }
-  body.ish-vim .vim-bar { flex-wrap: wrap; gap: 4px 14px; font-size: 12px;
-    color: var(--vscode-descriptionForeground); }
-  body.ish-vim:not([data-ish-mode="normal"]) .vim-bar.insert,
-  body.ish-vim[data-ish-mode="normal"] .vim-bar.normal { display: flex; }
+  body.ish-vim #bars #keys { display: none; }
+  body.ish-vim:not([data-ish-mode="normal"]) #bars .insert,
+  body.ish-vim[data-ish-mode="normal"] #bars .normal { display: flex; }
   body.ish-vim[data-ish-mode="normal"] #help .vim { order: -1; }
-  .vim-bar b { font-family: var(--vscode-editor-font-family); color: var(--ish-accent); margin-right: 5px; }
   body.ish-vim[data-ish-mode="normal"] .prompt { font-size: 0; }
   body.ish-vim[data-ish-mode="normal"] .prompt::before { content: "❮"; font-size: 15px; }
   body.ish-vim[data-ish-mode="normal"] :is(textarea, input)::selection {

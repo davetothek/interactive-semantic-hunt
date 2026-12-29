@@ -93,6 +93,7 @@ from ish.interfaces.tui.rows import (
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
+    SEARCH_PLACEHOLDER,
     HelpGroup,
     Index,
     Shared,
@@ -363,7 +364,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         with Horizontal(id="search-box", classes="field"):
             yield Static(self.modes.glyph, id="prompt")
             yield ModalInput(
-                placeholder="Search, or narrow with lang:cpp type:doc under:/src/",
+                placeholder=SEARCH_PLACEHOLDER,
                 id="search-input",
             )
             yield Static("", id="filters")

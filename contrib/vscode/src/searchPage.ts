@@ -6,14 +6,16 @@
 // score, under a heading for each file. This module knows nothing of
 // the editor, so it needs no window to test.
 
-import { escapeHtml } from "./chat";
-import { isFilterWord, KEYS, lastWord, takeCandidate } from "./completion";
+import { isFilterWord, KEYS, lastWord, offerPlace, takeCandidate } from "./completion";
+import { escapeHtml } from "./html";
+import { ASK_KEY, type BarKey, HELP_GROUPS, HELP_LABELS, keyBar, SEARCH_PLACEHOLDER } from "./keys";
+import {
+  barsHtml, contextAttribute, type KeyGroup, keyCard, PARTS_CSS, PARTS_SCRIPT, rowActions, TOAST_HTML,
+} from "./parts";
 import { linesOf } from "./pick";
 import { creditLine, type Result } from "./results";
 import { ACCENT_CSS } from "./style";
-import {
-  EDIT_KEYS, editingScript, type Hints, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS, vimBars,
-} from "./vim";
+import { EDIT_KEYS, editingScript, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS } from "./vim";
 
 /** The short tag of each kind, as `TEXT_TAGS` of `ish.interfaces.results` gives it. */
 export const TEXT_TAGS: Record<string, string> = {
@@ -118,7 +120,7 @@ export function shownName(result: Result): string {
 }
 
 /** The bar of a score, from 0 to 1. The width is an attribute: the policy allows no inline style. */
-function barHtml(score: number): string {
+function scoreHtml(score: number): string {
   const fill = Math.round(Math.max(0, Math.min(1, score)) * 100);
   return (
     `<svg class="score" viewBox="0 0 38 4" role="img" aria-label="Score ${score.toFixed(2)}">` +
@@ -127,7 +129,15 @@ function barHtml(score: number): string {
   );
 }
 
-function rowHtml(entry: Entry, index: number, selected: number): string {
+/** What the list needs beside its rows, for the buttons and the menu of a row. */
+export interface ListState {
+  /** The number of the list, which a command about a row of it names. */
+  version: number;
+  /** Whether the query of the list has a word to ask about. */
+  asks: boolean;
+}
+
+function rowHtml(entry: Entry, index: number, selected: number, { version, asks }: ListState): string {
   const { result, onServer } = entry;
   const tag = tagOf(result.kind);
   const chosen = index === selected;
@@ -135,12 +145,18 @@ function rowHtml(entry: Entry, index: number, selected: number): string {
   // The whole name and what the chunk holds, for a row that is cut.
   const held = result.summary === undefined ? result.symbol : `${result.symbol} — ${result.summary}`;
   const about = result.credit === undefined ? held : `${held}\n${creditLine(result.credit)}`;
+  // The field keeps the focus and has a key for each button, so Tab passes them by.
+  const actions = rowActions(
+    asks ? ["openSide", "copyPlace", "askAbout"] : ["openSide", "copyPlace"], ` data-index="${index}"`, "",
+  );
+  const menu = contextAttribute({ ishView: "search", ishAsk: asks, index, version });
   return (
     `<div class="row${onServer ? " server" : ""}${chosen ? " selected" : ""}" id="r${index}" ` +
-    `role="option" data-index="${index}" aria-selected="${chosen}" title="${escapeHtml(about)}">` +
+    `role="option" data-index="${index}" aria-selected="${chosen}" title="${escapeHtml(about)}"${menu}>` +
     `<span class="kind">${escapeHtml(tag)}</span>` +
     `<span class="name${prose}">${escapeHtml(shownName(result))}</span>` +
-    `<span class="lines">${escapeHtml(linesOf(result))}</span>${barHtml(result.score)}</div>`
+    `<span class="end">${actions}<span class="lines">${escapeHtml(linesOf(result))}</span></span>` +
+    `${scoreHtml(result.score)}</div>`
   );
 }
 
@@ -156,11 +172,16 @@ function headingHtml(group: FileGroup, id: string, mixed: boolean): string {
 }
 
 /** The list: a group for each file, with its rows. */
-export function listHtml(listing: readonly Entry[], facet: string, selected: number): string {
+export function listHtml(
+  listing: readonly Entry[],
+  facet: string,
+  selected: number,
+  state: ListState = { version: 0, asks: false },
+): string {
   const mixed = listing.some((entry) => entry.onServer) && listing.some((entry) => !entry.onServer);
   return groupsOf(listing, facet)
     .map((group, at) => {
-      const rows = group.members.map((index) => rowHtml(listing[index], index, selected)).join("");
+      const rows = group.members.map((index) => rowHtml(listing[index], index, selected, state)).join("");
       return `<div role="group" aria-labelledby="g${at}">${headingHtml(group, `g${at}`, mixed)}${rows}</div>`;
     })
     .join("");
@@ -221,51 +242,55 @@ export function switchHtml(reads: { local: boolean; remote: boolean }, serverSet
   return part("local", "This machine", reads.local) + part("remote", "The server", reads.remote);
 }
 
-/** The keys of the key bar, in the order of the shared keys of every screen of ish. */
-export const KEY_BAR: ReadonlyArray<[string, string]> = [
-  ["↵", "open"],
-  ["^y", "copy"],
-  ["alt+↵", "ask"],
-  ["tab", "complete"],
-  ["f1", "keys"],
-];
+/** The key bar, in the order of the shared keys of every screen of ish. */
+export const KEY_BAR: readonly BarKey[] = keyBar({
+  OPEN: "Enter", COPY: "ctrl+y", ASK: ASK_KEY, COMPLETE: "Tab", KEYS: "F1",
+});
 
-/** Every key of the view, as F1 lists them. */
-export const KEY_HELP: ReadonlyArray<[string, string]> = [
-  ["Enter", "open the highlighted result"],
-  ["ctrl+y", "copy the place of the result, as path:line"],
-  ["alt+Enter", "ask the query, and read the answer in the chat"],
-  ["Tab", "finish a filter word"],
-  ["F1", "show these keys"],
-  ["↑ ↓, ctrl+p ctrl+n", "move the highlight, and preview the result"],
-  ["ctrl+Enter (cmd+Enter)", "open the result to the side"],
-  ["click, double click", "preview the result, or open it"],
-  ["Esc", "close a list"],
-];
-
-/** The keys of each mode of the keymap `vim`, for the key bar. */
-export const VIM_BAR: { insert: Hints; normal: Hints } = {
-  insert: [["esc", "normal"], ...KEY_BAR],
+/** The key bar of each mode of the keymap `vim`. */
+export const VIM_BAR: { insert: readonly BarKey[]; normal: readonly BarKey[] } = {
+  insert: [["esc", "normal", "Escape", "go to the normal mode"], ...KEY_BAR],
   normal: [
-    ["j k", "move"],
-    ["i", "insert"],
-    ["↵ o", "open"],
-    ["yy", "copy"],
-    ["?", "keys"],
+    ["j k", "move", "j", "move the highlight down, and preview the result"],
+    ["i", "insert", "i", "type at the cursor"],
+    ["↵ o", "open", "o", HELP_LABELS.OPEN],
+    ["yy", "copy", "y y", HELP_LABELS.COPY],
+    ["?", "keys", "?", HELP_LABELS.KEYS],
   ],
 };
 
-/** The keys that F1 adds under the keymap `vim`. */
-export const VIM_HELP: Hints = [
-  ...EDIT_KEYS,
-  ["j k", "move the highlight, and preview the result"],
-  ["gg G", "the first or the last result"],
-  ["ctrl+d ctrl+u", "move half a page"],
-  ["J K", "scroll the preview half its height"],
-  ["]f [f", "the first result of the next or the previous file"],
-  ["o", "open the highlighted result"],
-  ["yy", "copy its place, as path:line"],
-  ["?", "show these keys"],
+/** Every key of the view, as the key card lists them. */
+export const KEY_HELP: readonly KeyGroup[] = [
+  {
+    title: HELP_GROUPS.QUERY,
+    keys: [
+      [ASK_KEY, HELP_LABELS.ASK],
+      ["Tab", HELP_LABELS.COMPLETE],
+      ["Esc", "close a list"],
+    ],
+    vim: EDIT_KEYS,
+  },
+  {
+    title: HELP_GROUPS.RESULTS,
+    keys: [
+      ["Enter", HELP_LABELS.OPEN],
+      ["ctrl+Enter, cmd+Enter", "open the result to the side"],
+      ["ctrl+y", HELP_LABELS.COPY],
+      ["↑ ↓, ctrl+p ctrl+n", "move the highlight, and preview the result"],
+      ["click, double click", "preview the result, or open it"],
+      ["right click", "show the menu of the result"],
+    ],
+    vim: [
+      ["j k", "move the highlight, and preview the result"],
+      ["gg G", "the first or the last result"],
+      ["ctrl+d ctrl+u", "move half a page"],
+      ["]f [f", "the first result of the next or the previous file"],
+      ["o", "open the highlighted result"],
+      ["yy", "copy its place, as path:line"],
+    ],
+  },
+  { title: HELP_GROUPS.PREVIEW, keys: [], vim: [["J K", "scroll the preview half its height"]] },
+  { title: HELP_GROUPS.VIEW, keys: [["F1", HELP_LABELS.KEYS]], vim: [["?", HELP_LABELS.KEYS]] },
 ];
 
 /** What a key of the view does. */
@@ -359,6 +384,20 @@ export function optionsHtml(
 }
 
 /**
+ * *text*, or as many of its first words as *width* holds, with an ellipsis.
+ * *measure* gives the width of a text. A browser cuts a placeholder in the
+ * middle of a letter while its field has the focus.
+ */
+export function fitted(text: string, width: number, measure: (text: string) => number): string {
+  let shown = text;
+  for (let end = text.length; end > 0 && measure(shown) > width; ) {
+    end = text.lastIndexOf(" ", end - 1);
+    shown = end > 0 ? `${text.slice(0, end)}…` : "…";
+  }
+  return shown;
+}
+
+/**
  * The page of the view. Its script holds no search: it shows the HTML
  * the extension sends, moves the highlight, and reports a query and a
  * key. The policy allows the one script and the one style of *nonce*
@@ -366,13 +405,6 @@ export function optionsHtml(
  * color of the theme of VS Code.
  */
 export function searchPage(nonce: string): string {
-  const bar = KEY_BAR.map(([key, label]) => `<span><b>${escapeHtml(key)}</b>${label}</span>`).join("");
-  const row = ([key, label]: [string, string], mark: string) =>
-    `<dt${mark}>${escapeHtml(key)}</dt><dd${mark}>${escapeHtml(label)}</dd>`;
-  const help = [
-    ...KEY_HELP.map((entry) => row(entry, "")),
-    ...VIM_HELP.map((entry) => row(entry, ' class="vim"')),
-  ].join("");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -469,18 +501,22 @@ export function searchPage(nonce: string): string {
     border-style: dashed; border-color: var(--vscode-contrastActiveBorder); }
   body.vscode-high-contrast .kind, body.vscode-high-contrast-light .kind {
     border: 1px solid var(--vscode-contrastBorder); }
-  #help { margin: 8px 16px; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
-  #help dt { font-family: var(--ish-mono); font-weight: 700; color: var(--ish-accent); }
-  #help dd { margin: 0; color: var(--ish-muted); }
-  #keys { flex: none; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 16px;
-    border-top: 1px solid var(--ish-line); font-size: 12px; color: var(--ish-muted); }
-  #keys b { font-family: var(--ish-mono); color: var(--ish-accent); margin-right: 5px; }
+  .end { display: flex; align-items: center; gap: 8px; }
+  /* The query field has the focus of the keyboard, and the highlighted row shows it. */
+  .row:hover .row-actions, #top:focus-within ~ #main .row.selected .row-actions { display: flex; }
+  /* In a narrow view the buttons take the place of the lines, so the name keeps its width. */
+  @media (max-width: 379px) {
+    .row:hover .lines, #top:focus-within ~ #main .row.selected .lines { display: none; }
+  }
+  #foot { flex: none; position: relative; }
+  #bars { border-top: 1px solid var(--ish-line); }
+  ${PARTS_CSS}
   ${VIM_CSS}
   body.ish-vim #mode { margin-bottom: -6px; }
-  body.ish-vim .vim-bar { flex: none; padding: 8px 16px; border-top: 1px solid var(--ish-line); }
 </style>
 </head>
 <body>
+<div id="stage">
 <div id="top">
   <div id="switch" role="group" aria-label="Where to search"></div>
   ${MODE_HTML}
@@ -488,42 +524,48 @@ export function searchPage(nonce: string): string {
     <span class="prompt" aria-hidden="true">❯</span>
     <input id="query" type="text" role="combobox" aria-label="Search by meaning" aria-controls="list"
       aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false"
-      placeholder="Search by meaning">
+      placeholder="${SEARCH_PLACEHOLDER}">
   </div>
   <div id="options" role="listbox" aria-label="Filter words" hidden></div>
   <div id="facets" role="group" aria-label="Types"></div>
 </div>
 <div id="main">
-  <dl id="help" aria-label="Keys" hidden>${help}</dl>
   <div id="notices" role="status"></div>
   <div id="list" role="listbox" aria-label="Results"></div>
 </div>
-<div id="keys">${bar}</div>
-${vimBars(VIM_BAR.insert, VIM_BAR.normal)}
+<div id="foot">${TOAST_HTML}</div>
+${keyCard(KEY_HELP)}
+</div>
+${barsHtml(KEY_BAR, VIM_BAR)}
 <script nonce="${nonce}">
 ${editingScript()}
 ${PAGE_KEYS_SCRIPT}
+${PARTS_SCRIPT}
 </script>
 <script nonce="${nonce}">
   ${escapeHtml.toString()}
   ${optionsHtml.toString()}
+  ${fitted.toString()}
   ${searchKey.toString()}
   const WORDS = ${JSON.stringify(KEYS)};
   ${lastWord.toString()}
   ${isFilterWord.toString()}
   ${takeCandidate.toString()}
+  ${offerPlace.toString()}
   const vscode = acquireVsCodeApi();
   const byId = (id) => document.getElementById(id);
   const query = byId("query");
   const list = byId("list");
   const options = byId("options");
   const help = byId("help");
+  const card = cardOf(help, query);
   const facets = byId("facets");
   // The rows in the order they show, the highlighted one, and which results they are of.
   let order = [];
   let selected = -1;
   let version = 0;
-  // The candidates of the filter word before the cursor, and the text they are for.
+  // The candidates of the filter word before the cursor, the text they are
+  // for, and the space that goes between the two.
   let offered = null;
   let chosen = 0;
   // The first row of each file, and whether the query field has the keys of Vim.
@@ -583,7 +625,7 @@ ${PAGE_KEYS_SCRIPT}
   function take(index) {
     const text = offered.text;
     const rest = query.value.slice(text.length);
-    const next = takeCandidate(text, offered.candidates[index]);
+    const next = takeCandidate(text + (offered.gap ?? ""), offered.candidates[index]);
     query.value = next + rest;
     closeOptions();
     query.focus();
@@ -600,6 +642,8 @@ ${PAGE_KEYS_SCRIPT}
     vscode.postMessage({ type: "open", how, index: selected, version, text: query.value });
   }
   function act(action) {
+    // A copy says what it did over the card. Each other action needs the page behind it.
+    if (action !== "keys" && action !== "copy") { card.show(false); }
     if (action === "down" || action === "up") {
       move(action === "down" ? 1 : -1);
     } else if (action === "next" || action === "previous") {
@@ -618,9 +662,8 @@ ${PAGE_KEYS_SCRIPT}
       vscode.postMessage({ type: "ask", text: query.value });
     } else if (action === "closeList") {
       closeOptions();
-    } else if (action === "keys" || action === "closeKeys") {
-      help.hidden = action === "closeKeys";
-      if (vim && action === "keys") { byId("main").scrollTop = 0; }
+    } else if (action === "keys") {
+      card.show(true);
     }
   }
   // A key the view takes stops here, so VS Code runs no command of its own for it.
@@ -650,24 +693,25 @@ ${PAGE_KEYS_SCRIPT}
     } else if (action === "open" || action === "copy") {
       act(action);
     } else if (action === "keys") {
-      act(help.hidden ? "keys" : "closeKeys");
+      act(card.open ? "closeKeys" : "keys");
     }
   }
   // Give a key to the normal mode first. Return true when it used the key,
   // or changed the mode with it.
   function vimKey(event) {
-    if (!help.hidden && helpKey(event, inNormal(), byId("main"))) { return true; }
+    if (card.open && helpKey(event, inNormal(), help)) { return true; }
     const was = inNormal();
-    const used = ishField.key(event, offered !== null || !help.hidden, normalAct);
+    const used = ishField.key(event, offered !== null || card.open, normalAct);
     if (!used && was === inNormal()) { return false; }
     claim(event);
-    if (used && event.key !== "?") { help.hidden = true; }
+    if (used && event.key !== "?") { card.show(false); }
     return true;
   }
   function onKey(event) {
     // The rules get a composed key too, because a dead key can be a motion.
     if (vim && event.target === query && vimKey(event)) { return; }
-    const action = searchKey(event, offered !== null, !help.hidden);
+    if (card.open && helpKey(event, false, help)) { return; }
+    const action = searchKey(event, offered !== null, card.open);
     if (action === undefined) { return; }
     const inQuery = event.target === query;
     if (action !== "keys" && action !== "closeKeys" && !inQuery) { return; }
@@ -677,6 +721,7 @@ ${PAGE_KEYS_SCRIPT}
       const text = before();
       if (!isFilterWord(text)) { return; }
       claim(event);
+      card.show(false);
       vscode.postMessage({ type: "complete", text });
       return;
     }
@@ -695,15 +740,48 @@ ${PAGE_KEYS_SCRIPT}
     onKey(event);
   });
   query.addEventListener("input", () => {
-    help.hidden = true;
+    card.show(false);
     closeOptions();
     send();
   });
+  // Fit the placeholder to the field, at the start and at each new width.
+  const PLACEHOLDER = ${JSON.stringify(SEARCH_PLACEHOLDER)};
+  const pen = document.createElement("canvas").getContext("2d");
+  new ResizeObserver(() => {
+    pen.font = getComputedStyle(query).font;
+    query.placeholder = fitted(PLACEHOLDER, query.clientWidth, (text) => pen.measureText(text).width);
+  }).observe(query);
+  // List the filter words, for a cursor that ends no filter word. The query changes only with a choice.
+  function offerWords() {
+    offered = { ...offerPlace(query.value, before().length), candidates: WORDS };
+    chosen = 0;
+    showOptions();
+  }
+  listenToBars(query, card, closeOptions, (keys) => {
+    if (keys === "Tab" && offered === null && !isFilterWord(before())) {
+      offerWords();
+    } else {
+      pressKeys(keys, query, onKey);
+    }
+  });
+  // Run the button *action* of the row *index*.
+  function runRow(action, index) {
+    if (action === "openSide") {
+      select(index);
+      vscode.postMessage({ type: "open", how: "side", index, version });
+    } else {
+      vscode.postMessage({ type: action === "copyPlace" ? "copy" : "askAbout", index, version });
+    }
+  }
   // A press keeps the focus in the query field.
   list.addEventListener("mousedown", (event) => event.preventDefault());
   list.addEventListener("click", (event) => {
     const row = event.target.closest("[data-index]");
     if (row === null) { return; }
+    if (row.dataset.action !== undefined) {
+      runRow(row.dataset.action, Number(row.dataset.index));
+      return;
+    }
     select(Number(row.dataset.index));
     query.focus();
     // The second click of a double click opens nothing more.
@@ -716,7 +794,8 @@ ${PAGE_KEYS_SCRIPT}
     );
   });
   list.addEventListener("dblclick", (event) => {
-    if (!clickOpens && event.target.closest("[data-index]") !== null) { open("here"); }
+    const row = event.target.closest("[data-index]");
+    if (!clickOpens && row !== null && row.dataset.action === undefined) { open("here"); }
   });
   options.addEventListener("mousedown", (event) => {
     const row = event.target.closest("[data-candidate]");
@@ -742,6 +821,10 @@ ${PAGE_KEYS_SCRIPT}
       vim = data.keymap === "vim";
       document.body.classList.toggle("ish-vim", vim);
       if (vim) { ishField.refresh(query); } else { ishField.reset(query); }
+      return;
+    }
+    if (data.type === "toast") {
+      showToast(data.text);
       return;
     }
     if (data.type === "fill") {
@@ -792,7 +875,8 @@ ${PAGE_KEYS_SCRIPT}
     query.setAttribute("aria-expanded", String(offered !== null || order.length > 0));
     query.setAttribute("aria-activedescendant", selected < 0 ? "" : "r" + selected);
   });
-  query.focus();
+  // Beside an editor that has the focus, the page waits for the event above.
+  if (document.hasFocus()) { query.focus(); }
   vscode.postMessage({ type: "ready" });
 </script>
 </body>
