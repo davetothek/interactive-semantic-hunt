@@ -14,6 +14,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   closes the window.
 - In Neovim, `F1` in the list of results shows the keys of ish in a window. `F1`, `q`,
   and `Esc` close it and give the list back.
+- In Neovim, `:Ish resume` opens the last list again, with its query. Map
+  `<Plug>(ish-resume)` to a key.
 - In Neovim, `ctrl-l` in the list asks about the query, as `alt-enter` does.
 
 ### Changed

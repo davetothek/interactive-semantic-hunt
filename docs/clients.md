@@ -35,6 +35,7 @@ list with an empty query.
 | `:Ish index` | build or refresh the index of this tree |
 | `:Ish side [local\|server\|auto]` | say the side, or set it |
 | `:Ish clear` | take the mark of the last result away |
+| `:Ish resume` | open the last list again, with its query |
 
 A first word that is no subcommand is an error that names the subcommands.
 `:Ish search words` is the way to search for words. The command line
@@ -49,7 +50,7 @@ of a line gives that part, and a block selection gives the block. A selection
 of whole lines gives the lines as one text. This holds when the range is the
 marks of the last selection, however the command ran: typed, from a `<Cmd>`
 mapping, or from `vim.cmd`. A range that you type, such as `:2,3Ish ask`, gives
-those whole lines. `index` and `clear` take no word. Only `ask` takes `!`, and
+those whole lines. `index`, `clear`, and `resume` take no word. Only `ask` takes `!`, and
 an `!` after another subcommand is an error.
 An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
 catches it. The command line completes the languages and types from
@@ -64,6 +65,7 @@ vim.keymap.set({ 'n', 'x' }, '<leader>fa', '<Plug>(ish-ask)', { desc = 'Ask (ish
 vim.keymap.set('n', '<leader>fx', '<Plug>(ish-index)', { desc = 'Index (ish)' })
 vim.keymap.set('n', '<leader>fs', '<Plug>(ish-side)', { desc = 'Next side (ish)' })
 vim.keymap.set('n', '<leader>fc', '<Plug>(ish-clear)', { desc = 'Clear the mark (ish)' })
+vim.keymap.set('n', '<leader>fr', '<Plug>(ish-resume)', { desc = 'Last list (ish)' })
 ```
 
 `<Plug>(ish-side)` goes to the next side: `local`, `server`, `auto`. The
@@ -83,6 +85,10 @@ The prompt is `ish❯`, with the scope of the list when it has one: `ish here❯
 number of its chunks, and the side. It leaves out what the client does not
 know: a list of both sides names the sides alone. The second line names the
 keys. A narrow list drops some of them, and `F1` shows them all.
+
+`:Ish resume` opens the last list again. While that list is the last one of
+fzf-lua, fzf-lua opens it. After another list, the client searches again for
+the same query.
 
 fzf-lua gets no path and no folder of a tree or a server, because it would
 read the path again: it expands a backtick or `$` in a name, and it takes a

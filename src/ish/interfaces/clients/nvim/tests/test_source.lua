@@ -2368,10 +2368,11 @@ local function record(name)
 end
 local keep = {
   search = ish.search, here = ish.search_here, lang = ish.search_lang, type = ish.search_type,
-  index = ish.index, clear = ish.clear, ask = ask_module.ask,
+  index = ish.index, clear = ish.clear, ask = ask_module.ask, resume = ish.resume,
 }
 ish.search, ish.search_here, ish.search_lang, ish.search_type = record('search'), record('here'), record('lang'), record('type')
 ish.index, ish.clear, ask_module.ask = record('index'), record('clear'), record('ask')
+ish.resume = record('resume')
 local warnings, levels = {}, {}
 vim.notify = function(message, level) table.insert(warnings, message); table.insert(levels, level) end
 local function run(args, extra)
@@ -2393,8 +2394,9 @@ check('ask takes the question', run('ask why is it slow'), { { 'ask', 'why is it
 check('ask with no words asks for them', run('ask'), { { 'ask', nil } })
 check('index runs', run('index'), { { 'index' } })
 check('clear runs', run('clear'), { { 'clear' } })
+check('resume runs, and takes no word', { run('resume'), run('resume all') }, { { { 'resume' } }, {} })
 check('an unknown word is an error that names the subcommands', { run('serach words'), warnings }, {
-  {}, { 'ish: "serach" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]' },
+  {}, { 'ish: "serach" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear|resume]' },
 })
 check('a query with no subcommand is never a search', run('how does it work'), {})
 check('a control character of the word is shown as a space', { run('a\27b c'), warnings[1]:find('\27')}, { {}, nil })
@@ -2527,10 +2529,10 @@ check('a call with no command line and other lines gives whole lines', ran_after
 local keep_executable, keep_system = vim.fn.executable, vim.system
 vim.fn.executable = function() return 0 end
 check('the first word completes to the subcommands', commands.complete('', 'Ish ', 4),
-  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear', 'resume' })
 check('the first word completes by its start', commands.complete('s', 'Ish s', 5), { 'search', 'side' })
 check('a range before the command does not matter', commands.complete('', "'<,'>Ish ", 9),
-  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear', 'resume' })
 check('the cursor decides', commands.complete('se', 'Ish se more', 6), { 'search' })
 check('side completes its words', commands.complete('', 'Ish side ', 9), { 'local', 'server', 'auto' })
 check('side completes by the start of a word', commands.complete('s', 'Ish side s', 10), { 'server' })
@@ -2550,7 +2552,7 @@ vim.system = function(command)
 end
 check('completion after a command modifier', commands.complete('d', 'vertical Ish type d', 19), { 'doc' })
 check('completion after a range and a modifier', commands.complete('', "silent '<,'>Ish ", 16),
-  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear', 'resume' })
 check('lang completes from ish-complete', commands.complete('c', 'Ish lang c', 10), { 'cpp', 'c', 'c++', 'code', 'config' })
 check('lang completes a word with exactly one finish', commands.complete('cp', 'Ish lang cp', 11), { 'cpp' })
 check('type completes a word with exactly one finish', commands.complete('d', 'Ish type d', 10), { 'doc' })
@@ -2598,7 +2600,7 @@ check('there is no separate command for a subcommand', {
   vim.api.nvim_get_commands({}).IshHere, vim.api.nvim_get_commands({}).IshAsk,
   vim.api.nvim_get_commands({}).IshIndex, vim.api.nvim_get_commands({}).IshSide, vim.api.nvim_get_commands({}).IshClear,
 }, {})
-for _, plug in ipairs({ 'ish-search', 'ish-here', 'ish-ask', 'ish-index', 'ish-clear' }) do
+for _, plug in ipairs({ 'ish-search', 'ish-here', 'ish-ask', 'ish-index', 'ish-clear', 'ish-resume' }) do
   check('a mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'n', false, true).rhs ~= nil, true)
   check('a visual mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'x', false, true).rhs ~= nil, true)
 end
@@ -2622,7 +2624,7 @@ vim.g.ish_source = nil
 check('setup of the module defines the command', pcall(ish.setup), true)
 
 ish.search, ish.search_here, ish.search_lang, ish.search_type = keep.search, keep.here, keep.lang, keep.type
-ish.index, ish.clear, ask_module.ask = keep.index, keep.clear, keep.ask
+ish.index, ish.clear, ask_module.ask, ish.resume = keep.index, keep.clear, keep.ask, keep.resume
 vim.notify = saved_notify
 check('clear of the module takes the mark away', (function()
   local own = make_buffer('final.lua', 3)
@@ -2974,7 +2976,7 @@ check('a bang that means nothing is refused', refused, {
   'ish: "search" takes no !. Use it with: ask.',
   'ish: "index" takes no !. Use it with: ask.',
   'ish: "side" takes no !. Use it with: ask.',
-  'ish: "serach!" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]',
+  'ish: "serach!" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear|resume]',
 })
 check('a started word also completes to its form with !', {
   commands.complete('a', 'Ish a', 5), commands.complete('ask', 'Ish ask', 7), commands.complete('ask!', 'Ish ask!', 8),
