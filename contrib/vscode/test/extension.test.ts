@@ -357,6 +357,23 @@ test("with ish missing, the dialog of the install opens once by itself, then fro
   }
 });
 
+test("a build of the index that ish refuses says why in the Search view", async () => {
+  choose("local");
+  try {
+    const { last, send } = drawn("ish.search");
+    const notices = () => String(last("state")?.notices);
+    send({ type: "query", text: "unread" });
+    await until("button", () => notices().includes('data-action="build"'));
+    assert.ok(notices().includes("ish has no index of the tree."));
+    send({ type: "build" });
+    await until("reason", () => notices().includes("ish cannot start its daemon."));
+    assert.ok(notices().includes('data-action="build"'));
+    assert.equal(calls("refresh_index").length, 1);
+  } finally {
+    choose("remote");
+  }
+});
+
 test("a server that does not answer says how to ask again, and that works", async () => {
   const { last, send } = drawn("ish.search");
   const search = (text: string) => send({ type: "query", text });

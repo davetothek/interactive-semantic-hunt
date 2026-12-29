@@ -437,6 +437,8 @@ class IndexStatus implements vscode.Disposable {
   private readonly focus: vscode.Disposable;
   /** Told the step of a refresh that runs, or undefined when none does. */
   refreshing: (step: string | undefined) => void = () => undefined;
+  /** Told once that a refresh of a tree ended, with the reason when it failed. */
+  ended: (root: string, failed: string | undefined) => void = () => undefined;
 
   constructor(servers: Servers) {
     this.item = vscode.window.createStatusBarItem(
@@ -452,6 +454,7 @@ class IndexStatus implements vscode.Disposable {
       side: (root) => servers.chosen.get(root),
       server: (root) => servers.running(root),
       draw: (view) => this.draw(view),
+      ended: (root, failed) => this.ended(root, failed),
       later: (run, ms) => setTimeout(run, ms),
       cancel: (handle) => clearTimeout(handle as NodeJS.Timeout | undefined),
     });
@@ -1311,6 +1314,7 @@ export function activate(context: vscode.ExtensionContext): void {
     install: () => install(),
   });
   status.refreshing = (step) => searchView.setRefreshing(step);
+  status.ended = (root, failed) => searchView.refreshEnded(root, failed);
   context.subscriptions.push(
     searchView,
     vscode.window.registerWebviewViewProvider(SearchView.id, searchView, {

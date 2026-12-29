@@ -358,6 +358,11 @@ test("a status says why a search leaves an index out", () => {
   assert.deepEqual(parseStatus(text), { chunks: 0, leftOut: "An older ish wrote it." });
 });
 
+test("the status gives the reason of a refresh that failed", () => {
+  const text = "Index for x\n  refreshing: no\n  chunks   : 0\n  problem  : /a: no model\n  problem  : /b: locked\n";
+  assert.deepEqual(parseStatus(text), { chunks: 0, problem: "/a: no model /b: locked" });
+});
+
 test("a status with nothing readable is empty", () => {
   assert.deepEqual(parseStatus("garbage"), {});
 });

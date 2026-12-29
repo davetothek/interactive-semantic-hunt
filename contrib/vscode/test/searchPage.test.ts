@@ -385,6 +385,19 @@ test("the button of a notice sends its own action", () => {
   }
 });
 
+test("the field takes the focus of a button that goes with the next state", () => {
+  const page = started();
+  let focused = 0;
+  page.query.focus = () => void focused++;
+  click(page, "notices", { action: "build" });
+  assert.equal(focused, 1);
+  click(page, "notices", { action: "retry" });
+  assert.equal(focused, 2);
+  // The dialog of the install takes the focus itself.
+  click(page, "notices", { action: "install" });
+  assert.equal(focused, 2);
+});
+
 test("a recent search goes in the field and runs, and its other button removes it", () => {
   const page = started();
   let focused = 0;

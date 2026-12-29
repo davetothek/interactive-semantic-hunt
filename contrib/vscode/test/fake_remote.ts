@@ -1,7 +1,8 @@
 // A stand-in for `ish remote mcp`, for the test of the picker.
 //
 // Answer a search with two results of a tree that this machine does not
-// hold. A query with `type:c` finds nothing. Write each call to the file that FAKE_REMOTE_LOG names. An open of
+// hold. A query with `type:c` finds nothing, and one with `unread` fails as
+// a tree with no index does. No daemon refreshes an index. Write each call to the file that FAKE_REMOTE_LOG names. An open of
 // `slow.py` waits until the file beside it, with `.go`, exists.
 
 import * as fs from "node:fs";
@@ -20,6 +21,10 @@ function send(id: number, result: unknown): void {
 
 function said(id: number, text: string, meta?: Record<string, unknown>): void {
   send(id, { content: [{ type: "text", text }], isError: false, ...(meta && { _meta: meta }) });
+}
+
+function failed(id: number, text: string): void {
+  send(id, { content: [{ type: "text", text }], isError: true });
 }
 
 function open(id: number, file: string): void {
@@ -50,6 +55,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (name === "search_code" && String(args.query).includes("type:c")) {
     const nothing = { text: "No type has the name c.", step: "Press Tab after type: to see the names." };
     said(id, "", { results: [], nothing, ...(!String(args.query).endsWith(" ") && { typing: true }) });
+  } else if (name === "search_code" && String(args.query).includes("unread")) {
+    failed(id, "ish has no index of the tree.");
+  } else if (name === "refresh_index") {
+    failed(id, "ish cannot start its daemon.");
   } else if (name === "search_code") {
     const entries = [entry("src/far.py", "reset", 12), entry("slow.py", "slow", 1)];
     said(id, "", { results: ["a", "b"], entries });

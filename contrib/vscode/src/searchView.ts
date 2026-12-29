@@ -100,6 +100,16 @@ interface PageMessage {
   step?: number;
 }
 
+/** How a search runs. */
+interface RunOptions {
+  /** Ask the person nothing. */
+  quiet?: boolean;
+  /** The search follows the typing, so a filter word half typed keeps the list. */
+  typing?: boolean;
+  /** A build of the index ended, with the reason when it failed. */
+  built?: { failed: string | undefined };
+}
+
 export class SearchView implements vscode.WebviewViewProvider {
   static readonly id = "ish.search";
 
@@ -130,6 +140,10 @@ export class SearchView implements vscode.WebviewViewProvider {
   private following = false;
   /** Whether the person moved the highlight since the last letter, so Enter means that row. */
   private moved = false;
+  /** The tree whose index a button of the view builds. */
+  private building: string | undefined;
+  /** Whether the search after a build runs. */
+  private rebuilt = false;
   private refreshing: string | undefined;
   private reads = { local: false, remote: false };
   private serverSet = false;
@@ -170,13 +184,31 @@ export class SearchView implements vscode.WebviewViewProvider {
       return;
     }
     this.refreshing = step;
-    if (step === undefined && this.notices.some((notice) => notice.action === "build")) {
+    if (step === undefined && !this.rebuilt && this.notices.some((notice) => notice.action === "build")) {
       // The refresh can have built the index that the last search missed.
+      this.building = undefined;
       this.forget();
-      void this.run(this.typed, true);
+      void this.run(this.typed, { quiet: true });
       return;
     }
     this.post();
+  }
+
+  /**
+   * Take the end of a refresh of *root*, with the reason when it *failed*.
+   * After a build that a button of the view asked for, search again. A
+   * build can end before its first step shows, so the steps cannot tell.
+   */
+  refreshEnded(root: string, failed: string | undefined): void {
+    if (root !== this.building) {
+      return;
+    }
+    this.building = undefined;
+    this.forget();
+    this.rebuilt = true;
+    void this.run(this.typed, { quiet: true, built: { failed } }).finally(() => {
+      this.rebuilt = false;
+    });
   }
 
   /** The folder that the view reads: that of its results, else of a new search. */
@@ -210,7 +242,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     }
     const looked = this.look();
     if (again) {
-      await this.run(this.typed, true);
+      await this.run(this.typed, { quiet: true });
     }
     await looked;
   }
@@ -224,7 +256,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     const again = this.busy || this.pause.waiting;
     this.forget();
     if (again) {
-      void this.run(this.typed, true);
+      void this.run(this.typed, { quiet: true });
     } else {
       this.post();
     }
@@ -261,7 +293,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       case "query":
         this.typed = message.text ?? "";
         this.moved = false;
-        this.pause.then(() => void this.run(this.typed, false, true));
+        this.pause.then(() => void this.run(this.typed, { typing: true }));
         return;
       case "preview":
         this.preview(index, message.version);
@@ -288,6 +320,7 @@ export class SearchView implements vscode.WebviewViewProvider {
         this.host.install();
         return;
       case "build":
+        this.building = this.folder();
         this.refreshIndex();
         return;
       case "retry":
@@ -411,10 +444,10 @@ export class SearchView implements vscode.WebviewViewProvider {
 
   /**
    * Search for *text*, and show what it finds unless a newer search
-   * started. A *quiet* search asks the person nothing. A search that
-   * follows the *typing* keeps the list while a filter word is half typed.
+   * started. After a build that left no index, keep the pane, with the
+   * reason of the build.
    */
-  private async run(text: string, quiet = false, typing = false): Promise<void> {
+  private async run(text: string, { quiet = false, typing = false, built }: RunOptions = {}): Promise<void> {
     this.pause.cancel();
     const current = this.latest.next();
     const query = text.trim();
@@ -438,6 +471,10 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (reading.unchosen) {
       this.chosen = undefined;
       this.busy = false;
+      if (built !== undefined) {
+        this.fill(text, root, this.listing, afterBuild(this.notices, built.failed));
+        return;
+      }
       this.unchosen = true;
       this.fill(text, root, [], [{ text: UNCHOSEN, level: "warn" }]);
       return;
@@ -466,38 +503,29 @@ export class SearchView implements vscode.WebviewViewProvider {
     const listing = sides.flatMap((side) =>
       side.results.map((result) => ({ result, onServer: side.onServer })),
     );
-    const notices = await this.noticesOf(sides, root);
-    if (!current()) {
-      return;
-    }
+    const notices = noticesOf(sides);
     notices.push(...whyNothing(sides, query).map((nothing): Notice => ({ ...nothing, level: "info" })));
     this.busy = false;
     this.took = Date.now() - began;
     this.fill(text, root, listing, notices);
+    if (sides.some((side) => !side.onServer && side.failed !== undefined)) {
+      void this.offerBuild(notices, root);
+    }
   }
 
   /**
-   * The failures and the notes of *sides*. The last failure has the button
-   * that helps: build the index of a tree with none, or search again.
+   * Offer to build the index in *notices*, those of a search that failed on
+   * this machine, when *root* has none. A server that hangs answers late
+   * or never, so the failure is in view before this asks.
    */
-  private async noticesOf(sides: readonly SideResults[], root: string): Promise<Notice[]> {
-    const notices: Notice[] = [];
-    for (const { failed, note } of sides) {
-      if (failed !== undefined) {
-        notices.push({ text: failed, level: "error" });
-      }
-      if (note !== undefined) {
-        notices.push({ text: note, level: "warn" });
-      }
+  private async offerBuild(notices: Notice[], root: string): Promise<void> {
+    // A server that cannot tell gives no reason to build an index.
+    const indexed = await this.host.hasIndex(root).catch(() => true);
+    if (indexed || this.notices !== notices) {
+      return;
     }
-    const last = notices.filter((notice) => notice.level === "error").at(-1);
-    if (last !== undefined) {
-      const local = sides.some((side) => !side.onServer && side.failed !== undefined);
-      // A server that cannot tell gives no reason to build an index.
-      const indexed = !local || (await this.host.hasIndex(root).catch(() => true));
-      last.action = indexed ? "retry" : "build";
-    }
-    return notices;
+    this.notices = notices.map((each) => (each.action === "retry" ? { ...each, action: "build" } : each));
+    this.post();
   }
 
   /** Show *listing* and *notices* as the answer to *text*. */
@@ -643,6 +671,31 @@ export class SearchView implements vscode.WebviewViewProvider {
     }
     void this.view?.webview.postMessage({ type: "completed", text, completion });
   }
+}
+
+/** The failures and the notes of *sides*. The last failure has the button that searches again. */
+function noticesOf(sides: readonly SideResults[]): Notice[] {
+  const notices: Notice[] = [];
+  for (const { failed, note } of sides) {
+    if (failed !== undefined) {
+      notices.push({ text: failed, level: "error" });
+    }
+    if (note !== undefined) {
+      notices.push({ text: note, level: "warn" });
+    }
+  }
+  const last = notices.filter((notice) => notice.level === "error").at(-1);
+  if (last !== undefined) {
+    last.action = "retry";
+  }
+  return notices;
+}
+
+/** *notices* after a build that left no index. The reason it *failed* takes the place of the one before. */
+function afterBuild(notices: readonly Notice[], failed: string | undefined): Notice[] {
+  return notices.map((each) =>
+    each.action === "build" && failed !== undefined ? { ...each, text: failed } : each,
+  );
 }
 
 /** Scroll the editor in view, the preview, half its height, as `J` and `K` ask. */

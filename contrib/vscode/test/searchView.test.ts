@@ -597,6 +597,7 @@ test("a half-typed filter word keeps the results, and Enter searches with it", a
   assert.equal(page.state().list, "");
 });
 
+/** A view that keeps the results of "watchdog" while its field holds "watchdog type:c". */
 async function withKeptRows() {
   const page = await withResults();
   await page.type("watchdog type:c");
@@ -696,6 +697,130 @@ test("a tree with no index shows the text of the server and a button that builds
   await settle();
   assert.equal(local.waiting.length, 2);
   assert.deepEqual(page.quietly, [false, true]);
+});
+
+/** A view of a tree with no index, after a press on "Build the index". *reading* gives its sides. */
+async function building(reading: (local: Searcher) => Reading = (local) => ({ local })) {
+  const local = manual();
+  let asked = 0;
+  const page = started(() => (asked++ === 0 ? { local: local.searcher } : reading(local.searcher)), {
+    hasIndex: async () => false,
+  });
+  await page.type("watchdog");
+  local.failures[0](new Error("ish has no index of /tree."));
+  await settle();
+  await page.send({ type: "build" });
+  page.view.reset();
+  return { ...page, local };
+}
+
+test("a build that ends before its first step was seen searches again", async () => {
+  const page = await building();
+  page.view.refreshEnded("/other", undefined);
+  await settle();
+  assert.equal(page.local.waiting.length, 1, "the build of another tree");
+  page.view.refreshEnded("/tree", undefined);
+  page.view.setRefreshing(undefined);
+  await settle();
+  assert.deepEqual(page.quietly, [false, true]);
+  page.local.waiting[1](found("a.py"));
+  await settle();
+  assert.match(page.state().list, /a\.py/);
+  assert.equal(page.state().notices, "");
+  // The search starts a refresh of its own, and the end of that one searches no more.
+  page.view.refreshEnded("/tree", undefined);
+  await settle();
+  assert.equal(page.local.waiting.length, 2);
+});
+
+test("a build with a step searches once when it ends", async () => {
+  const page = await building();
+  page.view.setRefreshing("embedding 3 of 9 chunks");
+  page.view.refreshEnded("/tree", undefined);
+  page.view.setRefreshing(undefined);
+  await settle();
+  assert.equal(page.local.waiting.length, 2);
+});
+
+test("a build that is refused shows its reason and keeps its button", async () => {
+  const page = await building(() => ({ unchosen: true }));
+  page.view.refreshEnded("/tree", "ish cannot start its daemon: <no disk>");
+  await settle();
+  const pane = /notice error">ish cannot start its daemon: &lt;no disk&gt;<button [^>]*data-action="build">Build the index</;
+  assert.match(page.state().notices, pane);
+  assert.doesNotMatch(page.state().notices, /No side is chosen/);
+  assert.doesNotMatch(page.state().facets, /searching/);
+  // The button works again, and an end with no reason keeps what the pane says.
+  await page.send({ type: "build" });
+  assert.deepEqual(page.calls, ["refresh /tree", "refresh /tree"]);
+  page.view.refreshEnded("/tree", undefined);
+  await settle();
+  assert.match(page.state().notices, pane);
+});
+
+test("a build that fails after a step shows its reason", async () => {
+  const page = await building(() => ({ unchosen: true }));
+  page.view.setRefreshing("reading 3 of 9 files");
+  page.view.refreshEnded("/tree", "cannot reach the embedder");
+  page.view.setRefreshing(undefined);
+  await settle();
+  assert.match(page.state().notices, /cannot reach the embedder<button [^>]*data-action="build"/);
+});
+
+test("a refresh that no button of the view asked for searches nothing again", async () => {
+  const page = await withResults();
+  page.view.refreshEnded("/tree", "ish cannot start its daemon.");
+  await settle();
+  assert.equal(page.local.waiting.length, 1);
+  assert.equal(page.state().notices, "");
+});
+
+test("a failure and the results of the other side wait for no answer about the index", async () => {
+  const local = manual();
+  const remote = manual();
+  const indexed = held<boolean>();
+  const page = started(() => ({ local: local.searcher, remote: remote.searcher }), { hasIndex: () => indexed.promise });
+  await page.type("watchdog");
+  local.failures[0](new Error("the server gave no answer in 60 s"));
+  remote.waiting[0](found("there.py"));
+  await settle();
+  assert.match(page.state().list, /there\.py/);
+  assert.doesNotMatch(page.state().facets, /searching/);
+  assert.match(page.state().notices, /no answer in 60 s<button [^>]*data-action="retry">Try again</);
+  indexed.give(false);
+  await settle();
+  assert.match(page.state().notices, /no answer in 60 s<button [^>]*data-action="build">Build the index</);
+});
+
+test("a change of the side ends with its search, and not with an answer about the index", async () => {
+  const searcher: Searcher = {
+    search: async () => {
+      throw new Error("the server gave no answer");
+    },
+    complete: async (text) => ({ text, candidates: [] }),
+  };
+  const page = started(() => ({ local: searcher }), { hasIndex: () => new Promise(() => undefined) });
+  await page.type("watchdog");
+  let ended = false;
+  void page.view.sideChanged().then(() => (ended = true));
+  await settle();
+  assert.ok(ended);
+});
+
+test("a late answer about the index changes no button of a newer search", async () => {
+  const local = manual();
+  const indexed = held<boolean>();
+  const page = started(() => ({ local: local.searcher }), { hasIndex: () => indexed.promise });
+  await page.type("one");
+  local.failures[0](new Error("first"));
+  await settle();
+  await page.type("two");
+  local.waiting[1](found("a.py"));
+  await settle();
+  const { version, notices } = page.state();
+  indexed.give(false);
+  await settle();
+  assert.deepEqual([page.state().version, page.state().notices], [version, notices]);
 });
 
 test("a search that failed shows its reason and runs again", async () => {

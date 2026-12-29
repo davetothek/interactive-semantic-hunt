@@ -83,10 +83,10 @@ A server of an older ish gives no reason, so the view then says that the
 query has no results.
 
 A tree with no index shows `Build the index`, which does what `Refresh the
-index` does. The view searches again when the index is there. A search that
-failed shows its reason and `Try again`. When no server answers, the view has
-no such button, because ish asks for a server once. Run `ish: Restart the
-server`, then search again.
+index` does. The view searches again when the build ends. A build that failed
+shows its reason. A search that failed shows its reason and `Try again`. When
+no server answers, the view has no such button, because ish asks for a server
+once. Run `ish: Restart the server`, then search again.
 
 The `Refresh the index` button of the view refreshes the folder of the
 view, not of the file in the editor. A change of the side, a refresh, or

@@ -865,7 +865,11 @@ ${PARTS_SCRIPT}
   });
   byId("notices").addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
-    if (button !== null) { vscode.postMessage({ type: button.dataset.action }); }
+    if (button === null) { return; }
+    const { action } = button.dataset;
+    vscode.postMessage({ type: action });
+    // The button goes with the next state, so the field takes the focus. A dialog takes it itself.
+    if (action !== "install") { query.focus(); }
   });
   byId("recent").addEventListener("click", (event) => {
     const button = event.target.closest("[data-again], [data-forget]");

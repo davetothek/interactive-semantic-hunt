@@ -47,6 +47,8 @@ export interface IndexState {
   chunks?: number;
   /** Why a search leaves an index of the tree out, or undefined when none is. */
   leftOut?: string;
+  /** Why the last refresh of the tree failed, or undefined when none did. */
+  problem?: string;
 }
 
 /** What `complete_filter` answers. */
@@ -461,7 +463,7 @@ export function stopTree(child: ChildProcess): void {
   }
 }
 
-/** Read the two lines a status bar needs out of `index_status`. */
+/** Read the lines that a status bar and the Search view need out of `index_status`. */
 export function parseStatus(text: string): IndexState {
   const state: IndexState = {};
   const doing = /refreshing\s*:\s*([^\n]+)/.exec(text)?.[1]?.trim();
@@ -475,6 +477,10 @@ export function parseStatus(text: string): IndexState {
   const leftOut = /left out\s*:\s*([^\n]+)/.exec(text)?.[1]?.trim();
   if (leftOut !== undefined) {
     state.leftOut = leftOut;
+  }
+  const problems = [...text.matchAll(/^ *problem *: *(\S.*)$/gm)].map((match) => match[1].trim());
+  if (problems.length > 0) {
+    state.problem = problems.join(" ");
   }
   return state;
 }
