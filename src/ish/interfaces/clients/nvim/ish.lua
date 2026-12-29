@@ -83,8 +83,8 @@ local function new_list(cwd)
   return current
 end
 
--- The tag of each kind, as the picker of the terminal writes it. Any
--- other kind keeps its first three letters.
+-- The tag of each kind, `TEXT_TAGS` of `interfaces/results.py`. A test
+-- compares the two. Any other kind keeps its first three letters.
 local TAGS = {
   ['function'] = 'fn', async_function = 'fn', method = 'mth', async_method = 'mth',
   class = 'cls', struct = 'cls', union = 'cls', interface = 'cls', enum = 'enm',
@@ -93,11 +93,12 @@ local TAGS = {
   table = 'tbl', sheet = 'tbl', slide = 'sld', document = 'doc', file = 'doc',
   program = 'prg', property = 'prp', declaration = 'dcl',
 }
-local KIND_CELLS, SERVER_CELLS, LINES_CELLS, BAR_CELLS = 3, 6, 9, 5
--- The name gets up to `NAME_CELLS` before any other part. It grows up to
--- `NAME_LIMIT` when the path keeps `PATH_CELLS`. The lines and the score
--- show when the path keeps `PATH_LEAST`, the end of the name of a file.
-local NAME_CELLS, NAME_LIMIT, PATH_CELLS, PATH_LEAST = 28, 48, 24, 8
+_internal.tags = TAGS
+local KIND_CELLS, SERVER_CELLS, BAR_CELLS = 3, 6, 5
+-- The name gets at most `NAME_SHARE` of a row, and `NAME_CELLS` in a row
+-- where that is less. The place keeps `PLACE_LEAST`, the end of the name of a
+-- file. The score shows when the place keeps `PLACE_CELLS`.
+local NAME_SHARE, NAME_CELLS, PLACE_CELLS, PLACE_LEAST = 2 / 5, 20, 14, 4
 -- The cells that fzf takes from a row for its pointer, its marker, and its
 -- scrollbar, and the width of a list whose window is not known.
 local FZF_CELLS, LIST_CELLS = 4, 50
@@ -121,53 +122,86 @@ local function shorten(text, cells)
   if vim.fn.strdisplaywidth(text) <= cells then
     return text
   end
-  return vim.fn.strcharpart(text, 0, cells - 1) .. '…'
+  local kept = vim.fn.strcharpart(text, 0, cells - 1)
+  while vim.fn.strdisplaywidth(kept) > cells - 1 do
+    kept = vim.fn.strcharpart(kept, 0, vim.fn.strchars(kept) - 1)
+  end
+  return kept .. '…'
 end
 
--- Cut a path from the left, so the name of the file stays. Cut it at a
--- folder where one falls inside the kept part, as the terminal picker does.
+-- The greatest line or column of a place. A number of a tree or a
+-- server is data, so a place keeps it between one and this.
+local MOST_LINE = 2147483647
+
+local function bounded(number)
+  number = tonumber(number)
+  if not number or number ~= number then
+    return 1
+  end
+  return math.max(1, math.min(math.floor(number), MOST_LINE))
+end
+
+-- Cut the name of a file from the left, so its end stays.
 local function tail(text, cells)
   if vim.fn.strdisplaywidth(text) <= cells then
     return text
   end
-  -- Start from the end, so a path of any length costs at most a few steps.
+  -- Start from the end, so a name of any length costs at most a few steps.
   local count = vim.fn.strchars(text)
   local start = math.max(count - (cells - 1), 0)
   while start < count and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, start)) > cells - 1 do
     start = start + 1
   end
-  local kept = vim.fn.strcharpart(text, start)
-  local slash = kept:find('/', 2, true)
-  if kept:sub(1, 1) ~= '/' and slash and slash < #kept then
-    kept = kept:sub(slash)
-  end
-  return '…' .. kept
+  return '…' .. vim.fn.strcharpart(text, start)
 end
+
+-- Return `path:line`, or the path with no line, in at most *cells* cells. A
+-- long path loses folders from the left. The name of the file stays whole
+-- while it fits, first with the line and then without it.
+local function placed(path, line, cells)
+  local width, suffix = vim.fn.strdisplaywidth, line and ':' .. line or ''
+  if width(path) + #suffix <= cells then
+    return path .. suffix
+  end
+  local turned, cut = path:reverse(), nil
+  local slash = turned:find('/', 1, true)
+  local file = slash and path:sub(#path - slash + 2) or path
+  while slash do
+    local kept = '…' .. path:sub(#path - slash + 1) .. suffix
+    if width(kept) > cells then
+      break
+    end
+    cut = kept
+    slash = turned:find('/', slash + 1, true)
+  end
+  if cut then
+    return cut
+  end
+  return width(file) + #suffix <= cells and file .. suffix or tail(file, cells)
+end
+_internal.placed = placed
 
 -- Return the cells of each part of a row in a list of *width* cells. fzf
 -- cuts a row on the right, and the name tells two rows of one file apart.
--- So a narrow list drops the score first, then the lines, and then cuts
--- the path. *results* are the results of the list, which share the columns.
+-- So a narrow list drops the score first, and then cuts the place.
+-- *results* are the results of the list, which share the columns.
 local function columns_of(results, width)
-  local widest = { name = 0, path = 0 }
+  local widest = { name = 0, place = 0 }
   local server = false
   for _, result in ipairs(results) do
-    for part, cells in pairs(widest) do
-      widest[part] = math.max(cells, vim.fn.strdisplaywidth(clean(result[part])))
-    end
+    widest.name = math.max(widest.name, vim.fn.strdisplaywidth(clean(result.name)))
+    widest.place = math.max(widest.place, vim.fn.strdisplaywidth(clean(result.path)) + #(':' .. bounded(result.line)))
     server = server or result.server == true
   end
-  -- One cell parts two columns.
+  -- One cell parts two columns, and a second one parts the name from the
+  -- place where there is room.
   local rest = width - KIND_CELLS - 1 - (server and SERVER_CELLS + 1 or 0)
-  local least = math.min(widest.name, NAME_CELLS) + 1 + math.min(widest.path, PATH_LEAST)
-  local lines = rest - LINES_CELLS - 1 >= least
-  rest = rest - (lines and LINES_CELLS + 1 or 0)
-  local bar = lines and rest - BAR_CELLS - 1 >= least
-  rest = math.max(rest - (bar and BAR_CELLS + 1 or 0) - 1, 2)
-  local name = math.min(widest.name, NAME_LIMIT, rest - 1, math.max(NAME_CELLS, rest - PATH_CELLS))
-  return {
-    server = server, lines = lines, bar = bar, name = name, path = math.min(widest.path, rest - name),
-  }
+  local name = math.min(widest.name, math.max(NAME_CELLS, math.floor(width * NAME_SHARE)))
+  local bar = rest - BAR_CELLS - 1 - name - 1 >= math.min(widest.place, PLACE_CELLS)
+  rest = rest - (bar and BAR_CELLS + 1 or 0)
+  name = math.max(math.min(name, rest - 1 - PLACE_LEAST), 1)
+  local gap = rest - name - 2 >= math.min(widest.place, PLACE_CELLS) and 2 or 1
+  return { server = server, bar = bar, name = name, gap = gap, place = math.max(rest - name - gap, 1) }
 end
 
 -- Whether *path* names an address, such as `term://ls` or `man://ls(1)`,
@@ -199,18 +233,6 @@ local function leaves(path)
     end
   end
   return false
-end
-
--- The greatest line or column of a place. A number of a tree or a
--- server is data, so a place keeps it between one and this.
-local MOST_LINE = 2147483647
-
-local function bounded(number)
-  number = tonumber(number)
-  if not number or number ~= number then
-    return 1
-  end
-  return math.max(1, math.min(math.floor(number), MOST_LINE))
 end
 
 -- Read a result in the grep shape, `path:line:column:[score] kind  symbol`,
@@ -279,9 +301,12 @@ local function parse_result(line, entry, exists, far)
 end
 
 --- Lay out one result as a row of the list, and keep its place in the
---- table of the list. *entry* is the result as data, which gives its first
---- and last line. *paint* holds the function of each part: `kind`, `dim`,
---- `score`, `server`, and `path`. A part with no function stays plain.
+--- table of the list. A row holds the kind, the name, `path:line`, and the
+--- score, as `result_line()` of `interfaces/tui/rows.py` lays them out. A
+--- result of a server has a word of its own before the score. *entry* is the
+--- result as data, which gives its first and last line. *paint* holds the
+--- function of each part: `kind`, `path`, `server`, `score`, and `dim`, the
+--- rest of the bar. A part with no function stays plain.
 --- *options* may hold `server`, whether the line is one of the server,
 --- `query`, the search that gave the line, `words`, the words of it that
 --- mark a hit, and `columns`, the columns that the rows of the list
@@ -335,7 +360,6 @@ local function row(line, entry, paint, options)
     -- The text after the place is what the quickfix list shows.
     text = clean(('%s  %s'):format(result.kind, result.name)),
   }
-  local lines = place.last > place.first and ('%d-%d'):format(place.first, place.last) or tostring(place.first)
   local filled = result.score and math.floor(math.max(0, math.min(1, result.score)) * BAR_CELLS + 0.5) or 0
   local bar = result.score
       and (colored('score', string.rep('━', filled)) .. colored('dim', string.rep('━', BAR_CELLS - filled)))
@@ -344,14 +368,11 @@ local function row(line, entry, paint, options)
   local columns = options.columns or columns_of({ result }, LIST_CELLS)
   local parts = {
     colored('kind', pad(clean(kind), KIND_CELLS)),
-    colored('path', pad(tail(clean(result.path), columns.path), columns.path)),
+    pad(shorten(clean(result.name), columns.name), columns.name) .. string.rep(' ', columns.gap - 1),
+    colored('path', pad(placed(clean(result.path), place_line, columns.place), columns.place)),
   }
   if columns.server then
     table.insert(parts, result.server and colored('server', pad('server', SERVER_CELLS)) or string.rep(' ', SERVER_CELLS))
-  end
-  table.insert(parts, pad(shorten(clean(result.name), columns.name), columns.name))
-  if columns.lines then
-    table.insert(parts, colored('dim', pad(lines, LINES_CELLS)))
   end
   if columns.bar then
     table.insert(parts, bar)
@@ -383,7 +404,6 @@ end
 -- The functions that color the parts of a row, from fzf-lua.
 local function painters()
   local utils = require('fzf-lua').utils
-  local codes = utils.ansi_codes or {}
   local function hl(group)
     return function(text)
       if utils.ansi_from_hl then
@@ -393,10 +413,10 @@ local function painters()
     end
   end
   return {
-    kind = codes.blue or identity,
-    dim = codes.grey or identity,
-    score = codes.yellow or identity,
-    path = codes.grey or identity,
+    kind = hl('IshQuiet'),
+    path = hl('IshQuiet'),
+    score = hl('IshQuiet'),
+    dim = hl('IshTrack'),
     server = hl('IshServer'),
     local_ = hl('IshLocal'),
   }
@@ -693,7 +713,7 @@ local function open_one(place, how, failed)
     })
   end
   if why then
-    warn(reason_of(why) .. ': ' .. tail(clean(place.path), 60))
+    warn(reason_of(why) .. ': ' .. placed(clean(place.path), nil, 60))
     return buffer
   end
   if source.note and source.note ~= '' then

@@ -520,10 +520,21 @@ ish._internal.new_list('/tree')
 local laid = row('src/app.py:12:1:[0.71] function  parse_config', lines_entry('src/app.py', 12, 27))
 local shown = field(laid, 1)
 local at = {
-  shown:find('fn', 1, true), shown:find('src/app.py', 1, true), shown:find('parse_config', 1, true),
-  shown:find('12-27', 1, true), shown:find('━', 1, true),
+  shown:find('fn', 1, true), shown:find('parse_config', 1, true), shown:find('src/app.py:12 ', 1, true), shown:find('━', 1, true),
 }
-check('a row shows kind, path, name, lines, and score in that order', at[1] < at[2] and at[2] < at[3] and at[3] < at[4] and at[4] < at[5], true)
+check('a row shows kind, name, path:line, and score in that order', { at[1], at[1] < at[2], at[2] < at[3], at[3] < at[4] }, { 1, true, true, true })
+check('a row is laid out as the picker of the terminal does', shown, 'fn  parse_config  src/app.py:12' .. (' '):rep(14) .. '━━━━━')
+check('a row shows no other number', { shown:find('27', 1, true), shown:find('0.7', 1, true) }, {})
+do
+  local tags = python.dict('results.py', 'TEXT_TAGS')
+  check('the test reads the tags of the picker', { tags['function'], tags.section }, { 'fn', 'sec' })
+  check('a row has the tag that the picker of the terminal gives its kind', ish._internal.tags, tags)
+  check('any other kind keeps its first three letters', field(row('a.py:1:1:[0.5] widget  W'), 1):sub(1, 5), 'wid W')
+  local score = function(value) return vim.fn.strchars((field(row(('a.py:1:1:[%s] function  f'):format(value), nil, {
+    dim = function() return '' end, kind = function() return '' end, path = function() return '' end,
+  }), 1):gsub('[^━]', ''))) end
+  check('the bar is filled in the share of the score', { score('0.0'), score('0.45'), score('0.71'), score('1.0') }, { 0, 2, 4, 5 })
+end
 check('a row holds the number of its place after one tab', { #vim.split(laid, SEP, { plain = true }), field(laid, 2):match('^%d+%-%d+$') ~= nil }, { 2, true })
 check('a row knows its place', {
   place_of(laid).path, place_of(laid).line, place_of(laid).first, place_of(laid).last, place_of(laid).text, place_of(laid).abs,
@@ -565,13 +576,32 @@ do
     end
     check(('a list of %d cells shows each name whole'):format(width), whole, { true, true, true })
   end
-  check('a narrow list drops the score and the lines', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
+  check('a narrow list drops the score', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
   check('a wide list shows the score', rows_at(70, lines, far)[1]:find('━', 1, true) ~= nil, true)
-  check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/file_name.py ', 1, true) ~= nil, true)
+  check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/the/tree/file_name.py:1 ', 1, true) ~= nil, true)
   local long = { 'src/app.py:2:1:[0.90] function  ' .. string.rep('n', 200), 'b.py:2:1:[0.90] function  f' }
   local rows = rows_at(50, long, {})
   check('a long name leaves the end of the path', { rows[1]:find('app.py', 1, true) ~= nil, vim.fn.strdisplaywidth(rows[1]) <= 46 }, { true, true })
-  check('the names of a list start in one column', vim.fn.strdisplaywidth(rows[1]:match('^(.-)nnn')), vim.fn.strdisplaywidth(rows[2]:match('^(.-)f *$')))
+  check('the names of a list start in one column', { rows[1]:match('^(.-)nnn'), rows[2]:match('^(.-)f  ') }, { 'fn  ', 'fn  ' })
+  check('the places of a list start in one column', vim.fn.strdisplaywidth(rows[1]:match('^(.-)src/app.py:2')), vim.fn.strdisplaywidth(rows[2]:match('^(.-)b.py:2')))
+  local screen = vim.o.columns
+  vim.o.columns = 200
+  for _, width in ipairs({ 50, 60, 80, 120 }) do
+    local text = rows_at(width, long, {})[1]
+    check(('a name takes at most two fifths of a list of %d cells'):format(width), {
+      vim.fn.strdisplaywidth(text:match('(n+…)')) <= math.max(20, (width - 4) * 2 / 5), text:find('src/app.py:2 ', 1, true) ~= nil,
+      vim.fn.strdisplaywidth(text),
+    }, { true, true, width - 4 })
+  end
+  vim.o.columns = screen
+  local wide = rows_at(50, { ('src/app.py:2:1:[0.90] function  %s'):format(('日'):rep(60)) }, {})[1]
+  check('a name of wide characters keeps the columns', { wide:match('^fn  (.-…)'), vim.fn.strdisplaywidth(wide) }, { ('日'):rep(9) .. '…', 46 })
+  local placed = ish._internal.placed
+  check('a place is cut at a folder, and then loses its folders before its line', {
+    placed('src/deep/er/mod.py', 7, 20), placed('src/deep/er/mod.py', 7, 19), placed('src/deep/er/mod.py', 7, 13),
+    placed('src/deep/er/mod.py', 7, 9), placed('src/deep/er/mod.py', 7, 7), placed('src/deep/er/mod.py', 7, 5),
+  }, { 'src/deep/er/mod.py:7', '…/deep/er/mod.py:7', '…/er/mod.py:7', 'mod.py:7', 'mod.py', '…d.py' })
+  check('a wide character counts as two cells in a place', placed('日本/日本.py', 1, 10), '日本.py:1')
   package.loaded['fzf-lua'] = saved_fzf
 end
 local started_at = vim.uv.hrtime()
@@ -582,7 +612,7 @@ check('lines that are no lines are not used', { odd_lines.first, odd_lines.last 
 local huge_end = place_of(row('a.py:3:1:[0.5] function  f', lines_entry('a.py', 3, 1e15)))
 check('an end past any file is bounded, and the mark cuts it', { huge_end.first, huge_end.last }, { 3, 2147483647 })
 check('a row of this machine has no word server', field(row('t.py:2:1:[0.90] function  there'), 1):find('server', 1, true), nil)
-local painted = row('t.py:2:1:[0.90] [server] function  there', nil, {
+local painted = row('t.py:2:1:[0.71] [server] function  there', nil, {
   kind = function(t) return '<k>' .. t .. '</k>' end,
   dim = function(t) return '<d>' .. t .. '</d>' end,
   score = function(t) return '<s>' .. t .. '</s>' end,
@@ -590,8 +620,8 @@ local painted = row('t.py:2:1:[0.90] [server] function  there', nil, {
   server = function(t) return '<v>' .. t .. '</v>' end,
 })
 check('each part has its own paint', {
-  painted:find('<k>fn ', 1, true) ~= nil, painted:find('<d>2 ', 1, true) ~= nil,
-  painted:find('<s>━━━━', 1, true) ~= nil, painted:find('<p>t.py', 1, true) ~= nil,
+  painted:find('<k>fn ', 1, true) ~= nil, painted:find('<d>━</d>', 1, true) ~= nil,
+  painted:find('<s>━━━━', 1, true) ~= nil, painted:find('<p>t.py:2', 1, true) ~= nil,
   painted:find('<v>server', 1, true) ~= nil,
 }, { true, true, true, true, true })
 check('a line with no place is no row', row('No results for x'), nil)
@@ -658,6 +688,15 @@ check('the header colors the side', ish._internal.header_of({ use_remote = true 
   'ish: <server> | ctrl-y copy place | alt-enter ask')
 local colors = ish._internal.painters()
 check('a painter that fzf-lua cannot supply keeps the text', colors.server('x'), 'x')
+do
+  local saved_fzf = package.loaded['fzf-lua']
+  package.loaded['fzf-lua'] = { utils = { ansi_from_hl = function(group, text) return group .. ':' .. text end } }
+  local painted_with = ish._internal.painters()
+  check('the kind, the place, and the score are quiet, and a side has its accent', vim.tbl_map(function(part) return painted_with[part]('x') end,
+    { 'kind', 'path', 'score', 'dim', 'server', 'local_' }),
+    { 'IshQuiet:x', 'IshQuiet:x', 'IshQuiet:x', 'IshTrack:x', 'IshServer:x', 'IshLocal:x' })
+  package.loaded['fzf-lua'] = saved_fzf
+end
 
 -- The shell fallback runs ish with an argument list.
 check('the fallback is an argument list with no shell', ish._internal.argv('how it works', {
