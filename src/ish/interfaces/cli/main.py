@@ -634,6 +634,7 @@ def _run_tui(args: CliArgs) -> int:
 
     def one(carried: "Carried") -> Any:
         """Run the picker on the place that shows."""
+        nonlocal theme
         now = places.shown
         own = now.session.settings
         app = IshApp(
@@ -651,6 +652,7 @@ def _run_tui(args: CliArgs) -> int:
             carried=carried,
         )
         ended = app.run()
+        theme = app.theme
         if app.theme_failure:
             hint(args.settings, app.theme_failure)
         return ended
@@ -661,9 +663,12 @@ def _run_tui(args: CliArgs) -> int:
         here = now.place.host is None
         if not isinstance(selected, AskThis):
             return _print_selection(selected[0], now) if selected else 0
+        # The chat goes on in the theme that the picker ended in. A second
+        # question to the terminal can get another answer, or none.
+        settings = replace(now.session.settings, tui_theme=theme)
         if here:
             root = _root_of(now, first, args)
-            args = replace(args, path=root, settings=now.session.settings)
+            args = replace(args, path=root, settings=settings)
         if here and args.settings.no_cache:
             # The index lives in this session alone, so the chat reads it
             # here. A new session would embed the whole tree again. The chat
@@ -679,7 +684,7 @@ def _run_tui(args: CliArgs) -> int:
     from ish.interfaces.cli import remote
 
     return remote.chat(
-        now.session.settings,
+        settings,
         follow_up=continue_line(server=True, config=args.overrides.get(CONFIG_OPTION)),
         overrides=args.overrides,
         question=selected.query,

@@ -880,6 +880,7 @@ class TestRefreshFromTheCommandLine:
         from ish.interfaces.cli import main as program
 
         class Picker:
+            theme = "ansi-dark"
             theme_failure = ""
 
             def __init__(self, session, *_args, **_given) -> None:

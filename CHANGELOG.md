@@ -22,6 +22,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ish` starts faster. `ish --version` takes less than half the time, and a search
   or `ish list` about 40 ms less. A command loads a parser, a language model, or the
   picker only when it uses one.
+- The picker and the chat of the terminal start in the colors of ish: `ish-ink` on a
+  dark terminal and `ish-paper` on a light one. They keep `ansi-dark` or `ansi-light`,
+  the colors of the terminal, when the terminal does not name its background, when it
+  shows fewer than 256 colors, and when `NO_COLOR` is set. A theme that you set, or kept
+  with `ctrl+t`, stays. To go back to the colors of the terminal, press `ctrl+t` until
+  the picker names `ansi-dark` or `ansi-light`, or choose one on F2.
 
 ### Fixed
 
@@ -72,6 +78,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `alt+Enter` in Search.
 - In the window, Read file shows a file of up to 2,000 lines whole, and scrolls to the
   result. It left out each line more than 200 lines above the result.
+- A chat that you open from the picker of the terminal keeps the theme of the picker, also
+  one that you chose with `ctrl+t` a moment before.
 
 ## 0.31.0 - 2026-12-28
 
