@@ -2837,7 +2837,8 @@ local kept = { jobstart = vim.fn.jobstart, jobwait = vim.fn.jobwait, jobstop = v
   chansend = vim.fn.chansend, executable = vim.fn.executable }
 local fresh = dofile(here .. '/ish_server.lua')
 local runs, told
--- What each process does with a call: `hang`, `end`, or a text that answers it.
+-- What each process does with a call: `hang`, `end`, a text that answers it,
+-- or `{ says = LINE }`, which writes the line on stderr and ends.
 local acts
 vim.fn.executable = function() return 1 end
 vim.fn.jobwait = function(jobs) return { runs[jobs[1]].live and -1 or 0 } end
@@ -2854,7 +2855,13 @@ vim.fn.chansend = function(job, data)
     return 1
   end
   vim.schedule(function()
-    if message.method == 'tools/call' and run.act == 'end' then
+    if not run.live then
+      return
+    end
+    if type(run.act) == 'table' then
+      run.options.on_stderr(nil, { run.act.says, '' })
+    end
+    if message.method == 'tools/call' and run.act == 'end' or type(run.act) == 'table' then
       run.live = false
       run.options.on_exit()
       return
@@ -2885,6 +2892,28 @@ check('two processes that hang end the choice, with why, and offer no index', ch
   { nil, { 'ish: ish-mcp gave no answer in 1 s. The next command starts it again.' }, 2 })
 check('two processes that end give their own reason', chosen('local', 'end', 'end')[2],
   { 'ish: ish-mcp stopped before it answered. The next command starts it again.' })
+local FAULT = { says = ' 02:15:57 [ERR] Cannot parse /tree/.ish/config.toml: Invalid value' }
+check('two processes that end for a fault name it, and promise nothing', chosen('local', FAULT, FAULT),
+  { nil, { 'ish: ish-mcp stopped before it answered: Cannot parse /tree/.ish/config.toml: Invalid value' }, 2 })
+check('the fault of an earlier process is not named', chosen('local', FAULT, 'end')[2],
+  { 'ish: ish-mcp stopped before it answered. The next command starts it again.' })
+check('a new process starts with no last error', { chosen('local', FAULT, HAS), fresh.local_server.last_error }, { { HERE, {}, 2 }, '' })
+-- A process that the client stopped ended for no fault of its own.
+do
+  chosen('local', 'hang')
+  runs, acts, fresh.local_server.job = {}, {}, nil
+  fresh.local_server.patience = 2000
+  local why
+  fresh.local_server.exists('/tree', function(_, lost) why = lost end)
+  for number = 1, 2 do
+    vim.wait(2000, function() return #runs == number end, 5)
+    runs[number].options.on_stderr(nil, { 'A warning.', '' })
+    fresh.local_server.stop()
+    runs[number].options.on_exit()
+  end
+  vim.wait(2000, function() return why ~= nil end, 5)
+  check('a process that the client stopped names no fault', why, 'ish-mcp stopped before it answered. The next command starts it again.')
+end
 check('a process that answers no index still leads to the question', chosen('local', '{"exists": false}')[2], { 'asked to build' })
 check('a process of the server that hangs leaves this tree, with why', chosen('auto', HAS, 'hang'),
   { HERE, { 'ish: ish remote mcp gave no answer in 1 s. The next command starts it again.' }, 2 })

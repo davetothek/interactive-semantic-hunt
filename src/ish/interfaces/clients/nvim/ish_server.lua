@@ -43,7 +43,8 @@ local function new(argv, paths)
     run = nil,
     -- What to do when the process ends or `stop` runs.
     stopped = function() end,
-    -- The last line the process wrote on stderr, to say why it stopped.
+    -- The last line the process of this run wrote on stderr, or why it gave
+    -- no answer. Each run starts with none.
     last_error = '',
     -- Callbacks that wait for `ready`, or for the process to stop.
     waiting = {},
@@ -52,9 +53,23 @@ local function new(argv, paths)
     patience = 10000,
   }
 
-  -- Why a command got nothing from the process.
+  -- What to do about a process that another start can cure.
+  local AGAIN = '. The next command starts it again.'
+
+  -- Why a command got nothing from a process that hangs.
   local function silence()
-    return ('%s gave no answer in %d s'):format(table.concat(argv, ' '), math.ceil(server.patience / 1000))
+    return ('%s gave no answer in %d s'):format(table.concat(argv, ' '), math.ceil(server.patience / 1000)) .. AGAIN
+  end
+
+  -- Why a command got nothing from the process of *run*, which ended. The
+  -- last line of a process that ended by itself names its fault, and such a
+  -- fault can stay, so the text promises nothing then.
+  local function ending(run)
+    local text = ('%s stopped before it answered'):format(table.concat(argv, ' '))
+    if run.said and not run.stopped then
+      return text .. ': ' .. run.said
+    end
+    return text .. AGAIN
   end
 
   local function handle(line)
@@ -89,11 +104,17 @@ local function new(argv, paths)
     end
   end
 
-  local function on_stderr(_, data)
-    for _, line in ipairs(data or {}) do
-      if vim.trim(line) ~= '' then
-        -- Drop the time and the level that the log of ish starts with.
-        server.last_error = (vim.trim(line):gsub('^.-%[%u+%]%s*', ''))
+  -- Return the reader of what *run* writes on stderr.
+  local function listener(run)
+    return function(_, data)
+      for _, line in ipairs(data or {}) do
+        if vim.trim(line) ~= '' then
+          -- Drop the time and the level that the log of ish starts with.
+          run.said = vim.trim(line):gsub('^.-%[%u+%]%s*', '')
+          if server.run == run then
+            server.last_error = run.said
+          end
+        end
       end
     end
   end
@@ -151,6 +172,7 @@ local function new(argv, paths)
 
     local run = { partial = '', pending = {} }
     server.job, server.ready, server.run, server.pending = nil, false, run, run.pending
+    server.last_error = ''
     if vim.fn.executable(argv[1]) ~= 1 then
       server.last_error = argv[1] .. ' is not on PATH'
       vim.notify(server.last_error, vim.log.levels.WARN)
@@ -160,7 +182,7 @@ local function new(argv, paths)
 
     server.job = vim.fn.jobstart(argv, {
       on_stdout = reader(run),
-      on_stderr = on_stderr,
+      on_stderr = listener(run),
       on_exit = function()
         local last = server.run == run
         if last then
@@ -197,7 +219,7 @@ local function new(argv, paths)
 
   --- Call back with true once the server answers, or false when it stops
   --- first. `ish remote mcp` stops at once when no server is set. A process
-  --- that hangs is stopped, and gives false and why.
+  --- that hangs is stopped, and gives false, and why and what to do.
   function server.available(callback)
     if server.ready and server.running() then
       return callback(true)
@@ -340,7 +362,7 @@ local function new(argv, paths)
         open = false
         -- The end of the process is still being told to its other callers.
         return vim.schedule(function()
-          lost(('%s stopped before it answered'):format(table.concat(argv, ' ')))
+          lost(ending(run))
         end)
       end
       open = false
@@ -380,7 +402,8 @@ local function new(argv, paths)
 
   --- Call back with true when a stored index reaches *path*.
   --- Asking starts no index and no refresh. When no process answers, the
-  --- second value says why, and nobody knows whether there is an index.
+  --- second value says why and what to do, and nobody knows whether there
+  --- is an index.
   function server.exists(path, callback)
     insist('index_exists', located({}, path), function(text, why, unknown)
       local ok, reply = pcall(vim.json.decode, text or '')
@@ -410,6 +433,7 @@ local function new(argv, paths)
   --- Stop the server. Starting again is a call to ensure().
   function server.stop()
     if server.job then
+      server.run.stopped = true
       vim.fn.jobstop(server.job)
       server.job, server.ready = nil, false
     end
@@ -610,8 +634,8 @@ end
 --- or 'remote'. With 'auto', search the local index when there is one,
 --- the server when one is set, and both when both are. With neither,
 --- or with 'local' and no index, ask before an index is built. When a
---- process does not answer, the second value says why, and no index is
---- offered, because the tree can have one.
+--- process does not answer, the second value says why and what to do, and no
+--- index is offered, because the tree can have one.
 function M.choose(cwd, mode, callback)
   mode = mode or vim.g.ish_source or 'auto'
   local lost
@@ -669,7 +693,7 @@ function M.choose_aloud(cwd, mode, callback)
   local refused = M.build_answers[cwd] == false and (mode or vim.g.ish_source) ~= 'remote'
   M.choose(cwd, mode, function(choice, lost)
     if lost then
-      vim.notify(('ish: %s. The next command starts it again.'):format(lost), vim.log.levels.WARN)
+      vim.notify('ish: ' .. lost, vim.log.levels.WARN)
     elseif not choice and refused then
       vim.notify('ish: this tree has no index. :Ish index builds one.', vim.log.levels.WARN)
     end

@@ -194,7 +194,8 @@ of `ish remote mcp` too: one for the searches, and one for the sources, which
 starts at the first preview. Before a search or a question, the client asks
 `ish-mcp` whether the tree has an index. When that process ends first, or
 gives no answer in 10 seconds, the client starts it again and asks once more.
-After a second failure it says so.
+After a second failure it says so, and names the fault when the process wrote
+one, such as a config file that does not parse.
 
 `ish_link.lua` opens a source of an answer at the lines it
 names. Bind it to `gf`:

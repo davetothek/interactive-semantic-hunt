@@ -38,7 +38,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In Neovim, `:Ish search`, `:Ish ask`, and `:Ish ask!` work again after the `ish-mcp`
   process hung or ended. The client starts it again after 10 seconds with no answer, and
   says so when that does not help. A process that ended while the client asked about the
-  index no longer leads to the offer to build one.
+  index no longer leads to the offer to build one. When the process names its fault, such
+  as a config file that does not parse, the client shows it.
 - In Neovim, you can mark several results in the list, with `shift-Tab` or `alt-a`, and
   `Enter` sends them to the quickfix list. The list took no mark.
 
