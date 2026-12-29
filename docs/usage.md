@@ -1810,7 +1810,7 @@ keeps the room of `stop`, so no other entry moves when it comes. A narrow
 window drops whole entries from the end and keeps `f1`.
 
 A notice, such as the one of a copy, shows above the status line and covers
-no key. A click on a notice goes to what lies under it. A notice of an error
+no key. In Chat it shows below the title. A click on a notice goes to what lies under it. A notice of an error
 or a warning takes the click, so you can mark its text.
 
 `F1` shows every key of the view on a card: those of Search or of Chat first,

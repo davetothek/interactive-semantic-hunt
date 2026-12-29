@@ -362,6 +362,14 @@ def test_a_notice_shows_above_the_status_line_and_takes_no_click() -> None:
     assert "pointer-events: none;" in of[passes]
 
 
+def test_a_notice_leaves_the_question_of_chat_in_view() -> None:
+    """It lies below the title, so Send and Stop stay in reach while it shows."""
+    of = dict(rules(theme.css()))
+    place = of["body:has(.ish-chat-main) .q-notifications__list--bottom"]
+    assert "bottom: auto;" in place
+    assert f"top: {theme.CHAT_HEAD_PX}px;" in place
+
+
 def test_an_entry_that_waits_keeps_its_room() -> None:
     of = dict(rules(theme.css()))
     assert "visibility: hidden;" in of[".ish-key-held"]

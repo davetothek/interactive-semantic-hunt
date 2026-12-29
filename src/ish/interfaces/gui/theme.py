@@ -588,6 +588,9 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
 # The height of the status line, in pixels.
 FOOTER_PX = 40
 
+# The height of the title of the chat with its line, in pixels.
+CHAT_HEAD_PX = 59
+
 # The page never scrolls. Each pane scrolls inside itself, so a small
 # window shows no scroll bar around the whole window.
 _LAYOUT = f"""
@@ -597,6 +600,11 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-main {{ height: calc(100dvh - {FOOTER_PX}px); }}
 /* A notice shows above the status line, so each key stays in view. */
 .q-notifications__list--bottom {{ bottom: {FOOTER_PX}px; }}
+/* In Chat the question and its Stop button are there, so a notice shows below
+   the title of the chat. The page holds the open view alone. */
+body:has(.ish-chat-main) .q-notifications__list--bottom {{
+  top: {CHAT_HEAD_PX}px; bottom: auto;
+}}
 /* A notice holds no control, so a click goes to what lies under it. A person
    can mark the text of an error or of a warning, to copy it. */
 .q-notification:not(.bg-ish-negative-tint, .bg-ish-warning-tint) {{
