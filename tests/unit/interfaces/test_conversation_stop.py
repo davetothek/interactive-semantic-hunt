@@ -13,6 +13,8 @@ from ish.application.answer import (
     AnswerPart,
     AnswerStep,
 )
+from ish.application.chat import Reading
+from ish.application.filters import Filters
 from ish.domain.stop import Stopped
 from ish.interfaces.conversation import (
     AGAIN,
@@ -22,6 +24,7 @@ from ish.interfaces.conversation import (
     STOPPED_STAYS,
     WAIT,
     Conversation,
+    asks,
     retried_question,
     standing,
 )
@@ -242,3 +245,63 @@ class TestAFreshConversation:
         stop = conversation.begin("why")
         assert conversation.afresh().stop() == ""
         assert not stop.stopped
+
+
+class TestACommandDuringAnAnswer:
+    """A command that a person sends while an answer runs steers the next one."""
+
+    def test_the_answer_keeps_what_it_started_with(self) -> None:
+        session = Slow()
+        conversation = Conversation(session)
+        conversation.reply("first")
+        read: list[Reading] = []
+
+        def keep(given: dict) -> None:
+            read.append(given["reading"])
+
+        def steer() -> None:
+            conversation.steer("/type", "code")
+            conversation.steer("/model", "haiku")
+            conversation.pin("1")
+
+        for run in (
+            lambda stop: conversation.reply("second", stop=stop),
+            lambda stop: conversation.retry(stop=stop),
+            lambda stop: conversation.edit("other", stop=stop),
+            lambda stop: conversation.more(stop=stop),
+        ):
+            read.clear()
+            stop = conversation.begin("second")
+            # The thread can still end the question before.
+            steer()
+            session.during = keep
+            reply = run(stop)
+            assert read[0].filters == Filters()
+            assert read[0].model == ""
+            assert read[0].pinned == ()
+            assert "not read" not in reply.usage
+            # The next answer reads them.
+            session.during = keep
+            conversation.reply("next")
+            assert read[1].filters.type == ("code",)
+            assert read[1].model == "haiku"
+            assert read[1].pinned == (WATCHDOG,)
+            conversation.steer("/type")
+            conversation.steer("/model", "sonnet")
+            conversation.unpin()
+
+    @pytest.mark.parametrize(
+        ("line", "waits"),
+        [
+            ("why?", True),
+            ("/retry", True),
+            ("/edit", True),
+            ("/more", True),
+            ("/pin 1", False),
+            ("/new", False),
+            ("/fork 1", False),
+            ("/nothing", False),
+        ],
+    )
+    def test_a_line_that_starts_an_answer_waits(self, line: str, waits: bool) -> None:
+        assert asks(line) is waits

@@ -49,6 +49,7 @@ from ish.application.chat import (
     Chat,
     NothingToRead,
     Reading,
+    Steering,
     Turn,
 )
 from ish.application.files import Files
@@ -83,6 +84,9 @@ STEERING = ("/model", "/type", "/label", "/under")
 
 # The commands that answer in place of the last turn.
 REPLACING = ("/retry", "/edit")
+
+# The commands that start an answer, or that take the last question for one.
+ANSWERING = ("/more", *REPLACING)
 
 # What a front end says when an edit ends with no question.
 EDIT_CANCELLED = "The edit is cancelled. The last question stays."
@@ -866,6 +870,16 @@ def command_of(line: str) -> tuple[str, str]:
     return word, rest.strip()
 
 
+def asks(line: str) -> bool:
+    """Return True when *line* starts an answer, or takes the last question for one.
+
+    Such a line waits while an answer runs. Each other command works then, and
+    changes nothing of that answer. ``Conversation.begin()`` sees to that.
+    """
+    word, _rest = command_of(line)
+    return not word.startswith("/") or word in ANSWERING
+
+
 def taken(narrowing: Mapping[str, object] | None) -> tuple[Filters, dict[str, object]]:
     """Return the filters a chat command sets, out of *narrowing*, and the rest.
 
@@ -1033,6 +1047,9 @@ class Conversation:
     # True from the question to the end of its reply, or to the stop.
     _replying: bool = field(default=False, init=False)
     _running: _Running | None = field(default=None, init=False)
+    # What the chat held as ``begin()`` took the last question. Only that
+    # question can still get an answer, so its thread reads this one.
+    _steering: Steering | None = field(default=None, init=False)
 
     def __post_init__(self, filters: Filters | None, model: str) -> None:
         self._chat = self._begin(filters=filters or Filters(), model=model)
@@ -1083,8 +1100,11 @@ class Conversation:
         """Take *question*, and return the handle for the thread that answers it.
 
         *turn* says how the reply stands to the last turn, such as ``REPLACE``.
-        Give the handle to ``reply``, ``retry``, ``edit``, or ``more``.
+        Give the handle to ``reply``, ``retry``, ``edit``, or ``more``. The
+        reply runs under the filters, the model, and the pins of now. A command
+        that sets another of them while the reply runs steers the next one.
         """
+        self._steering = self._chat.steering
         self._running = _Running(Stop(), question, turn)
         self._replying = True
         return self._running.stop
@@ -1121,7 +1141,9 @@ class Conversation:
         """
         question = retried_question(self._chat)
         stop = stop or self.begin(question, standing(self._chat))
-        return self._run(question, lambda chat: chat.retry(stop), write, step, stop)
+        return self._run(
+            question, lambda chat: chat.retry(stop, self._steering), write, step, stop
+        )
 
     def edit(
         self,
@@ -1133,7 +1155,11 @@ class Conversation:
         """Answer *question* in place of the last turn, as ``Chat.edit`` does."""
         stop = stop or self.begin(question, standing(self._chat))
         return self._run(
-            question, lambda chat: chat.edit(question, stop), write, step, stop
+            question,
+            lambda chat: chat.edit(question, stop, self._steering),
+            write,
+            step,
+            stop,
         )
 
     def reply(
@@ -1152,7 +1178,11 @@ class Conversation:
         """
         stop = stop or self.begin(question)
         return self._run(
-            question, lambda chat: chat.ask(question, stop), write, step, stop
+            question,
+            lambda chat: chat.ask(question, stop, self._steering),
+            write,
+            step,
+            stop,
         )
 
     def more(
@@ -1169,7 +1199,9 @@ class Conversation:
         last = self._chat.last
         question = last.question if last is not None else ""
         stop = stop or self.begin(question, SAME)
-        return self._run(question, lambda chat: chat.more(stop), write, step, stop)
+        return self._run(
+            question, lambda chat: chat.more(stop, self._steering), write, step, stop
+        )
 
     def _begin(
         self,

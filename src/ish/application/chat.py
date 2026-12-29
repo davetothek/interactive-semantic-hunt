@@ -229,6 +229,19 @@ def _asked(question: str) -> str:
     return question
 
 
+@dataclass(frozen=True, slots=True)
+class Steering:
+    """What a person set for the next answers of a chat.
+
+    An answer reads one of these from its start to its end. A command that sets
+    another during the answer steers the next one alone.
+    """
+
+    filters: Filters = field(default_factory=Filters)
+    model: str = ""
+    pins: tuple[Chunk, ...] = ()
+
+
 def _stopping(stop: Stop | None) -> AbstractContextManager[None]:
     """Run a part of a turn, and raise ``Stopped`` for each error after a stop.
 
@@ -286,10 +299,12 @@ class Chat:
         self._on_turn = on_turn
         self._prior = prior
         self._prior_question = prior_question.strip() if prior else ""
-        self._filters = filters if filters is not None else Filters()
+        self._steering = Steering(
+            filters if filters is not None else Filters(),
+            model,
+            tuple(dict.fromkeys(pins)),
+        )
         self._models = models
-        self._model = model
-        self._pins = tuple(dict.fromkeys(pins))
         # The conversation that a model that keeps a session resumes. An
         # answer in place of the last turn starts a new one, so the model
         # never reads the answer it replaces. A stop starts a new one too.
@@ -314,19 +329,24 @@ class Chat:
         return tuple(self._turns)
 
     @property
+    def steering(self) -> Steering:
+        """Return what the next answers of the chat start with."""
+        return self._steering
+
+    @property
     def filters(self) -> Filters:
         """Return the filters that the next searches of the chat run under."""
-        return self._filters
+        return self._steering.filters
 
     @property
     def model(self) -> str:
         """Return the model chosen for the next answers, or empty for the default."""
-        return self._model
+        return self._steering.model
 
     @property
     def pins(self) -> tuple[Chunk, ...]:
         """Return the chunks that each next answer reads, the first pinned first."""
-        return self._pins
+        return self._steering.pins
 
     def pin(self, chunk: Chunk) -> tuple[Chunk, ...]:
         """Make each next answer read *chunk*, whatever the search finds.
@@ -334,18 +354,18 @@ class Chat:
         A pin is a chunk, not its text: each answer reads the text again.
         Return the pins. Raise ``ValueError`` past ``MAX_PINS``.
         """
-        if chunk in self._pins:
-            return self._pins
-        if len(self._pins) >= MAX_PINS:
+        if chunk in self.pins:
+            return self.pins
+        if len(self.pins) >= MAX_PINS:
             raise ValueError(
                 f"A chat pins at most {MAX_PINS} sources. /unpin clears them."
             )
-        self._pins = (*self._pins, chunk)
-        return self._pins
+        self._steering = replace(self._steering, pins=(*self.pins, chunk))
+        return self.pins
 
     def unpin(self) -> None:
         """Let the search alone choose what the next answers read."""
-        self._pins = ()
+        self._steering = replace(self._steering, pins=())
 
     def why(self) -> tuple[Reason, ...]:
         """Return why the last answer read each of its sources, best first.
@@ -354,7 +374,12 @@ class Chat:
         """
         return self.latest("/why").answer.reasons
 
-    def ask(self, question: str, stop: Stop | None = None) -> Turn:
+    def ask(
+        self,
+        question: str,
+        stop: Stop | None = None,
+        steering: Steering | None = None,
+    ) -> Turn:
         """Answer *question* in the light of the chat so far.
 
         Search for a follow-up as ``_queries`` says, and offer the chunks
@@ -364,9 +389,13 @@ class Chat:
 
         A person ends the answer through *stop*, from another thread. Raise
         ``Stopped`` then, and keep no turn. The one who stops says so to
-        ``remember()``. ``retry``, ``edit``, and ``more`` take *stop* too.
+        ``remember()``.
+
+        Answer under *steering*, or else under that of the chat now. A window
+        gives the one of the moment that a person asked, because its thread can
+        start later. ``retry``, ``edit``, and ``more`` take both too.
         """
-        return self._answer(_asked(question), stop)
+        return self._answer(_asked(question), stop, steering)
 
     def remember(self, question: str) -> None:
         """Let ``retry`` and ``edit`` ask *question*, which a person stopped.
@@ -400,7 +429,7 @@ class Chat:
             return self._prior_question
         return None
 
-    def retry(self, stop: Stop | None = None) -> Turn:
+    def retry(self, stop: Stop | None = None, steering: Steering | None = None) -> Turn:
         """Ask the last question again, with a new search.
 
         Ask the question whose answer failed as a new turn, and the last
@@ -410,10 +439,15 @@ class Chat:
         """
         again = self._failed or self._kept_question()
         if again is not None:
-            return self._answer(again, stop)
-        return self._again(self.latest("/retry").question, stop)
+            return self._answer(again, stop, steering)
+        return self._again(self.latest("/retry").question, stop, steering)
 
-    def edit(self, question: str, stop: Stop | None = None) -> Turn:
+    def edit(
+        self,
+        question: str,
+        stop: Stop | None = None,
+        steering: Steering | None = None,
+    ) -> Turn:
         """Answer *question*, changed from the last question.
 
         In place of a question whose answer failed, or of the last
@@ -424,9 +458,9 @@ class Chat:
         """
         question = _asked(question)
         if self.asks_again:
-            return self._answer(question, stop)
+            return self._answer(question, stop, steering)
         self.latest("/edit")
-        return self._again(question, stop)
+        return self._again(question, stop, steering)
 
     def last_question(self) -> str:
         """Return the question for a person to change before ``edit``.
@@ -452,7 +486,9 @@ class Chat:
             )
         return last
 
-    def _again(self, question: str, stop: Stop | None) -> Turn:
+    def _again(
+        self, question: str, stop: Stop | None, steering: Steering | None
+    ) -> Turn:
         """Answer *question* in place of the last turn.
 
         The history of the answer leaves out the turn it replaces. When
@@ -460,20 +496,22 @@ class Chat:
         of the model. The turn is kept, and heard, only after the answer.
         """
         session = uuid.uuid4().hex
-        turn = self._turn(question, self._turns[:-1], session, stop)
+        turn = self._turn(question, self._turns[:-1], session, stop, steering)
         self._session = session
         self._turns[-1] = turn
         self._heard()
         return turn
 
-    def _answer(self, question: str, stop: Stop | None) -> Turn:
+    def _answer(
+        self, question: str, stop: Stop | None, steering: Steering | None
+    ) -> Turn:
         """Answer *question* after the turns of the chat, and keep the turn.
 
         When the answer fails, remember *question*, so ``retry`` and
         ``edit`` ask it again. An answer forgets it.
         """
         try:
-            turn = self._turn(question, self._turns, self._session, stop)
+            turn = self._turn(question, self._turns, self._session, stop, steering)
         except Stopped:
             raise
         except BaseException:
@@ -490,6 +528,7 @@ class Chat:
         turns: Sequence[Turn],
         session: str,
         stop: Stop | None,
+        steering: Steering | None,
     ) -> Turn:
         """Answer *question* after *turns*, in *session* of a model.
 
@@ -497,7 +536,7 @@ class Chat:
         answer runs. The turn that comes back is finished: no stop ends it.
         """
         with self._until_kept(stop):
-            return self._answered(question, turns, session, stop)
+            return self._answered(question, turns, session, stop, steering)
 
     @contextmanager
     def _until_kept(self, stop: Stop | None) -> Iterator[None]:
@@ -523,8 +562,10 @@ class Chat:
         turns: Sequence[Turn],
         session: str,
         stop: Stop | None,
+        steering: Steering | None,
     ) -> Turn:
         """Search, ask, and return the turn of *question*."""
+        steering = steering or self._steering
         note = self._reach()
         previous = turns[-1] if turns else None
         queries = (question,)
@@ -537,14 +578,14 @@ class Chat:
             queries,
             carry,
             note=note,
-            filters=self._filters,
-            model=self._model,
-            pinned=self._pins,
+            filters=steering.filters,
+            model=steering.model,
+            pinned=steering.pins,
             stop=stop,
             **self._same(session),
         )
         answer = self._ask(asked, reading, self.brief)
-        unread = tuple(c for c in self._pins if c not in answer.sources)
+        unread = tuple(c for c in steering.pins if c not in answer.sources)
         for chunk in unread:
             log.warning("The answer did not read the pinned %s.", chunk.path)
         return Turn(
@@ -587,13 +628,14 @@ class Chat:
             )
         _text, found = parse_query(" ".join(f"{word}:{part}" for part in words))
         parse_under(found.under)
-        self._filters = replace(self._filters, **{word: getattr(found, word)})
-        return self._filters
+        filters = replace(self.filters, **{word: getattr(found, word)})
+        self._steering = replace(self._steering, filters=filters)
+        return filters
 
     def models(self) -> Models:
         """Return the model that answers the next questions, and the choices."""
         choices = tuple(self._models())
-        in_use = self._model or (choices[0] if choices else "")
+        in_use = self.model or (choices[0] if choices else "")
         return Models(in_use, choices)
 
     def use_model(self, name: str) -> Models:
@@ -605,10 +647,11 @@ class Chat:
         choices = tuple(self._models())
         if name not in choices:
             raise ValueError(no_such_model(name, choices))
-        self._model = "" if name == choices[0] else name
+        model = "" if name == choices[0] else name
+        self._steering = replace(self._steering, model=model)
         return Models(name, choices)
 
-    def more(self, stop: Stop | None = None) -> Turn:
+    def more(self, stop: Stop | None = None, steering: Steering | None = None) -> Turn:
         """Write the full answer of the last question, from what it read.
 
         Run no search and no rerank: the chunks are those the last answer
@@ -626,7 +669,7 @@ class Chat:
         reading = Reading(
             only=last.answer.sources,
             note=note,
-            model=self._model,
+            model=(steering or self._steering).model,
             stop=stop,
             **self._same(self._session),
         )
