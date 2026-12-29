@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-28
+
 ### Added
 
 - The question field of the Chat view has two sizes. `Ctrl+G` in the field, the
