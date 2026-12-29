@@ -2397,6 +2397,14 @@ class Ish:
         """
         return completion.candidates(text, self.settings, self.path, self._served)
 
+    def filter_values(self, key: str) -> list[str]:
+        """Return each value that the filter *key* takes, such as ``lang:``.
+
+        ``nothing_found()`` and ``typing_filter()`` read them, to tell a word
+        that is wrong or half typed. ``candidates()`` leaves out a single value.
+        """
+        return completion.values(key, self.settings, self.path, self._served)
+
     @_one_listing
     def status(self) -> dict[str, object]:
         """Report what is indexed for this tree.

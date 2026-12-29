@@ -2442,6 +2442,49 @@ class TestAReadBuildsNoIndex:
         assert daemon_of_the_test().watched == [[project.resolve()]]
 
 
+class TestAnEditorHearsWhyAListIsEmpty:
+    """The tool ``search_code`` says in ``_meta`` why it found nothing.
+
+    An editor client wrote a text of its own, and it could not tell a query
+    with no match from a filter word that is wrong or half typed.
+    """
+
+    @pytest.fixture()
+    def found(self, tools: IshTools, project: Path, stub_backend):
+        search = next(t for t in tools.tools() if t.name == "search_code")
+        return lambda query, **more: search.handler({"query": query, **more})
+
+    def test_a_search_with_no_result_gives_the_reason_and_the_step(self, found) -> None:
+        reply = found("walrus type:doc")
+        assert reply.startswith("No results for 'walrus type:doc' under ")
+        assert reply.count("\n") == 0
+        assert reply.meta == {
+            "results": [],
+            "entries": [],
+            "nothing": {
+                "text": "No results for walrus with type:doc.",
+                "step": "Remove type:doc to search all.",
+            },
+        }
+
+    def test_a_reason_with_no_step_gives_an_empty_one(self, found) -> None:
+        nothing = found("walrus lang:cobol under:/lib/ ").meta["nothing"]
+        assert nothing["text"] == "No language has the name cobol."
+        assert found("walrus", type=["doc"]).meta["nothing"] == {
+            "text": "No results for walrus.",
+            "step": "",
+        }
+
+    def test_a_filter_word_half_typed_says_so(self, found) -> None:
+        for query in ("config type:", "config type:c", "config lang:py,js"):
+            assert found(query).meta["typing"] is True, query
+
+    def test_any_other_search_says_no_such_thing(self, found) -> None:
+        for query in ("config", "config type:code", "config type:c "):
+            assert "typing" not in found(query).meta, query
+        assert "nothing" not in found("config").meta
+
+
 class TestATreeBesideAnIndexedPlace:
     """A read of a tree with no index of its own, beside an indexed place.
 

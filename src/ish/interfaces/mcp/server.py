@@ -23,7 +23,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
-from dataclasses import replace
+from dataclasses import asdict, replace
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path
 from typing import Any
@@ -65,6 +65,7 @@ from ish.interfaces.log import setup_logging
 from ish.interfaces.mcp.chats import ACTIONS, MAX_CHATS, Chats, Outcome
 from ish.interfaces.mcp.in_memory import InMemory
 from ish.interfaces.mcp.transport import TOKEN_VARIABLE, HttpTransport, StdioTransport
+from ish.interfaces.nothing import nothing_found, typing_filter
 from ish.interfaces.protocol import Reply, Server, Tool
 from ish.interfaces.python.api import LISTINGS, Ish, Uses
 from ish.interfaces.python.session import Reach, joined
@@ -651,7 +652,25 @@ class IshTools:
     # Tool handlers
     # ------------------------------------------------------------------
 
-    def search(self, arguments: Mapping[str, Any]) -> str:
+    def search_code(self, arguments: Mapping[str, Any]) -> Reply:
+        """Answer ``search_code``: ``search()``, and why it found nothing.
+
+        An editor client searches while a person types. ``nothing`` of
+        ``_meta`` gives the reason of an empty list and the next step.
+        ``typing`` is true while the query ends in a filter word half typed,
+        so the client keeps its list and makes no other call to learn it.
+        The text for an agent holds neither.
+        """
+        reply = self.search(arguments)
+        session = self._session_for(self._resolve(arguments.get("path")))
+        query = str(arguments["query"])
+        if not reply.meta["results"]:
+            reply.meta["nothing"] = asdict(nothing_found(query, session.filter_values))
+        if typing_filter(query, session.filter_values):
+            reply.meta["typing"] = True
+        return reply
+
+    def search(self, arguments: Mapping[str, Any]) -> Reply:
         """Rank chunks against a natural-language query."""
         query = required(arguments, "query")
 
@@ -1262,7 +1281,7 @@ class IshTools:
         """
         over_http = self._over_http
         offered = [
-            search_tool(self.search, over_http=over_http),
+            search_tool(self.search_code, over_http=over_http),
             ask_tool(self.ask),
             list_tool(self.list_chunks),
             listing_tool(self.listing),
