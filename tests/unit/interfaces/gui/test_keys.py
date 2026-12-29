@@ -793,7 +793,7 @@ class TestTheBarOfTheKeys:
 
         simulate(FakeSession(), test, tmp_path)
 
-    def test_a_narrow_window_drops_whole_entries_and_keeps_keys(
+    def test_the_page_fits_the_bar_and_each_bar_keeps_keys(
         self, tmp_path: Path
     ) -> None:
         async def test(user: User, window: app.Window) -> None:
@@ -948,6 +948,116 @@ class TestTheBarOfTheKeys:
             assert ran == ["insert"]
 
         simulate(FakeSession(settings=Settings(keymap="vim")), test, tmp_path)
+
+
+# A footer of one status text and one bar, as wide as the case says.
+FITS = """
+const {script, keep, width, text, entries} =
+  JSON.parse(require("fs").readFileSync(0, "utf8"));
+const element = ([name, wide, state]) => {
+  const has = new Set(name === "keys" ? [keep] : []);
+  return {name, wide, has, offsetParent: state === "hidden" ? null : {},
+    setAttribute: (each) => has.add(each), removeAttribute: (each) => has.delete(each),
+    hasAttribute: (each) => has.has(each)};
+};
+const all = entries.map(element);
+const dropped = (each) => each.has.has("data-ish-dropped");
+const bar = {children: all, offsetParent: {}};
+const other = {children: [], offsetParent: null};
+const used = () => all.filter((each) => each.offsetParent && !dropped(each))
+  .reduce((sum, each) => sum + each.wide, 0);
+const status = {scrollWidth: text,
+  get clientWidth() { return Math.max(0, footer.clientWidth - used()); }};
+const footer = {children: [], clientWidth: width,
+  get scrollWidth() { return Math.max(this.clientWidth, used()); },
+  querySelectorAll: () => [other, bar], querySelector: () => status};
+let waiting = [];
+let changed = null;
+globalThis.document = {querySelector: () => footer};
+globalThis.requestAnimationFrame = (run) => waiting.push(run);
+globalThis.ResizeObserver = class { constructor(run) { changed = run; } observe() {} };
+globalThis.MutationObserver = class { observe() {} };
+const frame = () => { const ran = waiting; waiting = []; ran.forEach((run) => run()); };
+const left = () => all.filter((each) => each.offsetParent && !dropped(each))
+  .map((each) => each.name);
+new Function(script)();
+frame();
+const out = [left()];
+// A wider window has room for each entry again.
+footer.clientWidth = 5000;
+changed();
+changed();
+out.push(waiting.length);
+frame();
+out.push(left());
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+# The entries of the bar of ``TestThePageFitsTheBar`` that can show, 445 px wide.
+ROOMY = ["stop", "ask", "keys", "commands", "chats", "large"]
+
+
+@needs_node
+class TestThePageFitsTheBar:
+    """No test ran the script, so the bar could run out of a narrow window."""
+
+    ENTRIES = (
+        ("stop", 65, ""),
+        ("open", 55, "hidden"),
+        ("ask", 50, ""),
+        ("keys", 60, ""),
+        ("commands", 90, ""),
+        ("chats", 90, ""),
+        ("large", 90, ""),
+    )
+
+    def fitted(self, width: int, text: int = 0) -> list[str]:
+        """Return the entries that a footer of *width* keeps beside a *text*."""
+        page = {
+            "script": keys.FIT_SCRIPT,
+            "keep": keys.KEEP,
+            "width": width,
+            "text": text,
+            "entries": self.ENTRIES,
+        }
+        done = subprocess.run(
+            [str(NODE), "-e", FITS],
+            input=json.dumps(page),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        first, asked, wide = json.loads(done.stdout)
+        # Two changes of one frame fit the bar once.
+        assert asked == 1
+        assert wide == ROOMY
+        return first
+
+    @pytest.mark.parametrize(
+        ("width", "left"),
+        [
+            (445, ROOMY),
+            (444, ROOMY[:5]),
+            (300, ROOMY[:4]),
+            (200, ["stop", "ask", "keys"]),
+            (130, ["stop", "keys"]),
+            (60, ["keys"]),
+            (10, ["keys"]),
+        ],
+    )
+    def test_it_drops_the_last_entries_first_and_never_keys(
+        self, width: int, left: list[str]
+    ) -> None:
+        assert self.fitted(width) == left
+
+    def test_the_status_text_keeps_its_room(self) -> None:
+        # The whole text fits, or it has the room that the script leaves it.
+        assert self.fitted(445 + 100, text=100) == ROOMY
+        assert self.fitted(445 + 100, text=101) == ROOMY[:5]
+        assert self.fitted(445 + keys.STATUS_ROOM, text=900) == ROOMY
+        assert self.fitted(444 + keys.STATUS_ROOM, text=900) == ROOMY[:5]
 
 
 class TestEachIconButtonSaysWhatItDoes:
