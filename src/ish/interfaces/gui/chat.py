@@ -115,20 +115,31 @@ from ish.interfaces.gui.home import (
     Home,
     dialog_open,
     key_script,
-    keys_dialog,
-    labelled,
     reveal,
 )
+from ish.interfaces.gui.keys import (
+    COPY_KEY,
+    KEEP_FOCUS,
+    Entry,
+    Rows,
+    second_click,
+    tip,
+)
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
-from ish.interfaces.gui.palette import OPEN_KEY, Action
+from ish.interfaces.gui.palette import Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
 from ish.interfaces.icons import ASSETS
 from ish.interfaces.places import needs_login
 from ish.interfaces.results import lines_of
 from ish.interfaces.vocabulary import (
     BAR_LABELS,
+    CHAT_HELP,
+    HELP_LABELS,
     LARGE_HELP,
     LARGE_KEY,
+    SHARED,
+    ChatAction,
+    HelpGroup,
     Shared,
     name_of_server,
     sentence,
@@ -297,8 +308,8 @@ VIM_HINTS = {
     ),
 }
 
-# The keys that ``?`` adds under the keymap vim.
-VIM_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
+# The keys that the card adds to each group under the keymap vim.
+VIM_QUESTION_KEYS: Rows = (
     (("Esc",), "the normal mode, from the question, and there it stops the answer"),
     (("i", "a", "I", "A"), "type at the cursor, after it, at the start or end"),
     (("h", "l", "0", "^", "$"), "move by character, or to an end of the line"),
@@ -318,12 +329,21 @@ VIM_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     ((".", "u"), "repeat the last change, or undo it"),
     (("3w", "2dd", "d2w", "3."), "a count does it that many times"),
     (("j", "k"), "move a line, and scroll the chat from the first or last line"),
-    (("gg", "G"), "the start or the end of the chat"),
-    (("ctrl+d", "ctrl+u"), "scroll the chat half a page"),
+)
+VIM_SOURCE_KEYS: Rows = (
+    (("o",), HELP_LABELS[Shared.OPEN]),
     (("J", "K"), "the next or the previous source"),
     (("]f", "[f"), "the sources of the next or the previous answer"),
-    (("o",), "open the selected source"),
-    (("yy",), "copy the last answer"),
+)
+VIM_VIEW_KEYS: Rows = (
+    (("gg", "G"), "the start or the end of the chat"),
+    (("ctrl+d", "ctrl+u"), "scroll the chat half a page"),
+    (("yy",), CHAT_HELP[ChatAction.COPY_ANSWER]),
+)
+
+# What the view says of a click on ``commands`` while the question holds text.
+DRAFT_FIRST = (
+    "Send or clear the question first. / lists the commands from an empty one."
 )
 
 NO_ANSWER = "There is no answer yet. Ask a question first."
@@ -621,22 +641,42 @@ PANEL_ICONS = {
     SOURCES: {False: "first_page", True: "last_page"},
 }
 
-# The keys of the view, which ``?`` shows outside the question field.
-KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("Enter",), "send the question"),
-    (("F1", "?"), BAR_LABELS[Shared.KEYS]),
-    (("Shift+Enter",), "a new line in the question"),
-    ((LARGE_KEY,), LARGE_HELP),
-    (("/",), "the commands, at the start of the question"),
-    (("↓", "↑"), "move in the list of the commands"),
-    (("Tab", "Enter"), "take the marked command, or its value"),
-    (("ctrl+n",), "a new chat"),
-    (("Shift+F10", "Menu"), "the menu of the focused kept chat: pin, unpin, delete"),
-    ((CHATS_KEY,), "hide or show the chats"),
-    ((SOURCES_KEY,), "hide or show the sources"),
-    ((OPEN_KEY,), "commands"),
-    (("Esc",), "close the list of the commands, cancel /edit, or stop the answer"),
-)
+# The key that starts a new chat, and what the lists of keys say of the key
+# that copies the place of a source and of the key of the list of the chats.
+NEW_KEY = "ctrl+n"
+COPY_HELP = "copy the place of the open source, as path:line"
+CHATS_HELP = "hide or show the chats"
+
+# Every key of the view, as the card lists it.
+KEYS: dict[HelpGroup, Rows] = {
+    HelpGroup.QUESTION: (
+        (("Enter",), HELP_LABELS[Shared.ASK]),
+        (("Shift+Enter",), "a new line in the question"),
+        (("Esc",), CHAT_HELP[ChatAction.STOP]),
+        (("/",), f"{CHAT_HELP[ChatAction.COMMANDS]}, from an empty question"),
+        (("↓", "↑"), "move in the list of the commands"),
+        (("Tab", "Enter"), "take the marked command, or its value"),
+        (("Esc",), "close the list of the commands, or cancel /edit"),
+        ((LARGE_KEY,), CHAT_HELP[ChatAction.LARGE]),
+    ),
+    HelpGroup.SOURCES: (
+        ((COPY_KEY,), COPY_HELP),
+        ((SOURCES_KEY,), "hide or show the sources"),
+    ),
+    HelpGroup.CHATS: (
+        ((NEW_KEY,), CHAT_HELP[ChatAction.NEW]),
+        ((CHATS_KEY,), CHATS_HELP),
+        (("Shift+F10", "Menu"), "pin, unpin, or delete the focused chat"),
+    ),
+}
+
+# The keys of the view under the keymap vim.
+VIM_KEYS: dict[HelpGroup, Rows] = {
+    **KEYS,
+    HelpGroup.QUESTION: (*KEYS[HelpGroup.QUESTION], *VIM_QUESTION_KEYS),
+    HelpGroup.SOURCES: (*KEYS[HelpGroup.SOURCES], *VIM_SOURCE_KEYS),
+    HelpGroup.VIEW: VIM_VIEW_KEYS,
+}
 
 # The icon and the name of the button of the question, and the hint beside it,
 # by what the button does.
@@ -993,7 +1033,6 @@ class ChatView:
         self._resizers: dict[str, Any] = {}
         self._boxes: dict[str, Any] = {}
         self._toggles: dict[str, Any] = {}
-        self._tips: dict[str, Any] = {}
         # The lines of the list of the commands, the marked one, each line
         # shown, the values each list of values holds, the lists asked of
         # the side the window reads, and the text whose list Esc closed.
@@ -1091,7 +1130,7 @@ class ChatView:
                 ui.icon("add")
                 ui.label("New chat")
                 ui.space()
-                ui.label("Ctrl N").classes("ish-kbd")
+                ui.label(NEW_KEY).classes("ish-kbd")
             self.chat_list = ui.column().classes("w-full gap-0").mark("chats")
 
     def _build_resizer(self, name: str, side: str) -> None:
@@ -1156,20 +1195,19 @@ class ChatView:
     def _toggle_button(self, name: str) -> None:
         """Add the button that hides or shows the side panel that *name* keeps."""
         thing = PANEL_ACTIONS[name][0]
-        with (
+        self._toggles[name] = (
             ui.button(on_click=lambda: self.toggle_panel(name))
-            .props(f'flat round dense aria-label="{thing.capitalize()}"')
+            .props("flat round dense")
             .classes("shrink-0 ish-panel-toggle")
-            .mark(f"toggle-{thing}") as button
-        ):
-            self._tips[name] = ui.tooltip("")
-        self._toggles[name] = button
+            .mark(f"toggle-{thing}")
+        )
 
     def take_keymap(self, name: str, value: str) -> None:
         """Use *value* of the keymap option *name* in the question."""
         self._keymaps = replace(self._keymaps, **{name: value})
         self._show_keymap()
         self._on_field("refresh")
+        self.home.refresh_keys()
 
     @property
     def vim(self) -> bool:
@@ -1232,7 +1270,6 @@ class ChatView:
                     ).replace("CHAT", self.messages.html_id),
                 )
                 self.question.on("keydown.ctrl.n.prevent", self.start_chat)
-                self.question.on("keydown.f1.prevent", self.show_keys)
                 with ui.row().classes("w-full items-center no-wrap gap-2"):
                     with ui.element("div").classes("ish-composer-filters"):
                         self.home.filters_row("chat")
@@ -1254,19 +1291,19 @@ class ChatView:
                         .classes("ish-muted text-xs ish-line ish-send-hint")
                         .mark("send-hint")
                     )
-                    with (
+                    self.large_button = (
                         ui.button(on_click=self.toggle_large)
-                        .props('flat round dense aria-label="Large question field"')
+                        .props("flat round dense")
                         .classes("shrink-0 ish-large-toggle")
-                        .mark("toggle-large") as self.large_button
-                    ):
-                        ui.tooltip(f"{sentence(LARGE_HELP)} · {LARGE_KEY}").mark(
-                            "toggle-large-tip"
-                        )
-                    # A click leaves the focus, and the cursor, in the field.
-                    self.large_button.on(
-                        "mousedown", js_handler="(e) => e.preventDefault()"
+                        .mark("toggle-large")
                     )
+                    tip(
+                        self.large_button,
+                        sentence(LARGE_HELP),
+                        LARGE_KEY,
+                        name="Large question field",
+                    ).mark("toggle-large-tip")
+                    self.large_button.on("mousedown", js_handler=KEEP_FOCUS)
                     self.send_button = (
                         ui.button()
                         .props("unelevated round dense")
@@ -1293,7 +1330,7 @@ class ChatView:
         does, so its second half would stop the question that it sent. Return
         the question to send, which NiceGUI awaits in the slot of the button.
         """
-        if (event.args or {}).get("detail", 1) > 1:
+        if second_click(event):
             return None
         if self._running is None:
             return self.ask()
@@ -1325,6 +1362,7 @@ class ChatView:
         """Take *running* as the answer that runs in the chat of the view."""
         self._running = running
         self._show_send()
+        self.home.refresh_keys()
 
     def close(self) -> None:
         """Stop each answer that runs, as the window ends and nobody reads one."""
@@ -1408,7 +1446,9 @@ class ChatView:
             f"aria-expanded={'true' if shown else 'false'} "
             f"aria-controls={box.html_id}"
         )
-        self._tips[name].set_text(f"{'Hide' if shown else 'Show'} the {thing} · {key}")
+        does = f"{'Hide' if shown else 'Show'} the {thing}"
+        tip(button, does, key, name=thing.capitalize())
+        self.home.refresh_keys()
 
     def toggle_panel(self, name: str) -> None:
         """Hide or show the side panel that option *name* keeps, and keep the choice."""
@@ -1521,11 +1561,8 @@ class ChatView:
             more = ui.button(icon="more_horiz").props(
                 "flat dense round aria-haspopup=menu"
             )
-            with (
-                labelled(more, f"More for {kept.name}")
-                .classes("ish-chat-more")
-                .mark("chat-more")
-            ):
+            tip(more, "More", "Shift+F10", name=f"More for {kept.name}")
+            with more.classes("ish-chat-more").mark("chat-more"):
                 with ui.menu().props('aria-label="Kept chat"').mark("chat-menu"):
                     pinning = "Unpin chat" if kept.pinned else "Pin chat"
                     ui.menu_item(
@@ -1593,7 +1630,7 @@ class ChatView:
         ui.notify(f"Deleted the chat: {kept.name}")
         await self.show_chats()
         # The row that had the focus is gone. The question takes it.
-        self.focus_question()
+        self.focus_field()
 
     def open_chat(self) -> StoredChat | None:
         """Return the kept chat that the view shows, or None."""
@@ -1713,8 +1750,14 @@ class ChatView:
         if send:
             self.show_slash("")
             return self.ask()
-        self.focus_question()
+        self.focus_field()
         return None
+
+    def _ask_clicked(self) -> Coroutine[Any, Any, None] | None:
+        """Do what Enter does: take the marked command of the list, or ask."""
+        if self._slash:
+            return self.pick_slash(self.question.value or "", enter=True)
+        return self.ask()
 
     def close_slash(self) -> None:
         """Close the list of the commands until the text of the field changes."""
@@ -1763,12 +1806,16 @@ class ChatView:
         elif action in ("file(1)", "file(-1)"):
             self._step_answer(1 if action == "file(1)" else -1)
         elif action == "open":
-            if self._open_selected is not None:
-                self._open_selected()
+            self._open_source()
         elif action == "copy":
             self._copy_last()
         elif action == "keys":
             self.show_keys()
+
+    def _open_source(self) -> None:
+        """Open the source that the panel shows, if it can open it."""
+        if self._open_selected is not None:
+            self._open_selected()
 
     def _step_source(self, step: int) -> None:
         """Select the source *step* on in the panel, or its first one."""
@@ -2283,7 +2330,7 @@ class ChatView:
 
         The chat of the terminal copies a reply by the same rule.
         """
-        self.home.copy(copy_text(text), "Copied the answer.")
+        self.home.copy(copy_text(text), "the answer.")
 
     def follow(self, always: bool = False) -> None:
         """Keep the chat in view as it grows, while the person did not scroll away.
@@ -2379,6 +2426,11 @@ class ChatView:
         self.source_list.clear()
         self.source_preview = None
         self._open_selected = None
+        self._draw_sources(shown)
+        self.home.refresh_keys()
+
+    def _draw_sources(self, shown: Shown | None) -> None:
+        """Fill the panel with the sources of *shown*, the counts first."""
         if shown is None:
             self.cited_count.set_visibility(False)
             self.read_count.set_visibility(False)
@@ -2580,7 +2632,7 @@ class ChatView:
         asked = quoted(text)
         before = (self.question.value or "").rstrip()
         self._write_question(f"{before}\n{asked}" if before else asked)
-        self.focus_question()
+        self.focus_field()
 
     # ------------------------------------------------------------------
     # Keys
@@ -2589,8 +2641,7 @@ class ChatView:
     def on_key(self, event: KeyEventArguments) -> None:
         """Answer a key outside a text field, while Chat shows and no dialog is open.
 
-        ``ctrl+n`` starts a new chat, Esc stops the answer that runs, and
-        ``?`` shows the keys. The
+        ``ctrl+n`` starts a new chat, and Esc stops the answer that runs. The
         question field takes ``ctrl+n`` itself, because the keyboard
         element ignores a key while a field has the focus.
         """
@@ -2598,22 +2649,129 @@ class ChatView:
             return
         if dialog_open(self.keys.client):
             return
-        modifiers = event.modifiers
-        if modifiers.ctrl and event.key.name == "n":
+        if event.modifiers.ctrl and event.key.name == "n":
             self.start_chat()
         elif event.key.name == "Escape":
             self.stop_answer()
-        elif event.key.name == "F1" or (
-            event.key.name == "?" and not (modifiers.ctrl or modifiers.alt)
-        ):
-            self.show_keys()
 
     def show_keys(self) -> None:
-        """Show every key of the view in a dialog, which Esc closes."""
-        keys_dialog(
-            (*KEYS, *VIM_KEYS) if self.vim else KEYS,
-            "F1 shows the keys. ? shows them while the question has no focus.",
+        """Show the card of the keys, for ``?`` of the normal mode of Vim."""
+        self.home.toggle_keys("chat")
+
+    def key_groups(self) -> dict[HelpGroup, Rows]:
+        """Return each key of the view, by the group that lists it."""
+        return VIM_KEYS if self.vim else KEYS
+
+    def key_entries(self) -> list[Entry]:
+        """Return the entries of the key bar: the shared actions, then those of a chat.
+
+        ``stop`` comes first and holds its room. The bar ends at the edge of the
+        window, so its room there reads as a part of the status text.
+        No key opens the filters of the window, so the bar leaves them out. The
+        normal mode of Vim alone has a key to open a source and to copy an
+        answer.
+        """
+        answered = {
+            Shared.OPEN: Entry(
+                "o",
+                BAR_LABELS[Shared.OPEN],
+                HELP_LABELS[Shared.OPEN],
+                self._open_source,
+                shown=lambda: self.vim and self._open_selected is not None,
+            ),
+            Shared.COPY: Entry(
+                COPY_KEY,
+                BAR_LABELS[Shared.COPY],
+                COPY_HELP,
+                self.copy_path,
+                shown=lambda: self._source_shown() is not None,
+            ),
+            Shared.ASK: Entry(
+                "Enter",
+                BAR_LABELS[Shared.ASK],
+                HELP_LABELS[Shared.ASK],
+                self._ask_clicked,
+            ),
+            Shared.KEYS: Entry(
+                "F1",
+                BAR_LABELS[Shared.KEYS],
+                HELP_LABELS[Shared.KEYS],
+                self.home.toggle_keys,
+                keep=True,
+            ),
+        }
+        stop = Entry(
+            "Esc",
+            ChatAction.STOP,
+            CHAT_HELP[ChatAction.STOP],
+            self.stop_answer,
+            shown=lambda: self._running is not None,
+            holds=True,
         )
+        own = {
+            ChatAction.COMMANDS: Entry(
+                "/",
+                ChatAction.COMMANDS,
+                CHAT_HELP[ChatAction.COMMANDS],
+                self.list_commands,
+            ),
+            ChatAction.CHATS: Entry(
+                CHATS_KEY,
+                ChatAction.CHATS,
+                CHATS_HELP,
+                lambda: self.toggle_panel(CHATS),
+            ),
+            ChatAction.NEW: Entry(
+                NEW_KEY, ChatAction.NEW, CHAT_HELP[ChatAction.NEW], self.start_chat
+            ),
+            ChatAction.COPY_ANSWER: Entry(
+                "yy",
+                ChatAction.COPY_ANSWER,
+                CHAT_HELP[ChatAction.COPY_ANSWER],
+                self._copy_last,
+                shown=lambda: self.vim,
+            ),
+            ChatAction.LARGE: Entry(
+                LARGE_KEY,
+                ChatAction.LARGE,
+                CHAT_HELP[ChatAction.LARGE],
+                self.toggle_large,
+            ),
+        }
+        return [
+            stop,
+            *(answered[action] for action in SHARED if action in answered),
+            *(own[action] for action in ChatAction if action in own),
+        ]
+
+    def _source_shown(self) -> Chunk | None:
+        """Return the open source of the panel, while the panel shows."""
+        shown = self._turn(self.panel_turn)
+        if shown is None or self.selected is None or not self._shown[SOURCES]:
+            return None
+        return shown.sources[self.selected].chunk
+
+    def copy_path(self) -> None:
+        """Copy the place of the open source, for ``ctrl+y`` and a click."""
+        chunk = self._source_shown()
+        if chunk is not None:
+            self.home.copy_place(chunk)
+
+    def list_commands(self) -> None:
+        """Start a command in the empty question, so the list of them shows.
+
+        Keep a question that the person wrote, and say so. The normal mode of
+        Vim lists no command, so the question goes to the insert mode.
+        """
+        if (self.question.value or "").strip() not in ("", "/"):
+            ui.notify(DRAFT_FIRST)
+            return
+        self._closed_for = None
+        self.question.set_value("/")
+        self.show_slash("/")
+        self.focus_field()
+        if self.vim:
+            self._on_field("insert")
 
     # ------------------------------------------------------------------
     # Kept chats and a new chat
@@ -2630,7 +2788,7 @@ class ChatView:
         """
         if self.conversation is None or self.conversation.chat.id != kept.id:
             self.resume(kept)
-        self.focus_question()
+        self.focus_field()
 
     def resume(self, kept: StoredChat) -> None:
         """Show the turns of the chat *kept*, and go on with it.
@@ -2681,7 +2839,7 @@ class ChatView:
         self.follow(always=True)
         background_tasks.create(self._read_ahead(self._kept_round))
 
-    def focus_question(self) -> None:
+    def focus_field(self) -> None:
         """Give the question the focus, so the next key writes in it."""
         self.question.run_method("focus")
 
@@ -2692,7 +2850,7 @@ class ChatView:
         its own, while the person can type somewhere else.
         """
         self.new_chat()
-        self.focus_question()
+        self.focus_field()
 
     def new_chat(self) -> None:
         """Forget the chat so far, and clear its messages and its sources.

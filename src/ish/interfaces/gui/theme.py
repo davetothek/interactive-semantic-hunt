@@ -585,13 +585,23 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
     return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}\n{pane}"
 
 
+# The height of the status line, in pixels.
+FOOTER_PX = 40
+
 # The page never scrolls. Each pane scrolls inside itself, so a small
 # window shows no scroll bar around the whole window.
 _LAYOUT = f"""
 html, body {{ height: 100%; overflow: hidden; }}
 body {{ background: var(--ish-background); color: var(--ish-text); }}
-.q-footer {{ height: 40px; }}
-.ish-main {{ height: calc(100dvh - 40px); }}
+.q-footer {{ height: {FOOTER_PX}px; }}
+.ish-main {{ height: calc(100dvh - {FOOTER_PX}px); }}
+/* A notice shows above the status line, so each key stays in view. */
+.q-notifications__list--bottom {{ bottom: {FOOTER_PX}px; }}
+/* A notice holds no control, so a click goes to what lies under it. A person
+   can mark the text of an error or of a warning, to copy it. */
+.q-notification:not(.bg-ish-negative-tint, .bg-ish-warning-tint) {{
+  pointer-events: none;
+}}
 .ish-main .q-tab-panels, .ish-main .q-tab-panel {{ height: 100%; }}
 .ish-view {{
   display: flex; flex-direction: column; overflow: hidden; min-height: 0;
@@ -1102,12 +1112,46 @@ body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
   display: inline-block; width: var(--ish-gutter); text-align: right;
   padding-right: 18px;
 }}
-/* The keys of Search at the right of the status line. */
-.ish-keybar {{ gap: 12px; font-size: 12px; color: var(--ish-muted); flex: 0 0 auto; }}
-/* The status needs the room first. The bar of six keys takes about
-   500 px, so it shows from a width where the status still fits. */
-@media (max-width: 1080px) {{ .ish-keybar {{ display: none; }} }}
-.ish-keys {{ min-width: 360px; }}
+/* The keys of a view at the right of the status line. Each entry is a button.
+   The page drops the entries that have no room, with FIT_SCRIPT. */
+.ish-keybar {{ gap: 2px; flex: 0 0 auto; }}
+.ish-keybar [data-ish-dropped] {{ display: none; }}
+.ish-key-held {{ visibility: hidden; }}
+.q-btn.ish-key-entry {{
+  font-size: 12px; font-weight: 400; min-height: 24px; padding: 0 6px;
+  border-radius: 6px; color: var(--ish-muted);
+}}
+.ish-key-entry .q-btn__content {{ gap: 5px; flex-wrap: nowrap; }}
+.ish-key {{ font-family: {CODE_FONT}; font-weight: 700; color: var(--ish-primary); }}
+.ish-remote .ish-key {{ color: var(--ish-secondary); }}
+.q-btn.ish-key-entry:is(:hover, :focus-visible) {{
+  background: var(--ish-chip); color: var(--ish-text);
+}}
+.ish-key-entry:is(:hover, :focus-visible) .ish-key {{
+  color: var(--ish-primary-on-chip);
+}}
+.ish-remote .ish-key-entry:is(:hover, :focus-visible) .ish-key {{
+  color: var(--ish-secondary-on-chip);
+}}
+/* The card of the keys. A long one scrolls between its title and its note. */
+body .q-card.ish-keys {{
+  width: min(440px, calc(100vw - 48px)); max-width: none;
+  max-height: calc(100vh - 48px); gap: 12px; padding: 16px 20px;
+  border-radius: 16px; flex-wrap: nowrap;
+}}
+body .q-card.ish-keys.ish-keys-wide {{ width: min(920px, calc(100vw - 48px)); }}
+.ish-keys-title {{ font-size: 16px; font-weight: 600; }}
+.ish-key-groups {{ width: 100%; min-height: 0; overflow: auto; column-gap: 36px; }}
+.ish-keys-wide .ish-key-groups {{ columns: 380px 2; }}
+.ish-key-group {{ padding-bottom: 14px; break-inside: avoid; }}
+.ish-key-group.ish-key-long {{ break-inside: auto; }}
+.ish-key-group .ish-caps {{ break-after: avoid; }}
+.ish-key-rows {{
+  display: grid; grid-template-columns: 116px 1fr; gap: 6px 12px;
+  align-items: baseline; padding-top: 6px; font-size: 13px;
+}}
+.ish-keys:not(.ish-keys-wide) .ish-key-rows {{ grid-template-columns: 72px 1fr; }}
+.ish-key-rows > * {{ break-inside: avoid; }}
 .q-btn.ish-search-all {{ font-size: 12px; color: var(--ish-primary); }}
 .ish-remote .q-btn.ish-search-all {{ color: var(--ish-secondary); }}
 

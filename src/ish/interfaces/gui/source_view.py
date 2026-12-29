@@ -39,10 +39,12 @@ from ish.interfaces.format import (
     with_credits,
 )
 from ish.interfaces.gui.home import OPEN_IN_EDITOR, Home
+from ish.interfaces.gui.keys import tip
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.plain import plain
 from ish.interfaces.results import lines_of as lines_label
 from ish.interfaces.results import marks_of, whole_marks
+from ish.interfaces.vocabulary import copied
 
 log = logging.getLogger("ish.gui")
 
@@ -76,11 +78,9 @@ DOCUMENT_NOTE = (
 # reader sees that the file goes on above it.
 LINES_ABOVE = 3
 
-# What the notice says after Copy lines.
-COPIED = "Copied the lines."
-
-# What the notice says after the mouse selected a text of the file.
-COPIED_SELECTION = "Copied the selection."
+# What Copy lines copies, what the mouse selected, and the notice of each.
+LINES, SELECTION = "the lines.", "the selection."
+COPIED, COPIED_SELECTION = copied(LINES), copied(SELECTION)
 
 # Give the text that a drag or a double click selects to the window. The
 # drag starts in the box of the code, and the button can go up outside it.
@@ -177,6 +177,18 @@ class SourceView:
     def __init__(self, home: Home) -> None:
         self.home = home
         self.dialog: Any = None
+        self._chunk: Chunk | None = None
+
+    @property
+    def shown(self) -> bool:
+        """Return True while the view shows a source."""
+        dialog = self.dialog
+        return dialog is not None and dialog.value and not dialog.is_deleted
+
+    def copy_path(self) -> None:
+        """Copy the place of the source that the view shows."""
+        if self._chunk is not None:
+            self.home.copy_place(self._chunk)
 
     def show(
         self,
@@ -198,8 +210,9 @@ class SourceView:
         *query* shows in the accent color. A view that shows already stays
         as it is, so a second click changes nothing.
         """
-        if self.dialog is not None and self.dialog.value and not self.dialog.is_deleted:
+        if self.shown:
             return
+        self._chunk = chunk
         home = self.home
         session = home.session
         shown = display_path(chunk.path, session.path, session.files)
@@ -226,13 +239,13 @@ class SourceView:
                 button.classes("shrink-0").mark("view-edit")
                 lines = [""]
                 copy = ui.button(
-                    "Copy lines", on_click=lambda: home.copy(lines[0], COPIED)
+                    "Copy lines", on_click=lambda: home.copy(lines[0], LINES)
                 )
                 copy.props("outline no-caps").classes("shrink-0").mark("view-copy")
                 copy.disable()
-                ui.button(icon="close", on_click=dialog.close).props(
-                    "flat round dense aria-label=Close"
-                ).classes("shrink-0").mark("view-close")
+                close = ui.button(icon="close", on_click=dialog.close)
+                close.props("flat round dense").classes("shrink-0").mark("view-close")
+                tip(close, "Close", "Esc")
             with ui.row().classes("w-full items-center no-wrap gap-2 ish-view-note"):
                 spinner = ui.spinner(size="sm")
                 note = ui.label(READING).classes("ish-muted text-xs").mark("view-note")
@@ -244,7 +257,7 @@ class SourceView:
             # A paste can end in a terminal, so clean the text.
             code.on(
                 "mousedown",
-                lambda event: home.copy(plain(str(event.args)), COPIED_SELECTION),
+                lambda event: home.copy(plain(str(event.args)), SELECTION),
                 js_handler=SELECT_SCRIPT,
             )
         dialog.on("hide", dialog.delete)

@@ -33,10 +33,10 @@ from ish.interfaces.gui.home import (
     OPEN_IN_EDITOR,
     Home,
     dialog_open,
-    keys_dialog,
     labelled,
 )
-from ish.interfaces.gui.palette import OPEN_KEY
+from ish.interfaces.gui.keys import COPY_KEY, Entry, Rows, always, tip
+from ish.interfaces.gui.palette import OPEN_HELP, OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.places import find, listed, needs_login, short_path
 from ish.interfaces.results import asks_about, group_by_file, kind_label, lines_of
@@ -44,7 +44,9 @@ from ish.interfaces.vocabulary import (
     A_SERVER,
     ASK_KEYS_WINDOW,
     BAR_LABELS,
+    HELP_LABELS,
     SHARED,
+    HelpGroup,
     Shared,
     name_of_server,
     nothing_to_ask,
@@ -120,33 +122,64 @@ RECENT_QUERIES = 8
 # The label of each built-in type in a facet. Another type shows its name.
 FACET_LABELS = {"code": "Code", "test": "Tests", "doc": "Docs", "config": "Config"}
 
-# The keys of the view: the caps of each, and what it does. The key bar
-# shows the first ones, and ``?`` shows them all.
-# The shared keys come first, in the order of ``vocabulary``.
-SHARED_CAPS = {
-    Shared.OPEN: ("Enter",),
-    Shared.COPY: ("y",),
-    Shared.ASK: (ASK_KEYS_WINDOW,),
-    Shared.COMPLETE: ("Tab",),
-    Shared.KEYS: ("F1", "?"),
+# The key of each shared action, as the bar names it.
+SHARED_KEYS = {
+    Shared.OPEN: "Enter",
+    Shared.COPY: COPY_KEY,
+    Shared.ASK: ASK_KEYS_WINDOW,
+    Shared.COMPLETE: "Tab",
+    Shared.KEYS: "F1",
 }
-KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
-    *((SHARED_CAPS[a], BAR_LABELS[a]) for a in SHARED if a in SHARED_CAPS),
-    (("j", "k"), "move"),
-    ((OPEN_KEY,), "commands"),
-    (("/",), "search"),
-    (("alt+p",), "preview"),
-    (("ctrl+n", "ctrl+p"), "move, also in the query"),
-    (("↓", "↑"), "move, also in the query"),
-    (("o",), "open in the editor"),
-    (("v",), "read the file in the window"),
-    (("Esc",), "leave the query"),
-)
-BAR_KEYS = 7
+
+# Every key of the view, as the card lists it.
+KEYS: dict[HelpGroup, Rows] = {
+    HelpGroup.QUERY: (
+        (("/",), "go to the query"),
+        ((ASK_KEYS_WINDOW,), HELP_LABELS[Shared.ASK]),
+        (("Tab",), HELP_LABELS[Shared.COMPLETE]),
+        (("Esc",), "leave the query"),
+    ),
+    HelpGroup.RESULTS: (
+        (("Enter", "o"), HELP_LABELS[Shared.OPEN]),
+        ((COPY_KEY, "y"), HELP_LABELS[Shared.COPY]),
+        (("↓", "↑"), "move the mark, also from the query"),
+        (("ctrl+n", "ctrl+p"), "move the mark, also from the query"),
+        (("j", "k"), "move the mark"),
+        (("click",), "mark a result, and show it in the preview"),
+        (("double click",), "open it, as Enter does"),
+    ),
+    HelpGroup.PREVIEW: (
+        (("v",), "read the whole file in the window"),
+        (("alt+p",), "show or hide the preview"),
+    ),
+}
+
+# What each button of the preview says on hover, and its keys.
+COPY_TIP = (sentence(HELP_LABELS[Shared.COPY]), f"{COPY_KEY}, y")
+READ_TIP = ("Read the whole file in the window", "v")
+OPEN_TIP = ("Open the source in the editor", "Enter, o")
+
+# What the bar says when a click on ``complete`` finds nothing to finish.
+NO_FILTER = "Start a filter word first, such as type:co. Then Tab finishes it."
+
+# How long a click on the marked result waits for a second one.
+DOUBLE_CLICK_MS = 250
+
+# What a click on a result does, as the browser counts the clicks. One click
+# marks the result. One click on the marked result reads its file, once no
+# second click comes. A double click opens it, as Enter does.
+ROW_SCRIPT = """(event) => {
+  clearTimeout(window.ishRead);
+  if (event.detail === 2) emit({open: true});
+  if (event.detail > 1) return;
+  if (!event.currentTarget.classList.contains("ish-selected")) emit({mark: true});
+  else window.ishRead = setTimeout(() => emit({read: true}), DELAY);
+}""".replace("DELAY", str(DOUBLE_CLICK_MS))
 
 # A key outside a field that the page takes from the browser: ``/``
-# opens no find bar while the Search view shows. Tab keeps moving the
-# focus, so the keyboard reaches every control.
+# opens no find bar while the Search view shows, and an arrow in the list
+# moves the mark and scrolls nothing. Tab keeps moving the focus, so the
+# keyboard reaches every control.
 KEYS_SCRIPT = """
 <script>
 // Remember whether the focus was last in the list of results. A new
@@ -161,7 +194,9 @@ document.addEventListener("keydown", (event) => {
   if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(tag)) return;
   const view = document.querySelector(".ish-search-view");
   if (!view || !view.offsetParent) return;
-  if (event.key === "/") event.preventDefault();
+  const inList = !!(focus && focus.closest && focus.closest(".ish-results"));
+  const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+  if (event.key === "/" || (arrow && inList)) event.preventDefault();
 }, true);
 </script>
 """
@@ -201,7 +236,7 @@ NEXT_CONTROL_SCRIPT = """
 # What the preview says while no result is marked.
 NOTHING_MARKED = (
     '<p class="ish-muted ish-hint">Type to search, or pick a search you ran '
-    "before. Press ? for the keys.</p>"
+    "before. Press F1 for the keys.</p>"
 )
 
 
@@ -358,7 +393,6 @@ class SearchView:
         # and leaves it to the listener of the ask.
         self.query.on("keydown.enter", self._enter, args=["altKey"])
         self.query.on("keydown.alt.enter", self.ask_query)
-        self.query.on("keydown.f1.prevent", self.show_keys)
         self.query.on("keydown.esc", lambda: self.query.run_method("blur"))
         self.query.on("keydown", self._query_key, js_handler=QUERY_KEYS_SCRIPT)
 
@@ -423,20 +457,22 @@ class SearchView:
                             ui.label("").classes("ish-muted text-xs ish-meta")
                         ).mark("meta")
                 with ui.row().classes("no-wrap gap-2 shrink-0"):
-                    with ui.button("Copy path", on_click=self.copy_path).props(
-                        "outline no-caps"
+                    for text, run, look, key, does in (
+                        ("Copy path", self.copy_path, "outline", COPY_KEY, COPY_TIP),
+                        ("Read file", self.read_selected, "outline", "v", READ_TIP),
+                        (
+                            OPEN_IN_EDITOR,
+                            self.open_selected,
+                            "unelevated",
+                            "o",
+                            OPEN_TIP,
+                        ),
                     ):
-                        ui.label("y").classes("ish-kbd")
-                    with (
-                        ui.button("Read file", on_click=self.read_selected)
-                        .props("outline no-caps")
-                        .mark("read-file")
-                    ):
-                        ui.label("v").classes("ish-kbd")
-                    with ui.button(OPEN_IN_EDITOR, on_click=self.open_selected).props(
-                        "unelevated no-caps"
-                    ):
-                        ui.label("o").classes("ish-kbd")
+                        with ui.button(text, on_click=run) as button:
+                            ui.label(key).classes("ish-kbd")
+                        button.props(f"{look} no-caps")
+                        button.mark(text.lower().replace(" ", "-"))
+                        tip(button, *does, name=text)
             self.preview = (
                 ui.html("")
                 .classes(f"w-full grow ish-preview-code {CODE_PANE}")
@@ -448,15 +484,40 @@ class SearchView:
             self.credit.set_visibility(False)
         self.head.set_visibility(False)
 
-    def key_bar(self) -> Any:
-        """Add the bar of the first keys, which the status line shows with Search."""
-        with ui.row().classes("no-wrap items-center ish-keybar").mark("keybar") as bar:
-            for caps, what in KEYS[:BAR_KEYS]:
-                with ui.row().classes("no-wrap items-center gap-1"):
-                    for cap in caps:
-                        ui.label(cap).classes("ish-kbd")
-                    ui.label(what)
-        return bar
+    def key_entries(self) -> list[Entry]:
+        """Return the entries of the key bar: the shared actions, and the palette."""
+        run = {
+            Shared.OPEN: self.open_selected,
+            Shared.COPY: self.copy_path,
+            Shared.ASK: self.ask_query,
+            Shared.COMPLETE: self._complete_clicked,
+            Shared.KEYS: self.home.toggle_keys,
+        }
+        entries = [
+            Entry(
+                SHARED_KEYS[action],
+                BAR_LABELS[action],
+                HELP_LABELS[action],
+                run[action],
+                shown=(
+                    self._has_mark if action in (Shared.OPEN, Shared.COPY) else always
+                ),
+                keep=action is Shared.KEYS,
+            )
+            for action in SHARED
+        ]
+        return [
+            *entries,
+            Entry(OPEN_KEY, "commands", OPEN_HELP, self.home.open_palette),
+        ]
+
+    def key_groups(self) -> dict[HelpGroup, Rows]:
+        """Return each key of the view, by the group that lists it."""
+        return KEYS
+
+    def focus_field(self) -> None:
+        """Give the query the focus."""
+        self.query.run_method("focus")
 
     # ------------------------------------------------------------------
     # The query
@@ -496,7 +557,8 @@ class SearchView:
                         icon="close",
                         on_click=lambda w=word, c=chosen: self.remove_chip(w, c),
                     ).props("flat dense round size=xs")
-                    labelled(remove, f"Remove {word}").mark("chip-remove")
+                    remove.mark("chip-remove")
+                    tip(remove, f"Remove {word}")
 
     async def remove_chip(self, word: str, chosen: str = "") -> None:
         """Drop the filter *word*, and search again without it."""
@@ -634,6 +696,16 @@ class SearchView:
         With nothing to finish and no choice to name, Tab moves the focus
         on, as it does outside a filter word.
         """
+        if not self._finish():
+            self.query.client.run_javascript(NEXT_CONTROL_SCRIPT)
+
+    def _complete_clicked(self) -> None:
+        """Finish the filter word, as Tab does, or say that there is none."""
+        if not self._finish():
+            ui.notify(NO_FILTER)
+
+    def _finish(self) -> bool:
+        """Finish the filter word, name the choices, and return True if one of them."""
         session = self.home.session
         text = self.query.value or ""
         grown = session.complete(text)
@@ -642,8 +714,7 @@ class SearchView:
         choices = session.candidates(grown)
         if choices:
             ui.notify("  ".join(choices))
-        elif grown == text:
-            self.query.client.run_javascript(NEXT_CONTROL_SCRIPT)
+        return bool(choices) or grown != text
 
     # ------------------------------------------------------------------
     # The empty query
@@ -903,15 +974,25 @@ class SearchView:
             )
             .classes("ish-result")
             .props("role=option aria-selected=false tabindex=-1")
-            .on("click", lambda: self.select(index, open_it=True))
+            .on("click", lambda e: self._clicked(index, e), js_handler=ROW_SCRIPT)
             .mark(f"result-{index}")
         )
+
+    def _clicked(self, index: int, event: GenericEventArguments) -> None:
+        """Mark, read, or open the result at *index*, as ``ROW_SCRIPT`` decided."""
+        did = event.args or {}
+        if did.get("open"):
+            if index != self.selected:
+                self.select(index)
+            self.open_selected()
+        else:
+            self.select(index, open_it=True)
 
     def select(self, index: int, *, open_it: bool = False) -> None:
         """Mark the result at *index*, and show its source in the preview.
 
-        A click on a result that is already marked shows its file in the
-        window, as a double click does.
+        With *open_it*, as for a click, a result that is already marked shows
+        its file in the window.
         """
         if index not in self._rows:
             return
@@ -936,6 +1017,7 @@ class SearchView:
 
     def _show_preview(self, index: int | None) -> None:
         """Show the result at *index* in the preview, or nothing for None."""
+        self.home.refresh_keys()
         if index is None:
             self.crumb.set_text("")
             self.title.set_text("")
@@ -986,7 +1068,7 @@ class SearchView:
 
     def open_selected(self) -> None:
         """Open the marked result in the editor, at its first line."""
-        if 0 <= self.selected < len(self.results):
+        if self._has_mark():
             self.keep_query()
             self.home.open_in_editor(self.results[self.selected].chunk)
 
@@ -1007,12 +1089,15 @@ class SearchView:
         self.keep_query()
         await self.home.ask_in_chat(query)
 
+    def _has_mark(self) -> bool:
+        """Return True while a result is marked."""
+        return 0 <= self.selected < len(self.results)
+
     def copy_path(self) -> None:
-        """Copy the marked result as ``path:line``, the way an editor reads it."""
-        if 0 <= self.selected < len(self.results):
+        """Copy the place of the marked result, for ``ctrl+y``, ``y``, and a click."""
+        if self._has_mark():
             self.keep_query()
-            chunk = self.results[self.selected].chunk
-            self.home.copy(f"{chunk.path}:{chunk.start_line}", "Copied")
+            self.home.copy_place(self.results[self.selected].chunk)
 
     def toggle_preview(self) -> None:
         """Show or hide the preview, and give the list its width."""
@@ -1045,16 +1130,13 @@ class SearchView:
         if event.modifiers.alt and event.key.code == "KeyP":
             self.toggle_preview()
             return
-        if name == "F1":
-            self.show_keys()
-            return
         if name == "Enter" and event.modifiers.alt:
             background_tasks.create(self.ask_query())
             return
         if ctrl or event.modifiers.alt or event.modifiers.meta:
             return
         if name == "/":
-            self.query.run_method("focus")
+            self.focus_field()
         elif name in ("j", "ArrowDown"):
             self.move(1)
         elif name in ("k", "ArrowUp"):
@@ -1065,9 +1147,3 @@ class SearchView:
             self.read_selected()
         elif name == "y":
             self.copy_path()
-        elif name == "?":
-            self.show_keys()
-
-    def show_keys(self) -> None:
-        """Show every key of the view in a dialog, which Esc closes."""
-        keys_dialog(KEYS, "A letter goes to the query while the query has the focus.")

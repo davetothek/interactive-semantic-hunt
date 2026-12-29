@@ -66,6 +66,9 @@ def open_script(key: str) -> str:
 # The key that opens the palette here.
 OPEN_KEY = open_key()
 
+# What the lists of keys say of that key.
+OPEN_HELP = "find a command, a tree, or a recent search"
+
 # Bring the list back to its top, so the title of the first group shows.
 TOP_SCRIPT = """
 (() => {

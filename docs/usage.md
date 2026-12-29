@@ -1799,6 +1799,33 @@ ssh -L 8000:127.0.0.1:8000 HOST
 Give both ends of the tunnel the same port. The window compares the port
 in the address of each request with its own, and refuses another one.
 
+### The keys of the window
+
+The window has the keys of the picker, and names them in the same words. The
+status line of Search and of Chat ends with a bar of the first keys. Each
+entry of the bar is a button: a click does what its key does, and a double
+click counts as one click. `open` and `copy` show only while a result is
+marked or a source is open, and `stop` only while an answer runs. The bar
+keeps the room of `stop`, so no other entry moves when it comes. A narrow
+window drops whole entries from the end and keeps `f1`.
+
+A notice, such as the one of a copy, shows above the status line and covers
+no key. A click on a notice goes to what lies under it. A notice of an error
+or a warning takes the click, so you can mark its text.
+
+`F1` shows every key of the view on a card: those of Search or of Chat first,
+then the keys that work everywhere. It works in Search, Chat, Trees, and
+Settings, and in a text field too. `?` does the same while no text field has
+the focus. `F1`, `?`, Esc, and a click outside close the card.
+
+`ctrl+y` copies the place of the source that shows, as `path:line`: the
+marked result of Search, the file of the source view, or the open source of
+Chat. The browser keeps `ctrl+y` for its redo while no source shows, and
+while a text field has a selection.
+
+An icon says on hover what it does, and names its key when it has one. Send
+and Stop beside the question show their name alone.
+
 ### Search in the window
 
 The results group by file, as the picker groups them. A file shows once,
@@ -1807,10 +1834,13 @@ result of the file has one row: its kind, its name, its lines, and a
 short bar of its score. The preview names the path of the marked result,
 its name, its kind, and its lines. Each line of the result has a bold
 number. The number has the accent color when the line holds a word of
-the query. Open in editor (`o`) opens the result, and Copy path (`y`)
-copies it as `path:line`.
+the query. Open in editor (`o`) opens the result, and Copy path
+(`ctrl+y`, or `y` outside a text field) copies it as `path:line`.
 
-A second click on the marked result, the Read file button, and `v` open
+One click marks a result and shows it in the preview. A double click opens
+it, as Enter does. The arrow keys move the mark after a click too.
+
+A click on the marked result, the Read file button, and `v` open
 the source view over the window. It shows the whole file in the code
 colors, with line numbers, and starts at the first line of the result.
 The lines of the result keep their bold numbers, and the hits keep the
@@ -1843,9 +1873,8 @@ The server side shows its own queries, and no tree. A click on a query
 searches it again, with its chips. The window keeps a query when you
 open, copy, or mark one of its results.
 
-The keys work as in the picker. A letter goes to the query while the
-query has the focus. The bar at the right of the status line shows the
-first keys, and `?` or `F1` shows them all:
+The query has the focus when Search opens. A letter goes to the query while
+it has the focus. `F1` shows these keys:
 
 | Key | What it does |
 |---|---|
@@ -1854,13 +1883,13 @@ first keys, and `?` or `F1` shows them all:
 | `ctrl+n`, `ctrl+p` | Move the mark, also in the query. |
 | Enter, `o` | Open the marked result in the editor. Enter does it in the query too. |
 | `v` | Read the whole file of the marked result in the window. |
-| `y` | Copy the path and line of the marked result. |
+| `ctrl+y`, `y` | Copy the path and line of the marked result. `ctrl+y` does it in the query too. |
 | `alt+Enter` | Ask about the query. Chat opens and sends the query, with its filters, as the first question. An empty query asks nothing. |
 | `alt+p` | Show or hide the preview, as in the picker. |
 | `ctrl+k` | Open the [command palette](#the-command-palette). On macOS, `cmd+k`. |
 | Tab, Shift+Tab | Go to the next or the last control. In the query, Tab finishes a filter word whose key you wrote, such as `type:co`, when there is something to finish. |
 | Esc | Leave the query. |
-| `?`, `F1` | Show every key. A key moves nothing while a dialog is open. |
+| `F1`, `?` | Show or hide the keys. A key moves nothing while a dialog is open. |
 
 ### Chat in the window
 
@@ -1987,7 +2016,12 @@ its separator reports the width it has. A hidden panel keeps its width.
 ish writes `gui_chat_list_width` or `gui_chat_sources_width` once, at the
 end of a drag.
 
-`?` outside the question shows the keys of Chat.
+The question has the focus when Chat opens, in a new chat, and when you open
+a kept chat. `F1` shows the keys of Chat, and so does `?` outside a text
+field. `commands` of the key bar writes `/` in an empty question, which lists
+the commands. While the list shows, `ask` of the bar takes the marked
+command, as Enter does. `ctrl+y` copies the place of the open source as `path:line`,
+also while the question has the focus and holds no selection.
 
 A kept chat keeps where each source is, not its text. When you open a
 kept chat, ish reads the lines of its sources again in the background,

@@ -39,6 +39,7 @@ from ish.interfaces.format import cut_left
 from ish.interfaces.gui.daemon import DaemonCard
 from ish.interfaces.gui.health import HealthCard
 from ish.interfaces.gui.home import Home, labelled, tilde
+from ish.interfaces.gui.keys import tip
 from ish.interfaces.gui.pill import (
     UNREAD,
     Pill,
@@ -597,9 +598,8 @@ class TreesView:
                     ).mark("open-button")
                 ui.space()
                 more = ui.button(icon="more_horiz").props("flat dense round")
-                with (
-                    labelled(more, f"More for {name}").tooltip("More").mark("tree-menu")
-                ):
+                tip(more, "More", name=f"More for {name}")
+                with more.mark("tree-menu"):
                     with ui.menu():
                         if not open_now and not shown.gone:
                             ui.menu_item(

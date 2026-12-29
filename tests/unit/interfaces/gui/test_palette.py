@@ -8,10 +8,11 @@ each action runs the function the window already uses for it.
 from pathlib import Path
 from typing import Any
 
+from nicegui import ui
 from nicegui.testing.user import User
 from nicegui.testing.user_interaction import UserInteraction
 
-from ish.interfaces.gui import app, palette, search
+from ish.interfaces.gui import app, palette
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui.home import REVEAL_SCRIPT, SETUP, dialog_open
 from ish.interfaces.gui.palette import COMMANDS, RECENT, TREES, Action
@@ -242,8 +243,13 @@ class TestOpening:
     def test_search_lists_the_key_of_the_palette(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
-            assert ((palette.OPEN_KEY,), "commands") in search.KEYS[: search.BAR_KEYS]
-            await user.should_see(palette.OPEN_KEY, marker="keybar")
+            entry = window.key_bars["search"].buttons["commands"]
+            assert entry.visible
+            assert [
+                label.text
+                for label in entry.descendants()
+                if isinstance(label, ui.label)
+            ] == [palette.OPEN_KEY, "commands"]
 
         simulate(FakeSession(), test, tmp_path)
 
