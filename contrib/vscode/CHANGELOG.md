@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-29
+
 ### Added
 
 - `/about` in the Chat view says what the tree holds, in the words of its owner, with
