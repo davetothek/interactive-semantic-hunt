@@ -70,9 +70,10 @@ other color comes from your theme.
 
 An empty query shows the last searches of this workspace, at most 8, the
 newest first. The view keeps a search when you preview, open, copy, or ask
-about one of its results, or ask the query. It also keeps a query that you clear
-with `Esc` while its results show. A click on a search runs it again, and its cross removes it. The searches stay in the state of the
-workspace on this machine.
+about one of its results, or ask the query. It also keeps a query that you
+clear with `Esc` while its results show. A click on a search runs it again,
+and its cross removes it. The searches stay in the state of the workspace on
+this machine.
 
 An empty list says why it is empty, and what helps: a filter that nothing
 passes, or a name that no language, type, or label has. The results stay
@@ -153,8 +154,9 @@ the next search or question. An ish that does not give the keymap changes
 nothing, so the views stay `standard`.
 
 Under `vim`, a field starts in the insert mode. Esc closes an open list
-or the key card first, then goes to the normal mode. It clears no query. In the normal mode a letter
-is a command and types nothing. The prompt changes from `❯` to `❮`,
+or the key card first, then goes to the normal mode, and clears no query. In
+the normal mode, a letter is a command and types nothing. The prompt changes
+from `❯` to `❮`,
 `-- NORMAL --` shows, the cursor is a block, and the key bar names the
 keys of the mode. A click on an empty place of the view leaves the keys
 active. The keys that edit the text are

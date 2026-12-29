@@ -75,7 +75,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - In a tree with no index, the picker of the terminal says so in the box of the results
   alone, and the preview stays empty. In a small window, the box takes the place of the
-  preview, so the whole text shows.
+  preview too.
 - In the picker, the box of the results says why it is empty, and what helps: the filter
   to remove, or the value that names no language, type, or label. The preview said
   "No results found.".

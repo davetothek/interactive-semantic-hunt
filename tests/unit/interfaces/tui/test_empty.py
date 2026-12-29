@@ -446,7 +446,9 @@ class TestATreeWithNoIndex:
     def pane(app: IshApp) -> Any:
         return app.query_one("#preview-pane")
 
-    @pytest.mark.parametrize("size", [(140, 40), (120, 10), (80, 24), (80, 12), (40, 14)])
+    @pytest.mark.parametrize(
+        "size", [(140, 40), (120, 10), (80, 24), (80, 12), (40, 14)]
+    )
     def test_the_whole_text_shows_in_every_window(self, size: tuple[int, int]) -> None:
         async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
             await pilot.resize_terminal(*size)
