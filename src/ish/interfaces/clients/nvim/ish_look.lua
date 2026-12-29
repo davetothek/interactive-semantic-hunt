@@ -467,13 +467,25 @@ function M.show_keys(taken)
   -- The border takes two cells and two lines.
   width = math.max(1, math.min(width, vim.o.columns - 2))
   local height = math.max(1, math.min(#lines, vim.o.lines - 3))
-  local window = vim.api.nvim_open_win(buffer, true, {
-    relative = 'editor', width = width, height = height, style = 'minimal', border = 'rounded',
-    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - width) / 2) - 1),
-    title = ' Keys ', title_pos = 'center',
+  local function place(rows)
+    return {
+      relative = 'editor', width = width, height = rows,
+      row = math.max(0, math.floor((vim.o.lines - rows) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - width) / 2) - 1),
+    }
+  end
+  local window = vim.api.nvim_open_win(buffer, true, vim.tbl_extend('force', place(height), {
+    style = 'minimal', border = 'rounded', title = ' Keys ', title_pos = 'center',
     -- fzf-lua puts its windows at 50 and a little above.
     zindex = 100,
-  })
+  }))
+  -- A sentence that is wider than a narrow screen goes on below its start.
+  local wrapped = vim.wo[window][0]
+  wrapped.wrap, wrapped.linebreak, wrapped.breakindent = true, true, true
+  wrapped.breakindentopt = 'shift:' .. (column + 2)
+  local rows = vim.api.nvim_win_text_height(window, {}).all
+  local shown = math.max(1, math.min(rows, vim.o.lines - 3))
+  vim.api.nvim_win_set_config(window, vim.tbl_extend('force', place(shown),
+    rows > shown and { footer = ' j, k: scroll ', footer_pos = 'center' } or {}))
   local closed = false
   local function close()
     if closed then

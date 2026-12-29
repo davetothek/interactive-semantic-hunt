@@ -1557,8 +1557,38 @@ do
       if not text:find(line, 1, true) then table.insert(wrong, line) end
     end
     check('the list of keys has each key in its group', wrong, {})
+    -- The list reads the keyboard in the terminal mode alone. Neovim enters
+    -- that mode after a script ends, so the check counts the call.
+    local started = {}
+    rawset(vim.cmd, 'startinsert', function() table.insert(started, vim.api.nvim_get_current_win()) end)
     vim.fn.maparg(key, 'n', false, true).callback()
+    rawset(vim.cmd, 'startinsert', nil)
     check(key .. ' gives the list back', { vim.api.nvim_win_is_valid(float), vim.api.nvim_get_current_win() }, { false, event.winid })
+    check(key .. ' gives the keyboard back to the list', started, { event.winid })
+  end
+  do
+    local keep_columns, keep_lines = vim.o.columns, vim.o.lines
+    -- Return what a list of keys on a screen of this size shows.
+    local function keys_at(columns, lines)
+      vim.o.columns, vim.o.lines = columns, lines
+      f1.callback()
+      local float = vim.api.nvim_get_current_win()
+      local config = vim.api.nvim_win_get_config(float)
+      local found = {
+        wrap = { vim.wo.wrap, vim.wo.linebreak, vim.wo.breakindent },
+        rows = vim.api.nvim_win_text_height(float, {}).all, height = config.height, lines = vim.api.nvim_buf_line_count(0),
+        footer = config.footer and config.footer[1][1] or nil,
+      }
+      vim.fn.maparg('q', 'n', false, true).callback()
+      return found
+    end
+    local small, large = keys_at(80, 24), keys_at(140, 60)
+    check('a long sentence breaks between words, below its own start', small.wrap, { true, true, true })
+    check('a list of keys that is too long says that it scrolls', { small.rows > small.height, small.height, small.footer }, { true, 21, ' j, k: scroll ' })
+    check('a list of keys that fits has no footer', { large.height == large.rows, large.footer }, { true })
+    local tall = keys_at(80, 60)
+    check('the height counts each wrapped line', { tall.height == tall.rows, tall.rows > tall.lines, tall.footer }, { true, true })
+    vim.o.columns, vim.o.lines = keep_columns, keep_lines
   end
   f1.callback()
   local left = vim.api.nvim_get_current_win()
