@@ -36,6 +36,7 @@ class Window:
         self.root = root
         self.given = given
         self.places = given["places"]
+        self.theme = given["theme"]
         self.shown.append(self)
 
     def run(self) -> Any:
@@ -280,3 +281,42 @@ class TestTheThemeOfTheStart:
         session = windows.shown[0].session
         assert chat_program.in_a_window(session, brief=False) == 0
         assert given == [theme]
+
+    @pytest.mark.parametrize("side", ["tree", "server"])
+    @pytest.mark.parametrize("stepped", ["", "nord"])
+    def test_the_chat_of_a_picker_keeps_its_theme(
+        self, trees: Path, windows, monkeypatch, side: str, stepped: str
+    ) -> None:
+        """A second question to the terminal can get another answer, or none."""
+        from ish.interfaces.cli import terminal
+
+        replies = ["\x1b]11;rgb:1d1d/2020/2121\x1b\\"]
+        monkeypatch.setattr(
+            terminal, "background_reply", lambda: replies.pop() if replies else None
+        )
+        monkeypatch.setenv("TERM", "xterm-256color")
+        monkeypatch.delenv("NO_COLOR", raising=False)
+
+        def ask(window: Window) -> AskThis:
+            # ctrl+t steps the theme of the window that shows.
+            window.theme = stepped or window.theme
+            return AskThis("what is it?")
+
+        chats: list[dict[str, Any]] = []
+
+        class Chat:
+            theme_failure = ""
+            return_code = 0
+
+            def __init__(self, _session: Any, **given: Any) -> None:
+                chats.append(given)
+
+            def run(self) -> None:
+                return None
+
+        monkeypatch.setattr("ish.interfaces.tui.chat.ChatApp", Chat)
+        monkeypatch.setattr(chat_program, "on_a_terminal", lambda: True)
+        monkeypatch.setattr(main_module, "_reached", lambda ish: 0)
+        windows.acts = [*([to_server] if side == "server" else []), ask]
+        assert main(["", str(trees / "app"), "-i"]) == 0
+        assert [given["theme"] for given in chats] == [stepped or "ish-ink"]

@@ -366,6 +366,8 @@ class TestTheThemeOfAPicker:
             ({}, False),
             ({"TERM": "xterm-256color", "NO_COLOR": "1"}, False),
             ({"TERM": "xterm-256color", "NO_COLOR": ""}, False),
+            ({"TERM": "xterm-256color", "TEXTUAL_COLOR_SYSTEM": "standard"}, False),
+            ({"TERM": "xterm", "TEXTUAL_COLOR_SYSTEM": "truecolor"}, True),
         ],
     )
     def test_few_colors_keep_the_colors_of_the_terminal(

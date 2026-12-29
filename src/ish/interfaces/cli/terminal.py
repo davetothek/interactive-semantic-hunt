@@ -724,13 +724,17 @@ def shows_palette(environ: Mapping[str, str]) -> bool:
     """Return True when Textual draws a palette of 256 colors or more.
 
     Textual reads the colors of the terminal from *environ* through Rich, so
-    ask Rich too. Textual drops every color when NO_COLOR is set, even when
-    its value is empty.
+    ask Rich too. TEXTUAL_COLOR_SYSTEM names them in place of the terminal.
+    Textual drops every color when NO_COLOR is set, even when its value is
+    empty.
     """
     from rich.console import Console
 
     if "NO_COLOR" in environ:
         return False
+    named = environ.get("TEXTUAL_COLOR_SYSTEM", "auto")
+    if named != "auto":
+        return named in ("256", "truecolor")
     console = Console(force_terminal=True, legacy_windows=False, _environ=environ)
     return console.color_system in ("256", "truecolor")
 

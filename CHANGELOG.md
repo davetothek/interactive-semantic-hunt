@@ -17,6 +17,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   with `ctrl+t`, stays. To go back to the colors of the terminal, press `ctrl+t` until
   the picker names `ansi-dark` or `ansi-light`, or choose one on F2.
 
+### Fixed
+
+- A chat that you open from the picker of the terminal keeps the theme of the picker, also
+  one that you chose with `ctrl+t` a moment before.
+
 ## 0.31.0 - 2026-12-28
 
 ### Added
