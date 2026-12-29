@@ -101,7 +101,6 @@ from ish.interfaces.conversation import (
     NOT_READ_AGAIN,
     READING_AGAIN,
     REPLACE,
-    RETRY_ASKS,
     SAME,
     STEERING,
     TYPES,
@@ -1889,7 +1888,7 @@ class ChatApp(Framed[Switch | None]):
         The blocks of a stopped reply stay, above the text that says so.
         """
         messages = self.query_one("#messages", Replies)
-        # From now on, ``/retry`` asks another question than an old failure.
+        # From now on, no command asks for the answer of an old failure.
         for way_on in self.query(".way-on"):
             await way_on.remove()
         question = said("you", verbatim(asked, "question"))
@@ -1937,13 +1936,13 @@ class ChatApp(Framed[Switch | None]):
             finally:
                 stepping.stop()
         except Exception as exc:
-            failed = failed_answer(exc, self.session.settings)
+            failed = failed_answer(exc, self.session.settings, turn)
             reply.add_class("failed")
             text = failed.text
             if needs_login(text):
                 text += f"\n\nSign in with: `{login_command(text)}`"
-            if failed.again:
-                way_on = verbatim(RETRY_ASKS, "aside way-on")
+            if failed.way_on:
+                way_on = verbatim(failed.way_on, "aside way-on")
                 await self._turns().mount(way_on)
                 parts.append(way_on)
             await update(text)

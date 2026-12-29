@@ -107,8 +107,16 @@ WAIT = "Wait for the reply to finish."
 # comes again with /retry. An answer in place of the last one leaves that
 # one, so there is nothing to ask again.
 RETRY_ASKS = "/retry asks it again."
+# What a window says below a full answer that failed. /retry gives a new
+# answer, and not the full one.
+MORE_ASKS = "/more asks for the full answer again."
 STOPPED = f"Stopped. {RETRY_ASKS}"
 STOPPED_STAYS = "Stopped. The last answer stays."
+
+# How a reply stands to the last turn of a chat, for a window that shows
+# each turn: a new turn, a turn in place of it, the same turn again, as
+# /more writes it, or a new turn for the question whose answer failed.
+NEW, REPLACE, SAME, AGAIN = "new", "replace", "same", "again"
 
 # What an empty chat says below the name of what it reads.
 CHAT_HINTS = (
@@ -178,27 +186,41 @@ def no_model(exc: Exception, settings: Settings) -> str:
 class FailedAnswer:
     """What a window shows of an answer that failed: *text*, and the way on.
 
-    With *again*, ``/retry`` can answer the question. With *unset*, no language
-    model is set, so a person must name one first.
+    With *again*, the command of ``way_on`` can answer the question: ``/more``
+    when *full*, else ``/retry``. With *unset*, no language model is set, so a
+    person must name one first.
     """
 
     text: str
     again: bool = False
     unset: bool = False
+    full: bool = False
+
+    @property
+    def way_on(self) -> str:
+        """Return the line that names the command, or nothing when none helps."""
+        if not self.again:
+            return ""
+        return MORE_ASKS if self.full else RETRY_ASKS
 
 
-def failed_answer(exc: Exception, settings: Settings) -> FailedAnswer:
+def failed_answer(exc: Exception, settings: Settings, turn: str = NEW) -> FailedAnswer:
     """Return what a window shows when an answer fails with *exc*.
 
-    *settings* are those of the session that answers. A ``LookupError`` asked no
-    model: the tree has no index, or the chat has no answer yet.
+    *settings* are those of the session that answers. *turn* says how the reply
+    stands to the last turn, and ``SAME`` is a full answer of ``/more``. A
+    ``LookupError`` asked no model: the tree has no index, or the chat has no
+    answer yet.
     """
+    full = turn == SAME
     if isinstance(exc, LookupError):
-        return FailedAnswer(plain(str(exc)))
+        return FailedAnswer(plain(str(exc)), full=full)
     if isinstance(exc, LanguageModelError):
         unset = model_unset(exc, settings)
-        return FailedAnswer(no_model(exc, settings), again=not unset, unset=unset)
-    return FailedAnswer(f"The question failed: {plain(str(exc))}", again=True)
+        text = no_model(exc, settings)
+        return FailedAnswer(text, again=not unset, unset=unset, full=full)
+    text = f"The question failed: {plain(str(exc))}"
+    return FailedAnswer(text, again=True, full=full)
 
 
 # The lists of values that a front end offers for the argument of a
@@ -985,12 +1007,6 @@ def turn_usage(
         return usage
     missed = f"{len(unread)} pinned not read"
     return f"{usage}\n{missed}" if timing else f"{usage} · {missed}"
-
-
-# How a reply stands to the last turn of a chat, for a window that shows
-# each turn: a new turn, a turn in place of it, the same turn again, as
-# /more writes it, or a new turn for the question whose answer failed.
-NEW, REPLACE, SAME, AGAIN = "new", "replace", "same", "again"
 
 
 def stopped_text(blocks: str, said: str) -> str:

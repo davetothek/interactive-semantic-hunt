@@ -30,6 +30,7 @@ from ish.interfaces.conversation import (
     READING_AGAIN,
     REPLACE,
     RETRY_ASKS,
+    SAME,
     TYPES,
     Conversation,
     FailedAnswer,
@@ -1068,6 +1069,16 @@ class TestAFailedAnswer:
     ) -> None:
         failed = failed_answer(kind("There is no last answer."), self.UNSET)
         assert failed == FailedAnswer("There is no last answer.")
+
+    def test_a_failed_full_answer_names_the_command_that_writes_it(self) -> None:
+        """/retry gave a new brief answer in place of the full one that failed."""
+        failed = failed_answer(RuntimeError("timeout"), self.UNSET, SAME)
+        assert failed.way_on == "/more asks for the full answer again."
+
+    def test_the_way_on_is_empty_when_no_command_helps(self) -> None:
+        assert failed_answer(RuntimeError("x"), self.UNSET).way_on == RETRY_ASKS
+        assert failed_answer(LookupError("x"), self.UNSET, SAME).way_on == ""
+        assert failed_answer(LanguageModelError("x"), self.UNSET, SAME).way_on == ""
 
     def test_a_stop_and_a_failure_name_the_same_way_on(self) -> None:
         assert RETRY_ASKS == "/retry asks it again."

@@ -63,7 +63,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - An empty chat of the terminal names what it reads, and how to find the commands and
   the keys. In a tree with no index, it says so there.
 - In the chat of the terminal, an answer that failed has the color of an error, and
-  `/retry asks it again.` stands below it. The hint that names `language_model` shows
+  `/retry asks it again.` stands below it, or the line that names `/more`. The hint that names `language_model` shows
   only when no model is set.
 - When the documents do not answer a question, the chat of the terminal lists what the
   model read under `Closest sources`, with no number.
@@ -134,6 +134,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the answer to a question that you changed with `/edit` fails, `/retry` asks the
+  changed question. It asked the question before the change, and replaced its answer.
 - In the window, the steps of a question no longer show over its answer.
   An answer that came in one piece could stay hidden behind them.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and

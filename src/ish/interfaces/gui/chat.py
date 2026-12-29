@@ -80,7 +80,6 @@ from ish.interfaces.conversation import (
     READING_AGAIN,
     REPLACE,
     REPLACING,
-    RETRY_ASKS,
     STEERING,
     TYPES,
     WAIT,
@@ -2299,7 +2298,7 @@ class ChatView:
                     "no-caps outline"
                 ).mark("choose-model")
                 return
-            ui.label(RETRY_ASKS).classes("ish-muted text-sm")
+            ui.label(failed.way_on).classes("ish-muted text-sm")
             ui.button(TRY_AGAIN, on_click=self._try_again).props(
                 "no-caps outline"
             ).mark("try-again-chat")

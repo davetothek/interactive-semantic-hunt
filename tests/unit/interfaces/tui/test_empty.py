@@ -15,7 +15,7 @@ from ish.application.ports.embedder import EmbedderFailed
 from ish.application.ports.language_model import LanguageModelError
 from ish.domain.match import Match
 from ish.interfaces import completion
-from ish.interfaces.conversation import CHAT_HINTS, RETRY_ASKS
+from ish.interfaces.conversation import CHAT_HINTS, MORE_ASKS, RETRY_ASKS
 from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import IshApp, PickList
 from ish.interfaces.tui.chat import ChatApp
@@ -35,6 +35,7 @@ from tests.unit.interfaces.tui.fakes import (
     replies,
 )
 from tests.unit.interfaces.tui.test_chat import listed
+from tests.unit.interfaces.tui.test_chat import typed as send
 from tests.unit.interfaces.tui.test_switch import field, told
 from tests.unit.interfaces.tui.test_switch_picker import Pickers, names
 from tests.unit.interfaces.tui.test_tui_app import count_of, filters_shown, preview_text
@@ -535,6 +536,49 @@ class TestAFailedAnswer:
             assert lines(app, ".way-on") == []
 
         self.asked(RuntimeError("timeout"), script)
+
+    def test_after_a_failed_edit_retry_asks_the_edited_question(self) -> None:
+        """/retry asked the question before the edit, and replaced its answer."""
+        session = Session()
+
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "first question", 1)
+            await send(app, pilot, "/edit")
+            session.failure = RuntimeError("timeout")
+            await ask(app, pilot, "edited question", 2)
+            assert replies(app)[-1] == "The question failed: timeout"
+            assert lines(app, ".way-on") == [RETRY_ASKS]
+            # The answer of the first question stays until the edit has one.
+            assert "The watchdog resets the board. [1]" in replies(app)[0]
+            await ask(app, pilot, "/retry", 1)
+            await pilot.pause()
+            asked = [text for text, _brief in session.asked]
+            assert asked == ["first question", "edited question", "edited question"]
+            assert lines(app, ".question") == ["edited question"]
+            assert lines(app, ".way-on") == []
+            turns = app.conversation.chat.turns
+            assert [turn.question for turn in turns] == ["edited question"]
+
+        talk(session, script)
+
+    def test_a_failed_full_answer_names_more(self) -> None:
+        """/retry gave a new brief answer, and not the full one that failed."""
+        session = Session()
+
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "why?", 1)
+            session.failure = RuntimeError("timeout")
+            await ask(app, pilot, "/more", 2)
+            assert lines(app, ".way-on") == [MORE_ASKS]
+            await ask(app, pilot, "/more", 3)
+            await pilot.pause()
+            assert lines(app, ".question") == ["why?", "/more", "/more"]
+            # Each call reads what the first answer read, and searches nothing.
+            assert [text for text, _brief in session.asked] == ["why?"] * 3
+            assert lines(app, ".way-on") == []
+            assert len(app.conversation.chat.turns) == 1
+
+        talk(session, script)
 
     def test_with_no_model_set_the_setting_is_the_way_on(self) -> None:
         async def script(app: ChatApp, pilot: Any) -> None:

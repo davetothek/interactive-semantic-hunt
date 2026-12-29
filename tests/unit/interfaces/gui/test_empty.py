@@ -538,6 +538,36 @@ class TestAFailedAnswer:
 
         simulate(session, test, tmp_path)
 
+    def test_after_a_failed_edit_the_button_asks_the_edited_question(
+        self, tmp_path: Path
+    ) -> None:
+        """The button asked the question before the edit, and replaced its answer."""
+        session = self.failing(None, RuntimeError("timeout"), None)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await ready(window)
+            view = window.chat_view
+            await sent(window, "first question")
+            with user:
+                await sent(window, "/edit")
+            await sent(window, "edited question")
+            assert texts(the(user, "way-on")) == [RETRY_ASKS, "Try again"]
+            user.find(marker="try-again-chat").click()
+            await until(lambda: len(replies(user)) == 1, "No answer.", THREAD_SECONDS)
+            assert session.asked == [
+                "first question",
+                "edited question",
+                "edited question",
+            ]
+            assert the(user, "asked").text == "edited question"
+            assert view.conversation is not None
+            turns = view.conversation.chat.turns
+            assert [turn.question for turn in turns] == ["edited question"]
+            await user.should_not_see(marker="way-on")
+
+        simulate(session, test, tmp_path)
+
     def test_with_no_model_set_it_opens_the_step_that_sets_one(
         self, tmp_path: Path
     ) -> None:

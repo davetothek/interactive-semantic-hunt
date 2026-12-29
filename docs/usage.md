@@ -585,8 +585,9 @@ keys. In a tree with no index, it shows the text of
 [A tree with no index](#a-tree-with-no-index).
 
 An answer that failed shows the reason in the color of an error. The line
-`/retry asks it again.` stands below it. With no language model set, the
-reply names the settings that choose one, and no `/retry`.
+`/retry asks it again.` stands below it. Below a `/more` that failed, the line
+is `/more asks for the full answer again.`. With no language model set, the
+reply names the settings that choose one, and no command.
 
 | key | what it does |
 |---|---|
@@ -873,7 +874,9 @@ of a first question.
 
 When the answer to a question fails, `/retry` asks that question again
 as a new turn, and `/edit` puts that question in the field. The turn
-before it stays.
+before it stays. When the answer to a question that you changed with `/edit`
+fails, the last answer stays. `/retry` then asks the changed question in place
+of the last turn.
 
 To go on with the last chat of the tree, start the chat with
 `--continue`. The chat shows the kept answer again and asks no model.
