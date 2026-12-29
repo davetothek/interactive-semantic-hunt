@@ -57,6 +57,10 @@ from typing import Any
 import markdown2
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
+from pygments import highlight
+from pygments.formatters.html import HtmlFormatter
+from pygments.lexers import get_lexer_by_name
+from pygments.util import ClassNotFound
 
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredTurn
@@ -762,7 +766,14 @@ def reply_html(
     """
     if not titled and text.startswith("# "):
         text = text.partition("\n")[2]
-    written = markdown2.markdown(_backticked(text), extras=MARKDOWN, safe_mode="escape")
+    named, blocks = _set_aside(_backticked(text))
+    # markdown2 calls itself for each tab of a line, so give it none.
+    named = named.expandtabs(4)
+    written = markdown2.markdown(named, extras=MARKDOWN, safe_mode="escape")
+    # A text can hold a name that stands for no block.
+    written = _NAME.sub(
+        lambda name: "".join(blocks[int(name[1] or name[2]) :][:1]), written
+    )
     out: list[str] = []
     code = 0
     for piece in TAG.split(written):
@@ -783,6 +794,51 @@ def reply_html(
         elif name != IMAGE_TAG:
             out.append(html.escape(piece, quote=False))
     return "".join(out)
+
+
+# The name of a block of code that is set aside, alone in a block or in words.
+_NAME = re.compile(r"<pre><code>\ue000(\d+)\ue001\s*</code></pre>|\ue000(\d+)\ue001")
+
+
+def _set_aside(text: str) -> tuple[str, list[str]]:
+    """Return *text* with a name for the code of each block, and the HTML of each.
+
+    *text* is as ``_backticked()`` gives it. markdown2 reads code again after it wrote
+    the colors. A line of code that starts with "- " is an item of a list to it, and a
+    ``*`` is a mark. A block in a quote stays, because its lines have the mark of the
+    quote.
+    """
+    out: list[str] = []
+    blocks: list[str] = []
+    start = 0
+    for fence in fences(text):
+        opening, *code, _closing = text[fence.start : fence.end].split("\n")
+        lead, _, language = opening.partition(fence.mark)
+        if ">" in lead:
+            continue
+        name = f"\ue000{len(blocks)}\ue001"
+        out.append(text[start : fence.start])
+        out.append(f"{lead}{fence.mark}\n{lead}{name}\n{lead}{fence.mark}")
+        start = fence.end
+        inside = "\n".join(_without_indent(line, len(lead)) for line in code)
+        blocks.append(_colored(inside.expandtabs(4), language.strip()))
+    return "".join([*out, text[start:]]), blocks
+
+
+def _without_indent(line: str, width: int) -> str:
+    """Return *line* without at most *width* columns of its indent."""
+    if "\t" in line[:width]:
+        line = line.expandtabs(4)
+    return line[width - len(line[:width].lstrip()) :]
+
+
+def _colored(code: str, language: str) -> str:
+    """Return *code* as a block of HTML, in the colors of *language* when it has any."""
+    try:
+        lexer = get_lexer_by_name(language)
+    except ClassNotFound:
+        return f"<pre><code>{html.escape(code, quote=False)}\n</code></pre>"
+    return highlight(code, lexer, HtmlFormatter(cssclass=CODE_CLASS, wrapcode=True))
 
 
 # A run of backticks at the start of a line, after its spaces and quote
@@ -2151,13 +2207,13 @@ class ChatView:
         try:
             loop = asyncio.get_running_loop()
             reply = await in_thread(loop, run, value, name="ish-gui-about")
-            text = reply.shown
+            page = reply_html(reply.shown, {}, titled=True)
         except Exception as exc:
-            text = str(exc)
+            page = reply_html(str(exc), {}, titled=True)
             told.classes("ish-level-fail")
         # A new chat takes the old one off the view.
         if not told.is_deleted:
-            told.set_content(reply_html(text, {}, titled=True))
+            told.set_content(page)
             self.show_reply(asked)
 
     async def _run(

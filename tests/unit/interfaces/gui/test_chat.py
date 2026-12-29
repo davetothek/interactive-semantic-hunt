@@ -8,6 +8,7 @@ copies the answer. A part of an answer is quoted into the question.
 """
 
 import asyncio
+import html
 import random
 import re
 import threading
@@ -283,6 +284,32 @@ class TestAFencedBlockOfAnAnswer:
         assert len(codes) == 2
         assert all("ish-cite" not in code and "2" in code for code in codes)
         assert shown.count('data-ish-cite="tok-1"') == 2
+
+    @pytest.mark.parametrize(
+        ("text", "code"),
+        [
+            # markdown2 read the code again, and took a bar, a mark, and "&lt;" away.
+            (
+                "```text\n| a |\n|---|\n\n1. *b* <c> &lt;\n```",
+                "| a |\n|---|\n\n1. *b* <c> &lt;",
+            ),
+            ("- a\n\n  ```text\n  b/\n  - c\n  ```\n- d", "b/\n- c"),
+            ("- a\n\n  ```diff\n\t- b\n  \tc\n  ```", "  - b\n    c"),
+            ("- a\n\n  ```nolanguage\n  - <b>\n  ```", "- <b>"),
+            ("> ```sh\n> make [1]\n> ```", "make [1]"),
+        ],
+    )
+    def test_a_block_shows_its_code_as_it_is(self, text: str, code: str) -> None:
+        page = chat.reply_html(f"Do:\n\n{text}\n\nEnd.", {})
+
+        (block,) = re.findall(r"<pre>(.*?)</pre>", page, re.DOTALL)
+        assert html.unescape(re.sub(r"<[^<>]*>", "", block)) == f"{code}\n"
+        assert page.endswith("<p>End.</p>\n")
+
+    def test_a_text_with_the_name_of_no_block_shows_no_block(self) -> None:
+        page = chat.reply_html("a \ue0007\ue001 b\n\n```\nc\n```", {})
+
+        assert page == "<p>a  b</p>\n\n<pre><code>c\n</code></pre>\n"
 
     def test_a_step_and_a_gap_that_open_with_code_stay_in_their_list(self) -> None:
         """A mark alone on its line merged the step into the one above it."""
@@ -1852,6 +1879,28 @@ class TestTheCommandsThatKeepAChat:
             assert "There is no part <code>dcos</code> here." in told.content
             assert "ish-level-fail" in told.classes
 
+        simulate(session, test, tmp_path)
+
+    def test_about_with_a_page_that_fails_says_so_in_its_place(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The view said that it counts, for good."""
+        session = FakeSession()
+        describing(session)
+        real = chat.reply_html
+
+        def fails(text: str, *args: Any, **options: Any) -> str:
+            if "| other files" in text:
+                raise RecursionError("too deep")
+            return real(text, *args, **options)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "/about docs")
+            [told] = user.find(marker="about").elements
+            assert told.content == "<p>too deep</p>\n"
+            assert "ish-level-fail" in told.classes
+
+        monkeypatch.setattr(chat, "reply_html", fails)
         simulate(session, test, tmp_path)
 
     def test_about_of_a_chat_that_the_person_left_shows_nothing(

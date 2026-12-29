@@ -44,6 +44,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   lifts tests above the code. A question about a test still does.
 - In the window, a reply that comes at once shows from its question. It could stay below
   the part that shows, because the window took its own scroll for one of the person.
+- In the window, a block of code in an answer shows as it is written. A block of plain text
+  lost the bars of a table and the numbers of a list, a `<` in code could show as `&lt;`,
+  and a line that starts with `- ` in a block below an item of a list became an item.
 
 ## 0.32.0 - 2026-12-29
 

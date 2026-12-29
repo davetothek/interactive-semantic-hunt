@@ -1,5 +1,6 @@
 """Test ``/about`` as every chat runs it: its text, and what it leaves alone."""
 
+import html
 import random
 import re
 from dataclasses import replace
@@ -18,6 +19,7 @@ from ish.application.ports.vector_store import StoreUnreadable
 from ish.domain.text import fenced_lines
 from ish.interfaces.conversation import CHAT_COMMANDS, Conversation, about
 from ish.interfaces.format import citations, format_about
+from ish.interfaces.gui.chat import reply_html
 from ish.interfaces.python.session import Reach
 from ish.settings import Settings
 
@@ -145,6 +147,47 @@ class TestTheText:
         # The name of a source is a text of an owner too.
         odd = About(Contents(sources=(source("a`b", 1),)), of="x`[1]`", name="x")
         assert citations(format_about(odd)) == []
+
+
+class TestTheWindow:
+    """The window reads Markdown with another parser than the other front ends.
+
+    That parser finds no item in a mark with nothing after it. It then marked up
+    the code below the mark, and lost words of it.
+    """
+
+    CODE = "all: *a* [x](http://a.example)\n- b.py\n\n1. c [1]\n\n\tcc x.c"
+
+    def page(self, text: str) -> str:
+        about = About(Contents(folders=(Part("src/", 3),)), doc_from(text))
+        return reply_html(format_about(about), {}, titled=True)
+
+    @pytest.mark.parametrize("language", ["", "text", "sh", "make", "yaml", "console"])
+    @pytest.mark.parametrize("mark", ["- ", "1. ", "10. ", "-   "])
+    @pytest.mark.parametrize("on", ["the line", "the next line", "a line of its own"])
+    def test_a_block_of_code_in_an_item_keeps_its_text(
+        self, language: str, mark: str, on: str
+    ) -> None:
+        inside = " " * len(mark)
+        between = {
+            "the line": "",
+            "the next line": f"\n{inside}",
+            "a line of its own": f"The rule:\n\n{inside}",
+        }[on]
+        fence = f"```{language}\n{self.CODE}\n```".replace("\n", f"\n{inside}")
+        item = mark + between + fence
+
+        page = self.page(f"# T\n\n{item}\n{item}\n{mark}The end.\n\nWords.")
+
+        codes = re.findall(r"<pre>(.*?)</pre>", page, re.DOTALL)
+        seen = [html.unescape(re.sub(r"<[^<>]*>", "", code)) for code in codes]
+        assert seen == [self.CODE.expandtabs(4) + "\n"] * 2
+        assert not any("<li>" in code or "<em>" in code for code in codes)
+        assert page.count("<li>") == 3
+        assert page.count("<table>") == 1
+
+    def test_a_line_of_tabs_shows(self) -> None:
+        assert "<table>" in self.page("```\n" + "\t" * 3000 + "x\n```")
 
 
 # Docs in which a view and a simple reader disagree about what is code.
