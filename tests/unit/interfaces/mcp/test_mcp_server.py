@@ -1182,6 +1182,37 @@ class TestAsk:
         assert reply["layout"][0]["text"] == reply["answer"]
         assert f"{code}\n[^1].\n" in reply["markdown"]
 
+    @pytest.mark.parametrize("covered", [True, False])
+    def test_a_question_about_the_whole_tree_gets_its_parts(
+        self, tools: IshTools, project: Path, stub_backend, model, covered: bool
+    ) -> None:
+        """Each text of the reply holds the table, also when a model adds nothing."""
+        import json
+
+        model.covered = covered
+        (project / "docs").mkdir(exist_ok=True)
+        (project / "docs" / "README.md").write_text("# Docs\n\nThe manual.\n")
+        call = {"question": "What does this tree do?", "path": str(project)}
+        reply = json.loads(tools.ask(call))
+        row = "| `docs/`"
+        assert reply["covered"] is True
+        assert "sources" not in reply
+        for text in (reply["answer"], reply["markdown"]):
+            assert row in text
+            assert ("It loads the config" in text) is covered
+        table = reply["layout"][0]
+        assert (table["kind"], table["own"]) == ("table", True)
+        # A model with no short answer leaves no empty block and no empty heading.
+        kinds = [block["kind"] for block in reply["layout"]]
+        assert kinds == (["table", "prose"] if covered else ["table"])
+        assert "Short answer" not in reply["markdown"]
+        assert {"cells": ["`docs/`", "1"], "cites": ""} in table["rows"]
+        assert row in json.loads(tools.ask({**call, "brief": True}))["answer"]
+        for brief in (True, False):
+            told = json.loads(tools.chat({**call, "brief": brief}))
+            assert row in told["text"]
+            assert len(told["cited"]) == covered
+
     def test_an_uncovered_reply_carries_markdown_with_the_closest_sources(
         self, tools: IshTools, project: Path, stub_backend, model
     ) -> None:

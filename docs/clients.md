@@ -492,8 +492,12 @@ It offers `search_code`, `ask`, `list_chunks`, `index_status`,
 `refresh_index`, `complete_filter`, and `index_exists`, which says whether
 a tree has an index and starts none. `ask` answers a question from the
 chunks a search finds and returns JSON: the answer with `[n]` markers, and
-for each citation the path, the location, and a link. It needs a language
-model, which [Answer questions](configuration.md#answer-questions) sets up.
+for each citation the path, the location, and a link. `layout` holds the
+answer block by block. For a question about [the whole
+tree](usage.md#ask-what-a-tree-holds), its first block is the table that
+ish wrote, with `own` set to true, and `answer` starts with the same table.
+That table cites no source, because it is no claim of a model. `ask` needs
+a language model, which [Answer questions](configuration.md#answer-questions) sets up.
 `chat` answers a question as one turn of a chat, the way `ish chat`
 does. Its reply is the JSON of `ask` with `chat`, an id, `searched`,
 the queries of the turn, `text`, the reply as Markdown with `[n]`

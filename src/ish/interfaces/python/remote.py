@@ -14,6 +14,7 @@ same use case and the same model rules as an answer from a local tree.
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,7 @@ from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query, under_path
 from ish.application.glossary import Glossary
+from ish.application.overview import Contents, Part
 from ish.application.ports.chunk_source import (
     NOT_UNDERSTOOD,
     ChunkSourceError,
@@ -213,7 +215,8 @@ class RemoteIsh:
         rerank and the answer here, and send each follow-up search to
         the server. The model reads the text the server sent, and no
         file of this machine. A chat gives a *reading*, and a terminal an
-        *on_block*, as for ``Ish.ask``.
+        *on_block*, as for ``Ish.ask``. A question about the tree itself
+        opens with a table of what the server says that it holds.
         """
         self.prepare(brief)
         model = chosen_model(
@@ -224,13 +227,23 @@ class RemoteIsh:
             brief,
             reading.model if reading is not None else "",
         )
-        label = _labels(question, label)
+        given = Filters(tuple(lang), under, tuple(type), tuple(label))
         chat = reading.chat if reading is not None else ""
-        texts = dict(self._chats.get(chat, {}))
+        before = self._chats.get(chat, {})
+        texts = dict(before)
 
-        def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
+        def fetch(
+            text: str, kinds: Sequence[str], count: int, *, under: str = ""
+        ) -> asking.Fetched:
+            # The paths of the front pages come from the count, which knows only
+            # the labels that a person typed now. *question* holds the history.
             found = self._source.sources(
-                text, count, lang=lang, under=under, type=kinds, label=label
+                text,
+                count,
+                lang=lang,
+                under=under or given.under,
+                type=kinds,
+                label=_labels(text if under else question, given.label),
             )
             for entry in found.chunks:
                 texts[entry.chunk] = entry.text
@@ -244,6 +257,8 @@ class RemoteIsh:
             fetch=fetch,
             type=type,
             read=texts.get,
+            brief=brief,
+            contents=lambda typed: self._contents(typed, given),
             **answer_parts(
                 self.settings,
                 model,
@@ -258,8 +273,10 @@ class RemoteIsh:
             ),
         )
         # Keep the texts of what this answer read, which a next turn of the
-        # chat reads again, and no more: a server over MCP runs for days.
-        read = set(answer.sources)
+        # chat reads again, and no more: a server over MCP runs for days. An
+        # answer that read nothing, such as the table of a tree with no front
+        # page, takes the place of no text. A pin reads in each next answer.
+        read = {*(answer.sources or before), *(reading.pinned if reading else ())}
         self._texts = {c: t for c, t in texts.items() if c in read}
         # The chat answered last goes to the end, so the bound drops the oldest.
         self._chats.pop(chat, None)
@@ -359,7 +376,14 @@ class RemoteIsh:
         *narrowing* holds the filters of ``listing()``. Raise
         ``ChunkSourceError`` for a reply that lists something else.
         """
-        listed = self._object(self.listing(kind, **narrowing)).get("entries")
+        return self._entries(self._object(self.listing(kind, **narrowing)), "entries")
+
+    def _entries(self, told: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
+        """Return the list *name* of *told*, each entry with a name and a count.
+
+        Raise ``ChunkSourceError`` for another shape.
+        """
+        listed = told.get(name)
         if not isinstance(listed, list) or not all(
             isinstance(entry, dict)
             and isinstance(entry.get("name"), str)
@@ -368,6 +392,52 @@ class RemoteIsh:
         ):
             raise ChunkSourceError(f"{self.host} {NOT_UNDERSTOOD}")
         return listed
+
+    def _contents(self, typed: str, given: Filters) -> Contents:
+        """Return what the server says it holds, for a question about all of it.
+
+        Ask ``about`` once. Its counts know no filter, so with one, of the
+        words *typed* or *given*, count through ``listing()``. Count so too
+        for a tree with no index of its own, of which ``about`` counts
+        nothing, because its sources can hold chunks. Take the name, the
+        sentence, the labels, and the count of each source, and never where
+        it is. Raise ``ChunkSourceError`` for a reply in another shape, and
+        for a server with no such tool.
+        """
+        told = self.about()
+        filters = parse_query(typed)[1].or_else(given)
+        if filters or not told.get("chunks"):
+            narrowing = asdict(filters)
+            sources = self.narrowed_entries("sources", **narrowing)
+            types = self.narrowed_entries("types", **narrowing)
+        else:
+            # A server with no source, or with no chunk, leaves the key out.
+            sources = self._entries({"sources": [], **told}, "sources")
+            types = told.get("types", {})
+            if isinstance(types, dict):
+                types = [{"name": name, "chunks": n} for name, n in types.items()]
+            types = self._entries({"types": types}, "types")
+        parts = tuple(
+            Part(
+                entry["name"],
+                entry["chunks"],
+                _text(entry.get("about")),
+                _texts(entry.get("labels")),
+                f"/{entry['name']}",
+            )
+            for entry in sources
+            if entry["chunks"] or not filters
+        )
+        # Each chunk has one type, so the types count each chunk once.
+        total = sum(entry["chunks"] for entry in types)
+        return Contents(
+            about=_text(told.get("about")),
+            sources=parts,
+            other=max(total - sum(p.chunks for p in parts), 0) if parts else 0,
+            types=tuple((entry["name"], entry["chunks"]) for entry in types),
+            under=filters.under,
+            narrowed=bool(filters),
+        )
 
     def about(self) -> dict[str, Any]:
         """Return what the ``about`` tool of the server says it holds.
@@ -639,6 +709,17 @@ def _labels(query: str, label: Sequence[str]) -> tuple[str, ...]:
     them. A server of an older release ignores both.
     """
     return Filters(label=(*label, *parse_query(query)[1].label)).label
+
+
+def _text(sent: object) -> str:
+    """Return *sent*, a text of a server, or empty for another shape."""
+    return sent if isinstance(sent, str) else ""
+
+
+def _texts(sent: object) -> tuple[str, ...]:
+    """Return each text of *sent*, a list of a server, or none for another shape."""
+    listed = sent if isinstance(sent, list) else []
+    return tuple(text for text in listed if isinstance(text, str))
 
 
 def _clean_credits(entries: object) -> bool:

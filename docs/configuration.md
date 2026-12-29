@@ -94,7 +94,8 @@ tree:
 - `mcp_source` decides whether a tool of `ish mcp` reads the tree or the
   server when a call does not say. The server is the one that you name
   in `remote`, or the only one of `remotes`.
-- `about` puts a sentence of the tree in what an agent reads.
+- `about` puts a sentence of the tree in what an agent reads, and in an
+  answer about the whole tree, for you and for the answering model.
 - `grepable` puts the `holds` texts of the tree in what an agent and the
   answering model read. It also keeps the paths out of the index.
 - `pdf_parser` can choose `docling`, which downloads its own models on

@@ -218,7 +218,7 @@ def under_path(path: str) -> str:
     return "/".join(steps)
 
 
-def _rooted(path: Path) -> str:
+def rooted(path: Path) -> str:
     """Return *path* as a text that starts with a slash, the default base."""
     whole = path.as_posix()
     return whole if whole.startswith("/") else f"/{whole}"
@@ -280,7 +280,7 @@ def build_result_filter(
     types = frozenset(filters.type)
     hide = frozenset() if types else frozenset(hidden)
     sort_into = categorize or category_of
-    path_of = shown or _rooted
+    path_of = shown or rooted
     groups = [frozenset(_words(group)) for group in filters.label]
     inside = _under_test(parse_under(filters.under))
 

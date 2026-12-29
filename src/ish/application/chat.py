@@ -34,8 +34,15 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ish.application.answer import READ_BEFORE, Answer, Reason, SourceNumbers
+from ish.application.answer import (
+    READ_BEFORE,
+    Answer,
+    AnswerBlock,
+    Reason,
+    SourceNumbers,
+)
 from ish.application.filters import Filters, parse_query, parse_under
+from ish.application.overview import asks_for_overview, counted
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ranking import fuse_rankings
@@ -137,6 +144,15 @@ class Reading:
     chat: str = field(default="", compare=False)
     # The handle by which a person ends the answer, or None.
     stop: Stop | None = field(default=None, compare=False)
+    # The words that a person typed, with no history above them. A query can
+    # be the words of a model. Empty for an answer to no new question.
+    question: str = field(default="", compare=False)
+    # Whether the chat has an earlier turn, which such words can lean on.
+    later: bool = field(default=False, compare=False)
+    # The table that opened the last answer, and the front pages that it read,
+    # for a full answer in its place.
+    table: AnswerBlock | None = field(default=None, compare=False)
+    pages: tuple[tuple[Chunk, str], ...] = field(default=(), compare=False)
 
     def narrowed(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the filters *given* with each filter of the chat in its place.
@@ -602,6 +618,8 @@ class Chat:
             model=steering.model,
             pinned=steering.pins,
             stop=stop,
+            question=question,
+            later=bool(turns or self._prior),
             **self._same(session),
         )
         answer = self._ask(asked, reading, self.brief)
@@ -675,8 +693,9 @@ class Chat:
         """Write the full answer of the last question, from what it read.
 
         Run no search and no rerank: the chunks are those the last answer
-        read. The full answer takes the place of the last turn, so the
-        history holds the longer text. Raise ``LookupError`` before the
+        read. Keep the table of the whole tree that opened it. The full
+        answer takes the place of the last turn, so the history holds the
+        longer text. Raise ``LookupError`` before the
         first answer, with a text that says how to go on when the chat
         goes on with a kept chat.
         """
@@ -691,6 +710,8 @@ class Chat:
             note=note,
             model=(steering or self._steering).model,
             stop=stop,
+            table=last.answer.own,
+            pages=last.answer.pages,
             **self._same(self._session),
         )
         with self._until_kept(stop):
@@ -728,7 +749,12 @@ class Chat:
         Cut the question before it to the room that *question* leaves in
         the longest query a server takes. The server then refuses only a
         question that is too long by itself.
+
+        A question about the whole tree names its subject, so search for it
+        as it is and ask no model.
         """
+        if asks_for_overview(question, later=True):
+            return (question,)
         room = max(MAX_QUERY_CHARS - len(question) - 1, 0)
         joined = (question, f"{turns[-1].question[:room]} {question}".strip())
         if self._write_query is None:
@@ -824,11 +850,12 @@ def said(answer: Answer) -> str:
 
     Keep only the parts that cite a chunk. The model reads the history
     again in the next turn, and a part with no citation must not come
-    back to it as something the chat already said.
+    back to it as something the chat already said. The table of a whole
+    tree cites none, because ish counted it, so name its parts first.
     """
     if not answer.covered:
         return NOT_COVERED
-    text = ""
+    text = counted(answer.own) if answer.own is not None else ""
     for part in answer.parts:
         piece = part.text.strip()
         if not part.cites or not piece:
