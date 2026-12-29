@@ -55,6 +55,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   "No results found.".
 - In the picker, the results stay while you write a filter word such as `type:co`.
 - In the picker, each count has a noun, such as `28 results · 2 ms`.
+- An empty chat of the terminal names what it reads, and how to find the commands and
+  the keys. In a tree with no index, it says so there.
+- In the chat of the terminal, an answer that failed has the color of an error, and
+  `/retry asks it again.` stands below it. The hint that names `language_model` shows
+  only when no model is set.
+- When the documents do not answer a question, the chat of the terminal lists what the
+  model read under `Closest sources`, with no number.
 - An embedder that does not answer no longer ends the picker. The box of the results
   shows the reason, and the next key searches again.
 - The command that a tree with no index names quotes a path with a space, so a shell

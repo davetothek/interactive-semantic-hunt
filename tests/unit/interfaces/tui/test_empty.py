@@ -7,22 +7,34 @@ from typing import Any
 import pytest
 from textual.widgets import Input
 
+from ish.application.answer import Answer
 from ish.application.filters import Filters
 from ish.application.freshness import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.embedder import EmbedderFailed
+from ish.application.ports.language_model import LanguageModelError
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.conversation import CHAT_HINTS, RETRY_ASKS
+from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import IshApp, PickList
+from ish.interfaces.tui.chat import ChatApp
+from ish.interfaces.tui.frame import ResultList
+from ish.interfaces.tui.replies import Turns
 from ish.settings import Settings
 from tests.unit.interfaces.tui.fakes import (
     FakeSession,
+    Session,
     _idle,
     _ready,
     _until,
+    ask,
     chunk,
     empty_text,
+    lines,
+    replies,
 )
+from tests.unit.interfaces.tui.test_chat import listed
 from tests.unit.interfaces.tui.test_switch import field, told
 from tests.unit.interfaces.tui.test_switch_picker import Pickers, names
 from tests.unit.interfaces.tui.test_tui_app import count_of, filters_shown, preview_text
@@ -411,3 +423,178 @@ def test_one_chunk_has_a_noun_of_its_own() -> None:
         assert count_of(app) == "1 chunk"
 
     play(FakeSession(chunks=[chunk("alpha")]), script)
+
+
+def hello(app: ChatApp) -> str:
+    """Return the text in the middle of an empty chat, or nothing."""
+    turns = app.query_one(Turns)
+    return str(turns.render()) if not turns.children else ""
+
+
+def talk(session: Any, script: Any, *, size: tuple[int, int] = (100, 30)) -> None:
+    async def body() -> None:
+        app = ChatApp(session, theme="ish-ink", tree=TREE)
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            await script(app, pilot)
+
+    asyncio.run(body())
+
+
+class TestAnEmptyChat:
+    def test_it_says_what_it_reads_and_how_to_go_on(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            text = f"Ask about {app.place.name}\n\n" + "\n".join(CHAT_HINTS)
+            assert hello(app) == text
+            turns = app.query_one(Turns)
+            style = turns.render().spans[0].style
+            assert style == "$text-muted"
+            # The text stands in the middle of the box, and no scroll bar shows.
+            assert turns.size.height == app.query_one("#messages").size.height
+            shown = [
+                y for y in range(turns.size.height) if turns.render_line(y).text.strip()
+            ]
+            assert abs(shown[0] - (turns.size.height - 1 - shown[-1])) <= 1
+
+        talk(Session(), script)
+
+    def test_a_question_takes_its_place_and_a_new_chat_brings_it_back(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "why?", 1)
+            assert hello(app) == ""
+            turns = app.query_one(Turns)
+            assert "Ask about" not in "".join(
+                turns.render_line(y).text for y in range(turns.size.height)
+            )
+            app.action_new_chat()
+            await pilot.pause()
+            await pilot.pause()
+            assert hello(app).startswith("Ask about ")
+
+        talk(Session(), script)
+
+    def test_a_tree_with_no_index_says_so_there(self) -> None:
+        session = Session()
+
+        class Behind:
+            """A refresh that ends at once, on a tree with no index."""
+
+            def start(self, *, on_ready: Any, **_options: Any) -> None:
+                import threading
+
+                threading.Thread(target=on_ready, args=(Reach(MISSING),)).start()
+
+            def stop(self) -> None:
+                pass
+
+        async def body() -> None:
+            app = ChatApp(session, refresher=Behind(), tree=TREE)  # type: ignore[arg-type]
+            async with app.run_test(size=(100, 30)) as pilot:
+                await _until(lambda: MISSING in hello(app))
+                assert hello(app) == MISSING
+                await pilot.pause()
+
+        asyncio.run(body())
+
+
+class TestAFailedAnswer:
+    def asked(self, failure: Exception, script: Any, **settings: Any) -> None:
+        session = Session()
+        session.settings = Settings(**settings)
+        session.failure = failure
+
+        async def run(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "why?", 1)
+            await script(app, pilot)
+
+        talk(session, run)
+
+    def test_it_has_the_error_color_and_ends_with_a_way_on(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            assert replies(app) == ["The question failed: timeout"]
+            block = app.query_one("#messages Markdown MarkdownParagraph")
+            color = block.styles.color.rich_color.get_truecolor().hex
+            assert color == role(app, "error")
+            assert lines(app, ".way-on") == [RETRY_ASKS]
+            await ask(app, pilot, "/retry", 1)
+            await pilot.pause()
+            # The answer takes the place of the failure and of its way on.
+            assert "The watchdog resets the board. [1]" in replies(app)[0]
+            assert lines(app, ".way-on") == []
+
+        self.asked(RuntimeError("timeout"), script)
+
+    def test_with_no_model_set_the_setting_is_the_way_on(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            assert "`allowed_language_models`" in replies(app)[0]
+            assert lines(app, ".way-on") == []
+
+        self.asked(LanguageModelError("No language model is set."), script)
+
+    def test_with_a_model_set_no_setting_shows(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            assert replies(app) == ["claude is not installed."]
+            assert lines(app, ".way-on") == [RETRY_ASKS]
+
+        self.asked(
+            LanguageModelError("claude is not installed."),
+            script,
+            language_model="claude-cli",
+        )
+
+
+class Uncovered(Session):
+    """A chat whose tree does not cover the question. The model read two chunks."""
+
+    NEAR = tuple(chunk(f"near{n}", line=n) for n in range(1, 7))
+
+    def ask(self, question: str, *, brief: bool = False, reading=None, **kw) -> Answer:
+        self.asked.append((question, brief))
+        return Answer(parts=(), covered=False, sources=self.NEAR)
+
+
+class TestTheClosestSources:
+    def test_they_stand_under_a_heading_with_no_number(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "Who feeds the cat?", 1)
+            await pilot.pause()
+            assert replies(app) == ["The documents do not answer this."]
+            assert listed(app) == [
+                "Who feeds the cat?",
+                "Closest sources",
+                *(f"near{n} src/mod.py:{n}-{n + 1} doc" for n in range(1, 7)),
+            ]
+            box = app.query_one("#sources-box")
+            assert box.border_subtitle == "6 closest sources"
+            # The short list shows the heading above the first source.
+            sources = app.query_one("#sources", ResultList)
+            assert sources.scroll_offset.y == 1
+            assert app._marked(sources.highlighted) == Uncovered.NEAR[0]
+
+        talk(Uncovered(), script)
+
+    def test_one_opens_as_any_other_source_does(self) -> None:
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "Who feeds the cat?", 1)
+            opened: list[Any] = []
+            app.start_opening = lambda c, _where, _on: opened.append(c)  # type: ignore[method-assign]
+            await pilot.press("ctrl+j")
+            app.action_open_source()
+            assert opened == [Uncovered.NEAR[1]]
+            app.action_file(1)
+            assert (
+                app._marked(app.query_one("#sources", ResultList).highlighted)
+                == (Uncovered.NEAR[0])
+            )
+
+        talk(Uncovered(), script)
+
+    def test_their_owners_get_their_credit(self) -> None:
+        session = Uncovered()
+        session.credits = {Path("src/mod.py"): "Data from X."}  # type: ignore[attr-defined]
+
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "Who feeds the cat?", 1)
+            assert listed(app)[-1] == "Credit: Data from X."
+
+        talk(session, script)

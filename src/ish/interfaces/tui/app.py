@@ -24,7 +24,6 @@ from ish import programs
 from ish.application.filters import parse_query, refused
 from ish.application.freshness import command_in
 from ish.application.ports.embedder import EmbedderFailed
-from ish.application.ports.language_model import LanguageModelError
 from ish.application.preview import Around, shown_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
@@ -1303,15 +1302,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         try:
             self.session.prepare()
         except Exception as exc:
-            failure = plain(str(exc))
-            unset = isinstance(exc, LanguageModelError) and not (
-                self.session.settings.language_model
-            )
-            self.notify(
-                no_model(failure) if unset else failure,
-                severity="warning",
-                markup=False,
-            )
+            why = no_model(exc, self.session.settings)
+            self.notify(why, severity="warning", markup=False)
             return
         self.exit(AskThis(query))
 

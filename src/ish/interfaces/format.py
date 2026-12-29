@@ -638,7 +638,8 @@ NOT_COVERED_TEXT = f"{NOT_COVERED} {CLOSEST_LEAD}"
 # sources of a question that the documents do not cover. A window that
 # lists the sources beside an answer leaves them out of the text.
 SOURCES_HEADING = "## Sources"
-CLOSEST_HEADING = "## Closest sources"
+CLOSEST_SOURCES = "Closest sources"
+CLOSEST_HEADING = f"## {CLOSEST_SOURCES}"
 SOURCES_HEADINGS = (SOURCES_HEADING, CLOSEST_HEADING)
 
 

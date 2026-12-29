@@ -55,6 +55,7 @@ from ish.application.chat import (
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredSource
+from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.stop import Stop
@@ -78,6 +79,7 @@ from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
 from ish.interfaces.vocabulary import CHAT_HELP, ChatAction, Index, index_words
+from ish.settings import Settings
 
 # The commands that steer the next question, which ``steer()`` runs.
 STEERING = ("/model", "/type", "/label", "/under")
@@ -104,8 +106,22 @@ WAIT = "Wait for the reply to finish."
 # What each front end says when a person stops an answer. A new question
 # comes again with /retry. An answer in place of the last one leaves that
 # one, so there is nothing to ask again.
-STOPPED = "Stopped. /retry asks it again."
+RETRY_ASKS = "/retry asks it again."
+STOPPED = f"Stopped. {RETRY_ASKS}"
 STOPPED_STAYS = "Stopped. The last answer stays."
+
+# What an empty chat says below the name of what it reads.
+CHAT_HINTS = (
+    "/ lists the commands.",
+    "The bar below shows the first keys, and F1 shows all.",
+)
+
+# Questions that a person can ask of any tree, which an empty chat offers.
+EXAMPLE_QUESTIONS = (
+    "What does this tree do?",
+    "Where does the program start?",
+    "How do I run the tests?",
+)
 
 # What a window says when a person deletes the open chat while it replies.
 # The reply would keep the chat again as it ends.
@@ -137,12 +153,52 @@ def model_failed(error: object) -> str:
     return plain_line(f"Could not load the model: {error}")
 
 
-def no_model(failure: str) -> str:
-    """Return *failure*, why no language model answers, with what to set."""
+def ask_about(name: str) -> str:
+    """Return what an empty chat says first: *name* is the tree or the server."""
+    return f"Ask about {plain_line(name)}"
+
+
+def model_unset(exc: Exception, settings: Settings) -> bool:
+    """Return True when *exc* says that no language model is set."""
+    return isinstance(exc, LanguageModelError) and not settings.language_model
+
+
+def no_model(exc: Exception, settings: Settings) -> str:
+    """Return why no language model answers, and what to set when none is set."""
+    failure = plain(str(exc))
+    if not model_unset(exc, settings):
+        return failure
     return (
         f"{failure}\n\nName a language model: `language_model` and "
         "`allowed_language_models` in the config file of the user."
     )
+
+
+@dataclass(frozen=True, slots=True)
+class FailedAnswer:
+    """What a window shows of an answer that failed: *text*, and the way on.
+
+    With *again*, ``/retry`` can answer the question. With *unset*, no language
+    model is set, so a person must name one first.
+    """
+
+    text: str
+    again: bool = False
+    unset: bool = False
+
+
+def failed_answer(exc: Exception, settings: Settings) -> FailedAnswer:
+    """Return what a window shows when an answer fails with *exc*.
+
+    *settings* are those of the session that answers. A ``LookupError`` asked no
+    model: the tree has no index, or the chat has no answer yet.
+    """
+    if isinstance(exc, LookupError):
+        return FailedAnswer(plain(str(exc)))
+    if isinstance(exc, LanguageModelError):
+        unset = model_unset(exc, settings)
+        return FailedAnswer(no_model(exc, settings), again=not unset, unset=unset)
+    return FailedAnswer(f"The question failed: {plain(str(exc))}", again=True)
 
 
 # The lists of values that a front end offers for the argument of a
@@ -985,7 +1041,9 @@ class Reply:
     *usage* says what the turn took, from ``turn_usage()``. *read* is each
     chunk the model read, best first, so a window can list the sources it
     read and did not cite. *markdown* is the reply as the store keeps it,
-    which ``copy_text()`` turns into what Copy gives.
+    which ``copy_text()`` turns into what Copy gives. *closest* is what the model
+    read for a question that the documents do not cover. Such a reply cites
+    nothing.
     """
 
     text: str
@@ -995,6 +1053,7 @@ class Reply:
     usage: str = ""
     read: tuple[Chunk, ...] = ()
     markdown: str = ""
+    closest: tuple[Chunk, ...] = ()
 
     @property
     def shown(self) -> str:
@@ -1334,7 +1393,10 @@ class Conversation:
                 sources=False,
             )
             text = plain(text)
-        for chunk in cited:
+        closest: tuple[Chunk, ...] = ()
+        if not turn.answer.covered:
+            text, cited, closest = without_sources(text), [], turn.answer.sources
+        for chunk in (*cited, *closest):
             kept = session.text_of(chunk)
             if kept:
                 self._texts[chunk] = kept
@@ -1346,7 +1408,7 @@ class Conversation:
         markdown = chat_log.markdown_of(session, turn)
         searched = tuple(plain_line(query) for query in turn.searched)
         note = turn.note if turn.note is None else plain(turn.note)
-        return Reply(text, cited, searched, note, usage, read, markdown)
+        return Reply(text, cited, searched, note, usage, read, markdown, closest)
 
     def _answer(self, asked: str, reading: Reading, short: bool) -> Answer:
         """Ask the session, with each block of a full answer to the stream."""

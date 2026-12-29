@@ -91,6 +91,7 @@ from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, Pacer, StepLog
 from ish.interfaces.conversation import (
     AGAIN,
+    CHAT_HINTS,
     EDIT_CANCELLED,
     EDITING,
     KEEPING,
@@ -100,6 +101,7 @@ from ish.interfaces.conversation import (
     NOT_READ_AGAIN,
     READING_AGAIN,
     REPLACE,
+    RETRY_ASKS,
     SAME,
     STEERING,
     TYPES,
@@ -108,10 +110,12 @@ from ish.interfaces.conversation import (
     Conversation,
     KeptText,
     Suggestion,
+    ask_about,
     changes_the_index,
     chat_commands,
     command_of,
     copy_text,
+    failed_answer,
     filters_line,
     first_mark,
     forked_line,
@@ -119,7 +123,6 @@ from ish.interfaces.conversation import (
     kept_credits,
     kept_opening,
     model_failed,
-    no_model,
     picked,
     read_kept,
     refresh_failed,
@@ -134,6 +137,7 @@ from ish.interfaces.conversation import (
 from ish.interfaces.copies import Opening
 from ish.interfaces.editor import Started, start
 from ish.interfaces.format import (
+    CLOSEST_SOURCES,
     citations,
     credit_lines,
     display_path,
@@ -187,13 +191,15 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.hints import Hint, HintLine, clicked, show_on_border
 from ish.interfaces.tui.question import QuestionField
-from ish.interfaces.tui.replies import Replies
+from ish.interfaces.tui.replies import Replies, Turns
 from ish.interfaces.tui.rows import (
     Row,
     command_line,
     credit_line,
     question_heading,
+    reason,
     source_line,
+    sources_heading,
 )
 from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
 from ish.interfaces.tui.source import SourcePane
@@ -206,6 +212,7 @@ from ish.interfaces.vocabulary import (
     Index,
     Shared,
     bar_key,
+    counted,
     index_words,
     state_of,
 )
@@ -352,19 +359,6 @@ def as_text(text: str) -> str:
     shape.
     """
     return text.replace("[", r"\[")
-
-
-def failed_text(exc: Exception) -> str:
-    """Return the Markdown a reply shows when its answer fails with *exc*."""
-    failure = plain(str(exc))
-    if isinstance(exc, LanguageModelError):
-        return no_model(failure)
-    if isinstance(exc, LookupError):
-        return failure
-    text = f"The question failed: {failure}"
-    if needs_login(failure):
-        text += f"\n\nSign in with: `{login_command(failure)}`"
-    return text
 
 
 class TickList(NormalKeys, SelectionList[str]):
@@ -537,6 +531,7 @@ class ChatApp(Framed[Switch | None]):
     #main { height: 1fr; layout: vertical; }
     #messages { height: 1fr; padding: 0 1; }
     #turns { height: auto; min-height: 100%; }
+    .failed MarkdownBlock { color: $error; }
     .said { height: auto; }
     .who { width: 5; color: $text-muted; text-style: bold; }
     .who.ish { color: $accent; }
@@ -806,7 +801,7 @@ class ChatApp(Framed[Switch | None]):
             with Replies(id="messages", classes="box"):
                 # At least as tall as the box, so a short chat starts at
                 # the top. The anchor of the box puts its end at the bottom.
-                yield Vertical(id="turns")
+                yield Turns(id="turns")
             with Vertical(id="side"):
                 # Hidden until ctrl+f. Its heading names what is ticked.
                 with Filters(id="filters-box"):
@@ -838,6 +833,8 @@ class ChatApp(Framed[Switch | None]):
         self.follow_focus()
         messages = self.query_one("#messages", VerticalScroll)
         messages.border_title = "Chat"
+        hello = "\n".join([ask_about(self.place.name), "", *CHAT_HINTS])
+        self._turns().say(Content.styled(hello, "$text-muted"))
         show_on_border(messages, Hint("^l", ChatAction.CHATS, "chats"))
         sources = self.query_one("#sources-box")
         sources.border_title = "Sources"
@@ -1103,6 +1100,8 @@ class ChatApp(Framed[Switch | None]):
     def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
         self._from_thread(self.refreshed, state_of(reach))
+        if reach.empty:
+            self._from_thread(self.show_missing, str(reach.missing))
         said = reach.missing if self.arrived else None
         for text in (said, reach.left, reach.aged):
             if text is not None:
@@ -1119,6 +1118,10 @@ class ChatApp(Framed[Switch | None]):
     def show_model_failed(self, text: str) -> None:
         """Say *text*, why the embedding model did not load, in a notice."""
         self.notify(text, severity="warning", markup=False)
+
+    def show_missing(self, text: str) -> None:
+        """Say in an empty chat that the tree has no index. *text* says it."""
+        self._turns().say(reason(text))
 
     def show_notice(self, text: str) -> None:
         """Say *text*, what the index that opened lacks, in a notice."""
@@ -1287,9 +1290,9 @@ class ChatApp(Framed[Switch | None]):
             Shared.KEYS: "f1, ctrl+/",
         }
 
-    def _turns(self) -> Vertical:
+    def _turns(self) -> Turns:
         """Return the container of the questions and the replies."""
-        return self.query_one("#turns", Vertical)
+        return self.query_one("#turns", Turns)
 
     def _narrowing(self) -> dict[str, object]:
         """Return the filters of the next question that the chat does not hold."""
@@ -1931,7 +1934,16 @@ class ChatApp(Framed[Switch | None]):
             finally:
                 stepping.stop()
         except Exception as exc:
-            await update(failed_text(exc))
+            failed = failed_answer(exc, self.session.settings)
+            reply.add_class("failed")
+            text = failed.text
+            if needs_login(text):
+                text += f"\n\nSign in with: `{login_command(text)}`"
+            if failed.again:
+                way_on = verbatim(RETRY_ASKS, "aside way-on")
+                await self._turns().mount(way_on)
+                parts.append(way_on)
+            await update(text)
             self._keep_shown(parts, turn)
             return
         if this.said:
@@ -1964,10 +1976,11 @@ class ChatApp(Framed[Switch | None]):
             self._last_shown = parts
             self._last_sources = len(self._sources)
         # The answer read each source, so this asks no server.
-        credits = credit_lines(
-            (chunk.path for chunk in answered.cited), self.session.credit_of
+        listed = [*answered.cited, *answered.closest]
+        credits = credit_lines((c.path for c in listed), self.session.credit_of)
+        reply.rows = self._list_sources(
+            asked, listed, credits, closest=bool(answered.closest)
         )
-        reply.rows = self._list_sources(asked, answered.cited, credits)
         messages.show_reply(question, hold)
 
     async def _show_usage(self, usage: str, markdown: str) -> Widget:
@@ -1999,23 +2012,33 @@ class ChatApp(Framed[Switch | None]):
         del self._sources[self._last_sources :]
 
     def _list_sources(
-        self, asked: str, cited: list[Chunk], credits: Sequence[str]
+        self,
+        asked: str,
+        cited: list[Chunk],
+        credits: Sequence[str],
+        *,
+        closest: bool = False,
     ) -> range:
-        """Add the sources of one reply to the list, and return their rows.
+        """Add the sources of one reply to the list, and return the rows it cites.
 
         They stand under the question, and the line of each of *credits*
         stands under them. Mark the first of them, so the
-        newest sources are in view.
+        newest sources are in view. With *closest*, the reply cites none of
+        them, so they have a heading and no number.
         """
         listed = self.query_one("#sources", OptionList)
         listed.add_option(Option(Row(question_heading(asked)), disabled=True))
         self._sources.append(None)
+        if closest:
+            heading = Row(sources_heading(CLOSEST_SOURCES))
+            listed.add_option(Option(heading, disabled=True))
+            self._sources.append(None)
         first = len(self._sources)
         width = max((len(symbol_of(chunk)) for chunk in cited), default=0)
         for number, chunk in enumerate(cited, 1):
             shown = display_path(chunk.path, files=self.session.files, openable=False)
             lay = source_line(
-                number,
+                None if closest else number,
                 symbol_of(chunk),
                 f"{shown}{chunk.location.render()}",
                 self.session.kind_of(chunk),
@@ -2026,12 +2049,16 @@ class ChatApp(Framed[Switch | None]):
         for credit in credits:
             listed.add_option(Option(Row(credit_line(credit)), disabled=True))
             self._sources.append(None)
-        self.query_one("#sources-box").border_subtitle = f"{len(cited)} cited"
+        self.query_one("#sources-box").border_subtitle = (
+            counted(len(cited), "closest source") if closest else f"{len(cited)} cited"
+        )
         if cited:
             listed.highlighted = first
-            # The short list then shows sources alone, its question above it.
-            self.call_after_refresh(listed.scroll_to, y=first, animate=False)
-        return range(first, first + len(cited))
+            # The short list then shows sources alone, its question above it. The
+            # heading of the closest sources stays.
+            top = first - 1 if closest else first
+            self.call_after_refresh(listed.scroll_to, y=top, animate=False)
+        return range(first, first if closest else first + len(cited))
 
     def on_click(self, event: events.Click) -> None:
         """Show the source of the list that a click marked. A second click opens it.

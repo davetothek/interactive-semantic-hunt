@@ -575,7 +575,18 @@ the answer from its first line. A short answer shows whole. The chat keeps
 its place when you scroll up, and follows the end again when you go there.
 
 A reply lists no sources of its own, at any width. The Sources box lists
-them, for a new reply and for a reply of a kept chat.
+them, for a new reply and for a reply of a kept chat. When the documents do
+not answer the question, the box lists what the model read under
+`Closest sources`. They have no number, because the reply cites none of
+them, and they open as any other source does.
+
+An empty chat names what it reads, and how to find the commands and the
+keys. In a tree with no index, it shows the text of
+[A tree with no index](#a-tree-with-no-index).
+
+An answer that failed shows the reason in the color of an error. The line
+`/retry asks it again.` stands below it. With no language model set, the
+reply names the settings that choose one, and no `/retry`.
 
 | key | what it does |
 |---|---|
