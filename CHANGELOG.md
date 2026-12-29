@@ -82,6 +82,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the window, the steps of a question no longer show over its answer.
+  An answer that came in one piece could stay hidden behind them.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and
   Enter, and in tmux. In the chat it writes a new line, and in the picker it asks
   about the query. Before, it read as Enter there, so the chat sent a question that

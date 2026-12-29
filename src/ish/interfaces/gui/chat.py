@@ -2092,12 +2092,17 @@ class ChatView:
         loop = self._loop = asyncio.get_running_loop()
         blocks = ""
 
+        def end_steps() -> None:
+            # A tick is a task of its own. One that began and did not draw yet
+            # would draw the steps over the text that shows next.
+            stepping.cancel(with_current_invocation=True)
+
         def shown(text: str) -> None:
             nonlocal blocks
             # The thread wrote this before the stop, and it comes after.
             if self.conversation is not conversation or running.stop.stopped:
                 return
-            stepping.cancel()
+            end_steps()
             blocks = text
             reply.set_content(reply_html(text))
             self.show_reply(asked)
@@ -2121,7 +2126,7 @@ class ChatView:
                 log.warning("The answer in a chat that you left failed: %s", exc)
                 return
             finally:
-                stepping.cancel()
+                end_steps()
         except LanguageModelError as exc:
             reply.set_content(
                 reply_html(
