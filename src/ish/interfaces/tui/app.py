@@ -204,6 +204,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     )
 
     FIELD = "#search-input"
+    FOLLOWED = (Switch, AskThis)
     PREVIEW = "#preview-pane"
     SECOND = "#preview-pane"
     SIDE_PERCENT = 60

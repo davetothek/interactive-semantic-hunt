@@ -653,7 +653,8 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         ("ctrl+s", "toggle_sources", "Sources"),
         ("ctrl+f", "filters", "Filters"),
         ("ctrl+l", "chats", "Chats"),
-        (SEARCH_KEY, "search", SEARCH_HELP),
+        # Priority, so the window ends before the field takes the text after the key.
+        Binding(SEARCH_KEY, "search", SEARCH_HELP, priority=True),
         (LARGE_KEY, "large", LARGE_HELP),
         # Priority, because the question field deletes to its end with
         # ctrl+k. A terminal sends ctrl+j as a line feed, which Textual

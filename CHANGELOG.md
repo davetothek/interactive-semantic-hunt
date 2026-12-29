@@ -117,7 +117,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   comes into the field over a slow connection. It is the answer of the terminal to the
   question about its background, and it could come after the window opened.
 - A key that you press while the picker or the chat of the terminal starts comes into
-  the field. Before, the window dropped it.
+  the field. Before, the window dropped it. Text that you type while one of the two
+  follows the other comes into the field of the next one.
 - In the window, the steps of a question no longer show over its answer.
   An answer that came in one piece could stay hidden behind them.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and
