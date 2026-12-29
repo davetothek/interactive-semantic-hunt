@@ -30,14 +30,12 @@ from typing import TYPE_CHECKING, Any, cast
 from ish import programs
 from ish.adapters.embedder import EMBEDDERS
 from ish.adapters.language_model import LANGUAGE_MODELS
-from ish.adapters.language_model._calls import CallOptions
-from ish.adapters.language_model._prompts import Prompts
-from ish.adapters.language_model._prompts import load as load_prompts
 from ish.adapters.link.base_url import BaseUrl
 from ish.adapters.link.file_uri import FileUri
 from ish.adapters.link.tree_page import TreePage, page_template
 from ish.adapters.parser import (
     CHUNKING_VERSION,
+    PARSERS,
     Language,
     available_parsers,
     categories,
@@ -45,7 +43,7 @@ from ish.adapters.parser import (
     spellings,
 )
 from ish.adapters.vector_store._catalog import IndexCatalog
-from ish.application import named_servers, stored
+from ish.application import stored
 from ish.application.attempts import Attempts
 from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import (
@@ -68,10 +66,8 @@ from ish.application.named_sources import (
     parse_texts,
     server_of,
 )
-from ish.application.ports.chunk_source import ChunkSource
 from ish.application.ports.embedder import Embedder, ModelUnavailable
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
-from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.parser import FileReader, Parser
 from ish.application.ports.vector_store import (
@@ -109,12 +105,16 @@ from ish.settings import (
 
 if TYPE_CHECKING:
     # For the type checker alone. A local search loads no authentication code,
-    # no channel, no indexer, and no service manager.
+    # no channel, no indexer, no service manager, and no code of an answer.
     from ish.adapters.channel._daemon_lock import DaemonLock
+    from ish.adapters.language_model._calls import CallOptions
+    from ish.adapters.language_model._prompts import Prompts
     from ish.application.access import Access
     from ish.application.ports.channel import Channel, DaemonRecord, Doorway
+    from ish.application.ports.chunk_source import ChunkSource
     from ish.application.ports.daemon import Daemon
     from ish.application.ports.indexer import Indexer
+    from ish.application.ports.language_model import LanguageModel
     from ish.application.ports.login import Login
     from ish.application.ports.service_manager import ServiceManager
     from ish.application.ports.watch_list import WatchList
@@ -597,7 +597,7 @@ def build_embedder(settings: Settings, *, for_a_person: bool = True) -> Embedder
 
 def build_language_model(
     settings: Settings, *, brief: bool = False, tree: Path | None = None
-) -> LanguageModel:
+) -> "LanguageModel":
     """Construct the language model that writes answers.
 
     Build a backend only when ``allowed_language_models`` names it. A
@@ -615,7 +615,7 @@ def build_language_model(
 NO_RERANK = "none"
 
 
-def build_reranker(settings: Settings) -> LanguageModel | None:
+def build_reranker(settings: Settings) -> "LanguageModel | None":
     """Construct the model that picks which chunks an answer reads, or None.
 
     Run ``rerank_model`` on the same backend as the answer, behind the
@@ -632,7 +632,9 @@ def build_reranker(settings: Settings) -> LanguageModel | None:
 
 def _language_model(
     settings: Settings, model: str, *, brief: bool = False, tree: Path | None = None
-) -> LanguageModel:
+) -> "LanguageModel":
+    from ish.application.ports.language_model import LanguageModelError
+
     name = settings.language_model
     if not name:
         raise LanguageModelError(
@@ -660,8 +662,10 @@ def _language_model(
     )
 
 
-def call_options(settings: Settings) -> CallOptions:
+def call_options(settings: Settings) -> "CallOptions":
     """Return what each call of a language model may do, from *settings*."""
+    from ish.adapters.language_model._calls import CallOptions
+
     trace = Path(settings.ask_trace).expanduser() if settings.ask_trace else None
     return CallOptions(
         prompt_cache=settings.prompt_cache,
@@ -680,10 +684,12 @@ def call_options(settings: Settings) -> CallOptions:
     )
 
 
-def build_prompts(settings: Settings) -> Prompts:
+def build_prompts(settings: Settings) -> "Prompts":
     """Read the instructions, from ``prompt_dir`` where it holds a file, with notes."""
+    from ish.adapters.language_model._prompts import load
+
     directory = Path(settings.prompt_dir).expanduser() if settings.prompt_dir else None
-    return load_prompts(
+    return load(
         directory,
         answer_notes=settings.answer_notes,
         rerank_notes=settings.rerank_notes,
@@ -811,7 +817,7 @@ def _ldap_password() -> str:
     return text.removesuffix("\n").removesuffix("\r")
 
 
-def build_chunk_source(settings: Settings) -> ChunkSource:
+def build_chunk_source(settings: Settings) -> "ChunkSource":
     """Construct the source that reads the chunks of the server at ``remote``.
 
     Read the token from ``ISH_MCP_TOKEN``, or from ``ISH_MCP_TOKEN_NAME``
@@ -826,6 +832,7 @@ def build_chunk_source(settings: Settings) -> ChunkSource:
 
     from ish.adapters._logins import TokenFile, TokenFileError
     from ish.adapters.chunk_source.mcp import McpChunkSource
+    from ish.application import named_servers
     from ish.application.ports.chunk_source import ChunkSourceError
 
     why = named_servers.problem(settings.remote, settings.remotes)
@@ -884,6 +891,7 @@ def build_login(settings: Settings) -> "Login":
     """
     from ish.adapters._logins import TokenFile
     from ish.adapters.login import HttpLogin
+    from ish.application import named_servers
     from ish.application.ports.login import LoginError
 
     why = named_servers.problem(settings.remote, settings.remotes)
@@ -1016,11 +1024,16 @@ def forget_daemon(lock: "DaemonLock") -> None:
 
 
 def load_readers() -> None:
-    """Load each module that this one imports only when a search needs it.
+    """Load each module that ish imports only when a read or an answer needs it.
 
-    A server can wait for hours before its first call, and an update can move a
-    module in that time.
+    A program that stays open can wait for hours before its first call, and an
+    update can move a module in that time.
     """
+    for language in PARSERS.values():
+        import_module(language.build.__module__)
+    list(LANGUAGE_MODELS.values())
+    for name in ("asking", "sources"):
+        import_module(f"ish.application.{name}")
     for name in (
         "_extensions",
         "parser._plugins",

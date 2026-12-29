@@ -24,6 +24,7 @@ from textual.widgets import (
 )
 from textual.widgets.markdown import MarkdownBlock
 
+from ish import bootstrap
 from ish.application.answer import (
     SEARCHING,
     Answer,
@@ -130,6 +131,27 @@ class TestReplies:
                 assert "Searched for: the watchdog: and how?" in lines(app, ".question")
 
         run(body)
+
+
+class TestAChatWithNoRefresh:
+    """The chat of a server has no refresh, and stays open past an update."""
+
+    def test_it_loads_what_a_later_question_needs(self, monkeypatch) -> None:
+        threads: list[str] = []
+        loaded = threading.Event()
+
+        def load() -> None:
+            threads.append(threading.current_thread().name)
+            loaded.set()
+
+        monkeypatch.setattr(bootstrap, "load_readers", load)
+
+        async def body() -> None:
+            async with ChatApp(Session()).run_test():
+                assert await asyncio.to_thread(loaded.wait, 10)
+
+        run(body)
+        assert threads == ["ish-readers"]
 
 
 class TestFailures:

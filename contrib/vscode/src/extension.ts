@@ -46,6 +46,7 @@ import { type Filters, quoteSelection } from "./chat";
 import { EditorMarks } from "./markEditors";
 import { changeSide, dropOldChatSide, sideItems, SideWatch, tellEach } from "./side";
 import { ChatView } from "./chatView";
+import { INSTALL } from "./searchPage";
 import { SearchView } from "./searchView";
 import { ServerSources } from "./serverSource";
 import { IshServer } from "./server";
@@ -122,17 +123,53 @@ function located(command: string): string {
   return find(command, machine()) ?? command;
 }
 
+/** The command that starts the server, as the settings name it. */
+function serverCommand(): string {
+  return vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp");
+}
+
+/** Whether the server command is on this machine. */
+function isInstalled(): boolean {
+  return find(serverCommand(), machine()) !== undefined;
+}
+
+/** The line that says ish is missing. */
+const missingLine = (): string => `ish is not installed, or VS Code cannot find ${serverCommand()}.`;
+
+/** Whether the dialog of the install opened by itself in this window. */
+let offered = false;
+
 /**
  * Return true when the server command is on this machine. When it is
- * not, offer to install ish, and return false.
+ * not, return false and say so. The dialog of the install opens by
+ * itself once in a window. After that, a view with a button of its own
+ * says nothing here, and a command shows a message with that button.
  */
-function installed(): boolean {
-  const command = vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp");
-  if (find(command, machine()) !== undefined) {
+function installed(hasButton = false): boolean {
+  if (isInstalled()) {
     return true;
   }
-  void offerInstall(command);
+  if (!offered) {
+    offered = true;
+    void offerInstall();
+  } else if (!hasButton) {
+    void vscode.window.showWarningMessage(missingLine(), INSTALL).then((answer) => {
+      if (answer === INSTALL) {
+        void offerInstall();
+      }
+    });
+  }
   return false;
+}
+
+/** Open the dialog of the install, or say that ish is there. */
+function install(): void {
+  if (isInstalled()) {
+    void vscode.window.showInformationMessage("ish: the ish command line is installed.");
+    return;
+  }
+  offered = true;
+  void offerInstall();
 }
 
 /**
@@ -140,7 +177,7 @@ function installed(): boolean {
  * install runs in a terminal, where the person sees each line of it.
  * The next search finds the command, with no reload of the window.
  */
-async function offerInstall(command: string): Promise<void> {
+async function offerInstall(): Promise<void> {
   const found = installer(machine());
   const guide = "How to install";
   const install = found === undefined ? undefined : `Install with ${found.tool}`;
@@ -151,7 +188,7 @@ async function offerInstall(command: string): Promise<void> {
       : "The extension needs the ish command line. This runs in a terminal:\n" +
         installLine(found);
   const answer = await vscode.window.showWarningMessage(
-    `ish is not installed, or VS Code cannot find ${command}.`,
+    missingLine(),
     { modal: true, detail },
     ...(install === undefined ? [guide] : [install, guide]),
   );
@@ -1073,7 +1110,7 @@ export function activate(context: vscode.ExtensionContext): void {
     mode: () => settings().source,
     // The same choice with no question and no message, for the line above the box.
     preview: async (root) => {
-      if (find(vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp"), machine()) === undefined) {
+      if (!isInstalled()) {
         return undefined;
       }
       const choice = await choose(settings().source, {
@@ -1128,7 +1165,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const where = root === undefined
         ? document.uri.fsPath
         : path.relative(root, document.uri.fsPath).split(path.sep).join("/");
-      chatView.fill(
+      chatView.draft(
         quoteSelection(
           where,
           selection.start.line + 1,
@@ -1140,11 +1177,7 @@ export function activate(context: vscode.ExtensionContext): void {
       await showChat(true);
     }),
     vscode.commands.registerCommand("ish.setup", () => runSetup()),
-    vscode.commands.registerCommand("ish.install", () => {
-      if (installed()) {
-        void vscode.window.showInformationMessage("ish: the ish command line is installed.");
-      }
-    }),
+    vscode.commands.registerCommand("ish.install", () => install()),
     vscode.commands.registerCommand("ish.toggleChat", () => {
       const shown = vscode.workspace.getConfiguration("ish").get<boolean>("chat.show", true);
       return openChat(!shown);
@@ -1173,7 +1206,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Open the Chat view with the start of a question about a result.
   const chatAbout = (draft: string): void => {
-    void showChat(true).then(() => chatView.fill(draft));
+    void showChat(true).then(() => chatView.draft(draft));
   };
 
   // Open the Chat view and ask the query of the picker as a question.
@@ -1202,8 +1235,9 @@ export function activate(context: vscode.ExtensionContext): void {
     debounceMs: () => settings().debounceMs,
     preview: () => settings().preview,
     choose: async (root, quiet) => {
-      if (!installed()) {
-        return { refused: "ish is not installed, or VS Code cannot find it." };
+      // A quiet choice asks nothing, so it opens no dialog.
+      if (!(quiet ? isInstalled() : installed(true))) {
+        return { refused: missingLine(), missing: true };
       }
       const choice = quiet
         ? await chooseQuietly(settings().source, {
@@ -1241,9 +1275,7 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       return choice ?? { local: false, remote: false };
     },
-    serverSet: async (root) =>
-      find(vscode.workspace.getConfiguration("ish").get<string>("command", "ish-mcp"), machine()) !==
-        undefined && servers.remoteUp(root),
+    serverSet: async (root) => isInstalled() && servers.remoteUp(root),
     setSide: (mode) => setSide(mode),
     ...servers.opens,
     ask: (query) => askAbout(query),
@@ -1252,6 +1284,7 @@ export function activate(context: vscode.ExtensionContext): void {
         refreshIndex(root);
       }
     },
+    install: () => install(),
   });
   status.refreshing = (step) => searchView.setRefreshing(step);
   context.subscriptions.push(
@@ -1270,8 +1303,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // The side is one setting. When it changes, by a menu, a command, or the
   // settings, each place that shows it reads it again: the status bar item,
-  // the Chat view, and the picker. A chat stays with its side, so the next
-  // question starts a new chat.
+  // the Chat view, and the picker. A chat stays with its side.
   const sideWatch = new SideWatch(
     () => settings().source,
     () => {
@@ -1290,8 +1322,7 @@ export function activate(context: vscode.ExtensionContext): void {
           }
           status.follow(root);
         }
-        chatView.newChat(false);
-        chatView.refresh();
+        chatView.sideChanged();
         status.update();
         await tellEach([() => searchView.sideChanged(), () => active?.resync()], (error) =>
           output.appendLine(`Cannot follow the change of the side: ${error}`),

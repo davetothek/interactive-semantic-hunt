@@ -113,6 +113,18 @@ class TestTheRefreshRunsBehind:
         assert uncapped == ["ish-x"]
         assert thread.daemon
 
+    def test_what_a_later_read_needs_loads_once_the_field_shows(
+        self, monkeypatch
+    ) -> None:
+        """An update of ish moves no module of a front end that stays open."""
+        session = Session()
+        monkeypatch.setattr(
+            module.bootstrap, "load_readers", lambda: session.done.append("load")
+        )
+        thread, _seen = _start(session, before=lambda: session.done.append("before"))
+        thread.join()
+        assert session.done[:4] == ["pending", "before", "load", "refresh"]
+
     def test_a_tree_with_no_index_loads_no_model(self) -> None:
         session = Session(Reach("no index"))
         thread, seen = _start(session)

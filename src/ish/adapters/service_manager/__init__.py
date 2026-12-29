@@ -2,19 +2,21 @@
 
 To add one, write a module beside this file with a subclass of ``Manager``
 that keeps the ``ServiceManager`` port, and add an entry to
-``SERVICE_MANAGERS``. The key is the ``sys.platform`` of the system. None needs
-the rights of an administrator.
+``SERVICE_MANAGERS``. The key is the ``sys.platform`` of the system, and the
+entry names the class as ``module:name``. None needs the rights of an
+administrator. A search asks for one manager, so it imports no other.
 """
 
 from collections.abc import Callable
 
-from ish.adapters.service_manager.launchd import Launchd
-from ish.adapters.service_manager.systemd import Systemd
-from ish.adapters.service_manager.task_scheduler import TaskScheduler
+from ish.adapters._deferred import Backends
 from ish.application.ports.service_manager import ServiceManager
 
-SERVICE_MANAGERS: dict[str, Callable[..., ServiceManager]] = {
-    "linux": Systemd,
-    "darwin": Launchd,
-    "win32": TaskScheduler,
-}
+SERVICE_MANAGERS: Backends[Callable[..., ServiceManager]] = Backends(
+    __name__,
+    {
+        "linux": "systemd:Systemd",
+        "darwin": "launchd:Launchd",
+        "win32": "task_scheduler:TaskScheduler",
+    },
+)

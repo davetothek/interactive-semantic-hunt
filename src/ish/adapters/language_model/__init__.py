@@ -20,7 +20,8 @@ To add a backend to ish:
 
 1. Write the class in a new module in this package, beside the others.
 2. Add one line to ``LANGUAGE_MODELS`` below, keyed by the
-   ``--language-model`` name.
+   ``--language-model`` name. It names the class as ``module:name``, and a
+   search imports no backend.
 
 A backend receives the text of the documents. Bootstrap builds one only
 when ``allowed_language_models`` names it, so a new entry here sends
@@ -28,14 +29,15 @@ nothing anywhere until an operator allows it.
 """
 
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from ish.adapters.language_model._calls import CallOptions
-from ish.adapters.language_model._prompts import Prompts
-from ish.adapters.language_model.anthropic import AnthropicLanguageModel
-from ish.adapters.language_model.claude_cli import ClaudeCliLanguageModel
-from ish.adapters.language_model.ollama import OllamaLanguageModel
-from ish.application.ports.language_model import LanguageModel
+from ish.adapters._deferred import Backends
+
+if TYPE_CHECKING:
+    # For the type checker alone. A search loads no code of an answer.
+    from ish.adapters.language_model._calls import CallOptions
+    from ish.adapters.language_model._prompts import Prompts
+    from ish.application.ports.language_model import LanguageModel
 
 
 class LanguageModelFactory(Protocol):
@@ -50,15 +52,18 @@ class LanguageModelFactory(Protocol):
         self,
         model: str,
         *,
-        prompts: Prompts,
+        prompts: "Prompts",
         tree: Path | None = None,
-        options: CallOptions | None = None,
-    ) -> LanguageModel: ...
+        options: "CallOptions | None" = None,
+    ) -> "LanguageModel": ...
 
 
-LANGUAGE_MODELS: dict[str, LanguageModelFactory] = {
-    "anthropic": AnthropicLanguageModel,
-    "ollama": OllamaLanguageModel,
-    "claude-cli": ClaudeCliLanguageModel,
-}
+LANGUAGE_MODELS: Backends[LanguageModelFactory] = Backends(
+    __name__,
+    {
+        "anthropic": "anthropic:AnthropicLanguageModel",
+        "ollama": "ollama:OllamaLanguageModel",
+        "claude-cli": "claude_cli:ClaudeCliLanguageModel",
+    },
+)
 """Language model backends by option name. Register a new backend here."""
