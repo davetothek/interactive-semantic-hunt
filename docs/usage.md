@@ -1250,7 +1250,8 @@ With nothing to list, the box of the results says why, and below it what
 helps:
 
 - No result: the words and the filters that found nothing, or the filter
-  value that names no language, type, or label. On a server, the box does
+  value that names no language, type, or label. The line below names only
+  filters of the query, because a filter of the settings stays. On a server, the box does
   not judge a name, because this machine does not know the names there.
 - No index: the text of [A tree with no index](#a-tree-with-no-index).
   `ctrl+y` copies the command that it names. The picker builds no index.

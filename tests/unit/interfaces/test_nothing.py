@@ -165,7 +165,7 @@ class TestWhyEmpty:
     """The settings can hold a filter that no person typed."""
 
     @pytest.mark.parametrize(
-        ("query", "used", "nothing"),
+        ("query", "configured", "nothing"),
         [
             ("", Filters(), Nothing(EMPTY_INDEX)),
             ("", Filters(type=("doc",)), Nothing("Nothing passes type:doc.")),
@@ -176,15 +176,52 @@ class TestWhyEmpty:
             ),
             (
                 "walrus type:doc",
-                Filters(type=("doc",)),
+                Filters(),
                 Nothing(
                     "No results for walrus with type:doc.",
                     "Remove type:doc to search all.",
                 ),
             ),
+            # The filter of the settings stays, so the search still does not
+            # read all.
+            (
+                "walrus type:doc",
+                Filters(under="src/"),
+                Nothing(
+                    "No results for walrus with type:doc under:src/.",
+                    "Remove type:doc to search more.",
+                ),
+            ),
+            (
+                "under:docs/",
+                Filters(under="src/"),
+                Nothing(
+                    "Nothing passes under:docs/.", "Remove under:docs/ to search more."
+                ),
+            ),
+            # The settings hold the same filter, so to remove it changes nothing.
+            (
+                "walrus type:doc",
+                Filters(type=("doc",)),
+                Nothing("No results for walrus with type:doc."),
+            ),
+            # Tab finishes a word of the query, and this one is in the settings.
+            (
+                "walrus type:doc",
+                Filters(lang=("cobol",)),
+                Nothing("No language has the name cobol."),
+            ),
+            (
+                "walrus lang:cobol",
+                Filters(type=("doc",)),
+                Nothing(
+                    "No language has the name cobol.",
+                    "Press Tab after lang: to see the names.",
+                ),
+            ),
         ],
     )
     def test_it_offers_to_remove_only_what_was_typed(
-        self, query: str, used: Filters, nothing: Nothing
+        self, query: str, configured: Filters, nothing: Nothing
     ) -> None:
-        assert why_empty(query, used, offered) == nothing
+        assert why_empty(query, configured, offered) == nothing

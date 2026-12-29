@@ -27,7 +27,7 @@ from typing import Any
 from nicegui import background_tasks, ui
 from nicegui.events import GenericEventArguments, KeyEventArguments
 
-from ish.application.filters import FILTER_KEYS, parse_query, refused
+from ish.application.filters import FILTER_KEYS, Filters, parse_query, refused
 from ish.domain.match import Match
 from ish.interfaces.format import credit_lines, display_path, symbol_of
 from ish.interfaces.gui.home import (
@@ -751,8 +751,8 @@ class SearchView:
             return Found(text, [], why=WORDS_FIRST)
         if remote is None and not home.session.held():
             return Found(text, [], why=Nothing(home.note or EMPTY_INDEX))
-        used = typed if remote is not None else home.session.filters_of(text)
-        return Found(text, [], why=why_empty(text, used, self._offered))
+        configured = Filters() if remote is not None else home.session.filters_of("")
+        return Found(text, [], why=why_empty(text, configured, self._offered))
 
     def _offered(self, key: str) -> Sequence[str]:
         """Return each value of the filter *key*, read once.

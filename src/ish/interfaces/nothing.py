@@ -85,37 +85,53 @@ def to_search(query: str, shown: str | None, offered: Offered) -> str | None:
 def nothing_found(query: str, offered: Offered) -> Nothing:
     """Return why a search of *query* found nothing, and what helps."""
     words, filters = parse_query(query)
-    for key, given in (
-        ("lang", filters.lang),
-        ("type", filters.type),
-        ("label", [each for group in filters.label for each in group.split(",")]),
-    ):
+    return _why(words, filters, Filters(), offered)
+
+
+def why_empty(query: str, configured: Filters, offered: Offered) -> Nothing:
+    """Return why the list of *query* is empty, and what helps.
+
+    *configured* holds the filters of the settings, which apply to each query.
+    The reason names them too. A person can remove or finish only a filter that
+    the query holds, so the step names no other one.
+    """
+    words, typed = parse_query(query)
+    if not words and not typed and not configured:
+        return Nothing(EMPTY_INDEX)
+    return _why(words, typed, configured, offered)
+
+
+def _why(words: str, typed: Filters, configured: Filters, offered: Offered) -> Nothing:
+    """Return why *words* find nothing under the filters *typed* and *configured*."""
+    used = typed.or_else(configured)
+    own = _values(typed)
+    for key, given in _values(used).items():
         names = {name.casefold() for name in offered(f"{key}:")} if given else set()
         for value in given:
             if names and value.casefold() not in names:
                 return Nothing(
                     f"No {_NAMED[key]} has the name {value}.",
-                    f"Press Tab after {key}: to see the names.",
+                    f"Press Tab after {key}: to see the names."
+                    if value in own[key]
+                    else "",
                 )
-    if not filters:
+    if not used:
         return Nothing(f"No results for {words}." if words else "No results.")
-    narrowed = filters.words()
+    narrowed = used.words()
     said = f"No results for {words} with {narrowed}." if words else ""
-    return Nothing(
-        said or f"Nothing passes {narrowed}.", f"Remove {narrowed} to search all."
-    )
+    said = said or f"Nothing passes {narrowed}."
+    if used == configured:
+        # The query holds no filter that changes what the search reads.
+        return Nothing(said)
+    # A filter of the settings stays, so the search still does not read all.
+    reads = "more" if configured else "all"
+    return Nothing(said, f"Remove {typed.words()} to search {reads}.")
 
 
-def why_empty(query: str, used: Filters, offered: Offered) -> Nothing:
-    """Return why the list of *query* is empty, with *used*, every filter it has.
-
-    The settings can hold filters that the query does not. The reason names
-    them too. A person removes only a filter that the query holds, so with none
-    there is no next step.
-    """
-    words, typed = parse_query(query)
-    whole = f"{words} {used.words()}".strip()
-    if not whole:
-        return Nothing(EMPTY_INDEX)
-    why = nothing_found(whole, offered)
-    return why if typed else Nothing(why.text)
+def _values(filters: Filters) -> dict[str, list[str]]:
+    """Return each value of *filters* that takes a name of a list, by its key."""
+    return {
+        "lang": list(filters.lang),
+        "type": list(filters.type),
+        "label": [each for group in filters.label for each in group.split(",")],
+    }

@@ -39,7 +39,7 @@ from ish.interfaces.format import (
     lexer_of,
     symbol_of,
 )
-from ish.interfaces.nothing import to_search, why_empty
+from ish.interfaces.nothing import EMPTY_INDEX, to_search, why_empty
 from ish.interfaces.places import (
     NOTHING,
     Carried,
@@ -1062,8 +1062,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     async def _why_empty(self, query: str) -> Content:
         """Return why *query* found nothing, and the next step."""
-        used = self._filters_of(query)
-        why = await self._off_loop(why_empty, query, used, self._offered)
+        configured = self._filters_of("")
+        if self._index_ready and not (self._server or self._all_chunks or configured):
+            # No word and no filter of the query is the reason.
+            return reason(EMPTY_INDEX)
+        why = await self._off_loop(why_empty, query, configured, self._offered)
         return reason(why.text, why.step)
 
     def _offered(self, key: str) -> Sequence[str]:

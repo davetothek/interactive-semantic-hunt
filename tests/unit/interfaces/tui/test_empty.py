@@ -159,6 +159,28 @@ class TestASearchThatFindsNothing:
 
         play(session, script)
 
+    def test_an_index_with_no_chunk_says_so_after_a_query_too(self) -> None:
+        """The text blamed the words of the query."""
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            for query in ("zebra", "type:doc"):
+                await typed(pilot, query)
+                assert empty_text(app) == "The index holds no chunk yet."
+
+        play(FakeSession(chunks=[]), script)
+
+    def test_the_step_names_no_filter_of_the_settings(self) -> None:
+        session = FakeSession(filters=Filters(under="src/"))
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, "zebra type:doc")
+            assert empty_text(app) == (
+                "No results for zebra with type:doc under:src/.\n\n"
+                "Remove type:doc to search more."
+            )
+
+        play(session, script)
+
     def test_the_next_results_take_the_place_of_the_text(self) -> None:
         async def script(app: IshApp, pilot: Any) -> None:
             await typed(pilot, "zebra")
