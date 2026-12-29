@@ -393,6 +393,48 @@ test("a server that does not answer says how to ask again, and that works", asyn
   }
 });
 
+test("Try again asks a server that did not answer, and a second press starts nothing more", async () => {
+  const { last, send } = drawn("ish.search");
+  const notices = () => String(last("state")?.notices);
+  // A server that stops at once until the file `up` exists. It counts its starts.
+  const flaky = path.join(folder, "flaky-ish");
+  const up = path.join(folder, "up");
+  const starts = path.join(folder, "starts");
+  const count = () => fs.readFileSync(starts, "utf8").length;
+  fs.writeFileSync(
+    flaky,
+    `#!/bin/sh\nprintf x >> "${starts}"\n[ -e "${up}" ] || { echo "cannot reach the server" >&2; exit 1; }\nexec "${program}"\n`,
+    { mode: 0o755 },
+  );
+  values.askCommand = flaky;
+  commands.get("ish.restart")?.();
+  const refused = () => notices().includes("cannot reach the server") && notices().includes('data-action="retry"');
+  try {
+    send({ type: "query", text: "reset three" });
+    await until("button", refused);
+    assert.equal(count(), 1);
+    // The answer that no server is up is kept, so another query starts none.
+    send({ type: "query", text: "reset four" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(count(), 1);
+    send({ type: "retry" });
+    assert.match(notices(), /Trying again…/);
+    await until("button again", refused);
+    assert.equal(count(), 2);
+    fs.writeFileSync(up, "");
+    send({ type: "retry" });
+    send({ type: "retry" });
+    await until("results", () => String(last("state")?.list).includes("far.py"));
+    await until("switch", () => String(last("state")?.switch).includes('data-mode="remote"'));
+    assert.equal(notices(), "");
+    assert.equal(count(), 3);
+    assert.deepEqual(calls("search_code").map(({ args }) => args.query), ["reset four"]);
+  } finally {
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+  }
+});
+
 test("the end of the extension stops the process that reads the sources", async () => {
   const { picker, far } = await searched("reset");
   picker.accept(far);

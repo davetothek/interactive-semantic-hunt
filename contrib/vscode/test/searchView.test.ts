@@ -85,6 +85,7 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
     ask: (query) => calls.push(`ask ${query}`),
     askAbout: (draft) => calls.push(`draft ${draft}`),
     install: () => calls.push("install"),
+    askAgain: () => calls.push("ask again"),
     ...more,
   });
   let receive: (message: unknown) => void = () => undefined;
@@ -550,11 +551,62 @@ test("a search with ish missing offers a button, and the button asks for the ins
   assert.deepEqual(page.calls, ["install"]);
 });
 
-test("a refusal of another kind has no button", async () => {
-  const page = started(() => ({ refused: "no server answers" }));
+const RETRY = '<button type="button" class="act" data-action="retry">Try again</button>';
+
+test("a refusal of another kind has the button that tries again, below the reason and the step", async () => {
+  const page = started(() => ({ refused: "no server answers", step: "Restart it." }));
   await page.type("reset");
-  assert.ok(page.state().notices.includes("no server answers"));
-  assert.ok(!page.state().notices.includes("<button"));
+  assert.equal(
+    page.state().notices,
+    `<div class="notice error">no server answers<div class="step">Restart it.</div>${RETRY}</div>`,
+  );
+});
+
+test("a press on Try again after a refusal asks the server again, once, and says so", async () => {
+  const answers: Array<(reading: Reading) => void> = [];
+  const local = manual();
+  const page = started(() => ({}), {
+    choose: () => new Promise((resolve) => void answers.push(resolve)),
+    serverSet: async () => answers.length > 2,
+  });
+  await page.type("reset");
+  answers[0]({ refused: "no server answers" });
+  await settle();
+  assert.deepEqual(page.calls, []);
+  page.receive({ type: "retry" });
+  await page.send({ type: "retry" });
+  assert.deepEqual(page.calls, ["ask again"]);
+  assert.equal(answers.length, 2);
+  assert.equal(page.state().notices, '<div class="notice info">Trying again…</div>');
+  assert.match(page.state().facets, /searching…/);
+  answers[1]({ refused: "still no server" });
+  await settle();
+  assert.equal(page.state().notices, `<div class="notice error">still no server${RETRY}</div>`);
+  // A letter after a refusal tries nothing again, and the reason stays until the answer.
+  await page.type("reset c");
+  assert.match(page.state().notices, /still no server/);
+  assert.deepEqual(page.calls, ["ask again"]);
+  answers[2]({ refused: "still no server" });
+  await settle();
+  await page.send({ type: "retry" });
+  assert.deepEqual(page.calls, ["ask again", "ask again"]);
+  answers[3]({ remote: local.searcher });
+  await settle();
+  local.waiting[0](found("a.py"));
+  await settle();
+  assert.match(page.state().list, /a\.py/);
+  assert.equal(page.state().notices, "");
+  assert.match(page.state().switch, /data-mode="remote"/, "the switch shows with a server that answers");
+});
+
+test("a refusal that another press cannot change has no Try again", async () => {
+  const missing = started(() => ({ refused: "ish is not installed", missing: true }));
+  await missing.type("reset");
+  assert.doesNotMatch(missing.state().notices, /Try again/);
+  assert.equal(missing.state().notices.match(/<button/g)?.length, 1);
+  const nowhere = started(() => ({}), { root: () => undefined });
+  await nowhere.type("reset");
+  assert.doesNotMatch(nowhere.state().notices, /<button/);
 });
 
 test("a refusal says what helps, on a line of its own", async () => {
@@ -838,8 +890,11 @@ test("a search that failed shows its reason and runs again", async () => {
   page.view.setRefreshing(undefined);
   await settle();
   assert.equal(local.waiting.length, 1, "a refresh repeats no other failure");
+  page.receive({ type: "retry" });
   await page.send({ type: "retry" });
   assert.equal(local.waiting.length, 2);
+  assert.match(page.state().notices, /Trying again…/);
+  assert.deepEqual(page.calls, [], "the side was chosen, so only the search runs again");
   local.waiting[1](found("a.py"));
   await settle();
   assert.match(page.state().list, /a\.py/);

@@ -85,8 +85,10 @@ query has no results.
 A tree with no index shows `Build the index`, which does what `Refresh the
 index` does. The view searches again when the build ends. A build that failed
 shows its reason. A search that failed shows its reason and `Try again`. When
-no server answers, the view has no such button, because ish asks for a server
-once. Run `ish: Restart the server`, then search again.
+no server answers, a new query asks for none, because the extension keeps that
+answer. `Try again` asks for the server again and runs the query of the field.
+`ish: Restart the server` stops every server of the window, and the next search
+then asks again too. With ish missing, the view shows `Install ish` alone.
 
 The `Refresh the index` button of the view refreshes the folder of the
 view, not of the file in the editor. A change of the side, a refresh, or

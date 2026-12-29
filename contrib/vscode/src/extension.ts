@@ -262,7 +262,10 @@ const CHAT_FILTERS = "ish.chat.filters";
 /** The key of the last searches of the Search view in the state of the workspace. */
 const RECENT = "ish.search.recent";
 
-/** What helps when no server answers. ish asks for one once, until the servers restart. */
+/**
+ * What helps when no server answers. The extension asks for one once, until
+ * the servers restart or a press on `Try again` in the Search view.
+ */
 const ASK_AGAIN = "To ask again, run `ish: Restart the server`, then search.";
 
 /** How long one turn of a chat may take. A full answer takes about a minute. */
@@ -327,10 +330,29 @@ class Servers implements vscode.Disposable {
    * that process each time.
    */
   async remoteUp(root: string): Promise<boolean> {
-    if (this.serverUp === undefined) {
-      this.serverUp = await this.remote(root).available();
+    if (this.serverUp !== undefined) {
+      return this.serverUp;
     }
-    return this.serverUp;
+    const asked = this.remote(root);
+    const up = await asked.available();
+    // A restart or `askAgain` can stop this client while it waits. Its end says nothing of the next one.
+    if (asked === this.server) {
+      this.serverUp = up;
+    }
+    return up;
+  }
+
+  /**
+   * Forget that no server answered, with the client that asked. The next
+   * `remoteUp` then starts one with the settings of that time. A server
+   * that answers stays as it is, and so does each server of a tree.
+   */
+  askAgain(): void {
+    if (this.serverUp === false) {
+      this.server?.stop();
+      this.server = undefined;
+      this.serverUp = undefined;
+    }
   }
 
   /** Whether a server has been started for *root*. */
@@ -1312,6 +1334,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     },
     install: () => install(),
+    askAgain: () => servers.askAgain(),
   });
   status.refreshing = (step) => searchView.setRefreshing(step);
   status.ended = (root, failed) => searchView.refreshEnded(root, failed);
