@@ -195,6 +195,65 @@ test("the Search view hears that the preview is off", async () => {
   assert.equal(posted.at(-1)?.clickOpens, true);
 });
 
+/** Draw the view *id*. Return what it posts, and send it a message of its page. */
+function drawn(id: string) {
+  const posted: Array<Record<string, unknown>> = [];
+  let send: (message: Record<string, unknown>) => void = () => undefined;
+  views.get(id)?.resolveWebviewView({
+    visible: true,
+    webview: {
+      options: {},
+      html: "",
+      postMessage: async (message: Record<string, unknown>) => posted.push(message),
+      onDidReceiveMessage: (listener: typeof send) => (send = listener),
+    },
+    onDidDispose: nothing,
+    onDidChangeVisibility: nothing,
+  });
+  send({ type: "ready" });
+  const last = (type: string) => posted.filter((message) => message.type === type).at(-1);
+  return { last, send: (message: Record<string, unknown>) => send(message) };
+}
+
+test("with ish missing, the dialog of the install opens once by itself, then from a button alone", async () => {
+  const warned: Array<{ modal: boolean; buttons: unknown[] }> = [];
+  const real = fake.window.showWarningMessage;
+  let answer: string | undefined;
+  fake.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => {
+    const modal = typeof rest[0] === "object" && (rest[0] as { modal?: boolean }).modal === true;
+    warned.push({ modal, buttons: modal ? rest.slice(1) : rest });
+    return modal ? undefined : answer;
+  };
+  const dialogs = () => warned.filter(({ modal }) => modal).length;
+  values.command = path.join(folder, "no-such-ish");
+  try {
+    const { last, send } = drawn("ish.search");
+    for (const [count, text] of ["one", "one two", "one two three"].entries()) {
+      const before = last("state")?.version as number;
+      send({ type: "query", text });
+      await until(`answer ${count}`, () => (last("state")?.version as number) > before);
+      assert.ok(String(last("state")?.notices).includes('data-action="install"'));
+      assert.equal(warned.length, 1);
+      assert.equal(dialogs(), 1);
+    }
+    send({ type: "install" });
+    await until("dialog of the button", () => dialogs() === 2);
+    // A command has no pane, so it says so with a button that opens the dialog.
+    commands.get("ish.search")?.();
+    await until("message of the command", () => warned.length === 3);
+    assert.deepEqual(warned[2], { modal: false, buttons: ["Install ish"] });
+    assert.equal(dialogs(), 2);
+    answer = "Install ish";
+    commands.get("ish.search")?.();
+    await until("dialog of the message", () => dialogs() === 3);
+    commands.get("ish.install")?.();
+    await until("dialog of the command", () => dialogs() === 4);
+  } finally {
+    values.command = program;
+    fake.window.showWarningMessage = real;
+  }
+});
+
 test("the end of the extension stops the process that reads the sources", async () => {
   const { picker, far } = await searched("reset");
   picker.accept(far);

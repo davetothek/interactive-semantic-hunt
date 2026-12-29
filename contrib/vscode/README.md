@@ -25,7 +25,8 @@ one current index. `ish doctor` says whether a daemon runs, and what it did last
    `ish install vscode`, or from a `.vsix` built as described below.
 2. Install ish and a backend, as the [project README](https://github.com/davetothek/interactive-semantic-hunt#install)
    says. When ish is missing, the first search offers to install it with
-   uv or pipx, in a terminal. The extension cannot install the backend
+   uv or pipx, in a terminal. This offer opens by itself once in a window.
+   After that, the `Install ish` button opens it. The extension cannot install the backend
    that embeds, such as Ollama.
 3. Open a folder and click the ish icon in the activity bar, or press
    `Ctrl+Alt+I` (`Cmd+Alt+I` on a Mac).

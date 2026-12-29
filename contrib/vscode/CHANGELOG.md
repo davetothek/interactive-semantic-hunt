@@ -7,6 +7,12 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Fixed
+
+- With ish missing, a search no longer opens the dialog of the install at each pause
+  in typing. The dialog opens by itself once in a window. After that, the
+  `Install ish` button of the Search view, or of the message of a command, opens it.
+
 ## 0.12.0 - 2026-12-28
 
 ### Added
