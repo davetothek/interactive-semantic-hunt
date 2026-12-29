@@ -138,14 +138,23 @@ class TestAClickOnAKeyOfTheBar:
             app = picker()
             async with app.run_test(size=(80, 24)) as pilot:
                 await _ready(app, pilot)
-                before = keys_text(app)
+                ran: list[str] = []
+                app.run_hint = ran.append  # type: ignore[method-assign]
                 x, y = cell_of(app, "#keys", "copy  ^l")
-                assert hint_at(app.screen, x, y) is not None
-                assert hint_at(app.screen, x + 3, y) is None
+                seen = []
+                # The last letter of "copy", the two blanks, and the next key.
+                for column in range(x + 2, x + 6):
+                    app.post_message(mouse(events.MouseDown, column, y, 1))
+                    app.post_message(mouse(events.MouseUp, column, y, 1))
+                    await pilot.pause()
+                    seen.append(len(ran))
                 assert hint_at(app.screen, 500, 500) is None
-                return before == keys_text(app)
+                return seen, ran
 
-        assert run(body())
+        seen, ran = run(body())
+        assert seen == [1, 1, 1, 2]
+        assert ran[0] == "copy_place"
+        assert ran[1] != "copy_place"
 
     def test_a_press_that_leaves_the_key_runs_nothing(self) -> None:
         async def body():
@@ -625,7 +634,7 @@ class TestTheBordersOfTheOtherScreens:
 
 
 class TestTheMouseInThePicker:
-    """A click marks a result. It opened the result, so a look cost the picker."""
+    """One click marks a result and shows it. A double click opens it."""
 
     def test_a_click_marks_a_result_and_shows_its_preview(self) -> None:
         async def body():
@@ -736,7 +745,7 @@ class TestTheBoxWithTheFocus:
 
 
 class TestALetterOnAListTypesInTheField:
-    """A letter on the sources or the replies typed nothing, and said nothing."""
+    """A key that prints goes from a list or the replies to the question."""
 
     @pytest.mark.parametrize("tabs", [1, 2])
     @pytest.mark.parametrize("vim", [False, True])
@@ -981,7 +990,7 @@ class TestEnterOnASourceOpensIt:
 
 
 class TestTheCopyOfAReply:
-    """``yy`` of vim was the one way to copy an answer."""
+    """``/copy`` copies the last answer, and the line below a reply copies that one."""
 
     @staticmethod
     async def copies(app: ChatApp, pilot, *lines: str) -> list[str]:
@@ -1124,7 +1133,7 @@ class TestTheNormalModeAndAClick:
 
 
 class TestWhereTabGoes:
-    """The list of F1 said that Tab goes from the question to the sources."""
+    """Tab goes from box to box in the order that the list of F1 names."""
 
     @pytest.mark.parametrize("width", [80, 140])
     def test_it_goes_as_the_list_of_the_keys_says(self, width) -> None:
