@@ -550,8 +550,47 @@ test("a click on an entry of the key bar does what its key does", () => {
   assert.deepEqual(view.sent.at(-1), { type: "complete", text: "type:" });
   view.type("why");
   view.bar("Tab");
-  assert.equal(view.question.value, "why ");
+  assert.equal(view.question.value, "why");
   assert.match(view.slash.innerHTML, /data-candidate="type:"/);
+});
+
+test("complete in the key bar cuts no word of a question, and leaves it as it is until a choice", () => {
+  const view = started();
+  const complete = (at: number) => {
+    view.type("why does\nit stop");
+    view.question.selectionStart = at;
+    view.bar("Tab");
+    assert.equal(view.slash.hidden, false);
+    assert.equal(view.question.value, "why does\nit stop");
+    assert.equal(view.question.selectionStart, at);
+  };
+  complete(5);
+  view.press("Escape");
+  assert.equal(view.question.value, "why does\nit stop");
+  complete(5);
+  view.press("Enter");
+  assert.equal(view.question.value, "why does lang:\nit stop");
+  complete(9);
+  view.press("Enter");
+  assert.equal(view.question.value, "why does\nit lang: stop");
+});
+
+test("ask in the key bar asks while a list shows", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", commands: [{ cmd: "/new", what: "Start a new chat" }] });
+  view.type("what is it");
+  view.bar("Tab");
+  view.bar("Enter");
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "what is it", editing: false });
+  assert.equal(view.question.value, "");
+  view.type("/ne");
+  assert.equal(view.slash.hidden, false);
+  view.bar("Enter");
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "/ne", editing: false });
+  // The entry with the name of the list still takes the entry of the list.
+  view.type("/ne");
+  view.bar("Tab");
+  assert.equal(view.question.value, "/new ");
 });
 
 test("commands in the key bar lists the commands, and keeps a text that is no command", () => {

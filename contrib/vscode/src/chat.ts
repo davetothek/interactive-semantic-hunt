@@ -15,7 +15,7 @@ import {
 import { creditLine, lineSpan, whereOf } from "./results";
 import { ACCENT_CSS } from "./style";
 import { EDIT_KEYS, editingScript, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS } from "./vim";
-import { KEYS, isFilterWord, lastWord, takeCandidate } from "./completion";
+import { KEYS, isFilterWord, lastWord, offerPlace, takeCandidate } from "./completion";
 import type { ChatCommand } from "./server";
 import { nextSideName, THE_SERVER, THIS_MACHINE } from "./side";
 import type { Mode } from "./source";
@@ -855,8 +855,8 @@ export const CHAT_KEYS: readonly KeyGroup[] = [
 ];
 
 // The page runs the functions below as they are, through their text, so
-// each one uses nothing but its arguments and `escapeHtml`. The three
-// of `completion.ts` that it runs use `WORDS`, which the page defines.
+// each one uses nothing but its arguments and `escapeHtml`. The ones
+// of `completion.ts` can use `WORDS`, which the page defines, and each other.
 
 /** The commands that complete *typed*: a word that starts with a slash, and no space. */
 export function slashMatches(typed: string, commands: readonly SlashCommand[]): SlashCommand[] {
@@ -1389,6 +1389,7 @@ ${PARTS_SCRIPT}
   ${lastWord.toString()}
   ${isFilterWord.toString()}
   ${takeCandidate.toString()}
+  ${offerPlace.toString()}
   const SEND = ${JSON.stringify(ICON_SEND)};
   const STOP = ${JSON.stringify(ICON_STOP)};
   const WAIT = ${JSON.stringify(WAIT)};
@@ -1416,7 +1417,8 @@ ${PARTS_SCRIPT}
   let matches = [];
   let selected = 0;
   let hideTimer;
-  // The candidates of the filter word before the cursor, and the text they are for.
+  // The candidates of the filter word before the cursor, the text they are
+  // for, and the space that goes between the two.
   let offered = null;
   // Whether the box has the keys of Vim.
   let vim = false;
@@ -1460,7 +1462,7 @@ ${PARTS_SCRIPT}
   function take(index) {
     const text = offered.text;
     const rest = question.value.slice(text.length);
-    const next = takeCandidate(text, offered.candidates[index]);
+    const next = takeCandidate(text + (offered.gap ?? ""), offered.candidates[index]);
     question.value = next + rest;
     offered = null;
     selected = 0;
@@ -1866,19 +1868,17 @@ ${PARTS_SCRIPT}
     selected = 0;
     showSlash();
   }
-  // List the filter words at the cursor, for a text that ends in no filter word.
+  // List the filter words, for a cursor that ends no filter word. The text changes only with a choice.
   function offerWords() {
-    let text = before();
-    if (lastWord(text) !== "") {
-      question.value = text + " " + question.value.slice(text.length);
-      text += " ";
-    }
-    question.setSelectionRange(text.length, text.length);
-    offered = { text, candidates: WORDS };
+    offered = { ...offerPlace(question.value, before().length), candidates: WORDS };
     selected = 0;
     showSlash();
   }
-  listenToBars(question, card, (keys) => {
+  function closeList() {
+    offered = null;
+    slash.hidden = true;
+  }
+  listenToBars(question, card, closeList, (keys) => {
     if (keys === "stop") {
       stop();
     } else if (keys === "commands") {

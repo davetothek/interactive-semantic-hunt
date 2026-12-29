@@ -435,8 +435,55 @@ test("complete in the key bar lists the filter words after a word that is none",
   page.bar("Tab");
   assert.equal(page.get("options").hidden, false);
   assert.match(page.get("options").innerHTML, /data-candidate="0">lang:</);
-  assert.equal(page.query.value, "watchdog ");
+  assert.equal(page.query.value, "watchdog");
   page.press("Enter");
+  assert.equal(page.query.value, "watchdog lang:");
+});
+
+test("complete in the key bar cuts no word, and leaves the query as it is until a choice", () => {
+  const page = started();
+  const complete = (at: number) => {
+    page.type("refresh start");
+    page.query.selectionStart = at;
+    page.sent.length = 0;
+    page.bar("Tab");
+    assert.equal(page.get("options").hidden, false);
+    assert.equal(page.query.value, "refresh start");
+    assert.equal(page.query.selectionStart, at);
+    assert.deepEqual(page.sent, []);
+  };
+  complete(3);
+  page.press("Escape");
+  assert.equal(page.get("options").hidden, true);
+  assert.equal(page.query.value, "refresh start");
+  // The word goes in after the one that the cursor is in, or stands before.
+  for (const [at, value] of [[3, "refresh lang: start"], [7, "refresh lang: start"], [8, "refresh start lang:"]] as const) {
+    complete(at);
+    page.press("Enter");
+    assert.equal(page.query.value, value);
+    assert.equal(page.query.selectionStart, value.indexOf(":") + 1);
+    assert.deepEqual(page.sent, [{ type: "query", text: value }]);
+  }
+});
+
+test("open and ask in the key bar do what they say while the filter words show", () => {
+  const page = started();
+  page.state();
+  for (const [keys, sent] of [
+    ["Enter", { type: "open", how: "here", index: 0, version: 4, text: "watchdog" }],
+    ["alt+Enter", { type: "ask", text: "watchdog" }],
+  ] as const) {
+    page.type("watchdog");
+    page.bar("Tab");
+    page.sent.length = 0;
+    page.bar(keys);
+    assert.deepEqual(page.sent, [sent]);
+    assert.equal(page.query.value, "watchdog");
+    assert.equal(page.get("options").hidden, true);
+  }
+  // The entry with the name of the list still takes the entry of the list.
+  page.bar("Tab");
+  page.bar("Tab");
   assert.equal(page.query.value, "watchdog lang:");
 });
 
@@ -492,6 +539,12 @@ test("a row has a button for each action, with its key in the tooltip", () => {
   assert.ok(!listHtml(LISTING.slice(0, 1), "", 0, { version: 4, asks: false }).includes("askAbout"));
 });
 
+test("a row under the pointer shows its buttons, in place of its lines in a narrow view", () => {
+  const html = searchPage("n");
+  assert.match(html, /\n  \.row:hover \.row-actions, [^{}]*\{ display: flex; \}/);
+  assert.match(html, /@media \(max-width: 379px\) \{\s*\.row:hover \.lines, [^{}]*\{ display: none; \}/);
+});
+
 test("a right click on a row names the row, its list, and whether there is a query to ask", () => {
   const html = listHtml(LISTING.slice(0, 1), "", 0, { version: 4, asks: true });
   const [, context] = /data-vscode-context="([^"]*)"/.exec(html) ?? [];
@@ -511,6 +564,7 @@ test("a button of a row does its action, and a second click on it opens nothing"
   const list = page.get("list").listeners;
   const before = page.sent.length;
   list.get("click")?.(button("openSide"));
+  assert.ok(page.get("r1").classes.has("selected"), "the row that opens has the highlight");
   list.get("click")?.(button("copyPlace"));
   list.get("click")?.(button("askAbout"));
   list.get("dblclick")?.(button("copyPlace"));

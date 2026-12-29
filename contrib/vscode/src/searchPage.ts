@@ -6,7 +6,7 @@
 // score, under a heading for each file. This module knows nothing of
 // the editor, so it needs no window to test.
 
-import { isFilterWord, KEYS, lastWord, takeCandidate } from "./completion";
+import { isFilterWord, KEYS, lastWord, offerPlace, takeCandidate } from "./completion";
 import { escapeHtml } from "./html";
 import { ASK_KEY, type BarKey, HELP_GROUPS, HELP_LABELS, keyBar, SEARCH_PLACEHOLDER } from "./keys";
 import {
@@ -551,6 +551,7 @@ ${PARTS_SCRIPT}
   ${lastWord.toString()}
   ${isFilterWord.toString()}
   ${takeCandidate.toString()}
+  ${offerPlace.toString()}
   const vscode = acquireVsCodeApi();
   const byId = (id) => document.getElementById(id);
   const query = byId("query");
@@ -563,7 +564,8 @@ ${PARTS_SCRIPT}
   let order = [];
   let selected = -1;
   let version = 0;
-  // The candidates of the filter word before the cursor, and the text they are for.
+  // The candidates of the filter word before the cursor, the text they are
+  // for, and the space that goes between the two.
   let offered = null;
   let chosen = 0;
   // The first row of each file, and whether the query field has the keys of Vim.
@@ -623,7 +625,7 @@ ${PARTS_SCRIPT}
   function take(index) {
     const text = offered.text;
     const rest = query.value.slice(text.length);
-    const next = takeCandidate(text, offered.candidates[index]);
+    const next = takeCandidate(text + (offered.gap ?? ""), offered.candidates[index]);
     query.value = next + rest;
     closeOptions();
     query.focus();
@@ -749,19 +751,13 @@ ${PARTS_SCRIPT}
     pen.font = getComputedStyle(query).font;
     query.placeholder = fitted(PLACEHOLDER, query.clientWidth, (text) => pen.measureText(text).width);
   }).observe(query);
-  // List the filter words at the cursor, for a query that ends in no filter word.
+  // List the filter words, for a cursor that ends no filter word. The query changes only with a choice.
   function offerWords() {
-    let text = before();
-    if (lastWord(text) !== "") {
-      query.value = text + " " + query.value.slice(text.length);
-      text += " ";
-    }
-    query.setSelectionRange(text.length, text.length);
-    offered = { text, candidates: WORDS };
+    offered = { ...offerPlace(query.value, before().length), candidates: WORDS };
     chosen = 0;
     showOptions();
   }
-  listenToBars(query, card, (keys) => {
+  listenToBars(query, card, closeOptions, (keys) => {
     if (keys === "Tab" && offered === null && !isFilterWord(before())) {
       offerWords();
     } else {

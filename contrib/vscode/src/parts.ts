@@ -172,8 +172,8 @@ export const PARTS_CSS = `
 /**
  * The script of the parts. `cardOf` opens and closes the key card, and a
  * press outside the card closes it. `listenToBars` gives a page the key
- * that a click on a bar stands for, and `pressKeys` types it in the
- * field. `showToast` shows a short message.
+ * that a click on a bar stands for, with the list of the field closed, and
+ * `pressKeys` types it in the field. `showToast` shows a short message.
  */
 export const PARTS_SCRIPT = `
 function cardOf(box, field) {
@@ -199,7 +199,7 @@ function cardOf(box, field) {
   });
   return card;
 }
-function listenToBars(field, card, run) {
+function listenToBars(field, card, closeList, run) {
   const bars = document.getElementById("bars");
   // A press keeps the focus in the field.
   bars.addEventListener("mousedown", (event) => event.preventDefault());
@@ -207,6 +207,8 @@ function listenToBars(field, card, run) {
     const button = event.target.closest("[data-press]");
     if (button === null) { return; }
     const keys = button.dataset.press;
+    // A key acts on an open list, but a label names one action. Only complete, on Tab, is for the list.
+    if (keys !== "Tab") { closeList(); }
     if (keys !== "F1" && keys !== "?") {
       card.show(false);
       field.focus();
