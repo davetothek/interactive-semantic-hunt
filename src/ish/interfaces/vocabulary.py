@@ -251,8 +251,8 @@ class Shared(StrEnum):
 SHARED = tuple(Shared)
 
 # The keys that ask, in a terminal and in the window. A terminal sends
-# ctrl+l as one byte. Only a terminal with the kitty keyboard protocol
-# sends alt+enter as a key of its own, so a terminal names ctrl+l first.
+# ctrl+l as one byte. Some terminals and desktops keep alt+enter for
+# themselves, so a terminal names ctrl+l first.
 ASK_KEYS_TERMINAL = "ctrl+l, alt+enter"
 ASK_KEYS_WINDOW = "alt+Enter"
 

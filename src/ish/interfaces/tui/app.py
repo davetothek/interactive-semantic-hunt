@@ -205,8 +205,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         # focus, so the binding takes priority and the key means this.
         Binding("tab", "complete", "Complete", priority=True),
         # Priority, so the key asks in the normal mode and from the field.
-        # Ctrl+l is one byte in every terminal. Alt+enter reaches the
-        # picker as itself only from a terminal with the kitty protocol.
+        # Ctrl+l is one byte in every terminal. A desktop can keep
+        # alt+enter for itself, so the picker names ctrl+l first.
         Binding("ctrl+l", "ask", "Ask", priority=True),
         Binding("alt+enter", "ask", "Ask", priority=True),
     ]

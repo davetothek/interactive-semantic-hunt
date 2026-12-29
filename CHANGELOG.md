@@ -8,6 +8,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The window draws the dark mode of the scheme `gruvbox` in its hard background
+  everywhere: the page, the chat, the preview, and each card. A line divides them. The
+  open chat in the list, the fields, and a block of code in an answer are one step
+  lighter.
+
+### Fixed
+
+- In the terminal, alt+Enter works in every terminal that sends it as Escape and
+  Enter, and in tmux. In the chat it writes a new line, and in the picker it asks
+  about the query. Before, it read as Enter there, so the chat sent a question that
+  was not ready. The guide names the settings of tmux for Shift+Enter.
+
 ## 0.31.0 - 2026-12-28
 
 ### Added
