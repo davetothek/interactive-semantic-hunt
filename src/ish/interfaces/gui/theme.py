@@ -1106,6 +1106,7 @@ body.ish-remote .ish-query.q-field--outlined.q-field--highlighted
    The page drops the entries that have no room, with FIT_SCRIPT. */
 .ish-keybar {{ gap: 2px; flex: 0 0 auto; }}
 .ish-keybar [data-ish-dropped] {{ display: none; }}
+.ish-key-held {{ visibility: hidden; }}
 .q-btn.ish-key-entry {{
   font-size: 12px; font-weight: 400; min-height: 24px; padding: 0 6px;
   border-radius: 6px; color: var(--ish-muted);

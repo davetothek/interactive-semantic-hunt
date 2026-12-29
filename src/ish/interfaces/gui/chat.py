@@ -117,7 +117,14 @@ from ish.interfaces.gui.home import (
     key_script,
     reveal,
 )
-from ish.interfaces.gui.keys import COPY_KEY, KEEP_FOCUS, Entry, Rows, tip
+from ish.interfaces.gui.keys import (
+    COPY_KEY,
+    KEEP_FOCUS,
+    Entry,
+    Rows,
+    second_click,
+    tip,
+)
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
@@ -1323,7 +1330,7 @@ class ChatView:
         does, so its second half would stop the question that it sent. Return
         the question to send, which NiceGUI awaits in the slot of the button.
         """
-        if (event.args or {}).get("detail", 1) > 1:
+        if second_click(event):
             return None
         if self._running is None:
             return self.ask()
@@ -2652,6 +2659,8 @@ class ChatView:
     def key_entries(self) -> list[Entry]:
         """Return the entries of the key bar: the shared actions, then those of a chat.
 
+        ``stop`` comes first and holds its room. The bar ends at the edge of the
+        window, so its room there reads as a part of the status text.
         No key opens the filters of the window, so the bar leaves them out. The
         normal mode of Vim alone has a key to open a source and to copy an
         answer.
@@ -2682,14 +2691,15 @@ class ChatView:
                 keep=True,
             ),
         }
+        stop = Entry(
+            "Esc",
+            ChatAction.STOP,
+            CHAT_HELP[ChatAction.STOP],
+            self.stop_answer,
+            shown=lambda: self._running is not None,
+            holds=True,
+        )
         own = {
-            ChatAction.STOP: Entry(
-                "Esc",
-                ChatAction.STOP,
-                CHAT_HELP[ChatAction.STOP],
-                self.stop_answer,
-                shown=lambda: self._running is not None,
-            ),
             ChatAction.COMMANDS: Entry(
                 "/",
                 ChatAction.COMMANDS,
@@ -2720,6 +2730,7 @@ class ChatView:
             ),
         }
         return [
+            stop,
             *(answered[action] for action in SHARED if action in answered),
             *(own[action] for action in ChatAction if action in own),
         ]

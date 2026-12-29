@@ -89,12 +89,22 @@ def card(window: app.Window) -> dict[str, list[tuple[str, str]]]:
 def bar(window: app.Window, view: str) -> list[str]:
     """Return each entry that the bar of *view* shows, as a person reads it."""
     box = window.key_bars[view].box
-    return [" ".join(texts(b)) for b in box.default_slot.children if b.visible]
+    return [
+        " ".join(texts(b))
+        for b in box.default_slot.children
+        if b.visible and "ish-key-held" not in b.classes
+    ]
 
 
-def press_entry(window: app.Window, user: User, view: str, label: str) -> None:
-    """Click the entry *label* of the bar of *view*."""
-    UserInteraction(user, {window.key_bars[view].buttons[label]}, None).click()
+def press_entry(
+    window: app.Window, user: User, view: str, label: str, *, detail: int = 1
+) -> None:
+    """Click the entry *label* of the bar of *view*.
+
+    *detail* is 2 for the second click of a double click, as the page counts.
+    """
+    button = window.key_bars[view].buttons[label]
+    UserInteraction(user, {button}, None).trigger("click", {"detail": detail})
 
 
 def tip_of(element: Any) -> str:
@@ -617,12 +627,99 @@ class TestTheBarOfTheKeys:
             assert "esc stop" not in bar(window, "chat")
             await working(user, window, answer, "what resets?")
             shown = bar(window, "chat")
-            assert shown[shown.index("f1 keys") + 1] == "esc stop"
+            assert shown[:3] == ["esc stop", "↵ ask", "f1 keys"]
             press_entry(window, user, "chat", "stop")
             assert "esc stop" not in bar(window, "chat")
             await until(lambda: bool(answer.late))
 
         simulate(session_of(answer), test, tmp_path)
+
+    def test_stop_comes_and_goes_and_moves_no_other_entry(self, tmp_path: Path) -> None:
+        """It pushed ``ask`` away, and ``keys`` came under the mouse."""
+        answer = Slow()
+
+        def places(window: app.Window) -> list[str]:
+            """Return each entry that takes room, in order."""
+            box = window.key_bars["chat"].box
+            return [" ".join(texts(b)) for b in box.default_slot.children if b.visible]
+
+        async def test(user: User, window: app.Window) -> None:
+            stop = window.key_bars["chat"].buttons["stop"]
+            before = places(window)
+            # The room of the entry is at the start, where it leaves no gap.
+            assert before[0] == "esc stop"
+            assert "ish-key-held" in stop.classes
+            await working(user, window, answer, "what resets?")
+            assert places(window) == before
+            assert "ish-key-held" not in stop.classes
+            window.chat_view.stop_answer()
+            assert places(window) == before
+            assert "ish-key-held" in stop.classes
+            await until(lambda: bool(answer.late))
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_double_click_on_ask_asks_and_does_no_more(self, tmp_path: Path) -> None:
+        """Its second click showed the card of the keys over the answer."""
+        answer = Slow()
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("what resets?")
+            press_entry(window, user, "chat", "ask")
+            await until(answer.works.is_set)
+            # Whatever entry lies under the mouse then, it does not act.
+            for label in window.key_bars["chat"].buttons:
+                press_entry(window, user, "chat", label, detail=2)
+            assert not window.key_card.shown
+            assert view._running is not None
+            assert view.question.value == ""
+            assert view.panel_shown(chat.CHATS)
+            assert not view.large
+            view.stop_answer()
+            await until(lambda: bool(answer.late))
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_double_click_on_stop_stops_and_does_no_more(
+        self, tmp_path: Path
+    ) -> None:
+        answer = Slow()
+
+        async def test(user: User, window: app.Window) -> None:
+            await working(user, window, answer, "what resets?")
+            press_entry(window, user, "chat", "stop")
+            press_entry(window, user, "chat", "keys", detail=2)
+            assert not window.key_card.shown
+            press_entry(window, user, "chat", "commands", detail=2)
+            assert window.chat_view.question.value == ""
+            await until(lambda: bool(answer.late))
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_double_click_in_search_runs_nothing_in_chat(
+        self, tmp_path: Path
+    ) -> None:
+        """Chat shows after the first click, with its bar under the mouse."""
+
+        async def test(user: User, window: app.Window) -> None:
+            asked: list[str] = []
+
+            async def ask_in_chat(question: str) -> None:
+                asked.append(question)
+
+            window.ask_in_chat = ask_in_chat  # type: ignore[method-assign]
+            window.search_view.query.set_value("what resets?")
+            press_entry(window, user, "search", "ask")
+            press_entry(window, user, "search", "ask", detail=2)
+            press_entry(window, user, "chat", "keys", detail=2)
+            await until(lambda: bool(asked))
+            await asyncio.sleep(0.05)
+            assert asked == ["what resets?"]
+            assert not window.key_card.shown
+
+        simulate(FakeSession(), test, tmp_path)
 
     def test_vim_adds_the_keys_of_the_normal_mode_at_once(self, tmp_path: Path) -> None:
         session = FakeSession()

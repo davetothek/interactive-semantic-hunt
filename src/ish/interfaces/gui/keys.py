@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from nicegui import ui
+from nicegui.events import GenericEventArguments
 
 from ish.interfaces.gui.home import labelled
 from ish.interfaces.vocabulary import HelpGroup, sentence
@@ -32,6 +33,9 @@ COPY_KEY = "ctrl+y"
 
 # The entry of a bar with this attribute stays in a narrow window.
 KEEP = "data-ish-keep"
+
+# The class of an entry that keeps its room in the bar while it does not show.
+HELD = "ish-key-held"
 
 # The source that ctrl+y copies: the file that an open dialog shows, else the
 # marked result of Search or the open source of Chat.
@@ -169,6 +173,8 @@ class Entry:
     """One entry of a key bar: a key, its label, its help, and its action.
 
     *shown* says whether the action can act now. An entry that cannot is hidden.
+    An entry that *holds* keeps its room then, so it comes and goes and moves
+    no other entry. An entry with *keep* stays in a narrow window.
     """
 
     key: str
@@ -177,6 +183,16 @@ class Entry:
     run: Callable[[], Any]
     shown: Callable[[], bool] = _always
     keep: bool = False
+    holds: bool = False
+
+
+def second_click(event: GenericEventArguments) -> bool:
+    """Return True for a later click of a double click, which counts as one click.
+
+    The first click can change what lies under the mouse. The listener asks
+    the page for ``detail``, the count of the clicks.
+    """
+    return (event.args or {}).get("detail", 1) > 1
 
 
 def cap(key: str) -> str:
@@ -202,11 +218,12 @@ class KeyBar:
 
     @staticmethod
     def _button(entry: Entry) -> Any:
-        button = (
-            ui.button(on_click=entry.run)
-            .props("flat dense no-caps")
-            .classes("ish-key-entry")
-        )
+        def clicked(event: GenericEventArguments) -> Any:
+            # NiceGUI awaits a coroutine that a handler returns.
+            return None if second_click(event) else entry.run()
+
+        button = ui.button().props("flat dense no-caps").classes("ish-key-entry")
+        button.on("click", clicked, args=["detail"])
         if entry.keep:
             button.props[KEEP] = True
         with button:
@@ -226,7 +243,13 @@ class KeyBar:
         The buttons stay, so an action that awaits keeps the slot of its button.
         """
         for entry in self._entries:
-            self.buttons[entry.label].set_visibility(entry.shown())
+            button, shown = self.buttons[entry.label], entry.shown()
+            if not entry.holds:
+                button.set_visibility(shown)
+            elif shown:
+                button.classes(remove=HELD)
+            else:
+                button.classes(add=HELD)
 
 
 class KeyCard:
