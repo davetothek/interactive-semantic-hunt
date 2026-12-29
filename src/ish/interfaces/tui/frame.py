@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
-from textual import events
+from textual import events, on
 from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
 from textual.content import Content
@@ -62,6 +62,7 @@ from ish.interfaces.signals import (
 from ish.interfaces.tui.cursor import with_beam
 from ish.interfaces.tui.hints import Found, Hint, HintLine, drawn, hint_at
 from ish.interfaces.tui.keymap import Modes, name_alt_enter
+from ish.interfaces.tui.late import EarlyKeys, hearing
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import (
     ENDS,
@@ -770,7 +771,17 @@ class Framed[R](App[R]):
 
     def get_driver_class(self) -> type[Driver]:
         """Return the driver of the platform, which shows the beam of the window."""
-        return with_beam(super().get_driver_class(), self.shows_beam)
+        return with_beam(hearing(super().get_driver_class()), self.shows_beam)
+
+    @on(events.Mount)
+    def take_early_keys(self) -> None:
+        """Take the keys that came before the window had its field.
+
+        Textual calls this after ``on_mount()`` of the picker or the chat,
+        which writes the text of the field and gives it the focus.
+        """
+        if isinstance(self._driver, EarlyKeys):
+            self.call_after_refresh(self._driver.give_early_keys)
 
     def shows_beam(self) -> bool:
         """Return True when the cursor of the terminal shows as a beam.
@@ -1052,9 +1063,9 @@ class Framed[R](App[R]):
         """Draw the hint under the mouse as such, and the one before it as before."""
         if found == self._hovered:
             return
-        for hint, on in ((self._hovered, False), (found, True)):
+        for hint, lit in ((self._hovered, False), (found, True)):
             if hint is not None:
-                hint.light(on)
+                hint.light(lit)
         self._hovered = found
 
     def run_hint(self, action: str) -> None:

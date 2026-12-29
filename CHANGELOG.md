@@ -103,6 +103,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the picker and the chat of the terminal, no text such as `]11;rgb:1d1d/2020/2121`
+  comes into the field over a slow connection. It is the answer of the terminal to the
+  question about its background, and it could come after the window opened.
+- A key that you press while the picker or the chat of the terminal starts comes into
+  the field. Before, the window dropped it.
 - In the window, the steps of a question no longer show over its answer.
   An answer that came in one piece could stay hidden behind them.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and

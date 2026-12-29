@@ -1340,7 +1340,8 @@ the colors of the terminal, so each text reads there:
 
 - The terminal does not answer in 0.1 seconds. Then light or dark is a
   guess: ish reads `COLORFGBG`, and else takes a dark terminal. A slow
-  connection and the console of Windows give no answer.
+  connection and the console of Windows give no answer. An answer that comes
+  later changes nothing, and none of it comes into the field.
 - The terminal shows fewer than 256 colors, as `TERM` and `COLORTERM` say.
 - `NO_COLOR` is set. Then the picker draws in monochrome.
 

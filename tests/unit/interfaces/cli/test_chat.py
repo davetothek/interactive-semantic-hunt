@@ -1227,6 +1227,19 @@ def _typed_input(monkeypatch, session: Session, *typed: str) -> list[int]:
     return seen
 
 
+def test_the_line_chat_asks_the_terminal_for_nothing(monkeypatch, capsys) -> None:
+    """A terminal that gets no question sends no late reply into a question."""
+    from ish.interfaces.cli import chat, terminal
+
+    asked: list[str] = []
+    monkeypatch.setattr(terminal, "background_reply", lambda: asked.append("asked"))
+    session = Session()
+    _typed_input(monkeypatch, session, "why")
+    assert chat.run(session, Settings(), full=False, terminal=False) == 0
+    assert [question for question, *_ in session.asked] == ["why"]
+    assert asked == []
+
+
 class TestContinue:
     """`ish chat --continue` goes on with the last kept chat, an answer of ask too."""
 
