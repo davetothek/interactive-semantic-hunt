@@ -128,7 +128,6 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL. `credit_text()`: the credit of a source on one line, which keeps all but a password |
 | Domain | `src/ish/domain/release.py` | `newer()`, the one order of two releases |
 | Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
-| Domain | `src/ish/domain/stop.py` | `Stop`, the handle by which a person ends the work of one turn, and `Stopped`. A backend registers how it ends its own request. The work stops or finishes, never both |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the six registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/config_file.py` | Write one option to a config file and keep its comments |
@@ -191,7 +190,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/attempts.py` | `Attempts`: the parses that a run leaves, because each one ended the process of its parser, and who gets the name of each other parse |
 | Application | `src/ish/application/board.py` | `Board`: the last state of each index, and a `Listener` for each program that follows it |
 | Application | `src/ish/application/problems.py` | `problem_of()` and `text_of()`: what stopped a refresh, with a text only for an error that ish wrote for a person |
-| Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `Sockets`: the connection of a request, which another thread ends. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
+| Adapter | `src/ish/adapters/_http.py` | One JSON request over HTTP, and the four ways it fails. `read_within()` and `decoded()`: the body of a reply within a bound of bytes and of time, for each client of a server |
 | Adapter | `src/ish/adapters/_extensions.py` | The entry points of the installed packages that the `extensions` option names, for the parsers and the file sources |
 | Adapter | `src/ish/adapters/_file_lock.py` | Take and free the lock of an open file, on POSIX and on Windows. The lock of an index and the lock of the daemon both use it |
 | Adapter | `src/ish/adapters/indexer/process.py` | `ChildIndexer`: refresh each index in a child process, end it when it gives no sign for too long, and say which parse it died in |
