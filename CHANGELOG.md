@@ -45,7 +45,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `ctrl+p` or `/search` in the chat of the terminal goes back to the search. The picker
   shows its query, its list, and the marked result again at once, and refreshes nothing
   twice. A chat of `ish chat` or `ish remote chat` opens the search of its tree or its
-  server. While an answer runs, the first press says so, and the second one stops it.
+  server. While an answer runs, the first press says so, and a second one stops it.
+  A held key or a double click stops nothing.
 - Enter on the list of sources in the chat of the terminal opens the marked source. The
   key bar says `↵ open` while the list has the focus.
 

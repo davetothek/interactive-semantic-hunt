@@ -718,11 +718,13 @@ and each option that you change with F2 go along.
 A question from the search is a new subject, so `ctrl+l` starts a new chat.
 The chat before it is in the kept chats. `ctrl+l` in the chat lists them,
 and Enter goes on with one. A question that you wrote and did not send is in
-the field of the next chat.
+the field of the next chat. A command, and a question under `/edit`, stay
+behind.
 
 While an answer runs, the first `ctrl+p` or `/search` says so and stops
-nothing. A second one within 5 seconds stops the answer and goes to the
-search. With `keep_chats = false`, no chat is kept, so ish asks once before it
+nothing. Read the notice, then press again within 5 seconds to stop the
+answer and go to the search. A press that comes less than a second after the
+last one does nothing, so a held key or a double click stops no answer. With `keep_chats = false`, no chat is kept, so ish asks once before it
 leaves a chat that holds an answer.
 
 The end of the chat ends the program, also when the chat began in the picker.

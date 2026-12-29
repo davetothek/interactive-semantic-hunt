@@ -256,6 +256,11 @@ LEAVE_ANSWER = (
 )
 LEAVE_SECONDS = 5.0
 
+# How long a pause the second press needs, in seconds. A held key and a double click
+# come faster, before a person can read the notice. A held key repeats after 0.25 to
+# 1 second on most desktops, and then many times a second.
+READ_SECONDS = 1.0
+
 # The commands that the list over the question field offers.
 OFFERED = chat_commands(COMMANDS)
 
@@ -814,8 +819,11 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         self._clock = clock
         # The time the notice of the key that quits showed last, or None.
         self._quit_key_shown: float | None = None
-        # The time of the first press that wants to leave the answer that runs.
+        # When the notice of the answer that runs showed, and the last press since.
         self._leave_asked: float | None = None
+        self._leave_pressed = 0.0
+        # True while the chat asks whether to leave turns that no store keeps.
+        self._confirming = False
 
     def compose(self) -> ComposeResult:
         yield StatusLine(id="status")
@@ -1765,37 +1773,51 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         """Go back to the search. While an answer runs, say so first.
 
         A second press while the notice shows leaves, and the end of the
-        window stops the answer. A chat that no store keeps asks first too.
+        window stops the answer. It counts only after a pause of ``READ_SECONDS``,
+        so a held key or a double click stops no answer by accident. A chat that
+        no store keeps asks first too.
         """
         if self.places is None:
             self.notify(ONE_PLACE)
             return
-        now, asked = self._clock(), self._leave_asked
-        if self.answering and (asked is None or now - asked >= LEAVE_SECONDS):
-            self._leave_asked = now
-            self.notify(LEAVE_ANSWER, severity="warning", timeout=LEAVE_SECONDS)
+        if self.answering and not self._leaves_the_answer():
             return
         self.settle()
         self.before_going(self._to_search)
 
+    def _leaves_the_answer(self) -> bool:
+        """Return True for the second press while an answer runs, and else say so."""
+        now, asked = self._clock(), self._leave_asked
+        paused = now - self._leave_pressed >= READ_SECONDS
+        self._leave_pressed = now
+        if asked is not None and now - asked < LEAVE_SECONDS:
+            return paused
+        self._leave_asked = now
+        self.notify(LEAVE_ANSWER, severity="warning", timeout=LEAVE_SECONDS)
+        return False
+
     def _to_search(self) -> None:
         """End the window for the picker. A draft goes to the next chat."""
-        carried = self.state()
-        if carried.text.strip() == SEARCH_COMMAND:
-            carried = replace(carried, text="")
-        self.exit(ToSearch(carried, self.readers()))
+        self.exit(ToSearch(self.state(), self.readers()))
 
     def stays(self) -> str:
         """Return why the chat cannot leave its place: a reply that runs."""
         return WAIT if self.answering else ""
 
     def before_going(self, go: Callable[[], None]) -> None:
-        """Run *go*, after a question when the chat holds turns that no store keeps."""
+        """Run *go*, after a question when the chat holds turns that no store keeps.
+
+        Do nothing while that question waits for its answer.
+        """
+        if self._confirming:
+            return
         if not chat_log.is_unkept(self.session, self.conversation.chat):
             go()
             return
+        self._confirming = True
 
         def answered(leave: bool | None) -> None:
+            self._confirming = False
             if leave:
                 go()
 
@@ -1824,9 +1846,15 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         return replace(self.state(), notice=told)
 
     def state(self) -> Carried:
-        """Return what the next chat gets: the line and the size of each pane."""
+        """Return what the next chat gets: the draft and the size of each pane.
+
+        The last question under edit and a command are no draft.
+        """
+        carried = super().state()
+        if self.editing or carried.text.lstrip().startswith("/"):
+            carried = replace(carried, text="")
         return replace(
-            super().state(),
+            carried,
             list_lines=self.list_lines,
             short_lines=self.short_lines,
             grown=self.grown,
