@@ -20,6 +20,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   why it failed in their place.
 - In the window, no empty strip stands above the views, and the status line no longer
   covers the end of a view.
+- In view Trees of the window, a long message in the Daemon card wraps inside the card. It
+  ran into the card beside it.
 
 ## 0.31.0 - 2026-12-28
 

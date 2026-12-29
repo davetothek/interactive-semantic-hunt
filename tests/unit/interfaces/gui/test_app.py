@@ -3632,6 +3632,23 @@ class TestDaemonCard:
 
         simulate(FakeSession(), test, home, service_manager=manager)
 
+    def test_a_long_reason_beside_the_switch_wraps_in_the_card(
+        self, home: Path
+    ) -> None:
+        """A path in it ran over the card beside this one."""
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert "ish-wrap-switch" in card.login.classes
+
+        simulate(FakeSession(), test, home)
+        sheet = theme.css()
+        assert ".q-toggle.ish-wrap-switch { max-width: 100%; }" in sheet
+        assert (
+            ".q-toggle.ish-wrap-switch .q-toggle__label "
+            "{ overflow-wrap: anywhere; min-width: 0; }"
+        ) in sheet
+
     def test_a_service_that_cannot_be_read_says_so(self, home: Path) -> None:
         class Broken(FakeService):
             def state(self) -> ServiceState:

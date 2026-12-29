@@ -782,8 +782,11 @@ body .q-field__native::placeholder, body .q-field__input::placeholder {{
   font-size: 1.125rem; font-weight: 600; padding: 0; min-height: 0;
 }}
 .q-btn.ish-tree-name .q-btn__content {{ flex-wrap: nowrap; }}
-/* A long text wraps anywhere, and a long label of a button wraps in its card. */
+/* A long text wraps anywhere, and a long label of a button or a switch wraps
+   in its card. */
 .ish-wrap {{ overflow-wrap: anywhere; min-width: 0; }}
+.q-toggle.ish-wrap-switch {{ max-width: 100%; }}
+.q-toggle.ish-wrap-switch .q-toggle__label {{ overflow-wrap: anywhere; min-width: 0; }}
 .q-btn.ish-wrap-button {{ max-width: 100%; }}
 .q-btn.ish-wrap-button .q-btn__content {{
   flex-wrap: nowrap; text-align: left; overflow-wrap: anywhere; min-width: 0;
