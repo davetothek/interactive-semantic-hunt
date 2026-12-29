@@ -44,7 +44,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   the chat of the terminal, `copy answer` below each reply copies that reply.
 - Enter on the list of sources in the chat of the terminal opens the marked source. The
   key bar says `↵ open` while the list has the focus.
-
+- In the window, Search and an empty Chat of a tree with no index have the button Index
+  this tree. It builds the index and shows the progress in its place.
+- In the window, an empty chat names what it reads, and offers three questions that a
+  click puts in the field.
+- In the window, a search and an answer that failed have the button Try again. With no
+  language model set, Choose a model opens the step of the setup that sets one.
 - In the picker, `ctrl+y` copies the command that builds the index of a tree that has
   none.
 
@@ -62,6 +67,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   only when no model is set.
 - When the documents do not answer a question, the chat of the terminal lists what the
   model read under `Closest sources`, with no number.
+- In the window, the list of an empty search says why it is empty and what helps, and the
+  results stay while you write a filter word. A tree with no index says so there after
+  each query, and no longer "No results.".
+- In the window, an answer that failed has the color of an error, and names the settings
+  of the language model only when none is set. When the documents do not answer a
+  question, the panel says `Closest sources`, and no longer "Read, not cited".
+- In the window, one result is `1 result`.
 - An embedder that does not answer no longer ends the picker. The box of the results
   shows the reason, and the next key searches again.
 - The command that a tree with no index names quotes a path with a space, so a shell

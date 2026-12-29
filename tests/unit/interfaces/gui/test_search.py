@@ -657,7 +657,7 @@ class TestKeys:
             assert view.empty_box.visible
             assert not view.listing.default_slot.children
             await view.search_now("zzz")
-            await user.should_see("No results.")
+            await user.should_see("No results for zzz.")
             assert not view.listing.visible
             assert view.empty_box.visible
             await view.search_now("a")
@@ -877,7 +877,10 @@ class TestASearchThatFails:
             window.show_found("Opening")
             fails.set()
             await older
-            await user.should_see("No results.", marker="no-results")
+            # The box says nothing until the index of the new tree is open.
+            await user.should_not_see(marker="no-results")
+            assert view.empty_box.visible
+            assert not list(view.empty_box)
             assert window.status.text == "Opening"
 
         simulate(session, test, tmp_path)
@@ -1109,6 +1112,6 @@ class TestTheSwitch:
             await typed(window, "rem", "remote")
             # The facets read the types the server gives.
             await user.should_see("Docs 1", marker="facet-doc")
-            await user.should_see("1 results")
+            await user.should_see("1 result")
 
         simulate(with_server(), test, tmp_path, connect=lambda: server)

@@ -30,6 +30,9 @@ SETUP = "setup"
 # What each button says that opens a source in the editor.
 OPEN_IN_EDITOR = "Open in editor"
 
+# What each button says that runs a search or a question again after a failure.
+TRY_AGAIN = "Try again"
+
 # Bring an element into view in the box that scrolls it, and scroll no more
 # than it needs.
 REVEAL_SCRIPT = """
@@ -50,6 +53,7 @@ GONE = {"service": "trees", "health": "trees", "setup": SETTINGS}
 if TYPE_CHECKING:
     # Names for the type checker alone. A window of this machine never
     # loads the client of a server.
+    from ish.interfaces.gui.pill import Pill
     from ish.interfaces.places import Place
     from ish.interfaces.python.api import Ish
     from ish.interfaces.python.remote import RemoteIsh
@@ -95,6 +99,9 @@ class Home(Protocol):
     stored: bool
     # The text of a partial answer, which each local search shows.
     note: str | None
+    # The text of an open tree with no index, or "" when a search has one to
+    # read.
+    missing: str
     indexer: DaemonWorker
     # An element that stays for as long as the page. A handler that
     # awaits, then draws, runs `with home.anchor:`, so the slot it draws
@@ -125,6 +132,33 @@ class Home(Protocol):
     @property
     def servers(self) -> "list[Place]":
         """Return each server that is set."""
+        ...
+
+    @property
+    def indexing(self) -> "Pill | None":
+        """Return the step of the index run of the open tree, or None with no run."""
+        ...
+
+    async def index_tree(self) -> str:
+        """Build the index of the open tree, as its row in Trees does.
+
+        Return why the run did not end well, or "".
+        """
+        ...
+
+    def show_indexing(self) -> None:
+        """Show the step of the index run of the open tree where a view offers one."""
+        ...
+
+    def show_missing(self, text: str) -> None:
+        """Say in Search and in Chat that the open tree has no index, or stop that.
+
+        *text* is what the session says, or "" once a search has an index.
+        """
+        ...
+
+    def choose_model(self) -> None:
+        """Show the step of the Setup flow that sets the language model."""
         ...
 
     def show_found(self, text: str) -> None:

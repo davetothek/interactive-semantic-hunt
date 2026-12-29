@@ -340,6 +340,14 @@ class FakeSession:
     def candidates(self, text: str) -> list[str]:
         return ["code", "doc"] if text == "type:" else []
 
+    # How often a read of the values of a filter ran, and what each gives.
+    values_read = 0
+    offers: dict[str, list[str]] = {}
+
+    def values(self, key: str) -> list[str]:
+        self.values_read += 1
+        return self.offers.get(key, [])
+
     def prepare(self, brief: bool = False) -> None:
         pass
 
@@ -733,7 +741,7 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             user.find(marker="query").type("bet")
-            await user.should_see("1 results", marker="status")
+            await user.should_see("1 result", marker="status")
             assert labels(window) == ["beta"]
             row = window.search_view._rows[0].content
             assert '<span class="ish-kind">function</span>' in row
@@ -775,7 +783,7 @@ class TestSearch:
         async def test(user: User, window: app.Window) -> None:
             await ready(window)
             await window.search_view.search_now("zzz")
-            await user.should_see("No results.")
+            await user.should_see("No results for zzz.", marker="no-results")
             assert window.search_view.title.text == ""
             assert not window.search_view.head.visible
 
@@ -2127,7 +2135,7 @@ class TestRemote:
             assert not (tmp_path / "config.toml").exists()
             await typed(window, "rem", "remote")
             assert server.found[-1] == ("rem", window.limit)
-            await user.should_see("1 results")
+            await user.should_see("1 result")
             assert (
                 "server text of remote"
                 in window.search_view.preview.content.replace(
@@ -7420,7 +7428,7 @@ class TestARefreshBesideAnotherProgram:
             # The menu of the row offers to delete its own index alone.
             assert view._reads[session.path].own is session.has_own_index()
             window.search_view.query.value = "alpha"
-            await shows(f"1 results. {text}", label)
+            await shows(f"1 result. {text}", label)
             # A person can be in a chat about the other index.
             conversation = window.chat_view.conversation = object()
             # An index of another tree says nothing new of this one.

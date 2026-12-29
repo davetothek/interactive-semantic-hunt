@@ -1898,6 +1898,16 @@ The server side shows its own queries, and no tree. A click on a query
 searches it again, with its chips. The window keeps a query when you
 open, copy, or mark one of its results.
 
+When a search finds nothing, the list says why, and what helps below it: the
+filter to remove, or the value that names no language, type, or label. While you
+write a filter word such as `type:co`, the results stay and no search runs. A
+search that failed shows its reason there, with the button Try again.
+
+In a tree with no index, the list shows the text of
+[A tree with no index](#a-tree-with-no-index) and the button Index this tree. The
+button builds the index, as Build the index in Trees does. The step and the bar
+of the run take its place. The view of a server has no such button.
+
 The query has the focus when Search opens. A letter goes to the query while
 it has the focus. `F1` shows these keys:
 
@@ -1929,6 +1939,14 @@ A right click on the chat opens it, and so do the context-menu key and
 `shift+F10` on the focused chat, and the `⋯` button that shows on hover
 and on focus. Delete chat asks in a dialog first, and Cancel has the
 focus. When you delete the chat that shows, a new chat starts.
+
+An empty chat names what it reads, and offers three questions. A click on one
+puts it in the question field, and Enter sends it. In a tree with no index, the
+chat shows the same text and the same button as Search.
+
+An answer that failed shows its reason in the color of an error, and the button
+Try again does what `/retry` does. With no language model set, the button Choose a
+model opens that step of the [setup](#set-up-ish) in its place.
 
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. A question asked while the window refreshes the tree
@@ -1974,7 +1992,9 @@ the question field, in quotes. Copy gives an answer, new or of a kept
 chat, by one rule, as `yy` of the chat of the terminal does. It gives
 the answer and the list of its sources, as `ish ask --copy` does. The
 number of a citation is the number of its source. The panel shows the
-sources, so the text of the answer on screen holds no list.
+sources, so the text of the answer on screen holds no list. When the documents do
+not answer the question, the panel lists what the model read under Closest
+sources, with no number.
 
 #### The keys of Vim in the window
 

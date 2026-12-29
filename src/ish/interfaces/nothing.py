@@ -9,7 +9,7 @@ of a tree with no index comes from ``Ish.no_index()``, and not from here.
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from ish.application.filters import FILTER_KEYS, parse_query
+from ish.application.filters import FILTER_KEYS, Filters, parse_query
 
 # What a person calls the value of a filter that takes a name of a list. The
 # list for ``under`` holds only the top folders, so it cannot refuse a value.
@@ -71,3 +71,18 @@ def nothing_found(query: str, offered: Offered) -> Nothing:
     return Nothing(
         said or f"Nothing passes {narrowed}.", f"Remove {narrowed} to search all."
     )
+
+
+def why_empty(query: str, used: Filters, offered: Offered) -> Nothing:
+    """Return why the list of *query* is empty, with *used*, every filter it has.
+
+    The settings can hold filters that the query does not. The reason names
+    them too. A person removes only a filter that the query holds, so with none
+    there is no next step.
+    """
+    words, typed = parse_query(query)
+    whole = f"{words} {used.words()}".strip()
+    if not whole:
+        return Nothing(EMPTY_INDEX)
+    why = nothing_found(whole, offered)
+    return why if typed else Nothing(why.text)

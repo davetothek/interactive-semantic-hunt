@@ -68,8 +68,10 @@ from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, StepLog
 from ish.interfaces.conversation import (
     AGAIN,
+    CHAT_HINTS,
     EDIT_CANCELLED,
     EDITING,
+    EXAMPLE_QUESTIONS,
     KEEPING,
     LABELS,
     MODELS,
@@ -78,17 +80,21 @@ from ish.interfaces.conversation import (
     READING_AGAIN,
     REPLACE,
     REPLACING,
+    RETRY_ASKS,
     STEERING,
     TYPES,
     WAIT,
     Conversation,
+    FailedAnswer,
     KeptText,
     Reply,
     Suggestion,
+    ask_about,
     asks,
     chat_commands,
     command_of,
     copy_text,
+    failed_answer,
     filters_line,
     first_mark,
     forked_line,
@@ -104,6 +110,7 @@ from ish.interfaces.conversation import (
     without_sources,
 )
 from ish.interfaces.format import (
+    CLOSEST_SOURCES,
     SourceLine,
     credit_lines,
     display_path,
@@ -112,6 +119,7 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.gui.home import (
     OPEN_IN_EDITOR,
+    TRY_AGAIN,
     Home,
     dialog_open,
     key_script,
@@ -125,6 +133,7 @@ from ish.interfaces.gui.keys import (
     second_click,
     tip,
 )
+from ish.interfaces.gui.offer import IndexOffer
 from ish.interfaces.gui.palette import COMMANDS as COMMAND_GROUP
 from ish.interfaces.gui.palette import Action
 from ish.interfaces.gui.theme import CODE_CLASS, CODE_PANE
@@ -968,6 +977,9 @@ class Shown:
     answer: str = ""
     # The line of each credit that the sources ask for, once.
     credits: list[str] = field(default_factory=list)
+    # True for an answer that the documents do not cover. It cites no source,
+    # so the panel shows what the model read as the closest ones.
+    closest: bool = False
 
 
 class ChatView:
@@ -997,6 +1009,10 @@ class ChatView:
         # The question and the reply of an answer that failed, which a new
         # turn for that question takes the place of.
         self._failed_shown: list[Any] = []
+        # The way on below the last failed answer, while no question follows it.
+        self._way_on: Any = None
+        # The offer to build an index, which an empty chat shows.
+        self.offer = IndexOffer(home, "chat")
         # Each turn shown, oldest first.
         self.turns: list[Shown] = []
         # The turn and the source of each chip the view made, by its token.
@@ -1085,6 +1101,7 @@ class ChatView:
             self._build_resizer(CHATS, "right")
             with ui.column().classes("grow h-full no-wrap gap-0 ish-chat-main"):
                 self._build_head()
+                self.hello = ui.column().classes("w-full grow ish-chat")
                 self.messages = (
                     ui.column()
                     .classes("w-full grow overflow-auto no-wrap ish-chat")
@@ -1110,6 +1127,7 @@ class ChatView:
         self._show_large()
         self._show_head()
         self._show_sources()
+        self.show_hello()
         self._draw_chats()
         ui.timer(0, self.show_chats, once=True)
 
@@ -1875,6 +1893,43 @@ class ChatView:
     # Asking
     # ------------------------------------------------------------------
 
+    def show_hello(self) -> None:
+        """Say in an empty chat what it reads, or that the open tree has no index."""
+        if self.turns or self._failed_shown or self._running is not None:
+            return
+        self._drop_hello()
+        self.hello.set_visibility(True)
+        self.messages.set_visibility(False)
+        home = self.home
+        with self.hello, ui.column().classes("ish-hello items-center gap-1"):
+            if home.missing and not home.remote_on:
+                self.offer.draw(home.missing)
+                return
+            name = (
+                name_of_server(home.server_settings)
+                if home.remote_on
+                else home.session.path.name or str(home.session.path)
+            )
+            ui.label(ask_about(name)).classes("ish-muted text-base ish-wrap pb-2")
+            for hint in CHAT_HINTS:
+                ui.label(hint).classes("ish-muted text-sm")
+            with ui.row().classes("justify-center gap-2 pt-4"):
+                for question in EXAMPLE_QUESTIONS:
+                    ui.button(
+                        question, on_click=lambda q=question: self._take_example(q)
+                    ).props("no-caps outline").mark("example")
+
+    def _drop_hello(self) -> None:
+        """Show the chat in place of what an empty chat says."""
+        self.hello.clear()
+        self.hello.set_visibility(False)
+        self.messages.set_visibility(True)
+
+    def _take_example(self, question: str) -> None:
+        """Put *question* in the field. The person sends it, or changes it first."""
+        self._write_question(question)
+        self.focus_field()
+
     async def ask_text(self, question: str) -> None:
         """Answer *question* as a question, a block at a time.
 
@@ -1920,11 +1975,7 @@ class ChatView:
                 turn=standing(conversation.chat),
             )
         elif word == "/retry":
-            await self._run(
-                retried_question(conversation.chat),
-                conversation.retry,
-                turn=standing(conversation.chat),
-            )
+            await self._retry()
         elif word == "/edit":
             self.begin_edit()
         elif word in STEERING:
@@ -1940,6 +1991,20 @@ class ChatView:
                 line,
                 lambda show, step, stop: conversation.reply(line, show, step, stop),
             )
+
+    async def _retry(self) -> None:
+        """Ask the last question again, as ``/retry`` does."""
+        conversation = self._conversation()
+        await self._run(
+            retried_question(conversation.chat),
+            conversation.retry,
+            turn=standing(conversation.chat),
+        )
+
+    async def _try_again(self) -> None:
+        """Ask the question that failed again, unless an answer runs."""
+        if not self._waits():
+            await self._retry()
 
     def _conversation(self) -> Conversation:
         """Return the chat of the view, made at its first question or command."""
@@ -2087,6 +2152,10 @@ class ChatView:
     ) -> None:
         """Show the reply that *run* writes for *conversation*, as ``_run()`` says."""
         steps = StepLog()
+        self._drop_hello()
+        if self._way_on is not None and not self._way_on.is_deleted:
+            # ``/retry`` asks this question from now on, and not the one before.
+            self._way_on.delete()
         with self.messages:
             asked = ui.label(question).classes("ish-asked").mark("asked")
             with ui.column().classes("w-full gap-1 ish-reply") as answer:
@@ -2140,26 +2209,15 @@ class ChatView:
                 return
             finally:
                 end_steps()
-        except LanguageModelError as exc:
-            reply.set_content(
-                reply_html(
-                    f"{exc}\n\nName a language model in Settings: "
-                    "`language_model` and `allowed_language_models`."
-                )
-            )
-            self._failed_reply([asked, answer], turn)
-            return
-        except LookupError as exc:
-            # A tree that reaches no index asked no model, and a chat with
-            # no answer yet has no turn to replace.
-            reply.set_content(reply_html(str(exc)))
-            self._failed_reply([asked, answer], turn)
-            return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
-            reply.set_content(reply_html(f"The question failed: {exc}"))
+            failed = failed_answer(exc, self.home.session.settings)
+            reply.set_content(reply_html(failed.text))
+            reply.classes("ish-level-fail")
+            with answer:
+                self._show_way_on(failed)
             self._failed_reply([asked, answer], turn)
-            if self.home.remote_on and needs_login(exc):
+            if failed.again and self.home.remote_on and needs_login(exc):
                 self.home.ask_sign_in()
             return
         if running.said:
@@ -2181,10 +2239,10 @@ class ChatView:
                 element.delete()
         self._failed_shown = []
         self._last_shown = [asked, answer]
-        self._keep_texts([*answered.cited, *answered.read])
+        self._keep_texts([*answered.cited, *answered.read, *answered.closest])
         sources = listed_sources(
             answered.cited,
-            answered.read,
+            answered.closest or answered.read,
             self._seen(),
             kind_of=self.home.source.kind_of,
             files=self.home.source.files,
@@ -2194,7 +2252,14 @@ class ChatView:
         credits = credit_lines(
             (listed.chunk.path for listed in sources), self.home.source.credit_of
         )
-        shown_turn = self._add_turn(question, sources, reply, [asked, answer], credits)
+        shown_turn = self._add_turn(
+            question,
+            sources,
+            reply,
+            [asked, answer],
+            credits,
+            closest=bool(answered.closest),
+        )
         reply.set_content(reply_html(answered.shown, self._chips_of(shown_turn)))
         with answer:
             self._actions(answered.markdown, answered.cited, answered.usage)
@@ -2221,6 +2286,23 @@ class ChatView:
             and self._asking is not self.conversation
         ):
             self.resume(kept)
+
+    def _show_way_on(self, failed: FailedAnswer) -> None:
+        """Add what helps below an answer that failed, when something does."""
+        if not failed.again and not failed.unset:
+            return
+        with (
+            ui.row().classes("items-center gap-3 ish-actions").mark("way-on")
+        ) as self._way_on:
+            if failed.unset:
+                ui.button("Choose a model", on_click=self.home.choose_model).props(
+                    "no-caps outline"
+                ).mark("choose-model")
+                return
+            ui.label(RETRY_ASKS).classes("ish-muted text-sm")
+            ui.button(TRY_AGAIN, on_click=self._try_again).props(
+                "no-caps outline"
+            ).mark("try-again-chat")
 
     def _failed_reply(self, parts: list[Any], turn: str) -> None:
         """Keep the elements of a failed reply with what it stands to."""
@@ -2262,11 +2344,19 @@ class ChatView:
         reply: Any,
         elements: list[Any],
         credits: list[str],
+        *,
+        closest: bool = False,
     ) -> Shown:
         """Number a turn, make the tokens of its chips, and show its sources."""
         self._numbered += 1
         shown = Shown(
-            self._numbered, question, sources, reply, elements, credits=credits
+            self._numbered,
+            question,
+            sources,
+            reply,
+            elements,
+            credits=credits,
+            closest=closest,
         )
         for index, listed in enumerate(sources):
             if not listed.cited:
@@ -2441,7 +2531,7 @@ class ChatView:
             return
         cited = sum(listed.cited for listed in shown.sources)
         self.cited_count.set_text(f"Cited {cited}")
-        self.cited_count.set_visibility(True)
+        self.cited_count.set_visibility(not shown.closest)
         self.read_count.set_text(f"Read {len(shown.sources)}")
         self.read_count.set_visibility(not shown.kept)
         with self.source_list:
@@ -2450,9 +2540,8 @@ class ChatView:
             ).mark("sources-of")
             for index, listed in enumerate(shown.sources):
                 if index == cited:
-                    ui.label("Read, not cited").classes("ish-caps pt-2").mark(
-                        "read-heading"
-                    )
+                    heading = CLOSEST_SOURCES if shown.closest else "Read, not cited"
+                    ui.label(heading).classes("ish-caps pt-2").mark("read-heading")
                 self._card(shown, index, listed)
             if not shown.sources:
                 ui.label("This answer cites no source.").classes("ish-muted text-sm")
@@ -2804,6 +2893,7 @@ class ChatView:
             ui.notify(str(exc), type="negative", multi_line=True)
             return
         self.new_chat()
+        self._drop_hello()
         self._conversation().resume(kept)
         for turn in kept.turns:
             sources = kept_sources(
@@ -2880,6 +2970,7 @@ class ChatView:
             self._on_field("refresh")
         self._show_sources()
         self._show_head()
+        self.show_hello()
         self._draw_chats()
 
     def forget(self, *, tree: bool) -> None:

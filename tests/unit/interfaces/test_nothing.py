@@ -2,7 +2,14 @@
 
 import pytest
 
-from ish.interfaces.nothing import Nothing, nothing_found, typing_filter
+from ish.application.filters import Filters
+from ish.interfaces.nothing import (
+    EMPTY_INDEX,
+    Nothing,
+    nothing_found,
+    typing_filter,
+    why_empty,
+)
 
 NAMES = {
     "lang:": ["cpp", "python"],
@@ -90,3 +97,32 @@ class TestNothingFound:
         assert nothing_found("lang:cobol", unknown) == Nothing(
             "Nothing passes lang:cobol.", "Remove lang:cobol to search all."
         )
+
+
+class TestWhyEmpty:
+    """The settings can hold a filter that no person typed."""
+
+    @pytest.mark.parametrize(
+        ("query", "used", "nothing"),
+        [
+            ("", Filters(), Nothing(EMPTY_INDEX)),
+            ("", Filters(type=("doc",)), Nothing("Nothing passes type:doc.")),
+            (
+                "walrus",
+                Filters(type=("doc",)),
+                Nothing("No results for walrus with type:doc."),
+            ),
+            (
+                "walrus type:doc",
+                Filters(type=("doc",)),
+                Nothing(
+                    "No results for walrus with type:doc.",
+                    "Remove type:doc to search all.",
+                ),
+            ),
+        ],
+    )
+    def test_it_offers_to_remove_only_what_was_typed(
+        self, query: str, used: Filters, nothing: Nothing
+    ) -> None:
+        assert why_empty(query, used, offered) == nothing

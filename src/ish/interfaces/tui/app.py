@@ -39,7 +39,7 @@ from ish.interfaces.format import (
     lexer_of,
     symbol_of,
 )
-from ish.interfaces.nothing import EMPTY_INDEX, nothing_found, typing_filter
+from ish.interfaces.nothing import typing_filter, why_empty
 from ish.interfaces.places import (
     NOTHING,
     Carried,
@@ -1034,18 +1034,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._show_count("")
 
     async def _why_empty(self, query: str) -> Content:
-        """Return why *query* found nothing, with the filters of the settings too.
-
-        A person removes only a filter that the query holds, so the next step
-        names no other one.
-        """
-        words, typed = parse_query(query)
+        """Return why *query* found nothing, and the next step."""
+        _words, typed = parse_query(query)
         used = typed if self._server else self.session.filters_of(query)
-        whole = f"{words} {used.words()}".strip()
-        if not whole:
-            return reason(EMPTY_INDEX)
-        why = await self._off_loop(nothing_found, whole, self._offered)
-        return reason(why.text, why.step if typed else "")
+        why = await self._off_loop(why_empty, query, used, self._offered)
+        return reason(why.text, why.step)
 
     def _offered(self, key: str) -> Sequence[str]:
         """Return each value of the filter *key*, read once.

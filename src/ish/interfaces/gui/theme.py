@@ -617,6 +617,9 @@ body:has(.ish-chat-main) .q-notifications__list--bottom {{
 .ish-view .q-splitter {{ flex: 1 1 auto; min-height: 0; }}
 .q-splitter__panel {{ overflow: auto; min-height: 0; min-width: 0; }}
 .ish-chat {{ min-height: 0; overflow-x: hidden; }}
+/* What an empty chat says stands in the middle of it. */
+.ish-hello {{ margin: auto; max-width: 40rem; text-align: center; }}
+.ish-hello .ish-offer {{ align-items: center; }}
 /* Quasar scrolls a splitter half both ways in rules of its own. A half
    and a tab panel scroll down only, so a child that reaches past the
    edge gives no scroll bar across the bottom. */
