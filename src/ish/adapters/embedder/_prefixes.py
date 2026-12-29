@@ -13,8 +13,9 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from pathlib import Path
 
-# Model name prefix -> (document prefix, query prefix).
-# Match on the start of the name, so a tag such as ":latest" still hits.
+# Part of a model name -> (document prefix, query prefix).
+# Match anywhere in the name, so a tag such as ":latest" and the path of a
+# repository still hit.
 _CONVENTIONS: dict[str, tuple[str, str]] = {
     "nomic-embed-text": ("search_document: ", "search_query: "),
     "nomic-ai/nomic-embed-text": ("search_document: ", "search_query: "),

@@ -2,7 +2,13 @@
 
 import pytest
 
-from ish.adapters.embedder._prefixes import PrefixingEmbedder, prefixes_for
+from ish.adapters.embedder._prefixes import (
+    _CONVENTIONS,
+    LABELED,
+    PrefixingEmbedder,
+    prefixes_for,
+    stored_name,
+)
 
 
 class TestPrefixTable:
@@ -48,6 +54,26 @@ class TestPrefixTable:
 
     def test_empty_name_gets_nothing(self) -> None:
         assert prefixes_for("") == ("", "")
+
+
+class TestStoredName:
+    """Verify that vectors with and without the prefixes stay apart."""
+
+    def test_a_new_convention_names_its_vectors_apart(self) -> None:
+        """An index can hold vectors that a model made before its row was here."""
+        with_the_first_release = {
+            "nomic-embed-text",
+            "nomic-ai/nomic-embed-text",
+            "mxbai-embed-large",
+        }
+        later = set(_CONVENTIONS) - with_the_first_release
+        assert {stored_name(model) for model in later} == {
+            model + LABELED for model in later
+        }
+
+    @pytest.mark.parametrize("model", ["nomic-embed-text", "bge-m3", ""])
+    def test_another_model_keeps_its_name(self, model: str) -> None:
+        assert stored_name(model) == model
 
 
 class Spy(PrefixingEmbedder):

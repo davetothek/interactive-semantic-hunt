@@ -815,9 +815,10 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
 
 ## Use another embedding model
 
-`model` names the embedding model. `embeddinggemma:300m` finds more than the
-default `nomic-embed-text` in each project that we measured. Its speed is
-about the same, and it takes 622 MB on the disk against 274 MB. Each cell
+`model` names the embedding model. In two public projects,
+`embeddinggemma:300m` put the right place in the first 5 more often than the
+default `nomic-embed-text`. Its speed was about the same on the processor of
+one machine. It takes 622 MB on the disk against 274 MB. Each cell
 counts the questions, of 40, whose right place is first, in the first 5, and
 in the first 10:
 
@@ -833,10 +834,14 @@ another language.
 model = "embeddinggemma:300m"
 ```
 
-A change of `model` embeds every chunk again. `embeddinggemma` reads at most
-2048 tokens of a text, so leave `context_tokens` as it is. The model has the
-license terms of Gemma, and not an open-source license. Read them before you
-use it at work.
+A change of `model` embeds every chunk again. Run `ish index` after it. Until
+that run ends, a search by meaning misses the files that it has not reached.
+
+`embeddinggemma` reads at most 2048 tokens of a text. Remove `context_tokens`
+from the config file when it holds a larger number.
+
+The model has the license terms of Gemma, and not an open-source license. Read
+them before you use it at work.
 
 ## Read more of each chunk
 
