@@ -32,6 +32,7 @@ from ish.application.ports.language_model import (
     Title,
     Verdicts,
 )
+from ish.domain.stop import Stop
 
 ENDPOINT = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2023-06-01"
@@ -77,6 +78,7 @@ class AnthropicLanguageModel:
         sources: Sequence[Source],
         on_block: OnBlock | None = None,
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer *question* from *sources*, with a citation per claim.
 
@@ -84,12 +86,13 @@ class AnthropicLanguageModel:
         Keep no session: each call sends everything, whatever *conversation*.
         """
         body = self._post(
-            _request(self.model_name, self._prompts.answer_cited, question, sources)
+            _request(self.model_name, self._prompts.answer_cited, question, sources),
+            stop,
         )
-        stop = body.get("stop_reason")
-        if stop == "refusal":
+        reason = body.get("stop_reason")
+        if reason == "refusal":
             raise LanguageModelError(f"{self.model_name} declined to answer.")
-        if stop == "max_tokens":
+        if reason == "max_tokens":
             raise LanguageModelError(
                 f"{self.model_name} reached {MAX_TOKENS} tokens before it finished."
             )
@@ -112,6 +115,7 @@ class AnthropicLanguageModel:
         on_block: OnBlock | None = None,
         notes: Sequence[str] = (),
         conversation: str = "",
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer, or ask for searches, with structured output.
 
@@ -123,20 +127,26 @@ class AnthropicLanguageModel:
             self._prompts.step,
             _grounded.STEP_SCHEMA,
             _grounded.step_prompt(question, sources, searched, turns_left, notes),
+            stop,
         )
         return _grounded.parse_step(text, self.model_name, read, wrote)
 
-    def check(self, claims: Sequence[Claim]) -> Verdicts:
+    def check(self, claims: Sequence[Claim], stop: Stop | None = None) -> Verdicts:
         """Judge each claim against its quotes, with structured output."""
         text, read, wrote = self._structured(
             self._prompts.check,
             _grounded.CHECK_SCHEMA,
             _grounded.check_prompt(claims),
+            stop,
         )
         return _grounded.parse_verdicts(text, self.model_name, claims, read, wrote)
 
     def _structured(
-        self, system: str, schema: dict[str, object], prompt: str
+        self,
+        system: str,
+        schema: dict[str, object],
+        prompt: str,
+        stop: Stop | None = None,
     ) -> tuple[str, int, int]:
         """Send one request fixed to *schema*, and return its text and tokens."""
         body = self._post(
@@ -146,7 +156,8 @@ class AnthropicLanguageModel:
                 "system": system,
                 "output_config": {"format": {"type": "json_schema", "schema": schema}},
                 "messages": [{"role": "user", "content": prompt}],
-            }
+            },
+            stop,
         )
         if body.get("stop_reason") in ("refusal", "max_tokens"):
             raise LanguageModelError(
@@ -165,7 +176,11 @@ class AnthropicLanguageModel:
         )
 
     def select(
-        self, question: str, candidates: Sequence[Source], limit: int
+        self,
+        question: str,
+        candidates: Sequence[Source],
+        limit: int,
+        stop: Stop | None = None,
     ) -> Selection:
         """Choose at most *limit* candidates, with structured output.
 
@@ -176,15 +191,17 @@ class AnthropicLanguageModel:
             self._prompts.select,
             _grounded.SELECT_SCHEMA,
             _grounded.select_prompt(question, candidates, limit),
+            stop,
         )
         return _grounded.parse_ids(text, self.model_name, limit, read, wrote)
 
-    def query(self, question: str, history: str) -> Query:
+    def query(self, question: str, history: str, stop: Stop | None = None) -> Query:
         """Write one search query, with structured output."""
         text, read, wrote = self._structured(
             self._prompts.query,
             _grounded.QUERY_SCHEMA,
             _grounded.query_prompt(question, history),
+            stop,
         )
         return _grounded.parse_query(text, self.model_name, read, wrote)
 
@@ -195,8 +212,8 @@ class AnthropicLanguageModel:
         )
         return _grounded.parse_title(text, self.model_name, read, wrote)
 
-    def _post(self, payload: dict[str, object]) -> dict:
-        """Send one request and return the decoded reply."""
+    def _post(self, payload: dict[str, object], stop: Stop | None = None) -> dict:
+        """Send one request, which *stop* ends, and return the decoded reply."""
         key = os.environ.get(KEY_VARIABLE, "")
         if not key:
             raise LanguageModelError(
@@ -208,6 +225,7 @@ class AnthropicLanguageModel:
                 payload,
                 timeout=self._timeout,
                 headers={"x-api-key": key, "anthropic-version": API_VERSION},
+                stop=stop,
             )
         except _http.Timeout as exc:
             raise LanguageModelError(

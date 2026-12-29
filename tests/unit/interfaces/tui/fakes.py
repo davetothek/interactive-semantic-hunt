@@ -332,7 +332,7 @@ class Session:
     def title(self, turn: object) -> str:
         return getattr(self, "titled", "")
 
-    def query_for(self, question: str, history: str) -> str:
+    def query_for(self, question: str, history: str, stop=None) -> str:
         return f"the watchdog: {question}"
 
     def credit_of(self, path: Path) -> str:

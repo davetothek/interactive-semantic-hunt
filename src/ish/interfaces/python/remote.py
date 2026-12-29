@@ -34,6 +34,7 @@ from ish.application.ports.language_model import LanguageModel
 from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stop import Stop
 from ish.interfaces.python.api import (
     Titles,
     answer_parts,
@@ -276,16 +277,18 @@ class RemoteIsh:
         """Return the store of the chats of the user, or None when none are kept."""
         return bootstrap.build_chat_store(self.settings)
 
-    def query_for(self, question: str, history: str) -> str:
+    def query_for(self, question: str, history: str, stop: Stop | None = None) -> str:
         """Return one search query for *question* of a chat, given its *history*.
 
         The rerank model writes it, the cheap one, or the model of the
         answer when no rerank model is set. Raise ``LanguageModelError``
-        when no model is set or allowed, or when it does not reply.
+        when no model is set or allowed, or when it does not reply. A person
+        ends the call through *stop*.
         """
         self.prepare()
         model = self._reranker or self._models[False]
-        query = model.query(question, history)
+        more = {} if stop is None else {"stop": stop}
+        query = model.query(question, history, **more)
         log.info(
             "%s wrote the search query %r for %d tokens",
             model.model_name,

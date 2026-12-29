@@ -11,6 +11,7 @@ import os
 import re
 
 from ish.adapters import _http
+from ish.domain.stop import Stop
 
 DEFAULT_HOST = "http://localhost:11434"
 
@@ -58,7 +59,14 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def post(host: str, path: str, payload: object, *, timeout: float) -> dict:
+def post(
+    host: str,
+    path: str,
+    payload: object,
+    *,
+    timeout: float,
+    stop: Stop | None = None,
+) -> dict:
     """Post *payload* to *path* of the daemon at *host*, as ``post_json()`` does.
 
     Raise ``BadAddress`` for an address that is not valid. The address of a
@@ -69,7 +77,7 @@ def post(host: str, path: str, payload: object, *, timeout: float) -> dict:
 
     check_host(host)
     try:
-        return _http.post_json(f"{host}{path}", payload, timeout=timeout)
+        return _http.post_json(f"{host}{path}", payload, timeout=timeout, stop=stop)
     except _http.Unreachable as exc:
         if not isinstance(exc.reason, http.client.InvalidURL):
             raise

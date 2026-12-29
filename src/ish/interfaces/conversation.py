@@ -12,6 +12,12 @@ session the same way.
 caller, which waits for the model. ``write`` and ``step`` are called on
 that thread, so a window hands each to its own loop.
 
+``Conversation.stop()`` ends the reply that runs, for each window. The
+window calls ``begin()`` on its own thread as it takes a question, and
+gives the handle to the thread that answers. So a stop finds the question
+before that thread starts it, and the chat can take the next question
+before that thread ends.
+
 The commands that steer a chat are the same in every chat front end:
 ``/retry``, ``/edit``, ``/model``, ``/type``, ``/label``, and ``/under``.
 ``steer()`` runs the last four, and each front end shows the line it
@@ -43,6 +49,7 @@ from ish.application.chat import (
     Chat,
     NothingToRead,
     Reading,
+    Steering,
     Turn,
 )
 from ish.application.files import Files
@@ -50,6 +57,7 @@ from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredSource
 from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
+from ish.domain.stop import Stop
 from ish.interfaces import chat_log
 from ish.interfaces.copies import Opening
 from ish.interfaces.format import (
@@ -77,6 +85,9 @@ STEERING = ("/model", "/type", "/label", "/under")
 # The commands that answer in place of the last turn.
 REPLACING = ("/retry", "/edit")
 
+# The commands that start an answer, or that take the last question for one.
+ANSWERING = ("/more", *REPLACING)
+
 # What a front end says when an edit ends with no question.
 EDIT_CANCELLED = "The edit is cancelled. The last question stays."
 
@@ -85,6 +96,16 @@ EDITING = "Change the question, then press Enter. Esc cancels."
 
 # The commands that keep and reuse a chat.
 KEEPING = ("/pin", "/unpin", "/fork", "/export", "/why")
+
+# What each front end says to a question that comes while a reply runs. An
+# answer costs time and money, so a second question never ends the first.
+WAIT = "Wait for the reply to finish."
+
+# What each front end says when a person stops an answer. A new question
+# comes again with /retry. An answer in place of the last one leaves that
+# one, so there is nothing to ask again.
+STOPPED = "Stopped. /retry asks it again."
+STOPPED_STAYS = "Stopped. The last answer stays."
 
 # What a window says when a person deletes the open chat while it replies.
 # The reply would keep the chat again as it ends.
@@ -849,6 +870,16 @@ def command_of(line: str) -> tuple[str, str]:
     return word, rest.strip()
 
 
+def asks(line: str) -> bool:
+    """Return True when *line* starts an answer, or takes the last question for one.
+
+    Such a line waits while an answer runs. Each other command works then, and
+    changes nothing of that answer. ``Conversation.begin()`` sees to that.
+    """
+    word, _rest = command_of(line)
+    return not word.startswith("/") or word in ANSWERING
+
+
 def taken(narrowing: Mapping[str, object] | None) -> tuple[Filters, dict[str, object]]:
     """Return the filters a chat command sets, out of *narrowing*, and the rest.
 
@@ -903,6 +934,14 @@ def turn_usage(
 # each turn: a new turn, a turn in place of it, the same turn again, as
 # /more writes it, or a new turn for the question whose answer failed.
 NEW, REPLACE, SAME, AGAIN = "new", "replace", "same", "again"
+
+
+def stopped_text(blocks: str, said: str) -> str:
+    """Return the reply that a window shows after a stop.
+
+    *blocks* are the ones that the window showed, which stay above *said*.
+    """
+    return "\n\n".join(filter(None, (blocks, said)))
 
 
 def standing(chat: Chat) -> str:
@@ -962,6 +1001,18 @@ class Reply:
         return self.text if self.note is None else f"{self.text}\n\n> {self.note}"
 
 
+@dataclass(frozen=True, slots=True)
+class _Running:
+    """The reply that runs, or that waits for the thread that answers.
+
+    *turn* says how it stands to the last turn of the chat.
+    """
+
+    stop: Stop
+    question: str
+    turn: str
+
+
 @dataclass
 class Conversation:
     """Hold one chat on *session*, and turn each answer into a reply to show.
@@ -993,8 +1044,12 @@ class Conversation:
     _texts: dict[Chunk, str] = field(default_factory=dict, init=False)
     # The sources of the last reply, by number, which /pin and /why name.
     _cited: list[Chunk] = field(default_factory=list, init=False)
-    # True while a reply runs, on the thread that asks.
+    # True from the question to the end of its reply, or to the stop.
     _replying: bool = field(default=False, init=False)
+    _running: _Running | None = field(default=None, init=False)
+    # What the chat held as ``begin()`` took the last question. Only that
+    # question can still get an answer, so its thread reads this one.
+    _steering: Steering | None = field(default=None, init=False)
 
     def __post_init__(self, filters: Filters | None, model: str) -> None:
         self._chat = self._begin(filters=filters or Filters(), model=model)
@@ -1041,45 +1096,100 @@ class Conversation:
         """Return the name of the chat, as ``chat_log.title_of()`` gives it."""
         return chat_log.title_of(self.session, self._chat)
 
+    def begin(self, question: str, turn: str = NEW) -> Stop:
+        """Take *question*, and return the handle for the thread that answers it.
+
+        *turn* says how the reply stands to the last turn, such as ``REPLACE``.
+        Give the handle to ``reply``, ``retry``, ``edit``, or ``more``. The
+        reply runs under the filters, the model, and the pins of now. A command
+        that sets another of them while the reply runs steers the next one.
+        """
+        self._steering = self._chat.steering
+        self._running = _Running(Stop(), question, turn)
+        self._replying = True
+        return self._running.stop
+
+    def stop(self) -> str:
+        """End the reply that runs, and return what a window says then.
+
+        Return an empty text when no reply runs, and when the reply is kept
+        already. The question is no turn of the chat, and nothing of its reply
+        comes later. ``/retry`` asks a new question again, and an answer in
+        place of the last turn leaves that turn. The blocks on the screen are
+        the affair of the window: they stay above the text, and no chat keeps
+        them.
+        """
+        running = self._running
+        if running is None or not running.stop.stop():
+            return ""
+        self._running = None
+        self._replying = False
+        if running.turn in (REPLACE, SAME):
+            return STOPPED_STAYS
+        self._chat.remember(running.question)
+        return STOPPED
+
     def retry(
         self,
         write: Callable[[str], None] = _quiet,
         step: Callable[[str], None] = _quiet,
+        stop: Stop | None = None,
     ) -> Reply:
         """Ask the last question again, with a new search, in place of its turn.
 
         Raise ``LookupError`` before the first answer, as ``Chat.retry`` does.
         """
         question = retried_question(self._chat)
-        return self._run(question, lambda chat: chat.retry(), write, step)
+        stop = stop or self.begin(question, standing(self._chat))
+        return self._run(
+            question, lambda chat: chat.retry(stop, self._steering), write, step, stop
+        )
 
     def edit(
         self,
         question: str,
         write: Callable[[str], None] = _quiet,
         step: Callable[[str], None] = _quiet,
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer *question* in place of the last turn, as ``Chat.edit`` does."""
-        return self._run(question, lambda chat: chat.edit(question), write, step)
+        stop = stop or self.begin(question, standing(self._chat))
+        return self._run(
+            question,
+            lambda chat: chat.edit(question, stop, self._steering),
+            write,
+            step,
+            stop,
+        )
 
     def reply(
         self,
         question: str,
         write: Callable[[str], None] = _quiet,
         step: Callable[[str], None] = _quiet,
+        stop: Stop | None = None,
     ) -> Reply:
         """Answer *question* in the light of the chat so far.
 
         Give *write* the text shown so far each time a block comes, and
         *step* what the model does until the first block. Raise
-        ``NothingToRead`` with the shared text for a tree with no index.
+        ``NothingToRead`` with the shared text for a tree with no index, and
+        ``Stopped`` after ``stop()``. *stop* is the handle of ``begin()``.
         """
-        return self._run(question, lambda chat: chat.ask(question), write, step)
+        stop = stop or self.begin(question)
+        return self._run(
+            question,
+            lambda chat: chat.ask(question, stop, self._steering),
+            write,
+            step,
+            stop,
+        )
 
     def more(
         self,
         write: Callable[[str], None] = _quiet,
         step: Callable[[str], None] = _quiet,
+        stop: Stop | None = None,
     ) -> Reply:
         """Write the full answer of the last question, from what it read.
 
@@ -1088,7 +1198,10 @@ class Conversation:
         """
         last = self._chat.last
         question = last.question if last is not None else ""
-        return self._run(question, lambda chat: chat.more(), write, step)
+        stop = stop or self.begin(question, SAME)
+        return self._run(
+            question, lambda chat: chat.more(stop, self._steering), write, step, stop
+        )
 
     def _begin(
         self,
@@ -1172,15 +1285,20 @@ class Conversation:
         run: Callable[[Chat], Turn],
         write: Callable[[str], None],
         step: Callable[[str], None],
+        stop: Stop,
     ) -> Reply:
         session = self.session
         shown: list[str] = []
 
         def written(text: str) -> None:
+            # The thread of the reply can end after the stop. An error here
+            # also ends the work between two calls of a model.
+            stop.check()
             shown.append(text)
             write("".join(shown))
 
         def stepped(done: Any) -> None:
+            stop.check()
             # What the model does shows until a block takes its place.
             if not shown:
                 step(str(done))
@@ -1194,11 +1312,13 @@ class Conversation:
             files=session.files,
             sources=False,
         )
-        self._replying = True
         try:
             turn = run(self._chat)
         finally:
-            self._replying = False
+            # After a stop, the next question can be the one that runs.
+            if self._running is not None and self._running.stop is stop:
+                self._running = None
+                self._replying = False
         if self._stream.shown:
             rest = self._stream.rest(turn.answer, kind_of=session.kind_of)
             text, cited = f"{''.join(shown)}\n{rest}", self._stream.cited

@@ -17,6 +17,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In Neovim, `:Ish resume` opens the last list again, with its query. Map
   `<Plug>(ish-resume)` to a key.
 - In Neovim, `ctrl-l` in the list asks about the query, as `alt-enter` does.
+- Esc or ctrl+c stops an answer in the chat of the terminal, and the box of the
+  question says so while an answer runs. In the window, Send becomes a Stop button
+  then, and Esc stops too. The model ends at once, also while it thinks. The part that
+  shows stays on the screen, `/retry` asks the question again, and the chat does not
+  keep the stopped answer. Under the keymap `vim`, Esc goes to the normal mode first.
+- In the chat of the terminal, PageUp and PageDown scroll the chat while the small
+  question field has the focus.
 
 ### Changed
 
@@ -48,9 +55,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   text of a result, and a query that is one name finds the chunk of that name first. A
   question that a guide answers can find code first. Add `type:doc` to find the guide.
   `--no-hybrid` gives the order of the vectors alone.
+- When an answer comes in the chat of the terminal or of the window, its question goes
+  to the top, and the answer shows from its first line. A short answer shows whole. A
+  person who scrolled up keeps the place, and one at the end follows the answer.
+- ctrl+c in the chat of the terminal ends the chat only when no answer runs.
+- The window keeps a question, `/retry`, or `/edit` that you send while an answer runs
+  in the field, and says why. Before, it waited for its turn. The other commands work
+  during an answer. A filter, a model, or a pin that you set then counts from the next
+  answer.
 
 ### Fixed
 
+- In the window, the steps of a question no longer show over its answer.
+  An answer that came in one piece could stay hidden behind them.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and
   Enter, and in tmux. In the chat it writes a new line, and in the picker it asks
   about the query. Before, it read as Enter there, so the chat sent a question that
@@ -100,6 +117,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   result. It left out each line more than 200 lines above the result.
 - A chat that you open from the picker of the terminal keeps the theme of the picker, also
   one that you chose with `ctrl+t` a moment before.
+- When the chat of the terminal or the window ends, the model that still answers ends
+  too.
 
 ## 0.31.0 - 2026-12-28
 

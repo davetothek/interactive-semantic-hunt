@@ -109,7 +109,7 @@ class Session:
     def title(self, turn: object) -> str:
         return getattr(self, "titled", "")
 
-    def query_for(self, question: str, history: str) -> str:
+    def query_for(self, question: str, history: str, stop=None) -> str:
         return question
 
     def credit_of(self, path: Path) -> str:
@@ -978,7 +978,7 @@ class TestControlCharacters:
     def test_a_reply_and_its_search_hold_none(self) -> None:
         session = Session()
         session.answers = ["It\x1b[2J resets."]
-        session.query_for = lambda question, history: "the\x1b]0;x\x07\ndog"
+        session.query_for = lambda question, history, stop=None: "the\x1b]0;x\x07\ndog"
         conversation = Conversation(session)
         conversation.reply("why")
         reply = conversation.reply("and?")

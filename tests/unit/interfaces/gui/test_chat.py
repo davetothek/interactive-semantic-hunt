@@ -2254,6 +2254,7 @@ class TestAReplyThatEndsAfterItsChatLeft:
                 else:
                     view.forget(tree=False)
             view.follow = lambda always=False: followed.append(always)  # type: ignore[method-assign]
+            view.show_reply = lambda asked: followed.append(False)  # type: ignore[method-assign]
             go.set()
             await late
             assert view.turns == []

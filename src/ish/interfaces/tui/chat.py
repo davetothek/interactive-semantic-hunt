@@ -99,6 +99,7 @@ from ish.interfaces.conversation import (
     STEERING,
     TYPES,
     UP_TO_DATE,
+    WAIT,
     Conversation,
     KeptText,
     Suggestion,
@@ -121,6 +122,7 @@ from ish.interfaces.conversation import (
     retried_question,
     standing,
     steering_words,
+    stopped_text,
     suggestions,
     taken,
 )
@@ -175,6 +177,7 @@ from ish.interfaces.tui.frame import (
     top_of,
 )
 from ish.interfaces.tui.question import QuestionField
+from ish.interfaces.tui.replies import Replies
 from ish.interfaces.tui.rows import (
     Row,
     command_line,
@@ -195,7 +198,7 @@ from ish.interfaces.vocabulary import (
     shared_bar,
     state_of,
 )
-from ish.interfaces.worker import DaemonWorker
+from ish.interfaces.worker import DaemonWorker, RunningReply
 
 if TYPE_CHECKING:
     from ish.interfaces.places import Refresh
@@ -236,9 +239,6 @@ TICK_LISTS = (("type", "#types"), ("label", "#labels"))
 
 # The lines that end the chat: the command, and the word of Vim.
 QUIT = ("/quit", ":q")
-
-# What the chat says to a new turn while a reply still runs.
-WAIT = "Wait for the reply to finish."
 
 # What Esc says when it has nothing to cancel, with the key that quits:
 # q in the normal mode of vim, else ctrl+q. Esc never ends the chat.
@@ -291,6 +291,8 @@ CHAT_KEYS = (
     ("ctrl+l then p", "pin the marked chat, or unpin it"),
     ("ctrl+l then d", "delete the marked chat, after y confirms"),
     ("ctrl+n", "start the chat again"),
+    ("ctrl+c", "stop the answer that runs; with none, end the chat"),
+    ("pageup, pagedown", "scroll the chat a page, from a small question"),
     ("alt+left, alt+right", "less or more room for the sources"),
     ("alt+up, alt+down", "a shorter or a taller list of sources"),
     ("click", "show a source of the list, or the one of a citation [n]"),
@@ -298,7 +300,7 @@ CHAT_KEYS = (
     ("ctrl+q", "end the chat"),
 )
 CHAT_STANDARD_KEYS = (
-    ("esc", "close the commands, cancel /edit, or name the quit key"),
+    ("esc", "close the commands, cancel /edit, stop, or name the quit key"),
     ("ctrl+l then up, down", "mark the next or the previous chat"),
 )
 CHAT_VIM_KEYS = (
@@ -309,7 +311,7 @@ CHAT_VIM_KEYS = (
     ("J, K", "mark the next or the previous source"),
     ("]f, [f", "the sources of the next or the previous reply"),
     ("yy", "copy the last answer"),
-    ("esc", "name the key that quits, in the normal mode"),
+    ("esc", "in the normal mode: stop, or name the quit key"),
 )
 
 
@@ -353,10 +355,6 @@ class TickList(NormalKeys, SelectionList[str]):
         mark = "[X]" if option.value in self.selected else "[ ]"
         # The three cells of the box keep the style that makes a click tick.
         return Strip([Segment(mark, segments[1].style), *segments[3:]])
-
-
-class Replies(NormalKeys, VerticalScroll):
-    """The box of the questions and the replies, which a click or Tab focuses."""
 
 
 # The paragraph of Textual, which its package does not export by name.
@@ -519,6 +517,8 @@ class ChatApp(Framed[Switch | None]):
     BINDINGS: ClassVar = [
         ("ctrl+q", "quit", "Quit"),
         ("ctrl+c", "interrupt", "Quit"),
+        ("pageup", "page(-1, 1)", "Page up"),
+        ("pagedown", "page(1, 1)", "Page down"),
         ("ctrl+n", "new_chat", "New chat"),
         ("ctrl+o", "open_source", "Open source"),
         ("ctrl+s", "toggle_sources", "Sources"),
@@ -641,8 +641,11 @@ class ChatApp(Framed[Switch | None]):
         self._reading: set[Chunk] = set()
         self._kept_round = 0
         self._since = 0.0
-        # True while a reply runs: the chat takes no new turn until it ends.
+        # True while a reply runs: the chat takes no new turn until it ends,
+        # or until the person stops it.
         self.answering = False
+        # The reply that runs, or the last one that ran.
+        self._reply_run: RunningReply | None = None
         # The rows of the tall and of the short list of sources that the
         # person set, or None for the size that ish gives.
         self.list_lines = carried.list_lines
@@ -756,7 +759,11 @@ class ChatApp(Framed[Switch | None]):
             self.notify(self.carried.notice, markup=False)
 
     def on_unmount(self) -> None:
-        """Let the threads go. They are daemons, so quitting never waits."""
+        """Let the threads go. They are daemons, so quitting never waits.
+
+        Nobody reads the answer that runs, so stop its cost too.
+        """
+        self.conversation.stop()
         self._asker.stop()
         self._lister.stop()
         if self._refresher is not None:
@@ -1037,7 +1044,8 @@ class ChatApp(Framed[Switch | None]):
             self._waiting = None
         conversation = self.conversation
         self._start_reply(
-            question, lambda write, step: conversation.reply(question, write, step)
+            question,
+            lambda write, step, stop: conversation.reply(question, write, step, stop),
         )
 
     def refreshed(self, state: Index) -> None:
@@ -1186,7 +1194,10 @@ class ChatApp(Framed[Switch | None]):
         self._show_ask_border()
 
     def _show_ask_border(self) -> None:
-        """Name the line that a small field shows, the filters, the pins, and Enter."""
+        """Name the line of a small field, the filters, the pins, and the key.
+
+        The key is Enter, or the one that stops while an answer runs.
+        """
         chat = self.conversation.chat
         field = self.query_one(QuestionField)
         count = field.document.line_count
@@ -1195,11 +1206,17 @@ class ChatApp(Framed[Switch | None]):
         words = (
             f"line {row} of {count}" if hidden else "",
             steering_words(chat.filters, chat.pins),
-            "↵ send",
+            self._ask_key(),
         )
         self.query_one("#ask-box").border_subtitle = Content(
             " · ".join(filter(None, words))
         )
+
+    def _ask_key(self) -> str:
+        """Return the key of the box, and what it does now."""
+        if not self.answering:
+            return "↵ send"
+        return "esc stop" if self._stops_on_escape() else "esc esc stop"
 
     def _tick_filters(self) -> None:
         """Tick in each list what the filters of the chat hold, and nothing else.
@@ -1351,19 +1368,50 @@ class ChatApp(Framed[Switch | None]):
     def show_mode(self) -> None:
         """Show the mode, and the list of the commands in the insert mode alone."""
         super().show_mode()
+        self._show_ask_border()
         self.show_slash(self.field.value)
 
     def action_interrupt(self) -> None:
-        """End the chat as Ctrl-C ends a program, with the exit code 130."""
-        self.exit(return_code=130)
+        """Stop the answer that runs, or end the chat with the exit code 130.
+
+        An answer that ends as the key comes takes the key, so the chat does
+        not end by an accident of time.
+        """
+        if self.answering:
+            self.stop_answer()
+        else:
+            self.exit(return_code=130)
+
+    def stop_answer(self) -> None:
+        """Stop the answer that runs, and take the next question at once.
+
+        The thread that asks can still wait for the end of a call. The next
+        question then waits for that thread, and the window does not.
+        """
+        said_now = self.conversation.stop()
+        if not said_now or self._reply_run is None:
+            return
+        self._reply_run.end(said_now)
+        self._answers(False)
+
+    def _answers(self, running: bool) -> None:
+        """Say whether an answer runs, and name the key of the box."""
+        self.answering = running
+        self._show_ask_border()
+
+    def _stops_on_escape(self) -> bool:
+        """Return True when Esc stops the answer, and does nothing else first."""
+        types = self.modes.inserts and not self.away_from_the_field()
+        return self.answering and not types
 
     def action_escape(self) -> None:
-        """Cancel an edit, leave the insert mode, or name the key that quits.
+        """Cancel an edit, leave the insert mode, stop the answer, or name the key.
 
-        Esc never ends the chat. It cancels an edit. Esc on the list of
+        Esc never ends the chat. It cancels an edit. While an answer runs, it
+        stops the answer. Under vim, Esc of the insert mode goes to the normal
+        mode first, and the next Esc stops. Esc on the list of
         sources or the filters gives the focus back to the question, in
-        the normal mode under vim. Under vim, Esc of the insert mode goes
-        to the normal mode. When Esc has nothing else to do, a notice
+        the normal mode under vim. When Esc has nothing else to do, a notice
         names the key that quits. While another place opens, Esc stops
         that wait and does nothing else.
         """
@@ -1372,6 +1420,9 @@ class ChatApp(Framed[Switch | None]):
         edited = self.editing
         if edited:
             self.action_cancel_edit()
+        elif self._stops_on_escape():
+            self.stop_answer()
+            return
         away = self.away_from_the_field()
         if self.modes.vim and (away or not self.modes.normal):
             self.action_normal()
@@ -1439,7 +1490,7 @@ class ChatApp(Framed[Switch | None]):
                 self.show_status()
             self._start_reply(
                 line,
-                lambda write, step: conversation.edit(line, write, step),
+                lambda write, step, stop: conversation.edit(line, write, step, stop),
                 turn=standing(conversation.chat),
             )
         elif line == "/new":
@@ -1468,7 +1519,8 @@ class ChatApp(Framed[Switch | None]):
             )
         else:
             self._start_reply(
-                line, lambda write, step: conversation.reply(line, write, step)
+                line,
+                lambda write, step, stop: conversation.reply(line, write, step, stop),
             )
 
     def change_place(self, word: str, value: str) -> bool:
@@ -1614,28 +1666,36 @@ class ChatApp(Framed[Switch | None]):
         if self.settle():
             stays = f"The chat stays on {plain_line(self.place.name)}."
             self.notify(stays, markup=False)
-        self.answering = True
+        stop = self.conversation.begin(asked, turn)
+        this = RunningReply(stop)
+        self._reply_run = this
+        self._answers(True)
         if not self._title and not asked.startswith("/"):
             self._title = asked
             self.show_status()
-        self.run_worker(self._reply(asked, run, turn), group="reply")
+        self.run_worker(self._reply(asked, run, turn, this), group="reply")
 
-    async def _reply(self, asked: str, run: Callable[..., Any], turn: str) -> None:
+    async def _reply(
+        self, asked: str, run: Callable[..., Any], turn: str, this: RunningReply
+    ) -> None:
         """Show *asked*, run the reply on the thread, and show it as it comes."""
         try:
-            await self._show_reply(asked, run, turn)
+            await self._show_reply(asked, run, turn, this)
         finally:
-            self.answering = False
+            # After a stop, the next question can be the one that runs.
+            if self._reply_run is this:
+                self._answers(False)
 
     async def _show_reply(
-        self, asked: str, run: Callable[..., Any], turn: str = NEW
+        self, asked: str, run: Callable[..., Any], turn: str, this: RunningReply
     ) -> None:
         """Show the reply that *run* writes, and keep the view as the chat is.
 
         Every reply that the chat holds in its last turn, a ``/more`` and
         a failed reply too, goes when a reply takes the place of that turn.
+        The blocks of a stopped reply stay, above the text that says so.
         """
-        messages = self.query_one("#messages", VerticalScroll)
+        messages = self.query_one("#messages", Replies)
         question = said("you", verbatim(asked, "question"))
         await self._turns().mount(question)
         log = StepLog()
@@ -1643,15 +1703,27 @@ class ChatApp(Framed[Switch | None]):
         shown_reply = said("ish", reply)
         await self._turns().mount(shown_reply)
         # A question goes to the end, which also takes the anchor again.
-        messages.scroll_end(animate=False)
+        messages.show_end()
         # The steps show, and their clock moves, until the first block.
         stepping = self.set_interval(
             STEP_LOG_SECONDS, lambda: reply.update(log.markdown())
         )
+        blocks = ""
 
         async def shown(text: str) -> None:
+            nonlocal blocks
+            # The thread wrote this before the stop, and the window reads it
+            # after.
+            if this.stop.stopped:
+                return
             stepping.stop()
+            blocks = text
+            await update(text)
+
+        async def update(text: str) -> None:
+            hold = messages.hold()
             await reply.update(text)
+            messages.show_reply(question, hold)
 
         def show(text: str) -> None:
             self.call_from_thread(shown, text)
@@ -1663,18 +1735,20 @@ class ChatApp(Framed[Switch | None]):
         parts: list[Widget] = [question, shown_reply]
         try:
             try:
-                answered = await self._asker.submit(loop, run, show, step)
+                answered = await this.result(
+                    self._asker.submit(loop, run, show, step, this.stop)
+                )
             finally:
                 stepping.stop()
         except Exception as exc:
-            await reply.update(failed_text(exc))
-            if turn in (REPLACE, SAME):
-                self._last_shown.extend(parts)
-            elif turn == AGAIN:
-                self._failed_shown.extend(parts)
-            else:
-                self._failed_shown = parts
+            await update(failed_text(exc))
+            self._keep_shown(parts, turn)
             return
+        if this.said:
+            await update(stopped_text(blocks, this.said))
+            self._keep_shown(parts, turn)
+            return
+        hold = messages.hold()
         if answered.searched and answered.searched != (asked,):
             searched = verbatim(
                 f"Searched for: {' | '.join(answered.searched)}", "question aside"
@@ -1706,6 +1780,16 @@ class ChatApp(Framed[Switch | None]):
             (chunk.path for chunk in answered.cited), self.session.credit_of
         )
         reply.rows = self._list_sources(asked, answered.cited, credits)
+        messages.show_reply(question, hold)
+
+    def _keep_shown(self, parts: list[Widget], turn: str) -> None:
+        """Keep *parts* of a reply that gave no answer until another replaces them."""
+        if turn in (REPLACE, SAME):
+            self._last_shown.extend(parts)
+        elif turn == AGAIN:
+            self._failed_shown.extend(parts)
+        else:
+            self._failed_shown = parts
 
     async def _drop_last(self) -> None:
         """Remove each reply of the turn that a reply took the place of.
@@ -2032,10 +2116,10 @@ class ChatApp(Framed[Switch | None]):
         """Scroll to the end of the chat, which follows a reply again."""
         self.query_one("#messages", VerticalScroll).scroll_end(animate=False)
 
-    def action_page(self, direction: int) -> None:
-        """Scroll the chat half its height."""
+    def action_page(self, direction: int, share: int = 2) -> None:
+        """Scroll the chat by one *share* of its height: half of it, or all."""
         messages = self.query_one("#messages", VerticalScroll)
-        self.action_move(direction * max(1, messages.size.height // 2))
+        self.action_move(direction * max(1, messages.size.height // share))
 
     def action_aside(self, step: int) -> None:
         """Mark the source *step* sources on, past the questions of the list."""

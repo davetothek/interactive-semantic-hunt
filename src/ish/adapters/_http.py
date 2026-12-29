@@ -9,6 +9,7 @@ The HTTP client costs 20 ms to import, which a search never pays, so the
 imports run inside the call.
 """
 
+import contextlib
 import functools
 import io
 import socket
@@ -16,6 +17,8 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+
+from ish.domain.stop import Stop
 
 
 class HttpFailure(Exception):
@@ -132,14 +135,54 @@ def _timed_response(sock: socket.socket, *args: Any, **named: Any) -> Any:
     return response
 
 
-def set_up(connection: Any) -> None:
+class Sockets:
+    """The sockets of one request, which another thread can end.
+
+    A socket belongs to the connection that made it, which closes it, and
+    the TLS of https takes it over. So hold a copy of each. A shutdown of
+    the copy ends the connection itself, also while it waits for a reply.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: list[socket.socket] = []
+        self._ended = False
+
+    def take(self, sock: socket.socket) -> None:
+        """Hold *sock*, which connects next. Raise OSError after ``end()``."""
+        with self._lock:
+            if self._ended:
+                raise ConnectionAbortedError("The request ended before it connected.")
+            self._held.append(sock.dup())
+
+    def end(self) -> None:
+        """End each connection, and let the request open no other."""
+        with self._lock:
+            self._ended = True
+            for each in self._held:
+                # The server can be first, and a socket can still connect.
+                with contextlib.suppress(OSError):
+                    each.shutdown(socket.SHUT_RDWR)
+
+    def close(self) -> None:
+        """Close each copy, after the request."""
+        with self._lock:
+            for each in self._held:
+                each.close()
+            self._held.clear()
+
+
+def set_up(connection: Any, sockets: Sockets | None = None) -> None:
     """Make *connection*, of http.client, connect and read as each one of ish does.
 
     Connect through the addresses that the process remembers. The TLS of
     https still names the host, so its certificate is checked. Read each
-    answer to a deadline.
+    answer to a deadline. With *sockets*, hold each socket there.
     """
-    connection._create_connection = ADDRESSES.connect
+    connect: Any = ADDRESSES.connect
+    if sockets is not None:
+        connect = functools.partial(connect, take=sockets.take)
+    connection._create_connection = connect
     connection.response_class = _timed_response
 
 
@@ -214,13 +257,35 @@ def post_json(
     *,
     timeout: float,
     headers: dict[str, str] | None = None,
+    stop: Stop | None = None,
 ) -> dict:
     """Post *payload* as JSON to *url* and return the decoded reply.
 
     The head of the reply gets *timeout* seconds in all, and so does its
     body. Raise ``Timeout``, ``Refused``, ``Unreachable``, or ``NotJson``.
     Each that stands for another error carries it as its cause.
+
+    A person ends the request through *stop*. That closes its connection,
+    also while the service works on the reply, and raises ``Stopped``.
     """
+    if stop is None:
+        return _posted(url, payload, timeout, headers or {}, None)
+    sockets = Sockets()
+    try:
+        with stop.ends(sockets.end):
+            return _posted(url, payload, timeout, headers or {}, sockets)
+    finally:
+        sockets.close()
+
+
+def _posted(
+    url: str,
+    payload: object,
+    timeout: float,
+    headers: dict[str, str],
+    sockets: Sockets | None,
+) -> dict:
+    """Send the request of ``post_json()``, with each socket held in *sockets*."""
     import http.client
     import json
     import urllib.error
@@ -229,10 +294,11 @@ def post_json(
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **(headers or {})},
+        headers={"Content-Type": "application/json", **headers},
     )
+    more = {} if sockets is None else {"sockets": sockets}
     try:
-        with open_request(request, timeout) as response:
+        with open_request(request, timeout, **more) as response:
             body = read_within(response, MAX_REPLY_BYTES, timeout)
     except TimeoutError as exc:
         raise Timeout(str(exc)) from exc
@@ -281,11 +347,14 @@ class Addresses:
         address: tuple[str, int],
         timeout: object = None,
         source_address: tuple[str, int] | None = None,
+        *,
+        take: Callable[[socket.socket], None] | None = None,
         **_more: Any,
     ) -> socket.socket:
         """Return a socket connected to *address*, as ``socket.create_connection``.
 
-        Raise ``OSError`` when no address of the host takes a connection.
+        Give each socket to *take* before it connects. Raise ``OSError``
+        when no address of the host takes a connection.
         """
         host, port = address
         key = (host, int(port))
@@ -305,6 +374,8 @@ class Addresses:
                     sock.settimeout(timeout)
                 if source_address is not None:
                     sock.bind(source_address)
+                if take is not None:
+                    take(sock)
                 sock.connect(place)
             except OSError as exc:
                 sock.close()
@@ -320,20 +391,23 @@ ADDRESSES = Addresses()
 """The addresses every request of this process shares."""
 
 
-def _handlers() -> list[Any]:
-    """Return the handlers of http and https that use ``set_up()``."""
+def _handlers(sockets: Sockets | None = None) -> list[Any]:
+    """Return the handlers of http and https that use ``set_up()``.
+
+    With *sockets*, each connection holds its socket there.
+    """
     import http.client
     import urllib.request
 
     class _Plain(http.client.HTTPConnection):
         def __init__(self, *args: Any, **named: Any) -> None:
             super().__init__(*args, **named)
-            set_up(self)
+            set_up(self, sockets)
 
     class _Secure(http.client.HTTPSConnection):
         def __init__(self, *args: Any, **named: Any) -> None:
             super().__init__(*args, **named)
-            set_up(self)
+            set_up(self, sockets)
 
     class _OpenPlain(urllib.request.HTTPHandler):
         def http_open(self, req):
@@ -359,15 +433,23 @@ def _opener() -> Any:
     return urllib.request.build_opener(*_handlers())
 
 
-def open_request(request: Any, timeout: float) -> Any:
+def open_request(
+    request: Any, timeout: float, *, sockets: Sockets | None = None
+) -> Any:
     """Open *request* and return the response, as ``urlopen()`` of urllib.
 
     Follow a redirect, and use the proxy of the environment. Send a
     token or a password that only one address may get through
     ``open_without_redirects()``. Both give the head of the answer
-    *timeout* in all, and raise the same errors.
+    *timeout* in all, and raise the same errors. With *sockets*, hold
+    there each socket that the request opens, so another thread can end it.
     """
-    return _opener().open(request, timeout=timeout)
+    if sockets is None:
+        return _opener().open(request, timeout=timeout)
+    import urllib.request
+
+    opener = urllib.request.build_opener(*_handlers(sockets))
+    return opener.open(request, timeout=timeout)
 
 
 def open_without_redirects(request: Any, timeout: float) -> Any:

@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from ish.application.glossary import Glossary, acronyms
 from ish.application.grounding import (
@@ -35,6 +36,7 @@ from ish.application.ports.language_model import (
 from ish.application.preview import read_lines
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stop import Stop
 
 log = logging.getLogger(__name__)
 
@@ -365,6 +367,7 @@ class AnswerQuestion:
         numbers: SourceNumbers | None = None,
         prefetch: Callable[[Sequence[Chunk]], None] | None = None,
         pinned: Sequence[Chunk] = (),
+        stop: Stop | None = None,
     ) -> None:
         """Answer from what *search* returns, written by *model*.
 
@@ -431,6 +434,9 @@ class AnswerQuestion:
 
         Read each chunk of *pinned* first, whatever the search finds and
         the rerank model chooses, while the budget holds it.
+
+        Give *stop* to each call of a model, so a person can end the one
+        that runs. ``answer()`` then raises ``Stopped``.
         """
         self._search = search
         self._pinned = tuple(pinned)
@@ -444,7 +450,14 @@ class AnswerQuestion:
         self._searches_a_turn = searches_a_turn
         self._preview_chars = preview_chars
         self._check_context_chars = check_context_chars
-        self._said = {"conversation": conversation} if conversation else {}
+        self._stop = stop
+        # What a call gets only when it is given, so a model that takes no such
+        # argument still answers a caller that has none.
+        self._stopping: dict[str, Any] = {"stop": stop} if stop is not None else {}
+        self._said: dict[str, Any] = {
+            **({"conversation": conversation} if conversation else {}),
+            **self._stopping,
+        }
         self._numbers = numbers
         self._turns = turns
         self._on_step = on_step
@@ -664,7 +677,13 @@ class AnswerQuestion:
         by_id |= {ref: text for ref, (_chunk, text) in self._refs.items()}
         self._on_step(AnswerStep(CHECKING, model=judge.model_name))
         return self._timed(
-            CHECKING, review, reply, by_id, judge, self._check_context_chars
+            CHECKING,
+            review,
+            reply,
+            by_id,
+            judge,
+            self._check_context_chars,
+            self._stop,
         )
 
     def _named(
@@ -919,7 +938,12 @@ class AnswerQuestion:
             AnswerStep(CHOOSING, count=len(previews), model=self._reranker.model_name)
         )
         selection = self._timed(
-            CHOOSING, self._reranker.select, question, previews, self._pick
+            CHOOSING,
+            self._reranker.select,
+            question,
+            previews,
+            self._pick,
+            **self._stopping,
         )
         chosen = [by_id[i] for i in selection.ids if i in by_id]
         self._rerank_cost = selection.cost_usd

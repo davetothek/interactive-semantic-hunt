@@ -1,11 +1,13 @@
 """Test the one thread that runs the calls of the TUI and the GUI in turn."""
 
 import asyncio
+import gc
 import threading
 
 import pytest
 
-from ish.interfaces.worker import DaemonWorker, in_thread
+from ish.domain.stop import Stop, Stopped
+from ish.interfaces.worker import DaemonWorker, RunningReply, in_thread
 
 
 class TestALoopThatClosed:
@@ -117,3 +119,48 @@ class TestJoin:
             await waiting
 
         asyncio.run(go())
+
+
+class TestRunningReply:
+    """A window waited for the thread, so a stop freed nothing."""
+
+    def test_the_reply_of_the_thread_comes_first(self) -> None:
+        async def body() -> None:
+            running = RunningReply(Stop())
+            reply = asyncio.get_running_loop().create_future()
+            reply.set_result("the answer")
+            assert await running.result(reply) == "the answer"
+            assert running.said == ""
+
+        asyncio.run(body())
+
+    def test_an_error_of_the_thread_reaches_the_window(self) -> None:
+        async def body() -> None:
+            reply = asyncio.get_running_loop().create_future()
+            reply.set_exception(OSError("no model"))
+            with pytest.raises(OSError, match="no model"):
+                await RunningReply(Stop()).result(reply)
+
+        asyncio.run(body())
+
+    def test_a_stop_ends_the_wait_before_the_thread_ends(self) -> None:
+        async def body() -> list[dict]:
+            loop = asyncio.get_running_loop()
+            unread: list[dict] = []
+            loop.set_exception_handler(lambda _loop, about: unread.append(about))
+            running = RunningReply(Stop())
+            reply = loop.create_future()
+            waits = asyncio.ensure_future(running.result(reply))
+            await asyncio.sleep(0)
+            running.end("Stopped.")
+            assert await waits is None
+            assert running.said == "Stopped."
+            assert not reply.done()
+            # The thread ends its call later, with an error that nobody reads.
+            reply.set_exception(Stopped())
+            await asyncio.sleep(0)
+            del reply, waits
+            gc.collect()
+            return unread
+
+        assert asyncio.run(body()) == []

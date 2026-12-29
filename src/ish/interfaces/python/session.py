@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from ish.application.files import Files
 from ish.application.freshness import REFRESHING, Freshness, not_refreshed
 from ish.domain.chunk import Chunk
+from ish.domain.stop import Stop
 from ish.settings import Settings
 
 if TYPE_CHECKING:
@@ -175,8 +176,11 @@ class Session(Protocol):
         """Return the models a chat may answer with, the one of the settings first."""
         ...
 
-    def query_for(self, question: str, history: str) -> str:
-        """Return one search query for *question* of a chat, given its *history*."""
+    def query_for(self, question: str, history: str, stop: Stop | None = None) -> str:
+        """Return one search query for *question* of a chat, given its *history*.
+
+        *stop* is the handle of a person, which ends the call of the model.
+        """
         ...
 
     def title(self, turn: "Turn") -> str:
