@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.33.0 - 2026-12-29
+
 ### Added
 
 - The embedding models `embeddinggemma` and `embeddinggemma-2` get the task labels that
