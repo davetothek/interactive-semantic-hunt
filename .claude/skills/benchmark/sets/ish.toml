@@ -1,0 +1,714 @@
+# Questions over this repository at release 0.31.0.
+# Each was written from the source alone, with no search result in view.
+# `name` is the last part of the symbol, with a dot between its parts.
+
+[[query]]
+text = "warn when the server token is too short to be safe"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/authenticator/token.py", name = "StaticToken.__init__" },
+  { path = "src/ish/adapters/authenticator/token.py", name = "StaticToken" },
+]
+
+[[query]]
+text = "clean up temp files left by a daemon that got killed mid write"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/channel/_parts.py", name = "part_of" },
+]
+
+[[query]]
+text = "error when the remote server is too old to support a filter"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/chunk_source/_client.py", name = "RemoteClient.require" },
+  { path = "src/ish/adapters/chunk_source/mcp.py", name = "McpChunkSource._check" },
+]
+
+[[query]]
+text = "why does it refuse to load an embedding model folder from the current directory"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/embedder/sentence_transformer.py", name = "_name_to_load" },
+  { path = "src/ish/adapters/embedder/sentence_transformer.py", name = "_folder_of_a_tree" },
+]
+
+[[query]]
+text = "adapt the number of files per git fetch to how big the last ones were"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/file_source/git/source.py", name = "GitSource._measure" },
+]
+
+[[query]]
+text = "give up on an indexer process that has gone silent"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/indexer/process.py", name = "_Child.event" },
+  { path = "src/ish/application/ports/indexer.py", name = "IndexerFailed.hung" },
+  { path = "src/ish/application/ports/indexer.py", name = "longest_silence" },
+]
+
+[[query]]
+text = "treat the same server url with a trailing slash or capital letters as one saved login"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/_logins.py", name = "key_of" },
+]
+
+[[query]]
+text = "parse lines=5..10 on an asciidoc include"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/parser/asciidoc/_includes.py", name = "_ranges" },
+  { path = "src/ish/adapters/parser/asciidoc/_includes.py", name = "_selection" },
+]
+
+[[query]]
+text = "word style based on Heading 1, how is its level worked out"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/parser/docx.py", name = "_heading_levels" },
+]
+
+[[query]]
+text = "docling finds false headings, keep only those that match the pdf bookmarks"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/parser/pdf/_docling.py", name = "_by_outline" },
+  { path = "src/ish/adapters/parser/pdf/_docling.py", name = "blocks_from" },
+]
+
+[[query]]
+text = "make sure an edited custom parser is reloaded and not run from stale bytecode"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/parser/_plugins.py", name = "_forget" },
+  { path = "src/ish/adapters/parser/_plugins.py", name = "_FromSource" },
+  { path = "src/ish/adapters/parser/_plugins.py", name = "_FromSource.get_code" },
+  { path = "src/ish/adapters/parser/_plugins.py", name = "_read" },
+]
+
+[[query]]
+text = "what name does an always_ff block get when it has no label"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/parser/systemverilog.py", name = "_name" },
+]
+
+[[query]]
+text = "which environment variables does the background daemon inherit"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/starter/_environment.py", name = "passed_on" },
+  { path = "src/ish/adapters/starter/_environment.py", name = "PASSED_ON" },
+  { path = "src/ish/adapters/starter/_environment.py" },
+]
+
+[[query]]
+text = "file exists in two worktrees, only show it once in the results"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/vector_store/federated.py", name = "_same_chunk" },
+  { path = "src/ish/adapters/vector_store/federated.py", name = "FederatedReader.search" },
+]
+
+[[query]]
+text = "keep the embeddings when the database schema changes so we don't have to embed again"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/vector_store/sqlite/store.py", name = "SqliteVectorStore._set_vectors_aside" },
+  { path = "src/ish/adapters/vector_store/sqlite/store.py", name = "SqliteVectorStore._restore_vectors" },
+  { path = "src/ish/adapters/vector_store/sqlite/store.py", name = "SqliteVectorStore._make_tables" },
+]
+
+[[query]]
+text = "where are identical passages from different files dropped before answering"
+category = "behavior"
+answers = [
+  { path = "src/ish/application/answer.py", name = "AnswerQuestion._distinct" },
+]
+
+[[query]]
+text = "refuse a huge file before reading it into memory"
+category = "behavior"
+answers = [
+  { path = "src/ish/application/files.py", name = "read_all" },
+  { path = "src/ish/application/files.py", name = "FileTooLarge" },
+  { path = "src/ish/application/files.py", name = "Files.read_bytes" },
+]
+
+[[query]]
+text = "check that the letters of an abbreviation really match the words in front of it"
+category = "behavior"
+answers = [
+  { path = "src/ish/application/glossary.py", name = "long_form" },
+  { path = "src/ish/application/glossary.py", name = "definitions" },
+]
+
+[[query]]
+text = "add a folder to the list of trees the daemon keeps up to date"
+category = "behavior"
+answers = [
+  { path = "src/ish/adapters/watch_list/config_file.py", name = "ConfigFileList.add" },
+  { path = "src/ish/adapters/watch_list/config_file.py", name = "ConfigFileList" },
+  { path = "src/ish/application/ports/watch_list.py", name = "WatchList.add" },
+  { path = "src/ish/application/ports/watch_list.py", name = "WatchList" },
+  { path = "src/ish/interfaces/cli/watch.py", name = "_watch" },
+  { path = "src/ish/interfaces/gui/daemon.py", name = "DaemonCard.change_watched" },
+]
+
+[[query]]
+text = "how long to wait before retrying an index that another process is busy writing"
+category = "behavior"
+answers = [
+  { path = "src/ish/application/refresh.py", name = "next_look" },
+]
+
+[[query]]
+text = "strip user and password from a url before it ends up in a log message"
+category = "behavior"
+answers = [
+  { path = "src/ish/domain/address.py", name = "shown_url" },
+  { path = "src/ish/domain/address.py", name = "words_of" },
+  { path = "src/ish/domain/address.py", name = "_open_part" },
+  { path = "src/ish/domain/address.py", name = "credit_text" },
+]
+
+[[query]]
+text = "compare two version numbers, ignore prereleases"
+category = "behavior"
+answers = [
+  { path = "src/ish/domain/release.py", name = "newer" },
+]
+
+[[query]]
+text = "is_name"
+category = "name"
+answers = [
+  { path = "src/ish/adapters/file_source/_names.py", name = "is_name" },
+]
+
+[[query]]
+text = "Launchd.restart"
+category = "name"
+answers = [
+  { path = "src/ish/adapters/service_manager/launchd.py", name = "Launchd.restart" },
+]
+
+[[query]]
+text = "MatrixFile.save"
+category = "name"
+answers = [
+  { path = "src/ish/adapters/vector_store/sqlite/_matrix.py", name = "MatrixFile.save" },
+]
+
+[[query]]
+text = "_joined"
+category = "name"
+answers = [
+  { path = "src/ish/adapters/parser/_plugins.py", name = "_joined" },
+  { path = "src/ish/adapters/vector_store/sqlite/store.py", name = "SqliteVectorStore._joined" },
+  { path = "src/ish/interfaces/format.py", name = "_joined" },
+]
+
+[[query]]
+text = "served"
+category = "name"
+answers = [
+  { path = "src/ish/application/files.py", name = "served" },
+]
+
+[[query]]
+text = "as_typed"
+category = "name"
+answers = [
+  { path = "src/ish/application/languages.py", name = "as_typed" },
+]
+
+[[query]]
+text = "ChatStore"
+category = "name"
+answers = [
+  { path = "src/ish/application/ports/chat_store.py", name = "ChatStore" },
+]
+
+[[query]]
+text = "IndexCatalog.holds_below"
+category = "name"
+answers = [
+  { path = "src/ish/application/ports/index_catalog.py", name = "IndexCatalog.holds_below" },
+  { path = "src/ish/adapters/vector_store/_catalog.py", name = "IndexCatalog.holds_below" },
+]
+
+[[query]]
+text = "what does FileUri put after the # for a pdf that has no page"
+category = "mixed"
+answers = [
+  { path = "src/ish/adapters/link/file_uri.py", name = "fragment" },
+  { path = "src/ish/adapters/link/file_uri.py", name = "FileUri" },
+  { path = "src/ish/adapters/link/file_uri.py", name = "FileUri.link" },
+]
+
+[[query]]
+text = "how many extra chunks does with_hidden add for each type"
+category = "mixed"
+answers = [
+  { path = "src/ish/application/candidates.py", name = "with_hidden" },
+]
+
+[[query]]
+text = "which meaning does Glossary.lookup pick when an acronym stands for two things"
+category = "mixed"
+answers = [
+  { path = "src/ish/application/glossary.py", name = "Glossary.lookup" },
+]
+
+[[query]]
+text = "does read_sources get all the files from the server in one go"
+category = "mixed"
+answers = [
+  { path = "src/ish/application/sources.py", name = "read_sources" },
+]
+
+[[query]]
+text = "test that llama.cpp doesn't download a model only the repo config asks for"
+category = "test"
+answers = [
+  { path = "tests/unit/adapters/embedder/test_llama_cpp.py", name = "TestLlamaCppEmbedder.test_a_model_of_a_tree_is_not_downloaded" },
+]
+
+[[query]]
+text = "how is it tested that typing verilog or sv selects the same parser"
+category = "test"
+answers = [
+  { path = "tests/unit/adapters/parser/test_registry.py", name = "TestSpellings.test_one_parser_owns_verilog_and_systemverilog" },
+  { path = "tests/unit/adapters/parser/test_registry.py", name = "TestSpellings" },
+]
+
+[[query]]
+text = "test that a new index can only be read by its owner"
+category = "test"
+answers = [
+  { path = "tests/unit/adapters/vector_store/sqlite/test_modes.py", name = "TestANewIndexIsForTheUserAlone.test_each_file_and_the_directory" },
+  { path = "tests/unit/adapters/vector_store/sqlite/test_modes.py", name = "TestANewIndexIsForTheUserAlone" },
+]
+
+[[query]]
+text = "test ctrl+c while waiting for the daemon says it keeps running"
+category = "test"
+answers = [
+  { path = "tests/unit/application/test_following.py", name = "test_an_interrupt_says_that_the_daemon_goes_on" },
+  { path = "tests/unit/interfaces/python/test_index_by_daemon.py", name = "test_a_stop_says_that_the_daemon_goes_on" },
+  { path = "tests/integration/test_index_by_daemon.py", name = "test_a_stop_of_the_program_leaves_the_run_alone" },
+]
+
+[[query]]
+text = "test that something which can only read is not accepted as a full vector store"
+category = "test"
+answers = [
+  { path = "tests/unit/application/test_vector_store_port.py", name = "TestVectorStoreProtocol.test_a_reader_alone_is_not_a_store" },
+  { path = "tests/unit/adapters/vector_store/test_federated_vector_store.py", name = "TestPortCompliance.test_cannot_be_written" },
+]
+
+[[query]]
+text = "how do I hook this up to claude code"
+category = "doc"
+answers = [
+  { path = "docs/clients.md", name = "Use from an agent" },
+  { path = "docs/usage.md", name = "Set up what works beside ish" },
+]
+
+[[query]]
+text = "stop register maps from filling up the top of my search results"
+category = "doc"
+answers = [
+  { path = "docs/configuration.md", name = "Hidden types" },
+  { path = "docs/configuration.md", name = "Leave tables out, and let the model grep them" },
+  { path = "docs/configuration.md", name = "Keep generated code out" },
+]
+
+[[query]]
+text = "open results in sublime instead of the default editor"
+category = "doc"
+answers = [
+  { path = "docs/configuration.md", name = "Choose the program that opens a source" },
+  { path = "docs/usage.md", name = "Open the window" },
+]
+
+[[query]]
+text = "how fast is a query and where does the time go"
+category = "doc"
+answers = [
+  { path = "docs/how-it-works.md", name = "Latency budget" },
+]
+
+[[query]]
+text = "can it double check that the sources really say what the answer claims"
+category = "doc"
+answers = [
+  { path = "docs/usage.md", name = "Check each claim" },
+]
+
+[[query]]
+text = "use the gui on a remote machine over ssh"
+category = "doc"
+answers = [
+  { path = "docs/usage.md", name = "The window in a browser" },
+]
+
+[[query]]
+text = "estimate how much time is left while embedding"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/busy.py", name = "Pacer.describe" },
+  { path = "src/ish/interfaces/busy.py", name = "Pacer" },
+  { path = "src/ish/interfaces/busy.py", name = "_left" },
+]
+
+[[query]]
+text = "where does --version also mention that a newer release is out"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/cli/args.py", name = "_VersionAction.__call__" },
+  { path = "src/ish/interfaces/cli/args.py", name = "_VersionAction" },
+  { path = "src/ish/interfaces/cli/args.py", name = "_kept_update" },
+]
+
+[[query]]
+text = "hitting ctrl-c in a command gives a short message and not a stack trace"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/cli/__init__.py", name = "stoppable" },
+]
+
+[[query]]
+text = "type and label from the config should become filters the user can clear inside the chat"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/cli/opening.py", name = "for_chat_of_a_tree" },
+]
+
+[[query]]
+text = "setup wizard prints numbered options and keeps asking until the number is valid"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/cli/setup.py", name = "run_step" },
+]
+
+[[query]]
+text = "tell the user a parent folder is already on the watch list"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/cli/watch.py", name = "_watch" },
+]
+
+[[query]]
+text = "save a file from the server to a local temp file only I can read, so my editor can open it"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/copies.py", name = "copy_of" },
+  { path = "src/ish/interfaces/copies.py", name = "opening" },
+]
+
+[[query]]
+text = "daemon refuses relative paths or .. in the list of trees it gets"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/daemon/tools.py", name = "_trees" },
+]
+
+[[query]]
+text = "decide between pip, pipx and uv when adding an optional dependency"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/extras.py", name = "plan" },
+]
+
+[[query]]
+text = "vim text object for what is between parentheses or braces, like di( or ca{"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/_editing/objects.py", name = "_brackets" },
+  { path = "src/ish/interfaces/_editing/objects.py", name = "_inside" },
+]
+
+[[query]]
+text = "ask once whether to put the app in the start menu"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/gui/app.py", name = "Window.offer_launcher" },
+]
+
+[[query]]
+text = "native directory chooser dialog in the desktop window"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/gui/app.py", name = "_system_folder" },
+]
+
+[[query]]
+text = "switch in the window that makes the daemon start when I log in"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/gui/daemon.py", name = "DaemonCard.at_login" },
+  { path = "src/ish/interfaces/gui/daemon.py", name = "DaemonCard" },
+  { path = "src/ish/interfaces/gui/daemon.py", name = "DaemonCard.build" },
+]
+
+[[query]]
+text = "browser shortcut must not trigger when someone types { with AltGr"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/gui/home.py", name = "key_script" },
+]
+
+[[query]]
+text = "which status text and color the window shows for an index: up to date, refreshing, failed, missing"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/gui/pill.py", name = "pill_of" },
+  { path = "src/ish/interfaces/gui/pill.py", name = "Pill" },
+]
+
+[[query]]
+text = "find out if the linux desktop is set to dark"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/gui/theme.py", name = "desktop_prefers_dark" },
+]
+
+[[query]]
+text = "keep stray prints from libraries out of the indexer's message pipe"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/indexer.py", name = "_own_streams" },
+]
+
+[[query]]
+text = "check whether zsh really looks in the folder where the completion was installed"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/install.py", name = "Completion.reads" },
+  { path = "src/ish/interfaces/install.py", name = "Completion.state" },
+]
+
+[[query]]
+text = "log lines show time since start instead of the clock"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/log.py", name = "_DeltaFormatter" },
+  { path = "src/ish/interfaces/log.py", name = "_DeltaFormatter._prefix" },
+]
+
+[[query]]
+text = "http client that dribbles its request a byte at a time gets cut off"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/mcp/transport.py", name = "_Incoming" },
+  { path = "src/ish/interfaces/mcp/transport.py", name = "_Incoming.readinto" },
+]
+
+[[query]]
+text = "numpy spins up a thread per core and wastes cpu, where do we limit that"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/threads.py", name = "cap_blas_threads" },
+  { path = "src/ish/interfaces/threads.py" },
+]
+
+[[query]]
+text = "fast typing while a popup in the terminal closes loses keys"
+category = "behavior"
+answers = [
+  { path = "src/ish/interfaces/tui/screens.py", name = "ClosingScreen" },
+  { path = "src/ish/interfaces/tui/screens.py", name = "ClosingScreen.on_key" },
+]
+
+[[query]]
+text = "Modes.press"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/tui/keymap.py", name = "Modes.press" },
+]
+
+[[query]]
+text = "Ish.forget_own"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/python/api.py", name = "Ish.forget_own" },
+]
+
+[[query]]
+text = "InMemory"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/mcp/in_memory.py", name = "InMemory" },
+  { path = "tests/unit/adapters/watch_list/test_config_file.py", name = "InMemory" },
+]
+
+[[query]]
+text = "is_outdated"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/gui/pill.py", name = "is_outdated" },
+]
+
+[[query]]
+text = "Choice"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/setup.py", name = "Choice" },
+  { path = "src/ish/interfaces/tui/screens.py", name = "Choice" },
+]
+
+[[query]]
+text = "_unwatch"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/cli/watch.py", name = "_unwatch" },
+  { path = "src/ish/interfaces/daemon/tools.py", name = "ControlTools._unwatch" },
+]
+
+[[query]]
+text = "status_lines"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/cli/daemon.py", name = "status_lines" },
+  { path = "src/ish/interfaces/cli/install.py", name = "status_lines" },
+]
+
+[[query]]
+text = "code_html"
+category = "name"
+answers = [
+  { path = "src/ish/interfaces/gui/app.py", name = "code_html" },
+  { path = "src/ish/interfaces/gui/app.py", name = "Window.code_html" },
+  { path = "src/ish/interfaces/gui/home.py", name = "Home.code_html" },
+]
+
+[[query]]
+text = "why does InProcess._warm swallow every exception"
+category = "mixed"
+answers = [
+  { path = "src/ish/interfaces/indexer.py", name = "InProcess._warm" },
+]
+
+[[query]]
+text = "what does StepLog print while the model has not answered yet"
+category = "mixed"
+answers = [
+  { path = "src/ish/interfaces/busy.py", name = "StepLog" },
+  { path = "src/ish/interfaces/busy.py", name = "StepLog.markdown" },
+]
+
+[[query]]
+text = "which files does whole_file refuse to return"
+category = "mixed"
+answers = [
+  { path = "src/ish/interfaces/python/api.py", name = "Ish.whole_file" },
+]
+
+[[query]]
+text = "is with_beam what makes the terminal cursor thin in insert mode"
+category = "mixed"
+answers = [
+  { path = "src/ish/interfaces/tui/cursor.py", name = "with_beam" },
+  { path = "src/ish/interfaces/tui/cursor.py", name = "BeamDriver" },
+  { path = "src/ish/interfaces/tui/cursor.py", name = "BeamDriver._with_cursor" },
+]
+
+[[query]]
+text = "test that ctrl-c while the answer is being written keeps the chat open"
+category = "test"
+answers = [
+  { path = "tests/unit/interfaces/cli/test_chat.py", name = "TestFailures.test_ctrl_c_during_a_reply_stops_it_and_the_chat_goes_on" },
+  { path = "tests/unit/interfaces/cli/test_chat.py", name = "TestFailures" },
+]
+
+[[query]]
+text = "how do we test that a hanging daemon is not asked again on every status call"
+category = "test"
+answers = [
+  { path = "tests/unit/interfaces/mcp/test_mcp_daemon.py", name = "TestAPoll.test_a_daemon_that_hangs_is_asked_once_a_minute" },
+  { path = "tests/unit/interfaces/mcp/test_mcp_daemon.py", name = "TestAPoll" },
+]
+
+[[query]]
+text = "test that doctor hides the password in the ollama address"
+category = "test"
+answers = [
+  { path = "tests/unit/interfaces/test_doctor.py", name = "TestEmbedder.test_the_address_of_a_daemon_shows_no_secret" },
+  { path = "tests/unit/interfaces/test_doctor.py", name = "TestEmbedder" },
+]
+
+[[query]]
+text = "tests for an mcp server left running after its editor died"
+category = "test"
+answers = [
+  { path = "tests/unit/interfaces/mcp/test_mcp_stop.py", name = "TestAStoppedServerStopsItsModel.test_a_server_whose_editor_died_stops_its_model" },
+  { path = "tests/unit/interfaces/mcp/test_mcp_stop.py", name = "TestAStoppedServerStopsItsModel" },
+  { path = "tests/unit/test_programs.py", name = "TestParentWatched.test_a_new_parent_ends_the_process" },
+  { path = "tests/unit/test_programs.py", name = "TestParentWatched" },
+  { path = "tests/unit/interfaces/test_processes.py", name = "TestProc.test_a_server_whose_host_ended_is_an_orphan" },
+  { path = "tests/unit/interfaces/test_processes.py", name = "TestProc.test_a_server_adopted_by_the_manager_of_the_user_is_an_orphan" },
+  { path = "tests/unit/interfaces/test_processes.py", name = "TestPs.test_a_server_adopted_by_launchd_is_an_orphan" },
+  { path = "tests/unit/interfaces/test_processes.py", name = "TestProc" },
+  { path = "tests/unit/interfaces/test_doctor.py", name = "TestProcesses.test_a_server_whose_host_is_gone_warns" },
+]
+
+[[query]]
+text = "test that selecting with the mouse over the credit line does not copy the text hidden behind it"
+category = "test"
+answers = [
+  { path = "tests/unit/interfaces/tui/test_credit.py", name = "TestThePreviewOfThePicker.test_a_drag_on_to_the_credit_ends_at_the_line_above_it" },
+  { path = "tests/unit/interfaces/tui/test_credit.py", name = "TestThePreviewOfThePicker.test_a_drag_in_the_credit_copies_no_line_of_the_file" },
+  { path = "tests/unit/interfaces/tui/test_credit.py", name = "TestThePreviewOfThePicker.test_a_drag_from_the_credit_starts_at_the_line_above_it" },
+  { path = "tests/unit/interfaces/tui/test_credit.py", name = "TestThePreviewOfThePicker.test_a_selection_past_the_pane_ends_above_the_credit" },
+  { path = "tests/unit/interfaces/tui/test_credit.py", name = "TestThePreviewOfThePicker" },
+]
+
+[[query]]
+text = "how do I write a question over several lines in neovim"
+category = "doc"
+answers = [
+  { path = "docs/clients.md", name = "A longer question" },
+]
+
+[[query]]
+text = "group several repos under one folder name in the sources config"
+category = "doc"
+answers = [
+  { path = "docs/configuration.md", name = "Folders of sources" },
+]
+
+[[query]]
+text = "search misses a single sentence buried in a long chapter, is there an option for that"
+category = "doc"
+answers = [
+  { path = "docs/configuration.md", name = "Find one sentence of a long section" },
+]
+
+[[query]]
+text = "how much does the keyword match count against the vector score when results are merged"
+category = "doc"
+answers = [
+  { path = "docs/how-it-works.md", name = "Fusion" },
+  { path = "src/ish/application/ranking.py", name = "fuse_rankings" },
+  { path = "src/ish/application/ranking.py", name = "rank" },
+]
+
+[[query]]
+text = "what does exit code 3 mean"
+category = "doc"
+answers = [
+  { path = "docs/usage.md", name = "A tree with no index" },
+]
+
+[[query]]
+text = "start the picker without the preview pane"
+category = "doc"
+answers = [
+  { path = "docs/usage.md", name = "Lay out the picker" },
+  { path = "docs/usage.md", name = "Options" },
+]

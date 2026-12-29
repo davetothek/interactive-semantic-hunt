@@ -47,7 +47,10 @@ path = "adapters/embedder/_prefixes.py"
 [[query]]
 text = "which stored index covers a given path"
 category = "conceptual"
-path = "adapters/vector_store/_catalog.py"
+answers = [
+  { path = "application/stored.py", name = "covering" },
+  { path = "application/stored.py", name = "covered_by" },
+]
 
 [[query]]
 text = "ask git which files are ignored"
@@ -103,14 +106,18 @@ symbol = "PrefixingEmbedder"
 [[query]]
 text = "IndexCatalog"
 category = "identifier"
-path = "adapters/vector_store/_catalog.py"
-symbol = "IndexCatalog"
+answers = [
+  { path = "application/ports/index_catalog.py", name = "IndexCatalog" },
+  { path = "adapters/vector_store/_catalog.py", name = "IndexCatalog" },
+]
 
 [[query]]
 text = "parse_query"
 category = "identifier"
-path = "application/filters.py"
-symbol = "parse_query"
+answers = [
+  { path = "application/filters.py", name = "parse_query" },
+  { path = "adapters/language_model/_grounded.py", name = "parse_query" },
+]
 
 [[query]]
 text = "category_of"

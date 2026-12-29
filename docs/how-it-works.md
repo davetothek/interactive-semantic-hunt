@@ -224,6 +224,42 @@ Query `parse_query`, limit 2:
 
 The exact match moves from third place to first.
 
+### The order of the results
+
+A vector ranks a test above the code that it tests, because the test repeats
+the words of that code. A guide does the same with the code that it
+describes. So the search asks the store for 400 candidates in the order
+above, and then moves each one:
+
+| What | Moves the similarity by |
+|---|---|
+| A test | −0.05, or +0.05 when the query asks for a test |
+| A document | −0.03 |
+| The words of the query in the text of the chunk | 0 to +0.08 |
+| The exact name, when the query is that one name | +0.3 |
+| The exact name, in a longer query | +0.08 |
+
+The index holds no text, so the search reads the 100 best candidates from
+their files, at most 2,000 characters each. BM25 scores the words among those
+candidates. Words such as `how` and `the` do not count. The search does not
+read a tree on a server, a PDF or an Office file, or a file over 1 MiB. Such
+a candidate keeps the words of its name alone.
+
+`Class.method` and `ns::name` count as exact names when they are the last
+parts of a symbol. A heading gains nothing from its name.
+
+The share of questions whose first result is the right one, before and after
+this step:
+
+| Questions | Before | After |
+|---|---|---|
+| 90 over ish | 40 % | 59 % |
+| 40 over httpx | 45 % | 55 % |
+| 40 over LevelDB, never used to choose a value | 30 % | 45 % |
+
+Questions that a guide answers lose a little. `type:doc` finds the guide.
+`--no-hybrid` gives the order of the vectors alone, and reads no file.
+
 ## Filters
 
 `lang:`, `type:`, `label:`, and `under:` filter inside both halves, before the top

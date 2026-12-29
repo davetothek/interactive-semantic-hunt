@@ -20,6 +20,7 @@ from ish.application.preview import (
     read_lines,
     read_whole,
     shown_around,
+    texts_for_ranking,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
@@ -837,3 +838,68 @@ class TestWhatAPreviewShows:
         (tmp_path / "f.py").write_text("a\nb\nc\nd\n")
         around = shown_around(chunk(tmp_path / "f.py", 2, 3), None, context=1)
         assert (around.first, around.marked) == (1, range(2, 4))
+
+
+class TestTextsForRanking:
+    """A search reads its best candidates, and waits for no server."""
+
+    def test_each_file_is_read_once(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.py"
+        path.write_text("one\ntwo\nthree\n")
+        first, second = chunk(path, 1, 1), chunk(path, 2, 3)
+        read: list[Path] = []
+
+        class Counted(Files):
+            def read_bytes(self, path: Path, most: int | None = None) -> bytes:
+                read.append(path)
+                return super().read_bytes(path, most)
+
+        texts = texts_for_ranking([first, second], files=Counted())
+        assert texts == {first: "one\n", second: "two\nthree\n"}
+        assert read == [path]
+
+    def test_a_chunk_with_a_text_reads_no_file(self, tmp_path: Path) -> None:
+        held = chunk(tmp_path / "gone.py", 1, 1, text="held")
+        assert texts_for_ranking([held]) == {held: "held"}
+
+    def test_a_file_that_does_not_read_is_left_out(self, tmp_path: Path) -> None:
+        bad = tmp_path / "bad.py"
+        bad.write_bytes(b"\xff\xfe\xfd\n\xe6")
+        good = tmp_path / "good.py"
+        good.write_text("one\n")
+        chunks = [
+            chunk(tmp_path / "gone.py", 1, 1),
+            chunk(bad, 1, 1),
+            chunk(good, 1, 1),
+        ]
+        assert list(texts_for_ranking(chunks)) == [chunks[2]]
+
+    def test_a_document_is_left_out(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.pdf"
+        path.write_text("one\n")
+        page = replace(chunk(path, 1, 1), language="pdf")
+        assert texts_for_ranking([page], documents={"pdf"}) == {}
+
+    def test_a_large_file_is_left_out(self, tmp_path: Path, monkeypatch) -> None:
+        path = tmp_path / "a.py"
+        path.write_text("one\ntwo\n")
+        monkeypatch.setattr(preview, "RANKED_FILE_BYTES", 4)
+        assert texts_for_ranking([chunk(path, 1, 1)]) == {}
+
+    def test_all_files_together_have_a_bound(self, tmp_path: Path, monkeypatch) -> None:
+        chunks = []
+        for name in ("a.py", "b.py", "c.py"):
+            (tmp_path / name).write_text("one\n")
+            chunks.append(chunk(tmp_path / name, 1, 1))
+        monkeypatch.setattr(preview, "RANKED_BYTES", 8)
+        assert list(texts_for_ranking(chunks)) == chunks[:2]
+
+    def test_a_tree_on_a_server_is_never_asked(self) -> None:
+        root = Path("/mounted")
+        source = FakeSource({"a.py": b"one\n"})
+        far = chunk(root / "a.py", 1, 1)
+        files = Files({root: source})
+        assert files.read_bytes(far.path) == b"one\n"
+        source.reads.clear()
+        assert texts_for_ranking([far], files=files) == {}
+        assert source.reads == []

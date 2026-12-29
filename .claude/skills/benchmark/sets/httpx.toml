@@ -1,0 +1,311 @@
+# Questions over https://github.com/encode/httpx at commit e347fb5.
+# Each was written from the source alone, with no search result in view.
+# `name` is the last part of the symbol, with a dot between its parts.
+
+[[query]]
+text = "random client nonce for digest login"
+category = "behavior"
+answers = [
+  { path = "httpx/_auth.py", name = "DigestAuth._get_client_nonce" },
+]
+
+[[query]]
+text = "where is the timer stopped for how long a response took"
+category = "behavior"
+answers = [
+  { path = "httpx/_client.py", name = "BoundSyncStream.close" },
+  { path = "httpx/_client.py", name = "BoundAsyncStream.aclose" },
+  { path = "httpx/_client.py", name = "BoundSyncStream" },
+  { path = "httpx/_client.py", name = "BoundAsyncStream" },
+]
+
+[[query]]
+text = "drop credentials when a redirect goes to another host"
+category = "behavior"
+answers = [
+  { path = "httpx/_client.py", name = "BaseClient._redirect_headers" },
+]
+
+[[query]]
+text = "give up after too many hops"
+category = "behavior"
+answers = [
+  { path = "httpx/_client.py", name = "Client._send_handling_redirects" },
+  { path = "httpx/_client.py", name = "AsyncClient._send_handling_redirects" },
+  { path = "httpx/_exceptions.py", name = "TooManyRedirects" },
+]
+
+[[query]]
+text = "build the TLS context from certifi or a custom CA file"
+category = "behavior"
+answers = [
+  { path = "httpx/_config.py", name = "create_ssl_context" },
+  { path = "docs/advanced/ssl.md", name = "Configuring client instances" },
+]
+
+[[query]]
+text = "read an async file object in 64k pieces for the request body"
+category = "behavior"
+answers = [
+  { path = "httpx/_content.py", name = "AsyncIteratorByteStream" },
+  { path = "httpx/_content.py", name = "AsyncIteratorByteStream.__aiter__" },
+]
+
+[[query]]
+text = "decide between json, form fields, files or raw bytes when making the payload"
+category = "behavior"
+answers = [
+  { path = "httpx/_content.py", name = "encode_request" },
+]
+
+[[query]]
+text = "body was compressed twice, undo it in reverse order"
+category = "behavior"
+answers = [
+  { path = "httpx/_decoders.py", name = "MultiDecoder" },
+  { path = "httpx/_decoders.py", name = "MultiDecoder.__init__" },
+  { path = "httpx/_decoders.py", name = "MultiDecoder.decode" },
+]
+
+[[query]]
+text = "splitting lines when \\r lands at the end of one chunk and \\n starts the next"
+category = "behavior"
+answers = [
+  { path = "httpx/_decoders.py", name = "LineDecoder.decode" },
+  { path = "httpx/_decoders.py", name = "LineDecoder" },
+]
+
+[[query]]
+text = "command line asks for the password if you pass a dash"
+category = "behavior"
+answers = [
+  { path = "httpx/_main.py", name = "validate_auth" },
+]
+
+[[query]]
+text = "which charset is used for header bytes that aren't ascii?"
+category = "behavior"
+answers = [
+  { path = "httpx/_models.py", name = "Headers.encoding" },
+]
+
+[[query]]
+text = "overwrite a header, delete the duplicates but keep its position"
+category = "behavior"
+answers = [
+  { path = "httpx/_models.py", name = "Headers.__setitem__" },
+]
+
+[[query]]
+text = "what happens to a request's body stream after pickling"
+category = "behavior"
+answers = [
+  { path = "httpx/_content.py", name = "UnattachedStream" },
+  { path = "httpx/_models.py", name = "Request.__setstate__" },
+  { path = "httpx/_models.py", name = "Request.__getstate__" },
+]
+
+[[query]]
+text = "does this 3xx actually have somewhere to go"
+category = "behavior"
+answers = [
+  { path = "httpx/_models.py", name = "Response.has_redirect_location" },
+]
+
+[[query]]
+text = "work out the size of a file upload up front, otherwise send it chunked"
+category = "behavior"
+answers = [
+  { path = "httpx/_multipart.py", name = "MultipartStream.get_headers" },
+  { path = "httpx/_multipart.py", name = "MultipartStream.get_content_length" },
+  { path = "httpx/_content.py", name = "encode_content" },
+  { path = "httpx/_multipart.py", name = "FileField.get_length" },
+  { path = "httpx/_utils.py", name = "peek_filelike_length" },
+]
+
+[[query]]
+text = "translate errors of the lower level http library into our own exceptions"
+category = "behavior"
+answers = [
+  { path = "httpx/_transports/default.py", name = "map_httpcore_exceptions" },
+  { path = "httpx/_transports/default.py", name = "_load_httpcore_exceptions" },
+]
+
+[[query]]
+text = "ignore blank pieces at the start of what a wsgi app returns"
+category = "behavior"
+answers = [
+  { path = "httpx/_transports/wsgi.py", name = "_skip_leading_empty_chunks" },
+  { path = "httpx/_transports/wsgi.py", name = "WSGIByteStream" },
+]
+
+[[query]]
+text = "escape unsafe url characters without double escaping what is already %20"
+category = "behavior"
+answers = [
+  { path = "httpx/_urlparse.py", name = "quote" },
+]
+
+[[query]]
+text = "which mount wins when several patterns match the same url"
+category = "behavior"
+answers = [
+  { path = "httpx/_utils.py", name = "URLPattern.priority" },
+  { path = "httpx/_utils.py", name = "URLPattern" },
+  { path = "docs/advanced/transports.md", name = "Routing" },
+  { path = "httpx/_client.py", name = "Client._transport_for_url" },
+  { path = "httpx/_client.py", name = "AsyncClient._transport_for_url" },
+]
+
+[[query]]
+text = "reject urls that are too long or contain control characters"
+category = "behavior"
+answers = [
+  { path = "httpx/_urlparse.py", name = "urlparse" },
+]
+
+[[query]]
+text = "is_client_error"
+category = "name"
+answers = [
+  { path = "httpx/_models.py", name = "Response.is_client_error" },
+  { path = "httpx/_status_codes.py", name = "codes.is_client_error" },
+]
+
+[[query]]
+text = "BaseTransport"
+category = "name"
+answers = [
+  { path = "httpx/_transports/base.py", name = "BaseTransport" },
+]
+
+[[query]]
+text = "iter_lines"
+category = "name"
+answers = [
+  { path = "httpx/_models.py", name = "Response.iter_lines" },
+]
+
+[[query]]
+text = "netloc"
+category = "name"
+answers = [
+  { path = "httpx/_urls.py", name = "URL.netloc" },
+  { path = "httpx/_urlparse.py", name = "ParseResult.netloc" },
+]
+
+[[query]]
+text = "AsyncClient.get"
+category = "name"
+answers = [
+  { path = "httpx/_client.py", name = "AsyncClient.get" },
+]
+
+[[query]]
+text = "percent_encoded"
+category = "name"
+answers = [
+  { path = "httpx/_urlparse.py", name = "percent_encoded" },
+]
+
+[[query]]
+text = "PoolTimeout"
+category = "name"
+answers = [
+  { path = "httpx/_exceptions.py", name = "PoolTimeout" },
+]
+
+[[query]]
+text = "what does event_hooks do if I only give it a request hook"
+category = "mixed"
+answers = [
+  { path = "httpx/_client.py", name = "BaseClient.event_hooks" },
+  { path = "httpx/_client.py", name = "BaseClient.__init__" },
+]
+
+[[query]]
+text = "where do we call set_cookie_header again after a digest challenge"
+category = "mixed"
+answers = [
+  { path = "httpx/_auth.py", name = "DigestAuth.auth_flow" },
+]
+
+[[query]]
+text = "does QueryParams.get return the first or last value for a repeated key"
+category = "mixed"
+answers = [
+  { path = "httpx/_urls.py", name = "QueryParams.get" },
+]
+
+[[query]]
+text = "test that login from the netrc file is sent for a host listed in it"
+category = "test"
+answers = [
+  { path = "tests/client/test_auth.py", name = "test_netrc_auth_credentials_exist" },
+]
+
+[[query]]
+text = "how is a redirect to //host without http or https tested"
+category = "test"
+answers = [
+  { path = "tests/client/test_redirects.py", name = "test_no_scheme_redirect" },
+]
+
+[[query]]
+text = "test that an asgi app gets a disconnect message once it has answered"
+category = "test"
+answers = [
+  { path = "tests/test_asgi.py", name = "test_asgi_disconnect_after_response_complete" },
+]
+
+[[query]]
+text = "is there a test that NaN and infinity are refused in json"
+category = "test"
+answers = [
+  { path = "tests/test_content.py", name = "test_allow_nan_false" },
+]
+
+[[query]]
+text = "test posting the same open file twice sends the full content both times"
+category = "test"
+answers = [
+  { path = "tests/test_multipart.py", name = "test_multipart_rewinds_files" },
+]
+
+[[query]]
+text = "how many connections are allowed by default and how do I change that"
+category = "doc"
+answers = [
+  { path = "docs/advanced/resource-limits.md" },
+]
+
+[[query]]
+text = "show a progress bar while uploading"
+category = "doc"
+answers = [
+  { path = "docs/advanced/clients.md", name = "Monitoring upload progress" },
+]
+
+[[query]]
+text = "use mounts to send everything through a proxy except one domain"
+category = "doc"
+answers = [
+  { path = "docs/advanced/transports.md", name = "No-proxy support" },
+  { path = "docs/advanced/transports.md", name = "Complex configuration example" },
+  { path = "docs/compatibility.md", name = "Proxy keys" },
+]
+
+[[query]]
+text = "coming from requests, how do I send a body with DELETE?"
+category = "doc"
+answers = [
+  { path = "docs/compatibility.md", name = "Request body on HTTP methods" },
+]
+
+[[query]]
+text = "how can I check whether the server really answered over http2"
+category = "doc"
+answers = [
+  { path = "docs/http2.md", name = "Inspecting the HTTP version" },
+  { path = "docs/advanced/extensions.md", name = "`\"http_version\"`" },
+]

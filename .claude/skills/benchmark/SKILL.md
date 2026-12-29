@@ -67,6 +67,19 @@ evidence** when the result justifies a rule.
 entry names the query, its category, and the chunk that answers it by path
 suffix and, when it matters, by a substring of the symbol.
 
+Three more sets are in `sets/`. Each question was written from the source
+alone, with no search result in view. A question can have several answers.
+
+| set | tree | use |
+|---|---|---|
+| `sets/ish.toml` | this repository at release 0.31.0 | to choose a value |
+| `sets/httpx.toml` | httpx at commit e347fb5 | to choose a value |
+| `sets/leveldb.toml` | LevelDB at commit 2946558 | to test a value that the others chose |
+
+A value that LevelDB chose has no fair test left. Clone the two trees outside
+this repository, index each one, and run the script with `--root` and
+`--queries`.
+
 Add a query when a defect in ranking is found: the query that exposed it, and
 the chunk it should have found. Do not remove a query because it fails.
 

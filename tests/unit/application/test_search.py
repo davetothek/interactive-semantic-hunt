@@ -13,6 +13,7 @@ from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.application.search import WARM_QUERY, Search
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
 
 
 class WordParser:
@@ -430,3 +431,43 @@ class TestPassage:
         from ish.application.search import _cosine
 
         assert _cosine([0.0, 0.0], [1.0, 0.0]) == 0.0
+
+
+class TestTheOrderOfTheResults:
+    """The application orders what the store found, from the text on the disk."""
+
+    def _search(self, tmp_path: Path, **options) -> Search:
+        class Flat:
+            model_name = "flat"
+
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        store = PurePythonVectorStore(ranker=rank)
+        for name in ("one", "two", "three"):
+            chunk = Chunk(tmp_path / f"{name}.py", name, "word", "python", name, 1, 1)
+            store.set_file(chunk.path, FileStamp(1, 1), [(chunk, name)])
+            store.add_vectors({name: [1.0, 0.0]})
+        return Search(embedder=Flat(), reader=store, **options)
+
+    def test_the_text_and_the_type_decide(self, tmp_path: Path) -> None:
+        search = self._search(
+            tmp_path,
+            kind_of=lambda c: "test" if c.symbol == "one" else "code",
+            texts_of=lambda chunks: {
+                c: "a page" if c.symbol == "three" else "" for c in chunks
+            },
+        )
+        found = search.search("find the page", limit=3)
+        assert [m.chunk.symbol for m in found] == ["three", "two", "one"]
+
+    def test_vectors_alone_read_no_text(self, tmp_path: Path) -> None:
+        def texts_of(chunks):
+            raise AssertionError("a search by vectors alone reads no file")
+
+        search = self._search(tmp_path, texts_of=texts_of)
+        found = search.search("find the page", limit=2, hybrid=False)
+        assert [m.chunk.symbol for m in found] == ["one", "two"]

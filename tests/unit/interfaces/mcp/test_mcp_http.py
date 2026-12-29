@@ -1456,6 +1456,30 @@ class TestALinkThatComesDuringACallStaysOutOfAReply:
         assert self.MARK not in text
         assert str(tree.parent / "outside") not in text
 
+    @pytest.mark.parametrize("part", PART)
+    def test_the_order_of_a_search_reads_no_text_of_the_link(
+        self, tree, served, monkeypatch, part
+    ) -> None:
+        """A search reads its candidates, and their words decide the order."""
+        from ish import bootstrap
+
+        read = bootstrap.texts_for_ranking
+        found = []
+
+        def swapped(chunks, **options):
+            found.append(read(chunks, **options))
+            (tree / part).rename(tree.parent / "kept")
+            (tree / part).symlink_to(tree.parent / "outside" / part)
+            found.append(read(chunks, **options))
+            return found[-1]
+
+        monkeypatch.setattr(bootstrap, "texts_for_ranking", swapped)
+        self.reply(served, "search_code", {"query": "watchdog text"})
+        before, after = (" ".join(texts.values()) for texts in found)
+        assert "inner" in before
+        assert self.MARK in (tree / "sub" / "page.md").read_text()
+        assert after == ""
+
     @pytest.mark.parametrize(("name", "arguments"), CALLS)
     def test_the_same_call_gives_the_text_of_the_file(
         self, served, name, arguments

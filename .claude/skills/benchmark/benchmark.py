@@ -44,11 +44,11 @@ def is_hit(chunk, answer: dict) -> bool:
     """Return True when *chunk* is what *answer* names."""
     if not chunk.path.as_posix().endswith(answer["path"]):
         return False
+    symbol = chunk.symbol or ""
     if name := answer.get("name", ""):
-        return chunk.symbol == name or chunk.symbol.endswith(
-            (f".{name}", f"::{name}", f" > {name}")
-        )
-    return answer.get("symbol", "") in chunk.symbol
+        dotted = symbol.replace("::", ".").replace(" > ", ".")
+        return dotted == name or dotted.endswith(f".{name}")
+    return answer.get("symbol", "") in symbol
 
 
 def rank_of(results, answers: list[dict]) -> int:

@@ -12,7 +12,7 @@ import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -122,6 +122,47 @@ class Reader:
             with self._turn:
                 self._reading = False
                 self._turn.notify_all()
+
+
+# The most bytes of files that one search reads for the order of its results,
+# and the most of one file. A larger file is one that a program wrote.
+RANKED_BYTES = 16 * 1024 * 1024
+RANKED_FILE_BYTES = 1024 * 1024
+
+
+def texts_for_ranking(
+    chunks: Sequence[Chunk],
+    encodings: Sequence[str] = (),
+    files: Files | None = None,
+    documents: Collection[str] = (),
+) -> dict[Chunk, str]:
+    """Return the text of each of *chunks* that a search can read at once.
+
+    Read each file once. Leave out a chunk of a tree on a server, of one of
+    *documents*, of a large file, and of a file that does not read. A search
+    judges such a chunk by its name alone, so it never waits for a server.
+    """
+    files = files or Files()
+    texts = {chunk: chunk.text for chunk in chunks if chunk.text}
+    by_file: dict[Path, list[Chunk]] = {}
+    for chunk in chunks:
+        if not chunk.text and not chunk.is_document(documents):
+            by_file.setdefault(chunk.path, []).append(chunk)
+    left = RANKED_BYTES
+    on_a_server = files.virtual if files.roots else lambda _path: False
+    for path, held in by_file.items():
+        if left <= 0 or on_a_server(path):
+            continue
+        try:
+            data = files.read_bytes(path, min(left, RANKED_FILE_BYTES))
+            lines = split_lines(decode(data, encodings))
+        except (OSError, ValueError) as exc:
+            log.debug("Cannot read %s for the order of a search: %s", path, exc)
+            continue
+        left -= len(data)
+        for chunk in held:
+            texts[chunk] = "".join(lines[chunk.start_line - 1 : chunk.end_line])
+    return texts
 
 
 def read_lines(

@@ -3,9 +3,10 @@
 import logging
 import math
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from ish.application.categories import Categorizer, category_of
 from ish.application.index import Index, window_digests
 from ish.application.ports.embedder import Embedder
 from ish.application.ports.vector_store import (
@@ -17,6 +18,7 @@ from ish.application.ports.vector_store import (
     file_test,
 )
 from ish.application.progress import ProgressCallback
+from ish.application.ranking import CANDIDATES, reorder
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -57,6 +59,8 @@ class Search:
         hybrid: bool = True,
         keep: ResultFilter = None,
         scope: Callable[[Path], bool] | None = None,
+        kind_of: Categorizer = category_of,
+        texts_of: Callable[[Sequence[Chunk]], Mapping[Chunk, str]] | None = None,
     ) -> None:
         """Search what *reader* holds, refreshed by *index* when there is one.
 
@@ -68,7 +72,13 @@ class Search:
         each path that a read may give, such as the paths under the tree
         when the index of a tree above it holds more. The scope holds
         for every read, whatever filter a call gives.
+
+        *kind_of* gives the type of a chunk, and *texts_of* reads chunks for
+        the order of the results. Without *texts_of*, a search gives the
+        order of the reader.
         """
+        self._kind_of = kind_of
+        self._texts_of = texts_of
         self.embedder = embedder
         self._reader = reader
         self._index = index
@@ -215,11 +225,16 @@ class Search:
 
         log.info("Searching vector store...")
         use_hybrid = self._hybrid if hybrid is None else hybrid
-        return self._reader.search(
-            query_vector,
-            query if use_hybrid else "",
-            limit=limit,
-            keep=self._narrowed(keep),
+        chosen = self._narrowed(keep)
+        if not use_hybrid:
+            return self._reader.search(query_vector, "", limit=limit, keep=chosen)
+        if self._texts_of is None:
+            return self._reader.search(query_vector, query, limit=limit, keep=chosen)
+        found = self._reader.search(
+            query_vector, query, limit=max(limit, CANDIDATES), keep=chosen
+        )
+        return reorder(
+            query, found, limit, kind_of=self._kind_of, texts_of=self._texts_of
         )
 
     def _narrowed(self, keep: ResultFilter) -> ResultFilter:

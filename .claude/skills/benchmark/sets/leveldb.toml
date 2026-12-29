@@ -1,0 +1,340 @@
+# Questions over https://github.com/google/leveldb at commit 2946558.
+# Each was written from the source alone, with no search result in view.
+# `name` is the last part of the symbol, with a dot between its parts.
+
+[[query]]
+text = "print the cpu model and cache size at the start of a benchmark run"
+category = "behavior"
+answers = [
+  { path = "benchmarks/db_bench.cc", name = "Benchmark.PrintEnvironment" },
+  { path = "benchmarks/db_bench_sqlite3.cc", name = "Benchmark.PrintEnvironment" },
+  { path = "benchmarks/db_bench_tree_db.cc", name = "Benchmark.PrintEnvironment" },
+]
+
+[[query]]
+text = "how does a failure get back to the caller in the C bindings"
+category = "behavior"
+answers = [
+  { path = "db/c.cc", name = "SaveError" },
+  { path = "include/leveldb/c.h" },
+]
+
+[[query]]
+text = "which comes first when the same key was written twice, newer or older"
+category = "behavior"
+answers = [
+  { path = "db/dbformat.cc", name = "InternalKeyComparator.Compare" },
+  { path = "db/dbformat.h", name = "InternalKeyComparator" },
+  { path = "db/dbformat.h", name = "InternalKeyComparator.Compare" },
+]
+
+[[query]]
+text = "skip deleted and hidden old values while scanning forward"
+category = "behavior"
+answers = [
+  { path = "db/db_iter.cc", name = "DBIter.FindNextUserEntry" },
+  { path = "db/db_iter.cc", name = "DBIter" },
+]
+
+[[query]]
+text = "command line tool to print what is inside a database file"
+category = "behavior"
+answers = [
+  { path = "db/leveldbutil.cc", name = "HandleDumpCommand" },
+  { path = "db/leveldbutil.cc", name = "main" },
+  { path = "db/leveldbutil.cc", name = "Usage" },
+]
+
+[[query]]
+text = "parse a manifest record and complain about unknown tags"
+category = "behavior"
+answers = [
+  { path = "db/version_edit.cc", name = "VersionEdit.DecodeFrom" },
+  { path = "db/version_edit.h", name = "VersionEdit.DecodeFrom" },
+]
+
+[[query]]
+text = "how is it decided which level needs compacting the most"
+category = "behavior"
+answers = [
+  { path = "db/version_set.cc", name = "VersionSet.Finalize" },
+  { path = "db/version_set.cc", name = "VersionSet.PickCompaction" },
+  { path = "db/version_set.h", name = "VersionSet.PickCompaction" },
+]
+
+[[query]]
+text = "start a new output file when it would overlap too much data two levels down"
+category = "behavior"
+answers = [
+  { path = "db/version_set.cc", name = "Compaction.ShouldStopBefore" },
+  { path = "db/version_set.h", name = "Compaction.ShouldStopBefore" },
+  { path = "db/version_set.cc", name = "MaxGrandParentOverlapBytes" },
+  { path = "doc/impl.md", name = "Compactions" },
+]
+
+[[query]]
+text = "binary search over restart points to find a key in a block"
+category = "behavior"
+answers = [
+  { path = "table/block.cc", name = "Block.Iter.Seek" },
+  { path = "table/block.cc", name = "Block.Iter" },
+]
+
+[[query]]
+text = "check the block cache first and only then go to disk"
+category = "behavior"
+answers = [
+  { path = "table/table.cc", name = "Table.BlockReader" },
+  { path = "include/leveldb/table.h", name = "Table.BlockReader" },
+]
+
+[[query]]
+text = "where is the bloom filter loaded when a table gets opened"
+category = "behavior"
+answers = [
+  { path = "table/table.cc", name = "Table.ReadFilter" },
+  { path = "table/table.cc", name = "Table.ReadMeta" },
+  { path = "include/leveldb/table.h", name = "Table.ReadFilter" },
+  { path = "include/leveldb/table.h", name = "Table.ReadMeta" },
+]
+
+[[query]]
+text = "large allocations get a chunk of their own so the rest of the current one isn't wasted"
+category = "behavior"
+answers = [
+  { path = "util/arena.cc", name = "Arena.AllocateFallback" },
+  { path = "util/arena.h", name = "Arena.AllocateFallback" },
+]
+
+[[query]]
+text = "why aren't checksums written to disk as is, they look scrambled"
+category = "behavior"
+answers = [
+  { path = "util/crc32c.h", name = "Mask" },
+]
+
+[[query]]
+text = "show non printable bytes as hex in debug output"
+category = "behavior"
+answers = [
+  { path = "util/logging.cc", name = "AppendEscapedStringTo" },
+  { path = "util/logging.cc", name = "EscapeString" },
+  { path = "util/logging.h", name = "AppendEscapedStringTo" },
+  { path = "util/logging.h", name = "EscapeString" },
+]
+
+[[query]]
+text = "wrapper for a static object so its destructor never runs at exit"
+category = "behavior"
+answers = [
+  { path = "util/no_destructor.h", name = "NoDestructor" },
+  { path = "util/env_posix.cc", name = "SingletonEnv" },
+  { path = "util/env_windows.cc", name = "SingletonEnv" },
+]
+
+[[query]]
+text = "write sorted entries out as a new sstable, delete the file again if it fails"
+category = "behavior"
+answers = [
+  { path = "db/builder.cc", name = "BuildTable" },
+  { path = "db/builder.h", name = "BuildTable" },
+]
+
+[[query]]
+text = "point the database at another manifest by writing a temp file and renaming it"
+category = "behavior"
+answers = [
+  { path = "db/filename.cc", name = "SetCurrentFile" },
+  { path = "db/filename.h", name = "SetCurrentFile" },
+]
+
+[[query]]
+text = "reuse an already open table file, otherwise open it, also with the old .sst name"
+category = "behavior"
+answers = [
+  { path = "db/table_cache.cc", name = "TableCache.FindTable" },
+  { path = "db/table_cache.h", name = "TableCache.FindTable" },
+]
+
+[[query]]
+text = "read a block from file, verify its crc and decompress"
+category = "behavior"
+answers = [
+  { path = "table/format.cc", name = "ReadBlock" },
+  { path = "table/format.h", name = "ReadBlock" },
+]
+
+[[query]]
+text = "when is a block stored raw because compressing it didn't save enough"
+category = "behavior"
+answers = [
+  { path = "table/table_builder.cc", name = "TableBuilder.WriteBlock" },
+]
+
+[[query]]
+text = "IteratorWrapper"
+category = "name"
+answers = [
+  { path = "table/iterator_wrapper.h", name = "IteratorWrapper" },
+]
+
+[[query]]
+text = "GetLengthPrefixedSlice"
+category = "name"
+answers = [
+  { path = "util/coding.cc", name = "GetLengthPrefixedSlice" },
+  { path = "util/coding.h", name = "GetLengthPrefixedSlice" },
+  { path = "db/memtable.cc", name = "GetLengthPrefixedSlice" },
+]
+
+[[query]]
+text = "Version::RecordReadSample"
+category = "name"
+answers = [
+  { path = "db/version_set.cc", name = "Version.RecordReadSample" },
+  { path = "db/version_set.h", name = "Version.RecordReadSample" },
+]
+
+[[query]]
+text = "DeleteBlock"
+category = "name"
+answers = [
+  { path = "table/table.cc", name = "DeleteBlock" },
+]
+
+[[query]]
+text = "TableBuilder.Flush"
+category = "name"
+answers = [
+  { path = "table/table_builder.cc", name = "TableBuilder.Flush" },
+  { path = "include/leveldb/table_builder.h", name = "TableBuilder.Flush" },
+]
+
+[[query]]
+text = "DumpFile"
+category = "name"
+answers = [
+  { path = "db/dumpfile.cc", name = "DumpFile" },
+  { path = "include/leveldb/dumpfile.h", name = "DumpFile" },
+]
+
+[[query]]
+text = "WriteBatch::Append"
+category = "name"
+answers = [
+  { path = "db/write_batch.cc", name = "WriteBatch.Append" },
+  { path = "include/leveldb/write_batch.h", name = "WriteBatch.Append" },
+]
+
+[[query]]
+text = "what does DBIter do when you go backwards after moving forward"
+category = "mixed"
+answers = [
+  { path = "db/db_iter.cc", name = "DBIter.Prev" },
+]
+
+[[query]]
+text = "what is NewId on the cache good for"
+category = "mixed"
+answers = [
+  { path = "include/leveldb/cache.h", name = "Cache.NewId" },
+  { path = "util/cache.cc", name = "ShardedLRUCache.NewId" },
+]
+
+[[query]]
+text = "where is the GUARDED_BY macro defined"
+category = "mixed"
+answers = [
+  { path = "port/thread_annotations.h", name = "GUARDED_BY" },
+  { path = "port/thread_annotations.h" },
+]
+
+[[query]]
+text = "test that a half written record at the end of the log is ignored"
+category = "test"
+answers = [
+  { path = "db/log_test.cc", name = "LogTest.TruncatedTrailingRecordIsIgnored" },
+  { path = "db/log_test.cc", name = "LogTest.PartialLastIsIgnored" },
+  { path = "db/log_test.cc", name = "LogTest.BadLengthAtEndIsIgnored" },
+  { path = "db/log_test.cc", name = "LogTest.MissingLastIsIgnored" },
+]
+
+[[query]]
+text = "how is reading the skip list while another thread inserts tested"
+category = "test"
+answers = [
+  { path = "db/skiplist_test.cc", name = "ConcurrentTest" },
+  { path = "db/skiplist_test.cc", name = "RunConcurrent" },
+  { path = "db/skiplist_test.cc", name = "ConcurrentReader" },
+  { path = "db/skiplist_test.cc", name = "SkipTest.Concurrent1" },
+]
+
+[[query]]
+text = "test that simulates a machine crash and throws away data that was not synced"
+category = "test"
+answers = [
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTest" },
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTestEnv" },
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTest.DoTest" },
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTest.PartialCompactTestReopenWithFault" },
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTestEnv.DropUnsyncedFileData" },
+  { path = "db/fault_injection_test.cc", name = "FileState.DropUnsyncedData" },
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTest.FaultTestNoLogReuse" },
+  { path = "db/fault_injection_test.cc", name = "FaultInjectionTest.FaultTestWithLogReuse" },
+]
+
+[[query]]
+text = "test that the lock file handle is not leaked to a child process"
+category = "test"
+answers = [
+  { path = "util/env_posix_test.cc", name = "EnvPosixTest.TestCloseOnExecLockFile" },
+  { path = "util/env_posix_test.cc", name = "CheckCloseOnExecDoesNotLeakFDs" },
+]
+
+[[query]]
+text = "test false positive rate of the bloom filter for different numbers of keys"
+category = "test"
+answers = [
+  { path = "util/bloom_test.cc", name = "BloomTest.VaryingLengths" },
+  { path = "util/bloom_test.cc", name = "BloomTest.FalsePositiveRate" },
+]
+
+[[query]]
+text = "how is the bloom filter laid out inside an .ldb file"
+category = "doc"
+answers = [
+  { path = "doc/table_format.md", name = "\"filter\" Meta Block" },
+]
+
+[[query]]
+text = "do I need to sign something before sending a patch"
+category = "doc"
+answers = [
+  { path = "CONTRIBUTING.md", name = "Contributor License Agreement" },
+  { path = "README.md", name = "Submitting a Pull Request" },
+]
+
+[[query]]
+text = "how do I make sure a write survives a power failure"
+category = "doc"
+answers = [
+  { path = "doc/index.md", name = "Synchronous Writes" },
+  { path = "include/leveldb/options.h", name = "WriteOptions" },
+]
+
+[[query]]
+text = "stop a big scan from pushing everything else out of the cache"
+category = "doc"
+answers = [
+  { path = "doc/index.md", name = "Cache" },
+  { path = "include/leveldb/options.h", name = "ReadOptions" },
+]
+
+[[query]]
+text = "what do I have to implement to get leveldb running on a new OS"
+category = "doc"
+answers = [
+  { path = "doc/index.md", name = "Porting" },
+  { path = "port/README.md" },
+  { path = "port/port_example.h" },
+]

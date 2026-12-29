@@ -755,6 +755,7 @@ class Ish:
                     entries=entries,
                     served=self._served,
                     on_unread=self._unread.append,
+                    reading=self.files,
                 )
                 trees = _trees_of(self._unread)
                 self._unread_marks = {

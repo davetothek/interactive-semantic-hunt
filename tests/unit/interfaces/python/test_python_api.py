@@ -2485,3 +2485,34 @@ class TestAQuestionAfterAFailedRefresh:
         ish.index()
         assert ish.reach().failed is None
         assert ish.reach().note is None
+
+
+class TestTheOrderOfASearch:
+    """A stored index holds no text, so a search reads its best candidates."""
+
+    @pytest.fixture()
+    def stored_tree(self, project: Path, monkeypatch) -> Path:
+        class Same:
+            model_name = "same"
+
+            def embed_documents(self, texts):
+                return [[1.0, 1.0] for _ in texts]
+
+            def embed_query(self, text):
+                return [1.0, 1.0]
+
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: Same())
+        (project / "src" / "b.py").write_text("def save():\n    retry = 1\n")
+        bootstrap.refresh_indexes(Settings(git=False), project, create=True)
+        return project
+
+    def test_the_text_and_the_type_of_a_chunk_decide(self, stored_tree: Path) -> None:
+        with closing(Ish(stored_tree, settings=Settings(git=False))) as ish:
+            found = [m.chunk.path.name for m in ish.search("when to retry", 10)]
+        assert found[0] == "b.py"
+        assert found[-1] == "test_app.py"
+
+    def test_vectors_alone_keep_the_order_of_the_index(self, stored_tree: Path) -> None:
+        with closing(Ish(stored_tree, settings=Settings(git=False))) as ish:
+            every = [m.chunk for m in ish.search("when to retry", 10, hybrid=False)]
+            assert [c.path.name for c in every][0] != "b.py"
