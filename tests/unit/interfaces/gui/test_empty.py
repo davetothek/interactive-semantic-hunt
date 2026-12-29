@@ -738,6 +738,37 @@ class TestAFailedAnswer:
 
         simulate(session, test, tmp_path, load=lambda: Settings(**written))
 
+    def test_a_question_that_was_answered_later_gets_no_way_on(
+        self, tmp_path: Path
+    ) -> None:
+        session = self.failing(LanguageModelError("No language model is set."), None)
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await ready(window)
+            await sent(window, "why?")
+            await sent(window, "how?")
+            with user:
+                window.use_model(Settings(language_model="claude-cli"))
+            await user.should_not_see(marker="way-on")
+            assert len(window.chat_view.turns) == 1
+
+        simulate(session, test, tmp_path)
+
+    def test_the_setup_reads_the_settings_of_the_tree_that_shows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(app, "_load_settings", lambda path: path)
+        other = FakeSession()
+        other.path = Path("/other")
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.setup_view._load() == window.session.path
+            window.session = other
+            assert window.setup_view._load() == Path("/other")
+
+        simulate(FakeSession(), test, tmp_path, load=None)
+
     def test_another_step_changes_no_model(self, tmp_path: Path) -> None:
         """The start of the window can name a model that no config file names."""
         session = FakeSession(settings=Settings(language_model="ollama"))
