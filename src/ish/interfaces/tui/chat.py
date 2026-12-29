@@ -181,7 +181,7 @@ from ish.interfaces.tui.frame import (
     side_part,
     top_of,
 )
-from ish.interfaces.tui.hints import Hint, HintLine, show_on_border
+from ish.interfaces.tui.hints import Hint, HintLine, clicked, show_on_border
 from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.replies import Replies
 from ish.interfaces.tui.rows import (
@@ -225,6 +225,7 @@ COMMANDS = (
     "/pin",
     "/unpin",
     "/why",
+    "/copy",
     "/new",
     "/chats",
     "/resume",
@@ -306,6 +307,7 @@ CHAT_KEYS: Help = {
         ("ctrl+l then p", "pin the marked chat, or unpin it"),
         ("ctrl+l then d", "delete the marked chat, after y confirms"),
         ("ctrl+n", CHAT_HELP[ChatAction.NEW]),
+        ("/copy", CHAT_HELP[ChatAction.COPY_ANSWER]),
         ("pageup, pagedown", "scroll the chat a page, from a small question"),
     ),
     HelpGroup.VIEW: (
@@ -458,6 +460,19 @@ def verbatim(text: str, classes: str) -> Static:
     return Static(plain(text), classes=classes, markup=False)
 
 
+def usage_line(usage: str, number: int) -> Horizontal:
+    """Return the line below a reply: its *usage*, and the copy of reply *number*.
+
+    A kept reply has no usage.
+    """
+    copy = clicked(Content(ChatAction.COPY_ANSWER), f"copy_reply({number})")
+    return Horizontal(
+        verbatim(usage, "usage" if usage else "no-usage"),
+        HintLine(copy, classes="copy"),
+        classes="usage-line aside",
+    )
+
+
 class ChatApp(Framed[Switch | None]):
     """A chat about the files of one session, with its sources below it."""
 
@@ -474,6 +489,9 @@ class ChatApp(Framed[Switch | None]):
     #messages Markdown { margin: 0; padding: 0; }
     .question { margin: 0 0 1 0; }
     .aside { color: $text-muted; margin: 0 0 1 5; }
+    .usage-line { height: auto; }
+    .usage-line > Static { width: 1fr; }
+    .usage-line > .copy { width: auto; margin: 0 0 0 2; color: $accent; }
     #side { height: auto; }
     #sources-box { height: auto; }
     #sources, #sources:focus {
@@ -699,6 +717,8 @@ class ChatApp(Framed[Switch | None]):
         # copy_text().
         self._title = ""
         self._answer = ""
+        # The Markdown of each reply with a copy below it, by its number.
+        self._answers_shown: list[str] = []
         # The lines of the list of the commands, the values each list of
         # values holds, and the text whose list Esc closed.
         self._slash: list[Suggestion] = []
@@ -1583,6 +1603,8 @@ class ChatApp(Framed[Switch | None]):
             self.steer(word, value)
         elif word in KEEPING:
             await self.keep(word, value)
+        elif word == "/copy":
+            self.action_copy()
         elif line == "/chats":
             await self.show_kept()
         elif word == "/resume":
@@ -1835,9 +1857,7 @@ class ChatApp(Framed[Switch | None]):
         # answer, which names the chat in place of its first question.
         self._title = self.conversation.title() or self._title
         self.show_status()
-        usage = verbatim(answered.usage, "usage aside")
-        await self._turns().mount(usage)
-        parts.append(usage)
+        parts.append(await self._show_usage(answered.usage, answered.markdown))
         if turn == SAME:
             self._last_shown.extend(parts)
         else:
@@ -1855,6 +1875,13 @@ class ChatApp(Framed[Switch | None]):
         )
         reply.rows = self._list_sources(asked, answered.cited, credits)
         messages.show_reply(question, hold)
+
+    async def _show_usage(self, usage: str, markdown: str) -> Widget:
+        """Show the line below a reply, whose copy gives its *markdown*."""
+        self._answers_shown.append(markdown)
+        line = usage_line(usage, len(self._answers_shown) - 1)
+        await self._turns().mount(line)
+        return line
 
     def _keep_shown(self, parts: list[Widget], turn: str) -> None:
         """Keep *parts* of a reply that gave no answer until another replaces them."""
@@ -2136,6 +2163,7 @@ class ChatApp(Framed[Switch | None]):
             await self._turns().mount(said("ish", reply))
             # yy copies the last reply that the chat shows, a kept one too.
             self._answer = turn.answer
+            await self._show_usage("", turn.answer)
             cited = [kept_chunk(source) for source in turn.sources]
             self._kept.update(dict.fromkeys(cited))
             credits = kept_credits(turn.answer)
@@ -2163,6 +2191,7 @@ class ChatApp(Framed[Switch | None]):
         self._failed_shown = []
         self._title = ""
         self._answer = ""
+        self._answers_shown = []
         preview = self.query_one("#preview", Static)
         preview.update("")
         preview.border_title = "Source"
@@ -2245,6 +2274,10 @@ class ChatApp(Framed[Switch | None]):
             self.notify(NO_ANSWER)
             return
         self.copy(copy_text(self._answer), "the answer")
+
+    def action_copy_reply(self, number: int) -> None:
+        """Copy the reply *number*, which the line below it names."""
+        self.copy(copy_text(self._answers_shown[number]), "the answer")
 
     def action_open_source(self) -> None:
         """Open the marked source as ``editor.launch`` says, at its line.

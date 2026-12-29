@@ -27,7 +27,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In the picker and the chat of the terminal, a click on a key runs it: in the key bar,
   on the border of a box, and on the border of a screen such as F1 or F2. The field
   keeps the focus.
-- `/copy` in the line chat copies the last answer, as `ish ask --copy` does.
+- `/copy` copies the last answer in the chat of the terminal and in the line chat. In
+  the chat of the terminal, `copy answer` below each reply copies that reply.
 - Enter on the list of sources in the chat of the terminal opens the marked source.
 
 ### Changed

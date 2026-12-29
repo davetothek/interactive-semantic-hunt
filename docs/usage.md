@@ -527,7 +527,8 @@ columns. From the top, it shows:
   (this machine, or the host of the server), and the model.
 - The Chat box: each question after `you`, and each reply after `ish`.
   Each citation `[n]` of a reply shows in the accent color. Below a reply,
-  one line says what it took.
+  one line says what it took. A click on `copy answer` at its end copies
+  that reply.
 - The Sources box: the sources of each reply under its question, each with
   its number, its name, its path and lines, and what it holds, such as
   `code` or `doc`. The short list takes a fifth of the rows of the
@@ -585,7 +586,7 @@ them, for a new reply and for a reply of a kept chat.
 | a letter | on the replies, the sources, or the filters: go back to the question, and type the letter there. The normal mode of the keymap `vim` keeps its keys |
 | Enter on the list of sources | open the marked source, as ctrl+o does |
 | ctrl+j, ctrl+k | mark the next or the previous source |
-| ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
+| ctrl+y | copy `path:line` of the marked source, in every keymap. `/copy` copies the last answer, and so does `yy` of the normal mode |
 | ctrl+o | open the marked source as `/open N` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
 | ctrl+s | make the list of sources taller and show the marked source, or short again |
 | ctrl+f | show the Type and Label filters, or hide them |
@@ -675,7 +676,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
-| `/copy` | copy the last answer, as `ish ask --copy` does. |
+| `/copy` | copy the last answer, as `ish ask --copy` does. The chat of the terminal takes it too |
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |

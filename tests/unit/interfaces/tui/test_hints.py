@@ -1,4 +1,4 @@
-"""Test the hints of a window: a click on a key, the focus, and F1.
+"""Test the hints of a window: a click on a key, the focus, F1, and the copies.
 
 The pilot of Textual hands an event of the mouse to the screen and passes the
 window by. The window reads a click on a hint, so ``click()`` posts its events
@@ -446,9 +446,7 @@ class TestTheListOfTheKeys:
                 return app.key_help()
 
         texts = {does for rows in run(body()).values() for _key, does in rows}
-        assert {
-            CHAT_HELP[a] for a in ChatAction if a is not ChatAction.COPY_ANSWER
-        } <= texts
+        assert {CHAT_HELP[action] for action in ChatAction} <= texts
 
     def test_the_keys_of_one_action_share_a_line_while_they_fit(self) -> None:
         rows = [("a", "go"), ("b", "stop"), ("c", "go"), ("ctrl+shift+left", "go")]
@@ -719,6 +717,84 @@ class TestEnterOnASourceOpensIt:
 
         run(body())
         assert editor.calls == [["vi", "+3", str(path)]]
+
+
+class TestTheCopyOfAReply:
+    """``yy`` of vim was the one way to copy an answer."""
+
+    @staticmethod
+    async def copies(app: ChatApp, pilot, *lines: str) -> list[str]:
+        copied: list[str] = []
+        app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+        field = app.query_one("#question", QuestionField)
+        for line in lines:
+            field.value = line
+            await pilot.press("enter")
+            await pilot.pause()
+        return copied
+
+    def test_the_command_copies_the_last_answer(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(100, 30)) as pilot:
+                nothing = await self.copies(app, pilot, "/copy")
+                assert nothing == []
+                await ask(app, pilot, "why?", 1)
+                copied = await self.copies(app, pilot, "/copy")
+                [notice] = [n for n in app._notifications if "Copied" in n.message]
+                return copied, notices(app), notice.timeout
+
+        copied, said, seconds = run(body())
+        assert "There is no answer yet. Ask a question first." in said
+        assert [text.splitlines()[0] for text in copied] == ["# why?"]
+        assert "Copied the answer" in said
+        assert seconds == 2.0
+
+    def test_a_click_below_a_reply_copies_that_reply(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(100, 60)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await ask(app, pilot, "and then?", 2)
+                await pilot.pause()
+                copied = await self.copies(app, pilot)
+                first, second = app.query(".copy")
+                for line in (second, first):
+                    at = (line.region.x + 1, line.region.y)
+                    app.post_message(mouse(events.MouseDown, *at, 1))
+                    app.post_message(mouse(events.MouseUp, *at, 1))
+                    await pilot.pause()
+                    await pilot.pause()
+                field = app.query_one("#question", QuestionField)
+                return copied, str(first.content), field.has_focus
+
+        copied, text, focus = run(body())
+        assert [each.splitlines()[0] for each in copied] == ["# and then?", "# why?"]
+        assert text == "copy answer"
+        assert focus
+
+    def test_a_kept_reply_has_a_copy_and_a_new_chat_starts_again(
+        self, tmp_path
+    ) -> None:
+        async def body():
+            session = Session()
+            store = kept_store(tmp_path, session, "boot")
+            app = ChatApp(session, resumed=store.load("boot"))
+            async with app.run_test(size=(100, 40)) as pilot:
+                await _until(lambda: len(replies(app)) == 1)
+                await pilot.pause()
+                copied = await self.copies(app, pilot)
+                await click(app, pilot, ".copy", "copy answer")
+                await self.copies(app, pilot, "/new")
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                again = await self.copies(app, pilot)
+                await click(app, pilot, ".copy", "copy answer")
+                return copied, again
+
+        kept, new = run(body())
+        assert kept == ["About boot."]
+        assert [text.splitlines()[0] for text in new] == ["# why?"]
 
 
 class TestTheNormalModeAndAClick:
