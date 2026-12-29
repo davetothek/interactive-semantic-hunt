@@ -263,10 +263,13 @@ const CHAT_FILTERS = "ish.chat.filters";
 const RECENT = "ish.search.recent";
 
 /**
- * What helps when no server answers. The extension asks for one once, until
- * the servers restart or a press on `Try again` in the Search view.
+ * What helps when no server answers, above the button `Try again` of the
+ * Search view. The extension asks for a server once, until a press on that
+ * button or a restart of the servers.
  */
-const ASK_AGAIN = "To ask again, run `ish: Restart the server`, then search.";
+const ASK_AGAIN =
+  "Check the server, its address, and your sign-in, then try again. " +
+  "To restart every server of the window, run `ish: Restart the server`.";
 
 /** How long one turn of a chat may take. A full answer takes about a minute. */
 const CHAT_TIMEOUT_MS = 10 * 60 * 1000;

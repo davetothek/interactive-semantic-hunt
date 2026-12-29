@@ -39,7 +39,7 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   Under the keymap `vim`, `Esc` still goes to the normal mode. With `ish.keymap` on
   `auto`, `Esc` clears nothing until a server of the folder gives the keymap.
 - The Search view and the picker keep their results while a filter word is half typed.
-- When no server answers a search, the Search view says how to ask again, and shows
+- When no server answers a search, the Search view says what to check, and shows
   `Try again`. The button asks for the server again and runs the query of the field.
 - A click on a type above the results gives the focus back to the query field. A click
   on the pressed type shows every type again.

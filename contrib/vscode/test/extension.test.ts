@@ -413,6 +413,8 @@ test("Try again asks a server that did not answer, and a second press starts not
     send({ type: "query", text: "reset three" });
     await until("button", refused);
     assert.equal(count(), 1);
+    // The step says what to correct first, and names no other way as the needed one.
+    assert.match(notices(), /<div class="step">Check the server, its address, and your sign-in, then try again\./);
     // The answer that no server is up is kept, so another query starts none.
     send({ type: "query", text: "reset four" });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -452,6 +454,51 @@ test("the Search view learns that the keymap is known, from a setting that names
     change(undefined);
   }
   assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: false });
+});
+
+test("Try again stops the process that ran and answered nothing", async () => {
+  const { last, send } = drawn("ish.search");
+  const refused = () => String(last("state")?.notices).includes('data-action="retry"');
+  // A server that keeps running and refuses the handshake.
+  const stuck = path.join(folder, "stuck-ish");
+  const pids = path.join(folder, "pids");
+  const ran = () => (fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split("\n").map(Number) : []);
+  const runs = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  fs.writeFileSync(
+    stuck,
+    `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id } = JSON.parse(line);
+  if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: 1, message: "not now" } }));
+});
+`,
+    { mode: 0o755 },
+  );
+  values.askCommand = stuck;
+  commands.get("ish.restart")?.();
+  try {
+    send({ type: "query", text: "reset five" });
+    await until("first process", () => ran().length === 1);
+    await until("button", refused);
+    const [first] = ran();
+    assert.ok(runs(first), "the process still runs");
+    send({ type: "retry" });
+    await until("end of the first process", () => !runs(first));
+    await until("second process", () => ran().length === 2);
+    await until("button again", refused);
+  } finally {
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+    // A process that the extension forgot would hold the test run open.
+    ran().filter(runs).forEach((pid) => process.kill(pid));
+  }
 });
 
 test("the end of the extension stops the process that reads the sources", async () => {

@@ -589,6 +589,14 @@ test("a press on Try again after a refusal asks the server again, once, and says
   assert.equal(answers.length, 2);
   assert.equal(page.state().notices, '<div class="notice info">Trying again…</div>');
   assert.match(page.state().facets, /searching…/);
+  // A letter in the meantime starts a new search, which waits for the same answer.
+  await page.type("reset b");
+  assert.equal(page.state().notices, '<div class="notice info">Trying again…</div>');
+  const count = page.posted.length;
+  await page.send({ type: "retry" });
+  assert.equal(page.posted.length, count, "a further press starts nothing");
+  assert.deepEqual(page.calls, ["ask again"]);
+  assert.equal(answers.length, 2);
   answers[1]({ refused: "still no server" });
   await settle();
   assert.equal(page.state().notices, `<div class="notice error">still no server${RETRY}</div>`);
