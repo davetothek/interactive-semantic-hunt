@@ -3,7 +3,7 @@
 ``background_reply()`` asks the terminal for its background, and waits a tenth of
 a second. Over a slow line the reply can come once the window reads the keys.
 Textual knows no such reply, so it gives each character of it as a key.
-``ReplyParser`` drops the reply before Textual reads it.
+``ReplyParser`` of ``reply_parser.py`` drops the reply before Textual reads it.
 
 A person can type before the window opens. ``background_reply()`` reads these keys
 with the reply, and the driver of ``hearing()`` gives them to the window once the
@@ -12,29 +12,19 @@ another. The driver of the window that ends keeps that text for the next field.
 """
 
 import itertools
+import logging
 import signal
 import sys
 import threading
-from collections import deque
-from collections.abc import Generator
 from typing import Any
 
-from textual import constants, events
-from textual._parser import ParseEOF, ParseTimeout
-from textual._xterm_parser import XTermParser
+from textual import events
 from textual.driver import Driver
 from textual.message import Message
 
-from ish.interfaces.terminal_replies import (
-    REPLY,
-    REPLY_START,
-    REST_SECONDS,
-    UNFINISHED_REPLY,
-    keep_typed,
-    take_typed,
-)
+from ish.interfaces.terminal_replies import keep_typed, take_typed
 
-ESC = "\x1b"
+log = logging.getLogger("ish.tui")
 
 # What a person types.
 TYPED = (events.Key, events.Paste)
@@ -60,58 +50,6 @@ def written(event: Message) -> str:
     if isinstance(event, events.Key) and event.is_printable:
         return event.character or ""
     return EDITS.get(getattr(event, "key", ""), "")
-
-
-class ReplyParser(XTermParser):
-    """The parser of Textual, without the reply to a question about the background.
-
-    It holds an Escape back for as long as Textual itself waits after one, so the
-    Escape key acts no later. When no reply follows, Textual gets each character
-    that was held, in order.
-    """
-
-    def parse(self, token_callback: Any) -> Generator[Any, str, None]:
-        textual = super().parse(token_callback)
-        waits: Any = next(textual)
-        held = ""
-        ready: deque[str] = deque()
-        try:
-            while True:
-                if not ready:
-                    try:
-                        ready.append((yield self._wait(held, waits)))
-                    except (ParseTimeout, ParseEOF) as end:
-                        for character in "" if held.startswith(REPLY_START) else held:
-                            waits = textual.send(character)
-                        held = ""
-                        if isinstance(end, ParseEOF) or waits.timeout is not None:
-                            waits = textual.throw(end)
-                        continue
-                character = ready.popleft()
-                if not held and character != ESC:
-                    waits = textual.send(character)
-                elif REPLY.fullmatch(held + character):
-                    held = ""
-                elif UNFINISHED_REPLY.fullmatch(held + character):
-                    held += character
-                else:
-                    # No reply. What stands after a reply that breaks off is a key.
-                    ready.appendleft(character)
-                    if not held.startswith(REPLY_START):
-                        for kept in held:
-                            waits = textual.send(kept)
-                    elif held.endswith(ESC):
-                        ready.appendleft(ESC)
-                    held = ""
-        except StopIteration:
-            return
-
-    def _wait(self, held: str, waits: Any) -> Any:
-        """Return the wait for the next character, once *held* is held back."""
-        if not held:
-            return waits
-        started = held.startswith(REPLY_START)
-        return self.read1(REST_SECONDS if started else constants.ESCAPE_DELAY)
 
 
 class NextKeys(Message):
@@ -147,6 +85,8 @@ class EarlyKeys(Driver):
 
     def start_application_mode(self) -> None:
         if typed := take_typed():
+            from ish.interfaces.tui.reply_parser import ReplyParser
+
             parser = ReplyParser()
             for event in [*parser.feed(typed), *parser.feed("")]:
                 self.process_message(event)
@@ -239,7 +179,16 @@ def hearing(driver: type[Driver]) -> type[Driver]:
 
     A driver of Textual builds its parser from a name of its module, and takes no
     other one. A driver with no such name reads no terminal.
+
+    The parser is a private part of Textual. When this release of Textual has none
+    where ``ReplyParser`` looks, return *driver* as it is. A window then opens, and
+    a late reply can come into its field.
     """
+    try:
+        from ish.interfaces.tui.reply_parser import ReplyParser
+    except ImportError as exc:
+        log.info("Cannot keep a late reply of the terminal out of the field: %s", exc)
+        return driver
     module = sys.modules[driver.__module__]
     if hasattr(module, "XTermParser"):
         setattr(module, "XTermParser", ReplyParser)  # noqa: B010

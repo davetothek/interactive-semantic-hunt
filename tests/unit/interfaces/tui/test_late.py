@@ -1,6 +1,8 @@
 """Test that a late reply of the terminal types nothing, and that no key is lost."""
 
 import asyncio
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,11 +12,11 @@ from textual.app import App
 from textual.drivers.headless_driver import HeadlessDriver
 
 from ish.interfaces import terminal_replies
-from ish.interfaces.tui import late
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import Framed
-from ish.interfaces.tui.late import ReplyParser, hearing
+from ish.interfaces.tui.late import hearing
+from ish.interfaces.tui.reply_parser import ReplyParser
 from tests.unit.interfaces.tui.fakes import FakeSession, Session, _until
 
 ST = "\x1b]11;rgb:1d1d/2020/2121\x1b\\"
@@ -136,7 +138,11 @@ class TestNoKeyIsLost:
             found = [*parser.feed(typed), *parser.feed("")] if typed else []
             return [getattr(event, "key", event) for event in found]
 
-        wanted = [] if typed.startswith(late.REPLY_START) else ends(XTermParser())
+        wanted = (
+            []
+            if typed.startswith(terminal_replies.REPLY_START)
+            else ends(XTermParser())
+        )
         assert ends(ReplyParser()) == wanted
 
 
@@ -184,3 +190,26 @@ class TestTheDriverOfAWindow:
 
         asyncio.run(run())
         assert terminal_replies.take_typed() == ""
+
+
+class TestATextualThatMovedItsParser:
+    """The parser is a private part of Textual, so a release can move it."""
+
+    @pytest.mark.parametrize("gone", ["textual._parser", "textual._xterm_parser"])
+    def test_both_windows_open_without_the_filter(self, gone: str) -> None:
+        """A fresh interpreter, because Textual loads its parser once."""
+        program = f"""
+import sys
+from textual.drivers import headless_driver
+import ish.interfaces.tui.app, ish.interfaces.tui.chat
+from ish.interfaces.tui.late import hearing
+kept = [name for name in sys.modules if name.startswith("textual._xterm")]
+sys.modules[{gone!r}] = None
+sys.modules.pop("ish.interfaces.tui.reply_parser", None)
+plain = headless_driver.HeadlessDriver
+print(kept, hearing(plain) is plain)
+"""
+        found = subprocess.run(
+            [sys.executable, "-c", program], capture_output=True, text=True, check=False
+        )
+        assert (found.stdout, found.stderr) == ("[] True\n", "")
