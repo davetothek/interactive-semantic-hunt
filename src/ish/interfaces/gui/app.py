@@ -428,7 +428,12 @@ class Window:
                     .mark("views") as self.tabs
                 ):
                     for name, icon, label in VIEWS:
-                        ui.tab(name, label=label, icon=icon).mark(f"view-{name}")
+                        tab = ui.tab(name, label=label, icon=icon)
+                        tab.mark(f"view-{name}")
+                        if name == "chat":
+                            # The panel gives the question the focus only as
+                            # it shows, so a click while it shows does too.
+                            tab.on("click", self.chat_view.focus_question)
                 ui.space()
                 self.toggle = (
                     ui.button(
@@ -1312,13 +1317,12 @@ class Window:
         """Show Chat, and switch the size of the question, as ``ctrl+g`` does."""
         self.tabs.set_value("chat")
         self.chat_view.toggle_large()
-        self.chat_view.question.run_method("focus")
+        self.chat_view.focus_question()
 
     def _new_chat(self) -> None:
         """Show Chat, and start a chat again, as ``ctrl+n`` in Chat does."""
         self.tabs.set_value("chat")
-        self.chat_view.new_chat()
-        self.chat_view.question.run_method("focus")
+        self.chat_view.start_chat()
 
     async def _search_for(self, query: str) -> None:
         """Show Search, and search *query* again, as a click on a recent one does."""

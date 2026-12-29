@@ -1157,6 +1157,45 @@ class TestTheQuestionTakesTheFocus:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_after_a_click_on_chat_while_chat_shows(self, tmp_path: Path) -> None:
+        """No panel shows anew then, so the focus stayed on the tab."""
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            focused: list[str] = []
+            window.chat_view.question.run_method = lambda name, *_a: focused.append(
+                name
+            )
+            user.find(marker="view-chat").click()
+            assert window.tabs.value == "chat"
+            assert focused == ["focus"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    @pytest.mark.parametrize("way", ["button", "ctrl+n", "ctrl+n in the question"])
+    def test_after_each_way_to_a_new_chat(self, tmp_path: Path, way: str) -> None:
+        """The button kept the focus, and ctrl+n outside a field gave it to nothing."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            window.tabs.set_value("chat")
+            await sent(window, "what resets?")
+            assert view.turns
+            focused: list[str] = []
+            view.question.run_method = lambda name, *_a: focused.append(name)
+            if way == "button":
+                user.find(marker="new-chat").click()
+            elif way == "ctrl+n":
+                press(user, "n", ctrl=True)
+            else:
+                user.find(marker="question").trigger("keydown.ctrl.n.prevent")
+            assert view.turns == []
+            assert focused == ["focus"]
+
+        simulate(session, test, tmp_path)
+
     def test_after_a_click_on_a_kept_chat(self, tmp_path: Path) -> None:
         session, store = kept_chats(tmp_path)
 
