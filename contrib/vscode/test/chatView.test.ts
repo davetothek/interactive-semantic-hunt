@@ -322,6 +322,7 @@ test("the first question after a Stop chooses the model again first", async () =
 test("an empty chat says what the first question reads", async () => {
   const host = new Host();
   host.found = false;
+  host.local = false;
   const { posted, ask, send } = open(host);
   send({ type: "ready" });
   await settle();
