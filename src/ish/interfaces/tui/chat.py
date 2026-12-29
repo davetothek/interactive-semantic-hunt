@@ -78,6 +78,7 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from ish import programs
 from ish.application import progress
+from ish.application.chat import NO_ANSWER
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
@@ -162,9 +163,12 @@ from ish.interfaces.tui import frame
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
     FRAME_ROWS,
+    KEYS_ACTION,
+    RESIZE,
     WIDE,
     Edge,
     Framed,
+    Help,
     NormalKeys,
     ResultList,
     Run,
@@ -173,9 +177,11 @@ from ish.interfaces.tui.frame import (
     left_of,
     mode_part,
     right_of,
+    shared_hints,
     side_part,
     top_of,
 )
+from ish.interfaces.tui.hints import Hint, HintLine, show_on_border
 from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.replies import Replies
 from ish.interfaces.tui.rows import (
@@ -188,14 +194,15 @@ from ish.interfaces.tui.rows import (
 from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
-    LARGE_BAR,
+    CHAT_HELP,
     LARGE_HELP,
     LARGE_KEY,
+    ChatAction,
+    HelpGroup,
     Index,
     Shared,
     bar_key,
     index_words,
-    shared_bar,
     state_of,
 )
 from ish.interfaces.worker import DaemonWorker, RunningReply
@@ -276,43 +283,59 @@ SLASH_LEAST = 3
 KEPT_ROWS = PANE_ROWS + 3
 
 # The keys the chat answers under each keymap, for F1.
-CHAT_KEYS = (
-    ("/", "the commands, at the start of the question; enter runs one"),
-    ("up, down", "move in the list of the commands, or by line in the question"),
-    ("tab, enter", "take the marked command, or its value"),
-    (LARGE_KEY, LARGE_HELP),
-    ("\\ then enter", "a new line in the question, in every terminal"),
-    ("alt+enter", "the same; shift+enter too, where the terminal sends it"),
-    ("tab", "move between the question and the sources"),
-    ("ctrl+j, ctrl+k", "mark the next or the previous source"),
-    ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
-    ("ctrl+f", "the Type and Label filters"),
-    ("ctrl+l", "the chats kept of this tree: enter opens the marked one"),
-    ("ctrl+l then p", "pin the marked chat, or unpin it"),
-    ("ctrl+l then d", "delete the marked chat, after y confirms"),
-    ("ctrl+n", "start the chat again"),
-    ("ctrl+c", "stop the answer that runs; with none, end the chat"),
-    ("pageup, pagedown", "scroll the chat a page, from a small question"),
-    ("alt+left, alt+right", "less or more room for the sources"),
-    ("alt+up, alt+down", "a shorter or a taller list of sources"),
-    ("click", "show a source of the list, or the one of a citation [n]"),
-    ("double click", "open a source of the list"),
-    ("ctrl+q", "end the chat"),
-)
-CHAT_STANDARD_KEYS = (
-    ("esc", "close the commands, cancel /edit, stop, or name the quit key"),
-    ("ctrl+l then up, down", "mark the next or the previous chat"),
-)
-CHAT_VIM_KEYS = (
-    ("j, k", "by line in the question, then scroll the chat"),
-    ("ctrl+l then j, k", "mark the next or the previous chat"),
-    ("gg, G", "the start or the end of the chat"),
-    ("ctrl+d, ctrl+u", "scroll the chat half a page"),
-    ("J, K", "mark the next or the previous source"),
-    ("]f, [f", "the sources of the next or the previous reply"),
-    ("yy", "copy the last answer"),
-    ("esc", "in the normal mode: stop, or name the quit key"),
-)
+CHAT_KEYS: Help = {
+    HelpGroup.QUESTION: (
+        ("/", CHAT_HELP[ChatAction.COMMANDS]),
+        ("up, down", "move in the list of the commands, or by line in the question"),
+        ("tab, enter", "take the marked command, or its value"),
+        ("\\ then enter", "write a new line, in every terminal"),
+        ("alt+enter", "the same, and shift+enter where the terminal sends it"),
+        (LARGE_KEY, CHAT_HELP[ChatAction.LARGE]),
+        ("ctrl+f", CHAT_HELP[ChatAction.FILTERS]),
+        ("ctrl+c", CHAT_HELP[ChatAction.STOP]),
+        ("tab", "go to the replies, then to the sources, then back to the question"),
+    ),
+    HelpGroup.SOURCES: (
+        ("ctrl+j, ctrl+k", "mark the next or the previous source"),
+        ("ctrl+s", "grow the list of sources and show the marked one, or shrink it"),
+        ("click", "show a source of the list, or the one of a citation [n]"),
+        ("double click\nenter on the list", "open a source of the list"),
+    ),
+    HelpGroup.CHATS: (
+        ("ctrl+l", CHAT_HELP[ChatAction.CHATS]),
+        ("ctrl+l then p", "pin the marked chat, or unpin it"),
+        ("ctrl+l then d", "delete the marked chat, after y confirms"),
+        ("ctrl+n", CHAT_HELP[ChatAction.NEW]),
+        ("pageup, pagedown", "scroll the chat a page, from a small question"),
+    ),
+    HelpGroup.VIEW: (
+        ("alt+left, alt+right", "less or more room for the sources"),
+        ("alt+up, alt+down", "a shorter or a taller list of sources"),
+        ("ctrl+q", "end the chat, as ctrl+c does with no answer to stop"),
+    ),
+}
+CHAT_STANDARD_KEYS: Help = {
+    HelpGroup.QUESTION: (
+        ("esc", CHAT_HELP[ChatAction.STOP]),
+        ("esc", "close the commands, cancel /edit, or name the quit key"),
+        ("a letter", "on the sources or the replies: go back, and type it"),
+    ),
+    HelpGroup.CHATS: (("ctrl+l then up, down", "mark the next or the previous chat"),),
+}
+CHAT_VIM_KEYS: Help = {
+    HelpGroup.SOURCES: (
+        ("J, K", "mark the next or the previous source"),
+        ("]f, [f", "the sources of the next or the previous reply"),
+    ),
+    HelpGroup.CHATS: (
+        ("ctrl+l then j, k", "mark the next or the previous chat"),
+        ("yy", CHAT_HELP[ChatAction.COPY_ANSWER]),
+        ("j, k", "by line in the question, then scroll the chat"),
+        ("gg, G", "the start or the end of the chat"),
+        ("ctrl+d, ctrl+u", "scroll the chat half a page"),
+    ),
+    HelpGroup.NORMAL: (("esc", "in the normal mode: stop, or name the quit key"),),
+}
 
 
 def as_text(text: str) -> str:
@@ -344,6 +367,8 @@ class TickList(NormalKeys, SelectionList[str]):
     The list of Textual draws the same mark either way and tells the two
     apart by color alone, which a terminal theme can make look alike.
     """
+
+    keeps = frozenset({"space"})
 
     def render_line(self, y: int) -> Strip:
         line = super().render_line(y)
@@ -513,6 +538,18 @@ class ChatApp(Framed[Switch | None]):
     KEY_HELP = CHAT_KEYS
     STANDARD_HELP = CHAT_STANDARD_KEYS
     VIM_HELP = CHAT_VIM_KEYS
+    SHARED_HELP: ClassVar = {
+        Shared.OPEN: HelpGroup.SOURCES,
+        Shared.COPY: HelpGroup.SOURCES,
+        Shared.ASK: HelpGroup.QUESTION,
+        Shared.KEYS: HelpGroup.VIEW,
+    }
+    SHARED_ACTIONS: ClassVar = {
+        Shared.OPEN: "open_source",
+        Shared.COPY: "copy_place",
+        Shared.ASK: "send",
+        Shared.KEYS: KEYS_ACTION,
+    }
 
     BINDINGS: ClassVar = [
         ("ctrl+q", "quit", "Quit"),
@@ -713,14 +750,14 @@ class ChatApp(Framed[Switch | None]):
         with Horizontal(id="ask-box", classes="field"):
             yield Static(self.modes.glyph, id="prompt")
             yield QuestionField(placeholder=PLACEHOLDER, id="question")
-        yield Static("", id="keys")
+        yield HintLine(id="keys")
 
     async def on_mount(self) -> None:
         """Take the theme of the settings, the question field, and a kept chat."""
         self.take_theme()
         messages = self.query_one("#messages", VerticalScroll)
         messages.border_title = "Chat"
-        messages.border_subtitle = "^l chats"
+        show_on_border(messages, Hint("^l", ChatAction.CHATS, "chats"))
         sources = self.query_one("#sources-box")
         sources.border_title = "Sources"
         self.query_one("#preview", Static).border_title = "Source"
@@ -1077,38 +1114,56 @@ class ChatApp(Framed[Switch | None]):
 
     def show_keys(self) -> None:
         """Write the key bar: each key the chat answers in its mode."""
-        shared = shared_bar(self.shared_keys(normal=self.modes.normal))
+        normal = self.modes.normal
+        shared = shared_hints(self.shared_keys(normal=normal), self.SHARED_ACTIONS)
         if self.places is not None:
-            shared = [*shared, ("^r", "tree")]
-        # The keys that change the size of the panes come first, so a narrow
-        # window names the way to more sources too.
-        size = [
-            ("^s", "fewer sources" if self.tall else "more sources"),
-            ("alt+arrows", "resize"),
+            shared.append(Hint("^r", "tree", "places"))
+        # The normal mode keeps the way to more sources longest. The box of the
+        # replies names the key of the kept chats too.
+        sources = Hint(
+            "^s",
+            "fewer sources" if self.tall else "more sources",
+            "toggle_sources",
+            7 if normal else 4,
+        )
+        moves: list[Hint] = []
+        ends = [Hint("^q", "quit", "quit")]
+        if normal:
+            moves = [
+                Hint("j/k", "scroll", "move(1)", 3),
+                Hint("J/K", "sources", "aside(1)", 3),
+            ]
+            ends = [Hint("i", "insert", "insert"), Hint("q", "quit", "quit")]
+        keys = [
+            *shared,
+            *self.chat_hints(normal=normal),
+            sources,
+            *moves,
+            RESIZE,
+            Hint("^t", "theme", "cycle_theme"),
+            *ends,
         ]
-        if self.modes.normal:
-            keys = [
-                *shared,
-                *size,
-                ("j/k", "scroll"),
-                ("J/K", "sources"),
-                ("yy", "copy answer"),
-                (bar_key(LARGE_KEY), LARGE_BAR),
-                ("i", "insert"),
-                ("q", "quit"),
-            ]
-            back = 2
-        else:
-            keys = [
-                *shared,
-                *size,
-                ("^l", "chats"),
-                ("^n", "new"),
-                (bar_key(LARGE_KEY), LARGE_BAR),
-                ("^t", "theme"),
-            ]
-            back = 0
-        self.key_bar(keys, front=len(shared), back=back)
+        self.key_bar(keys, front=len(shared), back=len(ends))
+
+    def chat_hints(self, *, normal: bool) -> list[Hint]:
+        """Return the actions of a chat for the key bar, in the order of ``ChatAction``.
+
+        The box of the question names the key that stops an answer, and
+        ``/copy`` has a key in the normal mode of vim alone.
+        """
+        found = {
+            ChatAction.COMMANDS: ("", "", 0) if normal else ("/", "commands", 3),
+            ChatAction.CHATS: ("^l", "chats", 6),
+            ChatAction.NEW: ("^n", "new_chat", 5),
+            ChatAction.FILTERS: ("^f", "filters", 2),
+            ChatAction.COPY_ANSWER: ("yy", "copy", 2) if normal else ("", "", 0),
+            ChatAction.LARGE: (bar_key(LARGE_KEY), "large", 1),
+        }
+        return [
+            Hint(found[action][0], action, *found[action][1:])
+            for action in ChatAction
+            if action in found and found[action][0]
+        ]
 
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
         """Return the key of each shared action the chat answers."""
@@ -1203,20 +1258,19 @@ class ChatApp(Framed[Switch | None]):
         count = field.document.line_count
         row = field.cursor_location[0] + 1
         hidden = count > 1 and not field.soft_wrap
-        words = (
+        show_on_border(
+            self.query_one("#ask-box"),
             f"line {row} of {count}" if hidden else "",
             steering_words(chat.filters, chat.pins),
             self._ask_key(),
         )
-        self.query_one("#ask-box").border_subtitle = Content(
-            " · ".join(filter(None, words))
-        )
 
-    def _ask_key(self) -> str:
+    def _ask_key(self) -> Hint:
         """Return the key of the box, and what it does now."""
         if not self.answering:
-            return "↵ send"
-        return "esc stop" if self._stops_on_escape() else "esc esc stop"
+            return Hint("↵", "send", "send")
+        keys = "esc" if self._stops_on_escape() else "esc esc"
+        return Hint(keys, ChatAction.STOP, "stop")
 
     def _tick_filters(self) -> None:
         """Tick in each list what the filters of the chat hold, and nothing else.
@@ -1358,6 +1412,22 @@ class ChatApp(Framed[Switch | None]):
             self.show_slash("")
             field.action_submit()
 
+    def action_commands(self) -> None:
+        """List the commands, as ``/`` at the start of a question does."""
+        self.field.focus()
+        if self.field.value:
+            self.notify("Send or clear the question first. A command stands alone.")
+        else:
+            self.write_field("/")
+
+    async def action_send(self) -> None:
+        """Send the question, or take the marked command, as Enter does."""
+        self.field.focus()
+        try:
+            await self.action_slash_pick(1)
+        except SkipAction:
+            self.query_one(QuestionField).action_submit()
+
     def action_slash_close(self) -> None:
         """Close the list of the commands, and keep the mode of the field."""
         if not self._slash_open():
@@ -1381,6 +1451,10 @@ class ChatApp(Framed[Switch | None]):
             self.stop_answer()
         else:
             self.exit(return_code=130)
+
+    def action_stop(self) -> None:
+        """Stop the answer that runs, from any mode."""
+        self.stop_answer()
 
     def stop_answer(self) -> None:
         """Stop the answer that runs, and take the next question at once.
@@ -1839,7 +1913,7 @@ class ChatApp(Framed[Switch | None]):
         return range(first, first + len(cited))
 
     def on_click(self, event: events.Click) -> None:
-        """Show the source of the list that a click marked, or open it on a second.
+        """Show the source of the list that a click marked. A second click opens it.
 
         A list that grows moves its rows. When the click must grow it, wait
         until no second click can come, so a double click stays on its row.
@@ -1852,12 +1926,15 @@ class ChatApp(Framed[Switch | None]):
         if self._showing is not None:
             self._showing.stop()
             self._showing = None
-        if event.chain == 2:
-            self.action_open_source()
-        elif event.chain == 1 and not self._shows_the_source():
+        if event.chain == 1 and not self._shows_the_source():
             self._showing = self.set_timer(
                 self.CLICK_CHAIN_TIME_THRESHOLD, self.show_marked
             )
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        """Open the source that Enter or a double click chose in the list."""
+        if event.option_list.id == "sources":
+            self.action_open_source()
 
     def on_cited_markdown_cited(self, event: CitedMarkdown.Cited) -> None:
         """Mark the source of a citation that a click chose, and show its text."""
@@ -2165,7 +2242,7 @@ class ChatApp(Framed[Switch | None]):
     def action_copy(self) -> None:
         """Copy the last reply, new or kept, as ``copy_text()`` gives it."""
         if not self._answer:
-            self.notify("There is no answer yet. Ask a question first.")
+            self.notify(NO_ANSWER)
             return
         self.copy(copy_text(self._answer), "the answer")
 

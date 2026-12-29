@@ -62,9 +62,13 @@ from ish.interfaces.results import (
 from ish.interfaces.threads import cap_blas_threads
 from ish.interfaces.tui.frame import (
     FRAME_CSS,
+    KEYS_ACTION,
+    QUIT_NORMAL,
+    RESIZE,
     WIDE,
     Edge,
     Framed,
+    Help,
     ModalInput,
     ResultList,
     Run,
@@ -73,10 +77,12 @@ from ish.interfaces.tui.frame import (
     left_of,
     mode_part,
     right_of,
+    shared_hints,
     show_source,
     side_part,
     top_of,
 )
+from ish.interfaces.tui.hints import Hint, HintLine, show_on_border
 from ish.interfaces.tui.rows import (
     Row,
     group_heading,
@@ -87,12 +93,12 @@ from ish.interfaces.tui.rows import (
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
+    HelpGroup,
     Index,
     Shared,
     index_words,
     nothing_to_ask,
     sentence,
-    shared_bar,
     state_of,
 )
 from ish.interfaces.worker import DaemonWorker
@@ -101,25 +107,40 @@ from ish.interfaces.worker import DaemonWorker
 __all__ = ["WIDE", "IshApp", "ResultList", "StatusLine"]
 
 # The keys the picker answers under each keymap, for F1.
-PICKER_KEYS = (
-    ("up, down", "move"),
-    ("ctrl+n, ctrl+p", "move"),
-    ("ctrl+j, ctrl+k", "move"),
-    ("ctrl+g", "group by file, or list flat"),
-    ("alt+p", "hide or show the preview"),
-    ("alt+left, alt+right", "less or more room for the preview"),
-    ("alt+up, alt+down", "a shorter or a taller list, below 120 columns"),
-    ("ctrl+c, ctrl+q", "quit"),
-)
-PICKER_STANDARD_KEYS = (("esc", "quit"),)
-PICKER_VIM_KEYS = (
-    ("j, k", "move"),
-    ("gg, G", "the first or the last result"),
-    ("ctrl+d, ctrl+u", "move half a page"),
-    ("J, K", "scroll the preview"),
-    ("]f, [f", "the next or the previous file"),
-    ("esc", "quit, in the normal mode"),
-)
+PICKER_KEYS: Help = {
+    HelpGroup.RESULTS: (
+        ("up, down", "move"),
+        ("ctrl+n, ctrl+p", "move"),
+        ("ctrl+j, ctrl+k", "move"),
+        ("ctrl+g", "group by file, or list flat"),
+        ("click", "mark a result, and show it in the preview"),
+        ("double click", "open a result, as enter does"),
+    ),
+    HelpGroup.PREVIEW: (
+        ("alt+p", "hide or show the preview"),
+        ("alt+left, alt+right", "less or more room for the preview"),
+        ("alt+up, alt+down", "a shorter or a taller list, below 120 columns"),
+    ),
+    HelpGroup.VIEW: (("ctrl+c, ctrl+q", "quit"),),
+}
+PICKER_STANDARD_KEYS: Help = {HelpGroup.VIEW: (("esc", "quit"),)}
+PICKER_VIM_KEYS: Help = {
+    HelpGroup.RESULTS: (
+        ("j, k", "move"),
+        ("gg, G", "the first or the last result"),
+        ("ctrl+d, ctrl+u", "move half a page"),
+        ("]f, [f", "the next or the previous file"),
+    ),
+    HelpGroup.PREVIEW: (("J, K", "scroll the preview"),),
+    HelpGroup.NORMAL: (("esc", QUIT_NORMAL),),
+}
+
+
+class PickList(ResultList):
+    """The list of the picker. The query keeps the focus, also on a click."""
+
+    def focus_on_click(self) -> bool:
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +199,20 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     KEY_HELP = PICKER_KEYS
     STANDARD_HELP = PICKER_STANDARD_KEYS
     VIM_HELP = PICKER_VIM_KEYS
+    SHARED_HELP: ClassVar = {
+        Shared.OPEN: HelpGroup.RESULTS,
+        Shared.COPY: HelpGroup.RESULTS,
+        Shared.ASK: HelpGroup.QUERY,
+        Shared.COMPLETE: HelpGroup.QUERY,
+        Shared.KEYS: HelpGroup.VIEW,
+    }
+    SHARED_ACTIONS: ClassVar = {
+        Shared.OPEN: "open",
+        Shared.COPY: "copy_place",
+        Shared.ASK: "ask",
+        Shared.COMPLETE: "complete",
+        Shared.KEYS: KEYS_ACTION,
+    }
 
     # Keep the query field focused while these keys drive the result list,
     # so the user never has to leave the input to choose a result.
@@ -333,13 +368,13 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             )
             yield Static("", id="filters")
         with Container(id="main"):
-            yield ResultList(id="results-list", classes="box")
+            yield PickList(id="results-list", classes="box")
             yield SourcePane(
                 f"{sentence(index_words(Index.OPENING))}...",
                 id="preview-pane",
                 classes="box",
             )
-        yield Static("", id="keys")
+        yield HintLine(id="keys")
 
     def on_mount(self) -> None:
         """Take the query, and open the index behind it.
@@ -544,29 +579,36 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     def show_keys(self) -> None:
         """Write the key bar: each key the picker answers, and what it does now."""
         results = self.query_one(ResultList)
-        results.border_subtitle = "^g flat list" if self.grouped else "^g group by file"
-        shared = shared_bar(self.shared_keys(normal=self.modes.normal))
+        other = "flat list" if self.grouped else "group by file"
+        show_on_border(results, Hint("^g", other, "group"))
+        shared = shared_hints(
+            self.shared_keys(normal=self.modes.normal), self.SHARED_ACTIONS
+        )
         if self.places is not None:
-            shared = [*shared, ("^r", "tree")]
+            shared.append(Hint("^r", "tree", "places"))
         # The shared keys come first, then the keys of the screen, the most
         # useful first, then the way out.
         if self.modes.normal:
             keys = [
                 *shared,
-                ("j/k", "move"),
-                ("]f", "next file"),
-                ("i", "insert"),
-                ("q", "quit"),
+                Hint("j/k", "move", "move(1)"),
+                Hint("]f", "next file", "file(1)"),
+                Hint("i", "insert", "insert"),
+                Hint("q", "quit", "quit"),
             ]
             back = 2
         else:
             keys = [
                 *shared,
-                ("^g", "flat" if self.grouped else "group"),
-                ("alt+p", "hide preview" if self._preview_shown else "preview"),
-                ("alt+arrows", "resize"),
-                ("^t", "theme"),
-                ("esc", "normal" if self.modes.vim else "quit"),
+                Hint("^g", "flat" if self.grouped else "group", "group"),
+                Hint(
+                    "alt+p",
+                    "hide preview" if self._preview_shown else "preview",
+                    "toggle_preview",
+                ),
+                RESIZE,
+                Hint("^t", "theme", "cycle_theme"),
+                Hint("esc", "normal" if self.modes.vim else "quit", "escape"),
             ]
             back = 1
         self.key_bar(keys, front=len(shared), back=back)
@@ -955,8 +997,16 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             self._update_preview(index)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        """Return the selected chunk and exit."""
+        """Choose a result that Enter or a double click chose in the list."""
         self._choose(self._result_at(event.option_index))
+
+    def on_click(self, event: events.Click) -> None:
+        """Start the normal mode of vim on a click in the list, as in the chat.
+
+        The query keeps the focus, and reads each key of that mode.
+        """
+        if event.widget is self.query_one(PickList) and self.modes.inserts:
+            self.action_normal()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Choose the highlighted result when the user presses enter."""

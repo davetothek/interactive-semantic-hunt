@@ -24,10 +24,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keep the stopped answer. Under the keymap `vim`, Esc goes to the normal mode first.
 - In the chat of the terminal, PageUp and PageDown scroll the chat while the small
   question field has the focus.
+- In the picker and the chat of the terminal, a click on a key runs it: in the key bar,
+  on the border of a box, and on the border of a screen such as F1 or F2. The field
+  keeps the focus.
 - `/copy` in the line chat copies the last answer, as `ish ask --copy` does.
+- Enter on the list of sources in the chat of the terminal opens the marked source.
 
 ### Changed
 
+- The key bar of the chat of the terminal names the commands, the filters, and the key
+  that quits. A narrow bar leaves out the least important keys first, so `^l chats` and
+  `^n new` show in 80 columns.
+- F1 in the terminal lists the keys under headings, each action once. A click outside
+  the list closes it.
+- In the picker, one click marks a result and shows its preview. A double click opens
+  the result.
+- In the terminal, the box that has the focus has the border in the color of the side. A
+  letter typed on the replies or the sources goes to the question.
 - In Neovim, the list of results looks like the picker of the terminal. A row shows the
   kind, the name, `path:line`, and a score bar. The header names the state of the index,
   its chunks, the side, and the keys. The prompt is `ish❯`.

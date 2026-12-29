@@ -263,7 +263,7 @@ LARGE_BAR = "large"
 LARGE_HELP = "make the question field large, or small again"
 
 # The actions whose key bar shows the first of their keys alone.
-FIRST_KEY_ONLY = frozenset({Shared.ASK})
+FIRST_KEY_ONLY = frozenset({Shared.ASK, Shared.KEYS})
 
 
 def nothing_to_ask(keys: str) -> str:
@@ -330,6 +330,7 @@ class HelpGroup(StrEnum):
     PREVIEW = "Preview"
     CHATS = "Chats"
     VIEW = "View"
+    NORMAL = "Normal mode"
 
 
 def copied(what: str) -> str:
@@ -340,10 +341,10 @@ def copied(what: str) -> str:
 def bar_key(key: str) -> str:
     """Return *key*, as the list of keys writes it, in the short form of a key bar.
 
-    ``ctrl+y`` becomes ``^y``, and a list of keys such as ``f1, ctrl+/``
-    becomes ``f1 ^/``.
+    ``ctrl+y`` becomes ``^y``, ``enter`` becomes ``↵``, and a list of keys
+    such as ``f1, ctrl+/`` becomes ``f1 ^/``.
     """
-    return key.replace("ctrl+", "^").replace(", ", " ")
+    return key.replace("ctrl+", "^").replace("enter", "↵").replace(", ", " ")
 
 
 def shared_bar(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:

@@ -543,11 +543,14 @@ columns. From the top, it shows:
   the field small, so the answer has room. While the list of the commands
   shows, the field gives rows to it. The size stays until you change it, or
   until the chat ends.
-- A key bar.
+- A key bar. In a narrow window, it leaves out the least important keys.
 
 At 120 columns and more, the sources stand beside the chat, at half the
 width. The list starts tall, and the text of the marked source always
 shows below it.
+
+Click a key in the key bar, or a key on the border of a box, to run it. The
+question keeps the focus. The box that has the focus has a colored border.
 
 Click a source to show its text, and double click it to open it. Click a
 citation `[n]` of a reply to go to that source of that reply. The mouse
@@ -578,7 +581,9 @@ them, for a new reply and for a reply of a kept chat.
 | `\` then Enter, alt+Enter, Shift+Enter | a new line in the question. The backslash works in every terminal, at the end of a line. For Shift+Enter in tmux, see below |
 | up, down | move between the lines of the question. While the list of the commands shows, move in that list |
 | PageUp, PageDown | scroll the chat a page. In a question of several lines, go to its first or last line first. In a large question field, move in the question |
-| Tab | move between the question field and the list of sources |
+| Tab | go to the replies, then to the list of sources, then back to the question. While the filters show, they come before the sources |
+| a letter | on the replies, the sources, or the filters: go back to the question, and type the letter there. The normal mode of the keymap `vim` keeps its keys |
+| Enter on the list of sources | open the marked source, as ctrl+o does |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+y | copy `path:line` of the marked source, in every keymap. `yy` of the normal mode copies the last answer |
 | ctrl+o | open the marked source as `/open N` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, in this terminal. A PDF, Word, PowerPoint, or Excel file opens in its own program |
@@ -594,7 +599,7 @@ them, for a new reply and for a reply of a kept chat.
 | ctrl+t | the next theme, as in the picker |
 | alt+j, alt+k, wheel | move the view of the marked source down or up |
 | drag, ctrl+c | select a part of the marked source with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
-| F1, ctrl+/ | list the keys |
+| F1, ctrl+/ | list the keys under headings, over the window. F1, Esc, `q`, any other key, and a click outside the list close it. A list that is longer than the terminal scrolls with the arrows |
 | F2 | the settings, as in the picker. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
 | ctrl+c | stop the answer that runs. With none, end the chat |
 | ctrl+q | end the chat |
@@ -670,7 +675,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
-| `/copy` | copy the last answer, as `ish ask --copy` does |
+| `/copy` | copy the last answer, as `ish ask --copy` does. |
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |
@@ -1220,7 +1225,8 @@ The picker fits a terminal of 80 columns. From the top, it shows:
   window, and the source view of the window draw the same two marks.
   A long line of a document wraps beside its number, at 100 characters at
   most. A long line of code ends in `…`.
-- A key bar.
+- A key bar. A click on a key runs it, and so does a click on the key of a
+  border. In a narrow window, the bar leaves out the least important keys.
 
 Below 120 columns the results stand above the preview, and the list is
 flat. At 120 columns and more the two stand side by side, and the list
@@ -1230,6 +1236,7 @@ groups the results by file. A resize lays the picker out again.
 |---|---|
 | `up`, `down`, `ctrl+n`, `ctrl+p`, `ctrl+j`, `ctrl+k` | move the highlight |
 | `enter` | open the highlighted result in this terminal: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
+| click, double click | mark a result and show its preview, or open it. The query keeps the focus |
 | `tab` | finish a filter word |
 | `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
 | `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works too, unless the terminal or the desktop keeps that key for itself. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
@@ -1242,7 +1249,7 @@ groups the results by file. A resize lays the picker out again.
 | drag the border | resize the list and the preview |
 | `alt+j`, `alt+k`, wheel | move the view of the preview down or up |
 | drag, `ctrl+c` | select a part of the preview with the mouse, and copy it. See [Copy a part of the preview](#copy-a-part-of-the-preview) |
-| `F1`, `ctrl+/` | list the keys. `ctrl+/` works where the terminal keeps F1, such as GNOME Terminal and the terminal of VS Code |
+| `F1`, `ctrl+/` | list the keys under headings, over the window. `F1`, `esc`, `q`, any other key, and a click outside the list close it. `ctrl+/` works where the terminal keeps F1, such as GNOME Terminal and the terminal of VS Code |
 | `F2` | the settings. See [Change the settings of the picker and the chat](#change-the-settings-of-the-picker-and-the-chat) |
 | `esc`, `ctrl+q`, `ctrl+c` | quit. With text selected, `ctrl+c` copies it. While another tree or the server opens, `esc` stops that wait and quits nothing |
 

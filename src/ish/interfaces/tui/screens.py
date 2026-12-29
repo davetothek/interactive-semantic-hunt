@@ -17,8 +17,10 @@ opens the place, and says no when it cannot leave its own.
 """
 
 import asyncio
+import textwrap
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import ClassVar, cast
 
 from textual import events
@@ -34,7 +36,9 @@ from ish.application.ports.chat_store import StoredChat
 from ish.interfaces.format import cell_width, cut_left
 from ish.interfaces.places import Place, Row
 from ish.interfaces.plain import plain, plain_line
+from ish.interfaces.tui.hints import Hint, show_on_border
 from ish.interfaces.tui.theme import ReadableList
+from ish.interfaces.vocabulary import HelpGroup
 from ish.interfaces.worker import in_thread
 
 # The style of a box over the window. A veil dims the window behind it. A
@@ -61,6 +65,22 @@ SCREEN_CSS = """
     padding: 0 1;
 }}
 """
+
+# Keys, each with what it does, and the keys of a window under their headings.
+Rows = Sequence[tuple[str, str]]
+Help = Mapping[HelpGroup, Rows]
+
+# The hint that closes a screen, on its border.
+CLOSE = Hint("esc", "close", "close")
+
+# The width of the list of the keys, with its border, and the most cells
+# that its keys take. A key that is longer has a line break in its text.
+KEYS_WIDTH = 72
+KEY_CELLS = 22
+
+# The cells beside the text of the list of the keys: the border, the padding,
+# and the bar that scrolls it.
+KEYS_FRAME = 5
 
 # The cells of the title of an option, so the values start in one column.
 TITLE_CELLS = 18
@@ -223,16 +243,40 @@ SCROLLS = {"up": -0.1, "down": 0.1, "pageup": -1, "pagedown": 1}
 VIM_SCROLLS = {"k": -0.1, "j": 0.1, "ctrl+u": -0.5, "ctrl+d": 0.5}
 
 
-class KeysScreen(OverScreen):
-    """Each key of a window and what it does. Any other key closes it.
+def key_lines(keys: Help | Rows, width: int) -> Content:
+    """Return the list of *keys* in *width* cells, for the screen of F1.
 
-    A list that is longer than the terminal scrolls with the arrows, with
+    A mapping gives the keys under each heading. A long text goes on below its
+    own start, and so does a key with a line break.
+    """
+    groups = [("", keys)] if isinstance(keys, Sequence) else list(keys.items())
+    names = [part for _, rows in groups for key, _ in rows for part in key.split("\n")]
+    column = 2 + max(map(len, names), default=0)
+    shown: list[Content] = []
+    for heading, rows in groups:
+        if heading:
+            space = [Content("")] if shown else []
+            shown += [*space, Content.styled(heading, "bold $foreground")]
+        for key, does in rows:
+            texts = textwrap.wrap(does, max(1, width - column))
+            for name, text in zip_longest(key.split("\n"), texts, fillvalue=""):
+                line = Content.assemble((f"{name:<{column}}", "bold $accent"), text)
+                shown.append(line.rstrip())
+    return Content("\n").join(shown)
+
+
+class KeysScreen(OverScreen):
+    """Each key of a window and what it does, under headings.
+
+    F1, Esc, ``q``, any other key, and a click outside the box close it. A
+    list that is longer than the terminal scrolls with the arrows, with
     page up and page down, with the wheel, and in the *normal* mode with
     the keys of Vim. Each of them closes a list that shows whole.
     """
 
     DEFAULT_CSS = (
         SCREEN_CSS.format(name="KeysScreen")
+        + f"KeysScreen > Vertical {{ width: {KEYS_WIDTH}; }}"
         + """
     KeysScreen > Vertical {
         overflow-y: auto;
@@ -241,38 +285,54 @@ class KeysScreen(OverScreen):
     """
     )
 
-    def __init__(self, keys: Sequence[tuple[str, str]], *, normal: bool = False):
+    def __init__(self, keys: Help | Rows, *, normal: bool = False) -> None:
         super().__init__()
-        self.keys = list(keys)
+        self.keys = keys
         self._scrolls = {**SCROLLS, **(VIM_SCROLLS if normal else {})}
 
     def compose(self) -> ComposeResult:
-        width = max((len(key) for key, _does in self.keys), default=0) + 2
-        lines = [
-            Content.assemble((f"{key:<{width}}", "bold $accent"), does)
-            for key, does in self.keys
-        ]
         with Vertical() as box:
             box.border_title = "Keys"
-            yield Static(Content("\n").join(lines), id="key-list")
+            yield Static(self._lines(), id="key-list")
+
+    def _lines(self) -> Content:
+        """Return the list in the width that the terminal gives it."""
+        return key_lines(self.keys, min(KEYS_WIDTH, self.app.size.width) - KEYS_FRAME)
 
     def on_resize(self) -> None:
-        """Name the keys that scroll, once the size says if the list is longer."""
+        """Lay the list out again, and name the keys that scroll a longer one."""
+        self.query_one("#key-list", Static).update(self._lines())
         self.call_after_refresh(self._name_keys)
 
     def _name_keys(self) -> None:
         box = self.query_one(Vertical)
-        more = "↑↓ more · any other key closes"
-        box.border_subtitle = more if box.max_scroll_y else "any key closes"
+        if box.max_scroll_y:
+            more = Hint("↑↓", "more", "page(1)")
+            show_on_border(box, more, Hint("any other key", "closes", "close"))
+        else:
+            show_on_border(box, Hint("any key", "closes", "close"))
+
+    def on_click(self, event: events.Click) -> None:
+        """Close the list on a click outside its box."""
+        if event.widget is self:
+            self.close()
+
+    def action_close(self) -> None:
+        self.close()
+
+    def action_page(self, share: float) -> None:
+        """Scroll the list by *share* of its height."""
+        box = self.query_one(Vertical)
+        rows = round(share * box.size.height)
+        box.scroll_relative(y=rows, animate=False, immediate=True)
 
     async def take_key(self, event: events.Key) -> None:
         box = self.query_one(Vertical)
         share = self._scrolls.get(event.key)
         if share is None or not box.max_scroll_y:
             self.close()
-            return
-        rows = round(share * box.size.height)
-        box.scroll_relative(y=rows, animate=False, immediate=True)
+        else:
+            self.action_page(share)
 
 
 class SettingsScreen(ListScreen):
@@ -319,7 +379,7 @@ class SettingsScreen(ListScreen):
     def compose(self) -> ComposeResult:
         with Vertical() as box:
             box.border_title = "Settings"
-            box.border_subtitle = "enter or ← → change · esc close"
+            show_on_border(box, Hint("enter or ← →", "change", "step(1)"), CLOSE)
             yield ScreenList(*(Option(c.line()) for c in self.choices), id="choices")
             yield Static(f"A change is written to {self.where}", id="where")
 
@@ -364,11 +424,16 @@ class ConfirmScreen(ClosingScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical() as box:
             box.border_title = self.title_text
-            box.border_subtitle = "y yes · any other key no"
+            no = Hint("any other key", "no", "answer(False)")
+            show_on_border(box, Hint("y", "yes", "answer(True)"), no)
             yield Static(Content(plain(self.text)), id="question-text")
 
     async def take_key(self, event: events.Key) -> None:
-        self.close(event.character == "y")
+        self.action_answer(event.character == "y")
+
+    def action_answer(self, yes: bool) -> None:
+        """Close the question with its answer."""
+        self.close(yes)
 
 
 class ChatsScreen(ListScreen):
@@ -429,8 +494,13 @@ class ChatsScreen(ListScreen):
         move = "j/k" if self.vim else "↑↓"
         with Vertical() as box:
             box.border_title = "Kept chats"
-            box.border_subtitle = (
-                f"{move} move · ↵ open · p pin or unpin · d delete · esc close"
+            show_on_border(
+                box,
+                f"{move} move",
+                Hint("↵", "open", "choose"),
+                Hint("p", "pin or unpin", "pin"),
+                Hint("d", "delete", "delete"),
+                CLOSE,
             )
             yield ScreenList(id="kept-chats")
 
@@ -557,7 +627,13 @@ class PlacesScreen(ListScreen):
         move = "j/k" if self.vim else "↑↓"
         with Vertical() as box:
             box.border_title = "Open a tree"
-            box.border_subtitle = f"{move} move · ↵ open · ^r other side · esc close"
+            show_on_border(
+                box,
+                f"{move} move",
+                Hint("↵", "open", "choose"),
+                Hint("^r", "other side", "other"),
+                CLOSE,
+            )
             yield ScreenList(*(Option(self.line(row)) for row in self.rows))
             if self.last:
                 yield Static(Content(self.last), id="no-server")
