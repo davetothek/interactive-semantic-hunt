@@ -154,13 +154,13 @@ def rank(
 
 
 # How many candidates a search asks a store for. The type of a candidate
-# moves it, so the candidates below the page matter. On two trees, 400 gave the
-# same accuracy.
+# moves it, so the candidates below the page matter. More of them take longer
+# and give the same accuracy, also in a tree of 80,000 chunks.
 CANDIDATES = 200
 
-# How many of the candidates are read for the words of the query. On two
-# trees, 50 and 200 gave the same accuracy.
-READ = 100
+# How many of the candidates are read for the words of the query. The right
+# place can stand below the first hundred.
+READ = 200
 
 # The most characters of one candidate that are read for the words.
 READ_CHARS = 2000
@@ -172,7 +172,8 @@ READ_WORDS = 64
 # What the type of a chunk moves its similarity. A test repeats the words of
 # the code that it tests, and a guide those of the code that it describes, so
 # both stand above that code by a few hundredths. A query that names a test
-# wants the test.
+# wants the test. A query with "to test" alone, as in "trigger a fault to test
+# the alarm", can want the test or the code, so a test keeps its similarity.
 TEST_COST = 0.05
 DOC_COST = 0.03
 TEST_GAIN = 0.05
@@ -189,7 +190,10 @@ NAME_GAIN = 1.0
 PART_GAIN = 0.15
 NAMED_GAIN = 0.08
 
-_ASKS_FOR_A_TEST = re.compile(r"\b(?:tests?|tested|testing|benchmarks?)\b", re.I)
+_ASKS_FOR_A_TEST = re.compile(
+    r"\b(?:tests|tested|testing|benchmarks)\b|(?<!\bto )\b(?:test|benchmark)\b", re.I
+)
+_TO_TEST = re.compile(r"\bto (?:test|benchmark)\b", re.I)
 
 # The endings that a stem leaves out, and the fewest letters that stay.
 _ENDINGS = ("ing", "ies", "es", "ed", "s")
@@ -218,8 +222,7 @@ def reorder(
     query that is one name reads no text. The score of a match stays its
     similarity.
     """
-    of_a_test = bool(_ASKS_FOR_A_TEST.search(query))
-    costs = {TEST: TEST_GAIN if of_a_test else -TEST_COST, DOC: -DOC_COST}
+    costs = {TEST: _move_of_a_test(query), DOC: -DOC_COST}
     kinds = [kind_of(match.chunk) for match in matches]
     # A chunk that the names alone found has no similarity. It is at most as
     # near as the last one that the vectors found.
@@ -235,7 +238,8 @@ def reorder(
     # A plain word such as ``retry`` can be a name or a subject, so it reads too.
     one_name = single and (is_code_like(query) or "." in _dotted(query).strip("."))
     best = order if one_name else order[:READ]
-    stems = _stems(query)[:READ_WORDS]
+    # Each test holds the word "test", so the verb says nothing about a text.
+    stems = _stems(_TO_TEST.sub(" ", query))[:READ_WORDS]
     if stems:
         chunks = [matches[at].chunk for at in best]
         texts = {} if one_name else texts_of(chunks, READ_CHARS)
@@ -253,6 +257,13 @@ def reorder(
             moved[at] += PART_GAIN
     order.sort(key=lambda at: -moved[at])
     return [matches[at] for at in order[:limit]]
+
+
+def _move_of_a_test(query: str) -> float:
+    """Return what *query* adds to the similarity of a test."""
+    if _ASKS_FOR_A_TEST.search(query):
+        return TEST_GAIN
+    return 0.0 if _TO_TEST.search(query) else -TEST_COST
 
 
 def _dotted(name: str) -> str:
