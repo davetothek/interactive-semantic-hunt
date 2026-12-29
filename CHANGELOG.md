@@ -24,10 +24,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keep the stopped answer. Under the keymap `vim`, Esc goes to the normal mode first.
 - In the chat of the terminal, PageUp and PageDown scroll the chat while the small
   question field has the focus.
-
 - In the window, the status line of Chat shows its keys, as the one of Search does. Each
-  entry of both bars is a button that does what the key does. A narrow window drops
-  whole entries and keeps `f1`.
+  entry of both bars is a button that does what the key does. `open`, `copy`, and `stop`
+  show only while they can act. A narrow window drops whole entries and keeps `f1`.
 - In the window, `F1` shows the keys of the view on a card in Search, Chat, Trees, and
   Settings, and so does `?` outside a text field. The keys stand in groups, and the
   same keys, Esc, and a click outside close the card.

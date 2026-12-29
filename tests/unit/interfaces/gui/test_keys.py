@@ -576,6 +576,7 @@ class TestTheBarOfTheKeys:
 
     def test_search(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
+            await every_chunk(window)
             assert bar(window, "search") == [
                 "↵ open",
                 "ctrl+y copy",
@@ -584,6 +585,34 @@ class TestTheBarOfTheKeys:
                 "f1 keys",
                 f"{palette.OPEN_KEY} commands",
             ]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_search_names_open_and_copy_while_a_result_is_marked(
+        self, tmp_path: Path
+    ) -> None:
+        """A click on either did nothing, and said nothing."""
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.search_view
+            rest = [
+                "alt+↵ ask",
+                "tab complete",
+                "f1 keys",
+                f"{palette.OPEN_KEY} commands",
+            ]
+            marked = ["↵ open", "ctrl+y copy"]
+            assert bar(window, "search") == rest
+            await every_chunk(window)
+            assert bar(window, "search") == [*marked, *rest]
+            with user:
+                view.show_results([], [], scored=False)
+            assert bar(window, "search") == rest
+            await every_chunk(window)
+            assert bar(window, "search") == [*marked, *rest]
+            with user:
+                view.show_empty()
+            assert bar(window, "search") == rest
 
         simulate(FakeSession(), test, tmp_path)
 

@@ -164,7 +164,8 @@ class KeyedView(Protocol):
         ...
 
 
-def _always() -> bool:
+def always() -> bool:
+    """Return True, for an action that can act at any time."""
     return True
 
 
@@ -181,7 +182,7 @@ class Entry:
     label: str
     help: str
     run: Callable[[], Any]
-    shown: Callable[[], bool] = _always
+    shown: Callable[[], bool] = always
     keep: bool = False
     holds: bool = False
 

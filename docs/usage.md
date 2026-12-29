@@ -1791,10 +1791,15 @@ in the address of each request with its own, and refuses another one.
 
 The window has the keys of the picker, and names them in the same words. The
 status line of Search and of Chat ends with a bar of the first keys. Each
-entry of the bar is a button: a click does what its key does. The bar shows
-an action only while it can act, such as `ctrl+y` while a source is open and
-Esc while an answer runs. A narrow window drops whole entries from the end
-and keeps `f1`.
+entry of the bar is a button: a click does what its key does, and a double
+click counts as one click. `open` and `copy` show only while a result is
+marked or a source is open, and `stop` only while an answer runs. The bar
+keeps the room of `stop`, so no other entry moves when it comes. A narrow
+window drops whole entries from the end and keeps `f1`.
+
+A notice, such as the one of a copy, shows above the status line and covers
+no key. A click on a notice goes to what lies under it. A notice of an error
+or a warning takes the click, so you can mark its text.
 
 `F1` shows every key of the view on a card: those of Search or of Chat first,
 then the keys that work everywhere. It works in Search, Chat, Trees, and

@@ -35,7 +35,7 @@ from ish.interfaces.gui.home import (
     dialog_open,
     labelled,
 )
-from ish.interfaces.gui.keys import COPY_KEY, Entry, Rows, tip
+from ish.interfaces.gui.keys import COPY_KEY, Entry, Rows, always, tip
 from ish.interfaces.gui.palette import OPEN_HELP, OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.places import find, listed, needs_login, short_path
@@ -499,6 +499,9 @@ class SearchView:
                 BAR_LABELS[action],
                 HELP_LABELS[action],
                 run[action],
+                shown=(
+                    self._has_mark if action in (Shared.OPEN, Shared.COPY) else always
+                ),
                 keep=action is Shared.KEYS,
             )
             for action in SHARED
@@ -1014,6 +1017,7 @@ class SearchView:
 
     def _show_preview(self, index: int | None) -> None:
         """Show the result at *index* in the preview, or nothing for None."""
+        self.home.refresh_keys()
         if index is None:
             self.crumb.set_text("")
             self.title.set_text("")
@@ -1064,7 +1068,7 @@ class SearchView:
 
     def open_selected(self) -> None:
         """Open the marked result in the editor, at its first line."""
-        if 0 <= self.selected < len(self.results):
+        if self._has_mark():
             self.keep_query()
             self.home.open_in_editor(self.results[self.selected].chunk)
 
@@ -1085,9 +1089,13 @@ class SearchView:
         self.keep_query()
         await self.home.ask_in_chat(query)
 
+    def _has_mark(self) -> bool:
+        """Return True while a result is marked."""
+        return 0 <= self.selected < len(self.results)
+
     def copy_path(self) -> None:
         """Copy the place of the marked result, for ``ctrl+y``, ``y``, and a click."""
-        if 0 <= self.selected < len(self.results):
+        if self._has_mark():
             self.keep_query()
             self.home.copy_place(self.results[self.selected].chunk)
 
