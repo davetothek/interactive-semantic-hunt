@@ -5,9 +5,11 @@
     uv run python .claude/skills/benchmark/benchmark.py --baseline before.json
 
 Report top-1 and MRR for each category and for all queries, and the
-difference from a baseline when one is given. A query is a hit when a
-result's path ends with the expected suffix and, when given, its symbol
-holds the expected substring.
+difference from a baseline when one is given. A result is a hit when its
+path ends with the path of an answer. When the answer names a ``name``, the
+last part of its symbol is that name. When it names a ``symbol``, its symbol
+holds that text. A query gives one answer in its own keys, or several in
+``answers``. A tree with no index is an error, not a score of zero.
 """
 
 import argparse
@@ -25,21 +27,35 @@ def load_queries(path: Path) -> list[dict]:
     data = tomllib.loads(path.read_text())
     queries = data.get("query", [])
     for entry in queries:
-        for key in ("text", "category", "path"):
+        for key in ("text", "category"):
             if key not in entry:
                 sys.exit(f"benchmark: a query lacks {key!r}: {entry}")
+        if not all("path" in answer for answer in answers_of(entry)):
+            sys.exit(f"benchmark: an answer lacks 'path': {entry}")
     return queries
 
 
-def rank_of(results, expected_path: str, expected_symbol: str) -> int:
+def answers_of(entry: dict) -> list[dict]:
+    """Return each right answer of a query: its ``answers``, or its own keys."""
+    return entry.get("answers", [entry])
+
+
+def is_hit(chunk, answer: dict) -> bool:
+    """Return True when *chunk* is what *answer* names."""
+    if not chunk.path.as_posix().endswith(answer["path"]):
+        return False
+    if name := answer.get("name", ""):
+        return chunk.symbol == name or chunk.symbol.endswith(
+            (f".{name}", f"::{name}", f" > {name}")
+        )
+    return answer.get("symbol", "") in chunk.symbol
+
+
+def rank_of(results, answers: list[dict]) -> int:
     """Return the 1-based rank of the first hit, or 0 when there is none."""
     for rank, match in enumerate(results, start=1):
-        chunk = match.chunk
-        if not str(chunk.path).endswith(expected_path):
-            continue
-        if expected_symbol and expected_symbol not in chunk.symbol:
-            continue
-        return rank
+        if any(is_hit(match.chunk, answer) for answer in answers):
+            return rank
     return 0
 
 
@@ -49,9 +65,13 @@ def run(root: Path, queries: list[dict]) -> dict:
     ranks: dict[str, list[int]] = defaultdict(list)
     misses: list[str] = []
     with Ish(root) as session:
+        if not session.stored():
+            sys.exit(
+                f"benchmark: {root} has no index. Run: uv run ish index --here {root}"
+            )
         for entry in queries:
             results = session.search(entry["text"], LIMIT)
-            rank = rank_of(results, entry["path"], entry.get("symbol", ""))
+            rank = rank_of(results, answers_of(entry))
             ranks[entry["category"]].append(rank)
             ranks["combined"].append(rank)
             if rank != 1:

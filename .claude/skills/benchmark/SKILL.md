@@ -19,8 +19,16 @@ An embedding backend must be reachable: Ollama with `nomic-embed-text`, or
 whatever `.ish/config.toml` selects. The script fails with the backend's own
 message when it is not. Never fill in a number by hand.
 
-The first run over a tree builds its index. On this repository that costs
-about 90 seconds. Later runs reuse it.
+The script builds no index, and stops when the tree has none. Build it
+first, and again after a change of the files:
+
+```
+uv run ish index --here .
+```
+
+A first index of this repository holds about 20,000 chunks. On a machine
+with no GPU it takes more than an hour. A worktree of a clone that has an index reuses
+the vectors of that clone, and embeds only what differs.
 
 ## Procedure
 
