@@ -118,6 +118,10 @@ def ago(seconds: float) -> str:
     return f"{seconds / 3600:.0f} h"
 
 
+NOT_ON_RECORD = "not on record"
+"""What ``last_check()`` gives when an index has no time of a complete check."""
+
+
 def last_check(checks: Collection[float | None], now: float) -> str:
     """Return how long ago the last complete check of an index ended.
 
@@ -130,7 +134,7 @@ def last_check(checks: Collection[float | None], now: float) -> str:
     """
     times = [checked for checked in checks if checked is not None]
     if len(times) < len(checks):
-        return "not on record"
+        return NOT_ON_RECORD
     return f"{ago(max(0.0, now - min(times)))} ago"
 
 
@@ -139,9 +143,14 @@ def age_alone(checks: Collection[float | None], now: float) -> str:
 
     Name no tree, no process, and no reason, which are for the operator alone.
     """
-    if None in checks:
+    return of_age(last_check(checks, now))
+
+
+def of_age(age: str) -> str:
+    """Return the sentence that says *age*, which ``last_check()`` gives."""
+    if age == NOT_ON_RECORD:
         return "The index has no complete check on record, so it can be incomplete."
-    return f"The index was checked {last_check(checks, now)}."
+    return f"The index was checked {age}."
 
 
 RESTART = "To start it again, run: ish daemon restart"

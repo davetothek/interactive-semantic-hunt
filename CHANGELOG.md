@@ -19,6 +19,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   table of the parts, and `/about NAME` shows one part. It asks no model. With a filter
   set, such as `/label board`, it shows the doc of the part that passes, and nothing of the
   others. An answer about the whole tree starts with the first paragraph of the doc.
+- `/about` ends with how long ago the index was checked. With a filter or a name, it is the
+  age of the indexes that hold the chunks of that part. Of several, the one checked longest
+  ago counts. The `about` tool gives it as `checked`.
 - The `about` tool gives the doc as `doc`, and the largest folders as `folders`. `query`
   names one part.
 - The `about` tool takes `lang`, `under`, `type`, and `label`, as `list` does. Its counts

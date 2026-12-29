@@ -1013,9 +1013,10 @@ def format_about(about: "About") -> str:
     table of the parts with their counts, as an answer about the whole tree has it.
     The summary of the tree comes first when the doc is that of one part alone.
     A filter leaves the doc of the whole tree out, so then say nothing of a doc that
-    is not there.
+    is not there. The age of the index comes last.
     """
     from ish.application.about import shown
+    from ish.application.freshness import of_age
     from ish.application.overview import code_of, owner_words, table
 
     held = about.held
@@ -1047,6 +1048,8 @@ def format_about(about: "About") -> str:
         shows.append("No chunk passes the filters.")
     else:
         shows.append("The index holds no chunk of it.")
+    if about.checked:
+        shows.append(of_age(owner_words(about.checked)))
     return "\n\n".join(shows)
 
 

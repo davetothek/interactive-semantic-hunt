@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 import pytest
 
 from ish import bootstrap
+from ish.adapters.vector_store.sqlite._checked import checked_file, write_checked
 from ish.application.about import About, Docs, NoSuchPart
 from ish.application.answer import Answer
 from ish.application.ports.chunk_source import ChunkSourceError, SourceTooOld
@@ -99,6 +101,8 @@ def settings(top: Path) -> Settings:
         )
     )
     bootstrap.refresh_indexes(found, top / "tree", create=True)
+    # An age in minutes stays the same from one call of a test to the next.
+    checked(found, {top / name: 600 for name in ("tree", "docs", "sys", "hw")})
     return found
 
 
@@ -141,6 +145,21 @@ class Wire:
         return Sources((), ())
 
 
+HOUR = 3600
+
+
+def checked(settings: Settings, ages: Mapping[Path, float | None]) -> None:
+    """Make the last check of the index of each tree in *ages* that many seconds old."""
+    for entry in bootstrap.catalog(settings).entries():
+        if entry.tree not in ages:
+            continue
+        age = ages[entry.tree]
+        if age is None:
+            checked_file(entry.path).unlink()
+        else:
+            write_checked(entry.path, time.time() - age)
+
+
 def counts(about: About) -> dict[str, tuple[str, int]]:
     """Return what the table says of each part, and its chunks."""
     parts = (*about.held.sources, *about.held.folders)
@@ -172,6 +191,39 @@ class TestAbout:
         assert [(g.name, g.about, g.chunks) for g in about.groups] == [
             ("board/", "Each board.", 3)
         ]
+
+    @pytest.mark.parametrize(
+        ("line", "narrowing", "age"),
+        [
+            # The index checked longest ago counts.
+            ("", {}, "3 h ago"),
+            ("docs", {}, "3 h ago"),
+            ("docs/boot", {}, "3 h ago"),
+            ("", {"type": ("code",)}, "2 h ago"),
+            ("", {"label": ("board",)}, "2 h ago"),
+            ("board/SYS", {}, "0 s ago"),
+            ("src", {}, "10 min ago"),
+            ("", {"under": "lib"}, "10 min ago"),
+            ("src", {"type": ("doc",)}, ""),
+            ("", {"label": ("none",)}, ""),
+        ],
+    )
+    def test_the_age_is_that_of_the_indexes_that_give_the_chunks(
+        self, session, top: Path, settings: Settings, line, narrowing, age
+    ) -> None:
+        checked(settings, {top / "docs": 3 * HOUR})
+        # A check in the future is 0 s old, also when this test is slow.
+        checked(settings, {top / "hw": 2 * HOUR, top / "sys": -HOUR})
+
+        assert session.described(line, **narrowing).checked == age
+
+    def test_an_index_with_no_check_on_record_says_so(
+        self, session, top: Path, settings: Settings
+    ) -> None:
+        checked(settings, {top / "docs": None})
+
+        assert session.described().checked == "not on record"
+        assert session.described("src").checked == "10 min ago"
 
     @pytest.mark.parametrize("how", ["call", "typed"])
     def test_a_label_of_one_group_reads_the_doc_of_the_group(
@@ -357,6 +409,9 @@ class TestTheSameFromAServer:
     def both(self, request, top: Path, settings: Settings, monkeypatch):
         """Return the sessions of one place: here, and from a server that runs there."""
         place = top / request.param
+        # Each index has an age of its own, which no second changes.
+        checked(settings, {top / "docs": 3 * HOUR})
+        checked(settings, {top / "hw": 2 * HOUR, top / "sys": 5 * HOUR})
         served = IshTools(settings, place, over_http=True)
         monkeypatch.setattr(bootstrap, "build_chunk_source", lambda _: Wire(served))
         with Ish(place, settings=settings) as here:

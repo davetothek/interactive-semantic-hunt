@@ -65,7 +65,7 @@ NO_TEXT_SENT = "The server sent no text of this chunk."
 
 # What a reply of ``about`` says that no listing does: what it is about, the page
 # that an owner wrote, each group of sources with a page, and what it leaves out.
-PAGE = ("part", "doc", "doc_of", "doc_cut", "groups", "note")
+PAGE = ("part", "doc", "doc_of", "doc_cut", "groups", "note", "checked")
 
 # How many chunks of one file a search for one of them asks for: a page,
 # and then the most that a server gives in one reply.
@@ -478,6 +478,7 @@ class RemoteIsh:
             part if name else "",
             self._parts(told, "groups"),
             _text(told.get("note")) or None,
+            _text(told.get("checked")),
         )
 
     def _parts(

@@ -663,6 +663,9 @@ class About:
         groups: Each group of sources with a doc, with the chunks of its sources.
         note: What a server says that its counts leave out, or None. A tree of this
             machine says it through ``reach()``.
+        checked: How long ago the indexes that give the chunks were checked, as
+            ``last_check()`` says it. Empty for no index, and for a server that does
+            not say.
     """
 
     held: Contents = field(default_factory=Contents)
@@ -671,6 +674,7 @@ class About:
     name: str = ""
     groups: tuple[Part, ...] = ()
     note: str | None = None
+    checked: str = ""
 
     def for_answer(self) -> Contents:
         """Return what an answer about the whole tree says above its front pages.

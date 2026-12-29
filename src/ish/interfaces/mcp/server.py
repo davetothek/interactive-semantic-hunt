@@ -884,6 +884,8 @@ class IshTools:
                 held["doc_of"] = about.of
             if about.doc.cut:
                 held["doc_cut"] = True
+        if about.checked:
+            held["checked"] = about.checked
         groups = [_entry(part) for part in about.groups]
         if groups:
             held["groups"] = groups

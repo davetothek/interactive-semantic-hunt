@@ -650,6 +650,7 @@ when it holds something:
 | `doc` | the doc to read, as Markdown: of the whole tree with no filter, of the one part or group that passes a filter, or of the part that `query` names |
 | `doc_of` | the name of the part that `doc` describes. It is not there for the whole tree |
 | `doc_cut` | true when the file holds more than `doc` |
+| `checked` | how long ago the indexes that hold these chunks were checked, such as `3 min ago`, or `not on record` |
 | `groups` | each group of sources with a doc: `name`, `about`, and `chunks` |
 | `folders` | the 12 largest folders at the top of the tree or of the part: `name`, `about`, and `chunks` |
 | `more_folders` | the `count` of the other folders, and their `chunks` |

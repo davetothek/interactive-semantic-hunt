@@ -873,7 +873,8 @@ def about(
     Say what the tree of *session* holds, or the part that *value* names. Count
     under the filters that the next question has: a filter word in *value*, then
     those of *chat*, then *narrowing*. The note of the reply says what the counts
-    leave out, as that of a turn does. Ask no model, and add no turn, so the last
+    leave out, as that of a turn does. When it gives the age of the index too, the
+    text leaves that out. Ask no model, and add no turn, so the last
     answer stays the last one. Raise ``ValueError`` with one line for an unknown
     name, and for a tree or a server that does not say.
     """
@@ -883,6 +884,8 @@ def about(
         told = session.described(value, **filters)
         # Ask after the count, because only an open finds an index to leave out.
         note = joined(session.reach().note, told.note)
+        if f" {told.checked}" in (note or ""):
+            told = replace(told, checked="")
         return Reply(format_about(told), [], note=note)
     except (ChunkSourceError, StoreUnreadable, OSError) as exc:
         raise ValueError(str(exc)) from exc
