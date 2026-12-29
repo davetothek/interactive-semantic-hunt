@@ -308,7 +308,13 @@ What the team knows of the board: how to work, how it is specified, and the code
 | `ish-wiki` | The pages of the team.                         | 2      |
 | `docs`     | The specifications of each block of the board. | 3      |
 | `firmware` | The code that runs on the board.               | 2      |
+
+The index was checked 3 min ago.
 ```
+
+The last line says when ish last compared the index with the files. A check that finds
+no change counts too. Of several indexes, the one checked longest ago gives the age.
+With a filter or a name, only the indexes that hold the chunks of that part count.
 
 The filters of the next question decide what it shows: those of the chat, of the
 settings, and of the command line. With a filter, ish shows only the parts with a

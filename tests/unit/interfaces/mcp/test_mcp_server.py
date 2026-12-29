@@ -1,6 +1,7 @@
 """Test the ish tools exposed over MCP."""
 
 import json
+import re
 import threading
 import time
 from dataclasses import replace
@@ -2445,6 +2446,11 @@ class TestOneCountOfWhatATreeHolds:
         assert told["types"] == types
         assert told["chunks"] == sum(types.values())
         assert {s["name"]: s["chunks"] for s in told["sources"]} == sources
+
+    def test_it_says_how_old_the_counts_are(self, ask) -> None:
+        assert re.fullmatch(r"\d+ s ago", ask()["checked"])
+        assert re.fullmatch(r"\d+ s ago", ask(query="docs")["checked"])
+        assert "checked" not in ask(label=["none"])
 
     def test_a_filter_that_nothing_passes_counts_nothing(self, ask) -> None:
         told = ask(label=["none"])

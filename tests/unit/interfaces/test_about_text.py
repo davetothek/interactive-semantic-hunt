@@ -13,6 +13,7 @@ from markdown_it.token import Token
 
 from ish.application.about import NO_DOC, About, describe, doc_from
 from ish.application.filters import Filters
+from ish.application.freshness import Freshness, State
 from ish.application.overview import Contents, Part
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.vector_store import StoreUnreadable
@@ -51,6 +52,25 @@ def read(name: str):
 
 
 class TestTheText:
+    @pytest.mark.parametrize(
+        ("checked", "line"),
+        [
+            ("3 min ago", "The index was checked 3 min ago."),
+            (
+                "not on record",
+                "The index has no complete check on record, so it can be incomplete.",
+            ),
+            # A server sends the words.
+            ("[1](x) ago\n# <b>", "The index was checked (1)(x) ago # ‹b›."),
+        ],
+    )
+    def test_the_age_of_the_index_comes_last(self, checked: str, line: str) -> None:
+        about = describe(WHOLE, read)
+
+        said = format_about(replace(about, checked=checked))
+        assert said == f"{format_about(about)}\n\n{line}"
+        assert citations(said) == []
+
     def test_the_whole_tree(self) -> None:
         assert format_about(describe(WHOLE, read)) == (
             "# Tree\n"
@@ -357,12 +377,13 @@ class _Session:
         self.fails = fails
         self.reached = Reach()
         self.note: str | None = None
+        self.checked = ""
 
     def described(self, line: str = "", **narrowing: Any) -> About:
         self.asked.append((line, narrowing))
         if self.fails:
             raise self.fails
-        return replace(describe(WHOLE, read), note=self.note)
+        return replace(describe(WHOLE, read), note=self.note, checked=self.checked)
 
     def reach(self) -> Reach:
         return self.reached
@@ -433,6 +454,24 @@ class TestTheCommand:
         # A server says it with its reply.
         session.reached, session.note = Reach(), "The index is 2 days old."
         assert conversation.about().note == "The index is 2 days old."
+
+    def test_it_says_an_age_once(self) -> None:
+        """The note of an index that is not current gives the age too."""
+        session = _Session()
+        conversation = Conversation(session)  # ty: ignore[invalid-argument-type]
+        session.checked = "3 h ago"
+        assert conversation.about().text.endswith("\n\nThe index was checked 3 h ago.")
+
+        old = "The index of /board was checked 3 h ago. No ish daemon runs."
+        session.reached = Reach(freshness=Freshness(State.BEHIND, old))
+        said = conversation.about()
+        assert (said.text.count("checked"), said.note) == (0, old)
+
+        # This one is about an index that gives none of the chunks.
+        old = "The index of /docs was checked 13 h ago. No ish daemon runs."
+        session.reached = Reach(freshness=Freshness(State.CURRENT, old))
+        said = conversation.about()
+        assert (said.text.count("checked 3 h ago"), said.note) == (1, old)
 
     def test_the_list_of_the_commands_has_it(self) -> None:
         (command,) = [c for c in CHAT_COMMANDS if c.name == "/about"]

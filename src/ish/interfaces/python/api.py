@@ -21,6 +21,7 @@ free of layer imports, and `tests/unit/test_package.py` enforces that.
 
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -57,6 +58,7 @@ from ish.application.freshness import (
     failed_in_the_daemon,
     freshness_of,
     is_watched,
+    last_check,
     no_index,
     not_indexed,
     old_service,
@@ -2493,6 +2495,7 @@ class Ish:
         """
         docs = self._docs()
         about, chunks = self._described(docs, query, fill=False, **narrowing)
+        about = self._with_age(about, chunks)
         narrowed = bool(parse_query(query)[1]) or any(narrowing.values())
         listed = self._listed(LISTINGS, chunks, docs, narrowed=narrowed)
         if about.name:
@@ -2508,7 +2511,25 @@ class Ish:
         or neither. A filter word wins over one of *narrowing*, as in a search.
         Raise ``NoSuchPart`` for an unknown name, with the names there are.
         """
-        return self._described(self._docs(), line, fill=True, **narrowing)[0]
+        told = self._described(self._docs(), line, fill=True, **narrowing)
+        return self._with_age(*told)
+
+    def _with_age(self, about: "About", chunks: Sequence[Chunk]) -> "About":
+        """Return *about* with the age of the indexes that give its *chunks*.
+
+        For the whole tree, take each index that a read takes, also one that holds no
+        chunk.
+        """
+        trees = self.trees_in_use()
+        if about.name or about.held.narrowed:
+            # Compare the paths as text. A large part holds ten thousand of them.
+            paths = {f"{chunk.path}{os.sep}" for chunk in chunks}
+            tops = {tree: os.path.join(tree, "") for tree in trees}
+            trees = [t for t in trees if any(p.startswith(tops[t]) for p in paths)]
+        checks = self._checks_of(trees)
+        if not checks:
+            return about
+        return replace(about, checked=last_check(checks.values(), time.time()))
 
     def listing(
         self,
