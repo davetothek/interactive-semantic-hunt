@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.31.0 - 2026-12-28
+
 ### Added
 
 - In the chat of the terminal, `ctrl+g` makes the question field large, and small
