@@ -603,6 +603,7 @@ lines. Put the `TERM` of your terminal outside tmux in the place of
 again.
 
 ```
+set -s escape-time 10
 set -s extended-keys always
 set -sq extended-keys-format csi-u
 set -as terminal-features ',xterm-ghostty:extkeys'
@@ -611,6 +612,12 @@ set -as terminal-features ',xterm-ghostty:extkeys'
 With `always`, a program that does not know the key can show some odd
 characters for Shift+Enter, such as the prompt of a shell. tmux before 3.5
 has no `extended-keys-format`, and `-q` lets it skip that line.
+
+A terminal sends alt+Enter as Escape and Enter, so Escape and a quick Enter
+read as alt+Enter. tmux holds Escape for 500 ms by default and then sends
+both at once. With `escape-time 10` only an Enter within a tenth of a
+second counts. This matters most with the keymap `vim`, where Escape goes to
+the normal mode.
 
 On macOS the alt keys need "Option as Meta" in the terminal: "Use
 Option as Meta key" in Terminal, or "Esc+" for the Option key in iTerm2.
