@@ -357,6 +357,25 @@ test("with ish missing, the dialog of the install opens once by itself, then fro
   }
 });
 
+test("a server that does not answer says how to ask again, and that works", async () => {
+  const { last, send } = drawn("ish.search");
+  const search = (text: string) => send({ type: "query", text });
+  values.askCommand = path.join(folder, "no-such-ish");
+  commands.get("ish.restart")?.();
+  try {
+    search("reset one");
+    await until("step", () => String(last("state")?.notices).includes("run `ish: Restart the server`"));
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+    search("reset two");
+    await until("results", () => String(last("state")?.list).includes("far.py"));
+    assert.equal(last("state")?.notices, "");
+  } finally {
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+  }
+});
+
 test("the end of the extension stops the process that reads the sources", async () => {
   const { picker, far } = await searched("reset");
   picker.accept(far);

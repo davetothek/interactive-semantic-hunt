@@ -557,6 +557,15 @@ test("a refusal of another kind has no button", async () => {
   assert.ok(!page.state().notices.includes("<button"));
 });
 
+test("a refusal says what helps, on a line of its own", async () => {
+  const page = started(() => ({ refused: "no server answers", step: "Restart the server, then search again." }));
+  await page.type("reset");
+  assert.match(
+    page.state().notices,
+    /notice error">no server answers<div class="step">Restart the server, then search again\.<\/div>/,
+  );
+});
+
 const TYPING: Found = { lines: [], entries: [], typing: true, nothing: { text: "No type has the name c.", step: "" } };
 
 test("a search with no result shows the reason of the server and the step", async () => {

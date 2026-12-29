@@ -494,7 +494,7 @@ export function searchPage(nonce: string): string {
     overflow-wrap: anywhere; }
   .notice.warn { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
   .notice.error { color: var(--vscode-errorForeground); }
-  .step { margin-top: 2px; }
+  .step { margin-top: 2px; color: var(--ish-muted); }
   .act { display: block; margin-top: 8px; padding: 4px 12px; border-radius: 7px; cursor: pointer;
     font: inherit; font-weight: 500; color: var(--ish-on); background: var(--ish-accent);
     border: 1px solid var(--vscode-contrastBorder, transparent); }

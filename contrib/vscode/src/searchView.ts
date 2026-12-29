@@ -36,9 +36,10 @@ import type { Mode } from "./source";
 
 /**
  * What a search of a tree reads: the sides, or why there is none.
- * *missing* says that ish is not on this machine.
+ * *missing* says that ish is not on this machine, and *step* what helps
+ * after a refusal.
  */
-export type Reading = Sides & { refused?: string; unchosen?: boolean; missing?: boolean };
+export type Reading = Sides & { refused?: string; step?: string; unchosen?: boolean; missing?: boolean };
 
 /** What the view asks of the extension. */
 export interface SearchHost extends OpenHost {
@@ -430,7 +431,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       this.chosen = undefined;
       this.busy = false;
       const action = reading.missing ? "install" : undefined;
-      this.fill(text, root, [], [{ text: reading.refused, level: "error", action }]);
+      this.fill(text, root, [], [{ text: reading.refused, level: "error", step: reading.step, action }]);
       return;
     }
     this.reads = { local: reading.local !== undefined, remote: reading.remote !== undefined };

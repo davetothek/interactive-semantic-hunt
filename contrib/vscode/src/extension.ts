@@ -262,6 +262,9 @@ const CHAT_FILTERS = "ish.chat.filters";
 /** The key of the last searches of the Search view in the state of the workspace. */
 const RECENT = "ish.search.recent";
 
+/** What helps when no server answers. ish asks for one once, until the servers restart. */
+const ASK_AGAIN = "To ask again, run `ish: Restart the server`, then search.";
+
 /** How long one turn of a chat may take. A full answer takes about a minute. */
 const CHAT_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -1267,7 +1270,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return { unchosen: true };
         }
         if (settings().source === "remote") {
-          return { refused: servers.remote(root).lastError || "no server answers" };
+          return { refused: servers.remote(root).lastError || "no server answers", step: ASK_AGAIN };
         }
         // A read builds no index, so the search gives the text of the
         // server for a tree with none.
