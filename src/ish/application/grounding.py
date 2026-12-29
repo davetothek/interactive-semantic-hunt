@@ -28,6 +28,7 @@ from ish.application.ports.language_model import (
     Row,
 )
 from ish.application.ranking import identifiers_in
+from ish.domain.stop import Stop
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +159,7 @@ def review(
     texts: Mapping[str, str],
     judge: LanguageModel,
     around: int = CONTEXT_CHARS,
+    stop: Stop | None = None,
 ) -> Review:
     """Check each claim of *reply* against *texts*, the sources by key.
 
@@ -167,7 +169,7 @@ def review(
     the reason. A short passage that cites nothing joins two claims and
     stays as it is, unless its block keeps no claim at all. An answer
     with a layout has no such pieces: each of its passages and rows is a
-    claim.
+    claim. A person ends the call of *judge* through *stop*.
     """
     if not reply.covered:
         return Review(reply)
@@ -200,7 +202,8 @@ def review(
             )
             for n, item in enumerate(asked, 1)
         ]
-        verdicts = judge.check(claims)
+        more = {} if stop is None else {"stop": stop}
+        verdicts = judge.check(claims, **more)
         for item, verdict in zip(asked, verdicts.verdicts, strict=True):
             if verdict in (STATED, IMPLIED):
                 item.basis = verdict

@@ -3248,7 +3248,7 @@ class TestControlCharacters:
         session = Session(source)
         session.titled = self.HOSTILE
         session.place = f"/srv/{self.HOSTILE}"
-        session.query_for = lambda question, history: self.HOSTILE
+        session.query_for = lambda question, history, stop=None: self.HOSTILE
 
         async def body() -> None:
             app = ChatApp(session)

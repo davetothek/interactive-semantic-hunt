@@ -30,6 +30,7 @@ chat holds none of them.
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -39,6 +40,7 @@ from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stop import Stop, Stopped
 
 # The history a prompt holds, against the 9,000 to 16,000 tokens of
 # sources that an answer reads, so the sources stay most of the prompt.
@@ -132,6 +134,8 @@ class Reading:
     # The id of the chat, which stays the same while the chat runs, so a
     # session of a server keeps the texts of each chat apart.
     chat: str = field(default="", compare=False)
+    # The handle by which a person ends the answer, or None.
+    stop: Stop | None = field(default=None, compare=False)
 
     def narrowed(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the filters *given* with each filter of the chat in its place.
@@ -188,7 +192,8 @@ class Turn:
 Ask = Callable[[str, Reading, bool], Answer]
 
 # Write one search query for a question, read in the light of the history.
-WriteQuery = Callable[[str, str], str]
+# A turn that a person can stop gives its handle too, as ``stop``.
+WriteQuery = Callable[..., str]
 
 # Hear of each turn as it ends: the id of the chat, and every turn so far.
 OnTurn = Callable[[str, tuple[Turn, ...]], None]
@@ -222,6 +227,21 @@ def _asked(question: str) -> str:
     if not question:
         raise ValueError("The question is empty.")
     return question
+
+
+def _stopping(stop: Stop | None) -> AbstractContextManager[None]:
+    """Run a part of a turn, and raise ``Stopped`` for each error after a stop.
+
+    A search or a read has no request to end. It ends by itself, and what it
+    says then, an error too, reaches nobody.
+    """
+    return nullcontext() if stop is None else stop.ends(lambda: None)
+
+
+def _finish(stop: Stop | None) -> None:
+    """Say that a turn is kept now, so no stop comes after it."""
+    if stop is not None:
+        stop.finish()
 
 
 class Chat:
@@ -340,19 +360,31 @@ class Chat:
         """
         return self.latest("/why").answer.reasons
 
-    def ask(self, question: str) -> Turn:
+    def ask(self, question: str, stop: Stop | None = None) -> Turn:
         """Answer *question* in the light of the chat so far.
 
         Search for a follow-up as ``_queries`` says, and offer the chunks
         the last answer cited beside the results. Raise ``ValueError``
         for an empty question, and ``NothingToRead`` for a tree with no
         index, before anything is searched or asked.
+
+        A person ends the answer through *stop*, from another thread. Raise
+        ``Stopped`` then, and keep no turn. The one who stops says so to
+        ``remember()``. ``retry``, ``edit``, and ``more`` take *stop* too.
         """
-        return self._answer(_asked(question))
+        return self._answer(_asked(question), stop)
+
+    def remember(self, question: str) -> None:
+        """Let ``retry`` and ``edit`` ask *question*, which a person stopped.
+
+        A window calls this as it stops a new question, on its own thread. The
+        thread that answers can end later, and says nothing here then.
+        """
+        self._failed = question
 
     @property
     def failed(self) -> str | None:
-        """Return the question whose answer failed, or None.
+        """Return the question whose answer failed or was stopped, or None.
 
         ``retry`` and ``edit`` ask it as a new turn, and replace no turn.
         """
@@ -374,7 +406,7 @@ class Chat:
             return self._prior_question
         return None
 
-    def retry(self) -> Turn:
+    def retry(self, stop: Stop | None = None) -> Turn:
         """Ask the last question again, with a new search.
 
         Ask the question whose answer failed as a new turn, and the last
@@ -384,10 +416,10 @@ class Chat:
         """
         again = self._failed or self._kept_question()
         if again is not None:
-            return self._answer(again)
-        return self._again(self.latest("/retry").question)
+            return self._answer(again, stop)
+        return self._again(self.latest("/retry").question, stop)
 
-    def edit(self, question: str) -> Turn:
+    def edit(self, question: str, stop: Stop | None = None) -> Turn:
         """Answer *question*, changed from the last question.
 
         In place of a question whose answer failed, or of the last
@@ -398,9 +430,9 @@ class Chat:
         """
         question = _asked(question)
         if self.asks_again:
-            return self._answer(question)
+            return self._answer(question, stop)
         self.latest("/edit")
-        return self._again(question)
+        return self._again(question, stop)
 
     def last_question(self) -> str:
         """Return the question for a person to change before ``edit``.
@@ -426,53 +458,71 @@ class Chat:
             )
         return last
 
-    def _again(self, question: str) -> Turn:
+    def _again(self, question: str, stop: Stop | None) -> Turn:
         """Answer *question* in place of the last turn.
 
         The history of the answer leaves out the turn it replaces. When
         the answer fails, the last turn stays, and so does the session
         of the model. The turn is kept, and heard, only after the answer.
         """
-        dropped = self._turns.pop()
-        session, self._session = self._session, uuid.uuid4().hex
-        try:
-            turn = self._turn(question)
-        except BaseException:
-            self._turns.append(dropped)
-            self._session = session
-            raise
-        return self._kept(turn)
+        session = uuid.uuid4().hex
+        turn = self._turn(question, self._turns[:-1], session, stop)
+        self._session = session
+        self._turns[-1] = turn
+        self._heard()
+        return turn
 
-    def _answer(self, question: str) -> Turn:
+    def _answer(self, question: str, stop: Stop | None) -> Turn:
         """Answer *question* after the turns of the chat, and keep the turn.
 
         When the answer fails, remember *question*, so ``retry`` and
         ``edit`` ask it again. An answer forgets it.
         """
         try:
-            turn = self._turn(question)
+            turn = self._turn(question, self._turns, self._session, stop)
+        except Stopped:
+            raise
         except BaseException:
             self._failed = question
             raise
         self._failed = None
-        return self._kept(turn)
-
-    def _kept(self, turn: Turn) -> Turn:
-        """Add *turn* to the chat, and tell the listener of the turns."""
         self._turns.append(turn)
         self._heard()
         return turn
 
-    def _turn(self, question: str) -> Turn:
-        """Answer *question* after the turns of the chat, and keep nothing."""
+    def _turn(
+        self,
+        question: str,
+        turns: Sequence[Turn],
+        session: str,
+        stop: Stop | None,
+    ) -> Turn:
+        """Answer *question* after *turns*, in *session* of a model.
+
+        Change nothing of the chat, so a window can read it while the answer
+        runs. The turn that comes back is finished: no stop ends it.
+        """
+        with _stopping(stop):
+            turn = self._answered(question, turns, session, stop)
+        _finish(stop)
+        return turn
+
+    def _answered(
+        self,
+        question: str,
+        turns: Sequence[Turn],
+        session: str,
+        stop: Stop | None,
+    ) -> Turn:
+        """Search, ask, and return the turn of *question*."""
         note = self._reach()
-        previous = self.last
+        previous = turns[-1] if turns else None
         queries = (question,)
         carry: tuple[Chunk, ...] = ()
         if previous is not None:
-            queries = self._queries(question, previous)
+            queries = self._queries(question, turns, stop)
             carry = cited(previous.answer)
-        asked = self._with_history(question)
+        asked = self._with_history(question, turns)
         reading = Reading(
             queries,
             carry,
@@ -480,7 +530,8 @@ class Chat:
             filters=self._filters,
             model=self._model,
             pinned=self._pins,
-            **self._same(),
+            stop=stop,
+            **self._same(session),
         )
         answer = self._ask(asked, reading, self.brief)
         unread = tuple(c for c in self._pins if c not in answer.sources)
@@ -547,7 +598,7 @@ class Chat:
         self._model = "" if name == choices[0] else name
         return Models(name, choices)
 
-    def more(self) -> Turn:
+    def more(self, stop: Stop | None = None) -> Turn:
         """Write the full answer of the last question, from what it read.
 
         Run no search and no rerank: the chunks are those the last answer
@@ -563,9 +614,14 @@ class Chat:
         # that read them, unless the reach gives one now.
         note = self._reach() or last.note
         reading = Reading(
-            only=last.answer.sources, note=note, model=self._model, **self._same()
+            only=last.answer.sources,
+            note=note,
+            model=self._model,
+            stop=stop,
+            **self._same(self._session),
         )
-        answer = self._ask(last.asked, reading, False)
+        with _stopping(stop):
+            answer = self._ask(last.asked, reading, False)
         # A chunk the last answer read keeps the reason of the answer that
         # chose it. A chunk the model looked up now keeps its own reason.
         before = {reason.chunk: reason for reason in last.answer.reasons}
@@ -578,6 +634,7 @@ class Chat:
             ),
         )
         turn = Turn(last.question, answer, last.asked, False, note=answer.note or note)
+        _finish(stop)
         self._turns[-1] = turn
         self._heard()
         return turn
@@ -586,8 +643,10 @@ class Chat:
         if self._on_turn is not None:
             self._on_turn(self._conversation, tuple(self._turns))
 
-    def _queries(self, question: str, previous: Turn) -> tuple[str, ...]:
-        """Return the searches of a follow-up *question*.
+    def _queries(
+        self, question: str, turns: Sequence[Turn], stop: Stop | None
+    ) -> tuple[str, ...]:
+        """Return the searches of *question*, a follow-up of *turns*.
 
         Search for the query the model writes from the history. Without a
         model, or when it fails, search for the question alone and with
@@ -598,12 +657,14 @@ class Chat:
         question that is too long by itself.
         """
         room = max(MAX_QUERY_CHARS - len(question) - 1, 0)
-        joined = (question, f"{previous.question[:room]} {question}".strip())
+        joined = (question, f"{turns[-1].question[:room]} {question}".strip())
         if self._write_query is None:
             return joined
         try:
-            history = history_text(self._turns, self._query_budget)
-            return (self._write_query(question, history),)
+            history = history_text(turns, self._query_budget)
+            more = {} if stop is None else {"stop": stop}
+            with _stopping(stop):
+                return (self._write_query(question, history, **more),)
         except LanguageModelError as exc:
             log.warning("%s Searching for the question and the one before it.", exc)
             return joined
@@ -624,24 +685,25 @@ class Chat:
         self._prior_question = ""
         self._failed = None
 
-    def _same(self) -> dict:
+    def _same(self, session: str) -> dict:
         """Return the conversation and the numbering every answer of the chat shares.
 
-        Name the chat too, whose id outlasts the session of a retry.
+        *session* is the conversation that the model resumes. Name the chat
+        too, whose id outlasts the session of a retry.
         """
         return {
-            "conversation": self._session,
+            "conversation": session,
             "numbers": self._numbers,
             "chat": self._conversation,
         }
 
-    def _with_history(self, question: str) -> str:
-        """Return *question* with the history the budget holds above it.
+    def _with_history(self, question: str, turns: Sequence[Turn]) -> str:
+        """Return *question* with the history of *turns* the budget holds above it.
 
         The history of a chat this one goes on with comes first, cut from
         its start to what the budget leaves.
         """
-        history = history_text(self._turns, self._budget)
+        history = history_text(turns, self._budget)
         if self._prior:
             room = max(self._budget - len(history), 0)
             earlier = self._prior[-room:] if room else ""

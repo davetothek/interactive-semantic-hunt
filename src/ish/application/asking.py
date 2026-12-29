@@ -134,6 +134,7 @@ def ask(
         kind_of=kind_of,
         on_block=on_block,
         pinned=pinned,
+        stop=reading.stop if reading else None,
         **({"on_step": on_step} if on_step else {}),
         **options,
     )

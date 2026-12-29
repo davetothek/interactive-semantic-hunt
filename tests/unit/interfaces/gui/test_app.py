@@ -353,7 +353,7 @@ class FakeSession:
     def title(self, turn: object) -> str:
         return getattr(self, "titled", "")
 
-    def query_for(self, question: str, history: str) -> str:
+    def query_for(self, question: str, history: str, stop=None) -> str:
         return question
 
     def credit_of(self, path: Path) -> str:
@@ -2074,7 +2074,7 @@ class FakeRemote:
     def title(self, turn: object) -> str:
         return getattr(self, "titled", "")
 
-    def query_for(self, question: str, history: str) -> str:
+    def query_for(self, question: str, history: str, stop=None) -> str:
         return question
 
     def ask(self, question: str, **kwargs: Any) -> Answer:

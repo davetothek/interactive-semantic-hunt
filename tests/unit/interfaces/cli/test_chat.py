@@ -97,7 +97,7 @@ class Session:
     def title(self, turn: object) -> str:
         return getattr(self, "titled", "")
 
-    def query_for(self, question: str, history: str) -> str:
+    def query_for(self, question: str, history: str, stop=None) -> str:
         self.queried.append((question, history))
         if self.query_failure is not None:
             raise self.query_failure
@@ -1833,7 +1833,7 @@ class TestControlCharacters:
             source = TestControlCharacters.HOSTILE
             return Answer(parts=(part,), covered=True, sources=(source,))
 
-        def query_for(self, question: str, history: str) -> str:
+        def query_for(self, question: str, history: str, stop=None) -> str:
             return "the\x1b[2J dog"
 
     def test_a_reply_its_search_and_its_sources(self, capsys) -> None:
