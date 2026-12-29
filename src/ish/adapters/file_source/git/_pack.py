@@ -10,6 +10,7 @@ import hashlib
 import zlib
 from dataclasses import dataclass
 
+from ish.adapters.file_source._requests import TooLarge, megabytes
 from ish.adapters.file_source.git import _limits as limits
 from ish.application.ports.file_source import FileSourceError
 
@@ -42,15 +43,15 @@ class Room:
     def take(self, size: int) -> None:
         """Make room for an object of *size* bytes, before any byte of it is made."""
         if size > limits.OBJECT_BYTES:
-            raise limits.TooLarge(
+            raise TooLarge(
                 f"The git pack holds an object of {size} bytes, more than the "
-                f"{limits.megabytes(limits.OBJECT_BYTES)} that ish reads of one object"
+                f"{megabytes(limits.OBJECT_BYTES)} that ish reads of one object"
             )
         self._left -= size
         if self._left < 0:
-            raise limits.TooLarge(
+            raise TooLarge(
                 f"The objects of the git pack hold more than "
-                f"{limits.megabytes(limits.PACK_BYTES)}, the most that ish reads in "
+                f"{megabytes(limits.PACK_BYTES)}, the most that ish reads in "
                 f"one fetch"
             )
 
@@ -68,7 +69,7 @@ def read_pack(pack: bytes | bytearray) -> dict[str, GitObject]:
         raise FileSourceError(f"The server sent a git pack of version {version}")
     count = int.from_bytes(pack[8:12], "big")
     if count > limits.PACK_OBJECTS:
-        raise limits.TooLarge(
+        raise TooLarge(
             f"The git pack holds {count} objects, more than the "
             f"{limits.PACK_OBJECTS} that ish reads in one fetch"
         )
@@ -209,7 +210,7 @@ def apply_delta(base: bytes, delta: bytes, room: Room) -> bytes:
     left = room.instructions
     while offset < len(delta) and len(out) <= size:
         if not left:
-            raise limits.TooLarge(
+            raise TooLarge(
                 f"The deltas of the git pack hold more than "
                 f"{limits.DELTA_INSTRUCTIONS} instructions, the most that ish reads "
                 f"in one fetch"

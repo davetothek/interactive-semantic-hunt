@@ -13,9 +13,12 @@ from pathlib import Path
 import pytest
 
 from ish.adapters import _http
+from ish.adapters.file_source import _credentials
+from ish.adapters.file_source._connections import _open
+from ish.adapters.file_source._requests import TooLarge
 from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.git import _transport as transport
-from ish.adapters.file_source.git._limits import PACK_BYTES, TooLarge
+from ish.adapters.file_source.git._limits import PACK_BYTES
 from ish.adapters.file_source.git._transport import Answered, HttpGit, git_credentials
 from ish.application.ports.file_source import FileSourceError
 
@@ -79,9 +82,9 @@ class TestRequests:
         page = tmp_path / "page"
         page.write_bytes(b"content")
         request = urllib.request.Request(page.as_uri())
-        assert transport._open(request, 5, 7) == b"content"
+        assert _open(request, 5, 7) == b"content"
         with pytest.raises(_http.TooLarge):
-            transport._open(request, 5, 6)
+            _open(request, 5, 6)
 
 
 class TestAnAnswerPastItsLimit:
@@ -793,7 +796,7 @@ class TestGitCredentials:
         def runs(*args, **kwargs):
             raise AssertionError("git got the question")
 
-        monkeypatch.setattr(transport.programs, "run", runs)
+        monkeypatch.setattr(_credentials.programs, "run", runs)
         url = URL.replace("https://", f"https://me{end}host=other.invalid@")
         assert git_credentials(url) is None
 
@@ -808,7 +811,7 @@ class TestGitCredentials:
         def hangs(*args, **kwargs):
             raise subprocess.TimeoutExpired("git", 60)
 
-        monkeypatch.setattr(transport.subprocess, "run", hangs)
+        monkeypatch.setattr(_credentials.subprocess, "run", hangs)
         assert git_credentials(URL) is None
 
 

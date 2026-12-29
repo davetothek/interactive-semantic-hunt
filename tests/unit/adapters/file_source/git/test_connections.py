@@ -15,9 +15,9 @@ from types import SimpleNamespace
 import pytest
 
 from ish.adapters import _http
-from ish.adapters.file_source.git import _connections as pool
+from ish.adapters.file_source import _connections as pool
+from ish.adapters.file_source._connections import Connections
 from ish.adapters.file_source.git import _transport as transport
-from ish.adapters.file_source.git._connections import Connections
 from tests.unit.adapters.slow_server import BODIES, HEADS, LIMIT, LONG, slow_server
 
 URL = "https://git.example.invalid/hw/specs.git/info/refs"
@@ -603,7 +603,7 @@ class LocalServer:
         self.http.daemon_threads = True
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.connections = Connections(
-            transport._open, schedule=lambda seconds, action: None
+            pool._open, schedule=lambda seconds, action: None
         )
 
     def ask(self, path: str, limit: int = 1 << 20, body: bytes | None = None):
@@ -683,7 +683,7 @@ class TestARealServer:
         port = server.http.server_address[1]
         request = urllib.request.Request(f"http://127.0.0.1:{port}/s")
         with pytest.raises(ConnectionError):
-            transport._open(request, 5, 100)
+            pool._open(request, 5, 100)
 
     def test_a_connection_the_server_closed_is_sent_again(self, local) -> None:
         server = local({"/one": sized(b"one", then_close=True), "/two": sized(b"two")})
@@ -699,7 +699,7 @@ class TestASlowPartOfAnAnswer:
     @staticmethod
     def ask(url: str, timeout: float) -> None:
         """Ask *url*, and check that no connection stays after the error."""
-        connections = Connections(transport._open)
+        connections = Connections(pool._open)
         with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
             connections(urllib.request.Request(url), timeout, 1000)
         assert connections._idle == {}
@@ -714,6 +714,17 @@ class TestASlowPartOfAnAnswer:
         monkeypatch.setattr(pool, "BODY_SECONDS", LIMIT)
         with slow_server(*BODIES[part]) as url:
             self.ask(url, LONG)
+
+    @pytest.mark.parametrize("part", BODIES)
+    @pytest.mark.parametrize("proxied", [False, True], ids=["kept", "urllib"])
+    def test_a_request_can_set_the_limit_of_its_body(
+        self, part: str, proxied: bool
+    ) -> None:
+        connections = Connections(pool._open, proxied=lambda scheme, netloc: proxied)
+        with slow_server(*BODIES[part]) as url:
+            with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
+                connections(urllib.request.Request(url), LONG, 1000, body_seconds=LIMIT)
+        assert connections._idle == {}
 
     def test_each_request_of_a_kept_connection_has_a_new_deadline(
         self, local, monkeypatch

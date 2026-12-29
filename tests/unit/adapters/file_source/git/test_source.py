@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from ish.adapters import _http
+from ish.adapters.file_source._requests import TooLarge
 from ish.adapters.file_source._silence import SILENT_SECONDS, SourceTimeout
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.git import _limits as limits
@@ -771,7 +772,7 @@ class LfsServer:
         oid = urlsplit(url).path.rsplit("/", 1)[1]
         data = self.objects[oid]
         if len(data) > limit:
-            raise limits.TooLarge(f"{url} sent more than {limit} bytes")
+            raise TooLarge(f"{url} sent more than {limit} bytes")
         return data
 
     @property

@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from ish.adapters.file_source._requests import TooLarge, megabytes
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._lfs import Pointer, download, pointer_of
 from ish.application.ports.file_source import FileSourceError
@@ -67,7 +68,7 @@ class Answers:
         if isinstance(answer, Exception):
             raise answer
         if len(answer) > limit:
-            raise limits.TooLarge(f"{url} sent more than {limits.megabytes(limit)}")
+            raise TooLarge(f"{url} sent more than {megabytes(limit)}")
         return answer
 
 
