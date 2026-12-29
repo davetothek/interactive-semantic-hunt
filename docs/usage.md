@@ -563,7 +563,7 @@ them, for a new reply and for a reply of a kept chat.
 | Enter | ask the question of the field, or run `/more`, a command of [Steer a question](#steer-a-question), `/new`, `/chats`, `/resume N`, or `/quit` (also `:q`) |
 | Esc | cancel `/edit`, and keep the last question. Esc never ends the chat. With nothing to cancel, a notice names the key that quits: `q` in the normal mode of the keymap `vim`, and ctrl+q otherwise |
 | ctrl+g | make the question field large, or small again. Enter sends the question in both sizes |
-| `\` then Enter, Shift+Enter, alt+Enter | a new line in the question. The backslash works in every terminal, at the end of a line |
+| `\` then Enter, alt+Enter, Shift+Enter | a new line in the question. The backslash works in every terminal, at the end of a line. For Shift+Enter in tmux, see below |
 | up, down | move between the lines of the question. While the list of the commands shows, move in that list |
 | Tab | move between the question field and the list of sources |
 | ctrl+j, ctrl+k | mark the next or the previous source |
@@ -590,11 +590,27 @@ question. With the keymap `vim` the chat has a normal mode too. See
 [Use the keys of Vim](#use-the-keys-of-vim).
 
 To write a question of several lines, type a backslash at the end of the
-line and press Enter. The backslash becomes a new line. Shift+Enter and
-alt+Enter write a new line only in a terminal that has the kitty keyboard
-protocol. Another terminal sends Shift+Enter as Enter, and alt+Enter as
-Escape and Enter, so both send the question there. A paste keeps the
-line breaks inside it, and drops the ones at its end.
+line and press Enter. The backslash becomes a new line. alt+Enter writes
+a new line too, unless the terminal or the desktop keeps that key for
+itself. Shift+Enter writes one only in a terminal that has the kitty
+keyboard protocol. Another terminal sends it as Enter, which sends the
+question. A paste keeps the line breaks inside it, and drops the ones at
+its end.
+
+tmux sends Shift+Enter as Enter too, until its configuration holds these
+lines. Put the `TERM` of your terminal outside tmux in the place of
+`xterm-ghostty`. Load the configuration, then detach from tmux and attach
+again.
+
+```
+set -s extended-keys always
+set -sq extended-keys-format csi-u
+set -as terminal-features ',xterm-ghostty:extkeys'
+```
+
+With `always`, a program that does not know the key can show some odd
+characters for Shift+Enter, such as the prompt of a shell. tmux before 3.5
+has no `extended-keys-format`, and `-q` lets it skip that line.
 
 On macOS the alt keys need "Option as Meta" in the terminal: "Use
 Option as Meta key" in Terminal, or "Esc+" for the Option key in iTerm2.
@@ -1194,7 +1210,7 @@ groups the results by file. A resize lays the picker out again.
 | `enter` | open the highlighted result in this terminal: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
 | `tab` | finish a filter word |
 | `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
-| `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works only where the terminal has the kitty keyboard protocol, because other terminals send it as Escape and Enter, and tmux among them. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
+| `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works too, unless the terminal or the desktop keeps that key for itself. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
 | `ctrl+r` | list the trees and the server, to search another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |

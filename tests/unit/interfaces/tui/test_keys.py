@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 from textual import events
+from textual._ansi_sequences import ANSI_SEQUENCES_KEYS
+from textual._xterm_parser import XTermParser
 from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Input, OptionList, SelectionList, Static
 
@@ -1656,6 +1658,14 @@ class TestAskFromTheSearch:
 
         run(body())
         assert app.return_value == AskThis("lang:python what resets?")
+
+    def test_a_picker_reads_the_bytes_of_alt_enter_as_one_key(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.delitem(ANSI_SEQUENCES_KEYS, "\x1b\r", raising=False)
+        self.picker()
+        read = [e for e in XTermParser().feed("\x1b\r") if isinstance(e, events.Key)]
+        assert [e.key for e in read] == ["alt+enter"]
 
     def test_alt_enter_asks_from_the_normal_mode_too(self) -> None:
         session = FakeSession(settings=VIM)
