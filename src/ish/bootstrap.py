@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ish import programs
 from ish.adapters.embedder import EMBEDDERS
+from ish.adapters.embedder._prefixes import stored_name
 from ish.adapters.language_model import LANGUAGE_MODELS
 from ish.adapters.link.base_url import BaseUrl
 from ish.adapters.link.file_uri import FileUri
@@ -1229,9 +1230,10 @@ def model_id(settings: Settings, embedder: Embedder) -> str:
     Read the identity the adapter reports, so changing a backend default
     invalidates the vectors it produced. Name the window when it is not
     the default, because a model given more of a text produces another
-    vector for it, and the two must never mix.
+    vector for it, and the two must never mix. ``stored_name()`` keeps
+    the vectors of a model with and without its task prefixes apart.
     """
-    name = embedder.model_name or "default"
+    name = stored_name(embedder.model_name) or "default"
     window = context_window(settings)
     suffix = "" if window is None else f"@{window}"
     return f"{settings.embedder}:{name}{suffix}"

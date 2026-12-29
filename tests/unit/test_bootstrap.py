@@ -679,6 +679,16 @@ class TestVectorStoreWiring:
     def test_model_id_without_a_named_model(self) -> None:
         assert bootstrap.model_id(Settings(), _StubEmbedder("")) == "ollama:default"
 
+    def test_vectors_with_and_without_the_labels_never_mix(self) -> None:
+        """An index can hold vectors that this model made with no prefix."""
+        made = bootstrap.model_id(Settings(), _StubEmbedder("embeddinggemma:300m"))
+        assert made == "ollama:embeddinggemma:300m+task"
+
+    @pytest.mark.parametrize("model", ["nomic-embed-text", "mxbai-embed-large"])
+    def test_a_model_with_older_labels_keeps_its_vectors(self, model) -> None:
+        made = bootstrap.model_id(Settings(), _StubEmbedder(model))
+        assert made == f"ollama:{model}"
+
 
 class _StubEmbedder:
     def __init__(self, model_name: str = "stub") -> None:

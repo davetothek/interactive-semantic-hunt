@@ -32,10 +32,14 @@ with task prefixes. The `add-embedder` skill walks through it.
   query.
 - Task prefixes are keyed by model name in `_prefixes.py`, because the
   convention belongs to the model, not to the backend serving it.
-- Anything that changes what a stored vector means, the prefixes or the text
-  handed to `_embed`, bumps `VECTORS_VERSION` in the SQLite adapter. A
-  change to how many texts a request carries does not, because each text is
-  embedded on its own.
+- A change to what the stored vectors of every model mean, such as the text
+  handed to `_embed`, bumps `VECTORS_VERSION` in the SQLite adapter. Every
+  index then embeds again. A change to how many texts a request carries does
+  not, because each text is embedded on its own.
+- A change to the prefixes of one model does not bump it. Add the model to
+  `_LABELED_APART` in `_prefixes.py`, so `stored_name()` keeps its vectors
+  with and without the prefixes apart. Only an index of that model embeds
+  again. `TestStoredName` fails for a new row with no name of its own.
 - `embed_documents` and `embed_query` stay separate. A stored text and a
   query take different prefixes.
 - A query waits `QUERY_TIMEOUT_SECONDS`. An index run waits

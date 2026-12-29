@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The embedding models `embeddinggemma` and `embeddinggemma-2` get the task labels that
+  they were trained with. The next refresh of an index that uses one of them embeds its
+  chunks again. Run `ish index` on such a tree after the update. Until then, a search by
+  meaning finds nothing in it. `docs/configuration.md` compares both with the default.
 - A tree can say what it holds in `.ish/about.md`, and what a source, a folder, or a group
   of sources holds in `.ish/about/NAME.md`. `/about` in each chat shows the doc and a
   table of the parts, and `/about NAME` shows one part. It asks no model. With a filter
@@ -22,10 +26,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The `about` tool is about three times as fast on a large index, because it lists the
-  chunks once. A question about a whole server with a filter needs one count, not three.
 - A search looks for the words of the query in the text of 200 candidates, not
   only of the first 100. So it finds a right place that stood further down.
+- The `about` tool is about three times as fast on a large index, because it lists the
+  chunks once. A question about a whole server with a filter needs one count, not three.
 - A question about a whole tree, such as "What does this tree do?", now starts with a
   table of the parts of the tree or the server. ish counts them in the index: up to 40
   named sources, and the 12 largest top folders. One row counts the others. A server of
