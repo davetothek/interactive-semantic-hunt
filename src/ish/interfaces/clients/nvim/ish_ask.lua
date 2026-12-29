@@ -16,6 +16,9 @@
 -- `q` closes the answer. While it waits, ctrl+c stops it. A closed answer
 -- stops its command too, so no model works on an answer that nobody reads.
 --
+-- The next question in the same tab shows its answer in the same window. The
+-- earlier answer stays a buffer, and ctrl+^ shows it again.
+--
 --   vim.keymap.set('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
 --     { desc = 'Ask ish a question' })
 --
@@ -24,8 +27,8 @@
 
 local M = {}
 
--- The command that opens the window of an answer, such as 'split',
--- 'vsplit', or 'botright 15split'.
+-- The command that opens the window of the first answer in a tab, such as
+-- 'split', 'vsplit', or 'botright 15split'.
 M.split = 'vsplit'
 
 -- Keys that open the source under the cursor, in the answer only.
@@ -152,19 +155,64 @@ local function leave(window, origin)
   if vim.api.nvim_win_is_valid(window) and not pcall(vim.api.nvim_win_close, window, true) then
     vim.api.nvim_win_call(window, vim.cmd.enew)
   end
-  if vim.api.nvim_win_is_valid(origin) then
+  if origin and vim.api.nvim_win_is_valid(origin) then
     vim.api.nvim_set_current_win(origin)
   end
 end
 
--- Open the window of an answer on a buffer that holds no file, and
+-- The window that a person goes back to from each window of an answer.
+local origins = {}
+
+-- Return the window of this tab that shows an answer, or nil. An answer that
+-- is alone in its tab stays in view, so the next one opens beside it.
+local function shown()
+  local windows = vim.api.nvim_tabpage_list_wins(0)
+  for _, window in ipairs(#windows > 1 and windows or {}) do
+    if vim.b[vim.api.nvim_win_get_buf(window)].ish_question then
+      return window
+    end
+  end
+end
+
+-- Wipe the answer that *window* shows once no window shows it. Its command
+-- then stops.
+local function drop(window)
+  local buffer = vim.api.nvim_win_get_buf(window)
+  if vim.b[buffer].ish_question then
+    vim.bo[buffer].bufhidden = 'wipe'
+  end
+end
+
+-- Go to the window of an answer, and return how its buffer ends when no
+-- window shows it. An earlier answer in that window stays, so the new one
+-- stays too when a person goes back to the earlier one.
+local function take_window()
+  local origin, window = vim.api.nvim_get_current_win(), shown()
+  if window then
+    vim.bo[vim.api.nvim_win_get_buf(window)].bufhidden = 'hide'
+    vim.api.nvim_set_current_win(window)
+    if origin ~= window then
+      origins[window] = origin
+    end
+    return 'hide'
+  end
+  vim.cmd(M.split)
+  window = vim.api.nvim_get_current_win()
+  origins[window] = origin
+  vim.api.nvim_create_autocmd('WinClosed', { pattern = tostring(window), once = true, callback = function()
+    drop(window)
+    origins[window] = nil
+  end })
+  return 'wipe'
+end
+
+-- Show a buffer that holds no file in the window of an answer, and
 -- return the buffer.
 local function open(question)
-  local origin = vim.api.nvim_get_current_win()
+  local hidden = take_window()
   local buffer = vim.api.nvim_create_buf(false, true)
-  vim.cmd(M.split)
   vim.api.nvim_win_set_buf(0, buffer)
-  vim.bo[buffer].bufhidden = 'wipe'
+  vim.bo[buffer].bufhidden = hidden
   vim.bo[buffer].filetype = 'markdown'
   vim.b[buffer].ish_question = question
   -- After the filetype, so these keys win over the ones a ftplugin sets.
@@ -172,7 +220,9 @@ local function open(question)
     vim.keymap.set('n', key, open_source, { buffer = buffer, desc = 'Open the source under the cursor' })
   end
   vim.keymap.set('n', 'q', function()
-    leave(vim.api.nvim_get_current_win(), origin)
+    local window = vim.api.nvim_get_current_win()
+    drop(window)
+    leave(window, origins[window])
   end, { buffer = buffer, nowait = true, desc = 'Close the answer' })
   return buffer
 end

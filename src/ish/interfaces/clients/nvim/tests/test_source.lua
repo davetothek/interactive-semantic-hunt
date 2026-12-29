@@ -3837,6 +3837,71 @@ vim.wait(500, function() return vim.api.nvim_buf_get_lines(0, 0, -1, false)[1] =
 local answered = vim.api.nvim_get_current_buf()
 vim.api.nvim_feedkeys('q', 'xt', false)
 check('q closes an answer that came', vim.api.nvim_buf_is_valid(answered), false)
+
+-- A second question in a tab uses the window of the answer again.
+do
+  vim.cmd('silent! only')
+  local runs = {}
+  vim.system = function(_, _, done)
+    local run = { done = done, ended = false }
+    table.insert(runs, run)
+    return { kill = function() run.ended = true end }
+  end
+  local origin = vim.api.nvim_get_current_win()
+  local function asks(question)
+    ask_module.ask(question, { cwd = '/tree' })
+    return vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  end
+  local function first_line(buffer)
+    return vim.api.nvim_buf_get_lines(buffer, 0, -1, false)[1]
+  end
+  local window, one = asks('one')
+  vim.api.nvim_set_current_win(origin)
+  local again, two = asks('two')
+  check('a second question uses the window of the answer again', { again, #vim.api.nvim_tabpage_list_wins(0), first_line(two) }, { window, 2, '# two' })
+  check('the earlier answer stays a buffer, and its command runs on', { vim.api.nvim_buf_is_valid(one), runs[1].ended }, { true, false })
+  runs[1].done({ code = 0, stdout = 'The first answer.', stderr = '' })
+  vim.wait(500, function() return first_line(one) == 'The first answer.' end, 5)
+  check('an answer that waits out of sight arrives in its buffer', { first_line(one), vim.api.nvim_get_current_buf() }, { 'The first answer.', two })
+  vim.cmd('buffer #')
+  check('ctrl+^ shows the earlier answer', { vim.api.nvim_get_current_buf(), vim.api.nvim_buf_is_valid(two), runs[2].ended }, { one, true, false })
+  local _, three = asks('three')
+  check('a question from the window of the answer stays there', { vim.api.nvim_get_current_win(), #vim.api.nvim_tabpage_list_wins(0) }, { window, 2 })
+  vim.api.nvim_feedkeys('q', 'xt', false)
+  check('q closes the answer that shows, and goes back to the file', {
+    vim.api.nvim_win_is_valid(window), vim.api.nvim_buf_is_valid(three), runs[3].ended, vim.api.nvim_get_current_win(),
+  }, { false, false, true, origin })
+  check('the earlier answers stay after q', { vim.api.nvim_buf_is_valid(one), vim.api.nvim_buf_is_valid(two) }, { true, true })
+  local _, four = asks('four')
+  local _, five = asks('five')
+  vim.cmd('close')
+  check('a window that closes in another way ends its answer too', { vim.api.nvim_buf_is_valid(five), runs[5].ended, vim.api.nvim_buf_is_valid(four) }, { false, true, true })
+
+  local alone = asks('alone')
+  vim.cmd('only')
+  local beside = asks('beside')
+  check('an answer alone in its tab stays in view', { alone ~= beside, #vim.api.nvim_tabpage_list_wins(0) }, { true, 2 })
+  vim.cmd('enew')
+  vim.cmd('silent! only')
+
+  -- The setting of the user opens the first answer of each tab.
+  local split = ask_module.split
+  ask_module.split = 'botright 7split'
+  local low = asks('six')
+  vim.cmd('tabnew')
+  local other = asks('seven')
+  check('another tab has a window of its own, as the setting says', {
+    vim.api.nvim_win_get_height(low), low ~= other, vim.api.nvim_win_get_height(other), #vim.api.nvim_tabpage_list_wins(0),
+  }, { 7, true, 7, 2 })
+  ask_module.split = split
+  vim.cmd('tabclose')
+  vim.cmd('silent! only')
+  for _, buffer in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[buffer].ish_question then
+      vim.api.nvim_buf_delete(buffer, { force = true })
+    end
+  end
+end
 vim.system, server.choose, vim.fn.executable, server.confirm = kept.system, kept.choose, kept.executable, confirm
 
 -- A Neovim that ends takes the command with it.

@@ -322,6 +322,12 @@ While the answer waits, `ctrl+c` in its window stops it, and the window says
 the question. A closed answer stops its command, and so does the end of
 Neovim, so no model works on an answer that nobody reads.
 
+A second question in the same tab uses the window of the answer again. The
+earlier answer stays a buffer, and `ctrl+^` shows it. Its command runs on, and
+the answer arrives in that buffer. `q` closes the window and wipes the answer
+that it shows, and the earlier answers stay in `:ls!`. `split` opens the first
+answer of a tab, and also the next one when an answer is alone in its tab.
+
 In the answer, `gf` opens the source the cursor points at in the window
 the question came from, so the answer stays in view. The module sets these
 keys on the buffer of the answer, where no global mapping of the same key
