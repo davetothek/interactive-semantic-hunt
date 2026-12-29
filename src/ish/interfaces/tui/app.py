@@ -518,7 +518,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """
         taken = self._needs_the_preview()
         shown = self._preview_shown and not taken
-        self.query_one(self.SECOND).set_class(not shown, "hidden")
+        # A window that closes has no pane, and still handles its last messages.
+        self.query(self.SECOND).set_class(not shown, "hidden")
         if taken != self._preview_taken:
             self._preview_taken = taken
             self._write_key_bar()
@@ -866,6 +867,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         That line is the last of the box, and the key gives the whole
         command. A text that names no command goes in the notice itself.
         """
+        if not self.query(PickList):
+            # The window closed before it drew.
+            return
         if not self._holds_the_text(beside_the_preview=False):
             said = self._copy_step() or plain(self._missing)
             self.notify(said, severity="warning", markup=False)

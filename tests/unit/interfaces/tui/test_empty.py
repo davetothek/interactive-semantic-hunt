@@ -504,6 +504,16 @@ class TestATreeWithNoIndex:
 
         self.missing(script, text, size=(40, 10))
 
+    def test_a_window_that_closed_says_nothing_of_a_cut_text(self) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await _until(lambda: told(app))
+            app.clear_notifications()
+            await app.query_one(PickList).remove()
+            app._tell_a_cut_text()
+            assert told(app) == []
+
+        self.missing(script, no_index(DEEP), size=(80, 12))
+
     def test_the_key_bar_offers_the_preview_only_where_it_can_show(self) -> None:
         async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
             assert "hide preview" in keys_text(app)
