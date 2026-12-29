@@ -169,6 +169,14 @@ for (const [name, open] of PAGES) {
     assert.deepEqual(view.focused, []);
   });
 
+  test(`${name}: a keymap with no card open moves no focus, so a selection on the page stays`, () => {
+    const view = open();
+    view.doc.activeElement = view.body;
+    view.focused.length = 0;
+    view.reply({ type: "keymap", keymap: "vim" });
+    assert.deepEqual(view.focused, []);
+  });
+
   test(`${name}: a click on keys from the editor opens a card that Esc and F1 close`, () => {
     for (const key of ["Escape", "F1"]) {
       const view = open();
