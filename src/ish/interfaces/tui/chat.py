@@ -1889,6 +1889,9 @@ class ChatApp(Framed[Switch | None]):
         The blocks of a stopped reply stay, above the text that says so.
         """
         messages = self.query_one("#messages", Replies)
+        # From now on, ``/retry`` asks another question than an old failure.
+        for way_on in self.query(".way-on"):
+            await way_on.remove()
         question = said("you", verbatim(asked, "question"))
         await self._turns().mount(question)
         log = StepLog()

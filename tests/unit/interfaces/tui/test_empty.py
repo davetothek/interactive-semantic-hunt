@@ -524,6 +524,17 @@ class TestAFailedAnswer:
 
         self.asked(RuntimeError("timeout"), script)
 
+    def test_the_next_question_takes_the_way_on_away(self) -> None:
+        """/retry asks the question before it, which is then another one."""
+
+        async def script(app: ChatApp, pilot: Any) -> None:
+            await ask(app, pilot, "And who feeds the cat?", 2)
+            await pilot.pause()
+            assert replies(app)[0] == "The question failed: timeout"
+            assert lines(app, ".way-on") == []
+
+        self.asked(RuntimeError("timeout"), script)
+
     def test_with_no_model_set_the_setting_is_the_way_on(self) -> None:
         async def script(app: ChatApp, pilot: Any) -> None:
             assert "`allowed_language_models`" in replies(app)[0]
