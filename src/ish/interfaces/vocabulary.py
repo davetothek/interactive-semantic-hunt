@@ -262,6 +262,10 @@ LARGE_KEY = "ctrl+g"
 LARGE_BAR = "large"
 LARGE_HELP = "make the question field large, or small again"
 
+# What the empty query field of a search says. It names each filter word by
+# an example, so a person learns them with no list of keys.
+SEARCH_PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
+
 # The actions whose key bar shows the first of their keys alone.
 FIRST_KEY_ONLY = frozenset({Shared.ASK})
 

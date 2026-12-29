@@ -44,6 +44,7 @@ from ish.interfaces.vocabulary import (
     A_SERVER,
     ASK_KEYS_WINDOW,
     BAR_LABELS,
+    SEARCH_PLACEHOLDER,
     SHARED,
     Shared,
     name_of_server,
@@ -57,8 +58,6 @@ log = logging.getLogger("ish.gui")
 
 # What stands in place of the results of a search that found nothing.
 NO_RESULTS = "No results."
-
-PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
 
 # A filter word, as ``type:code``: a key of ``filters.py`` and a value.
 _KEYS = "|".join(FILTER_KEYS)
@@ -335,7 +334,9 @@ class SearchView:
 
     def _build_query(self) -> None:
         self.query = (
-            ui.input(placeholder=PLACEHOLDER, on_change=lambda e: self.search(e.value))
+            ui.input(
+                placeholder=SEARCH_PLACEHOLDER, on_change=lambda e: self.search(e.value)
+            )
             # The query is a combobox of the list, so a screen reader
             # names the marked result as ctrl+n and the arrows move it.
             .props(
