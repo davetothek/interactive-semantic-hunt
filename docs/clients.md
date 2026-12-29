@@ -91,18 +91,22 @@ another list. A result of this machine is relative to the folder of the
 search. [A result of a server](#a-result-of-a-server-in-neovim) opens from a
 private copy. The line and the column of a place stay between 1 and
 2,147,483,647. A file opens with the name that `:edit` gives, the jump list
-keeps the place that you leave, and a closed fold opens at the result. A
+keeps the place that you leave, and a closed fold opens at the result. The
+window shows the result from its first line, a few lines below the top. A
 file of CRLF line ends previews with no carriage return, and the preview
 marks the lines of the result as an opened file does. Without `ish-mcp`, the client
 runs `ish` in the folder of the search. It drops an absolute path and a name
 that a line break split, and it tries each `:line:column:` cut of a name
 against the disk, from the right. A result that is a PDF, Word, PowerPoint,
 or Excel file opens in the system opener, not in a buffer. A `lang:`,
-`type:`, or `under:` word typed into the query narrows the list.
+`type:`, or `under:` word typed into the query narrows the list. A search
+with no result shows one row that says so, and a search that failed shows
+why.
 
 | key | what it does |
 |---|---|
 | `Enter`, `ctrl-s`, `ctrl-v`, `ctrl-t` | open, split, vertical split, and tab. `Enter` with several rows selected fills the quickfix list |
+| `shift-Tab`, `alt-a` | mark the row and go to the next one, and mark each row |
 | `alt-q`, `alt-Q` | the quickfix list and the location list |
 | `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard |
 | `alt-enter` | take the query to `:Ish ask` |
@@ -179,11 +183,21 @@ A path of a server that is absolute, or that leaves the tree, opens nothing.
 An ish on this machine that cannot open a result of a server says so in one
 line: update it.
 
+A no to the question about an index stands until Neovim starts again. Each
+later search and question then says that the tree has no index, and that
+`:Ish index` builds one.
+
 `ish_server.lua` keeps one `ish-mcp` process per session. It
 starts on the first search and is reused after that, which cuts a keystroke
 from about 500 ms to about 150 ms. With a server set, it keeps two processes
 of `ish remote mcp` too: one for the searches, and one for the sources, which
-starts at the first preview.
+starts at the first preview. Before a search or a question, the client asks
+`ish-mcp` whether the tree has an index. When that process ends first, or
+gives no answer in 10 seconds, the client starts it again and asks once more.
+After a second failure it says so, and names the fault when the process wrote
+one, such as a config file that does not parse. While you wait, one line says
+that ish looks for an index. Another search or question about the same tree
+shows that line again and adds nothing.
 
 `ish_link.lua` opens a source of an answer at the lines it
 names. Bind it to `gf`:
@@ -273,9 +287,14 @@ the window does not open. So a question that you write always has a place to
 go. An empty question asks nothing. `ctrl+g` keeps the meaning that Neovim gives
 it.
 
+While the answer waits, `ctrl+c` in its window stops it, and the window says
+`Stopped.` `q` closes the window of an answer and goes back to the window of
+the question. A closed answer stops its command, and so does the end of
+Neovim, so no model works on an answer that nobody reads.
+
 In the answer, `gf` opens the source the cursor points at in the window
-the question came from, so the answer stays in view. The module sets the
-key on the buffer of the answer, where no global mapping of the same key
+the question came from, so the answer stays in view. The module sets these
+keys on the buffer of the answer, where no global mapping of the same key
 reaches. `split` and `link_keys` change the window and the keys:
 
 ```lua
