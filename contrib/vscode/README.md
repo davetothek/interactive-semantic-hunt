@@ -128,7 +128,7 @@ the next search or question. An ish that does not give the keymap changes
 nothing, so the views stay `standard`.
 
 Under `vim`, a field starts in the insert mode. Esc closes an open list
-or the list of keys first, then goes to the normal mode, where a letter
+or the key card first, then goes to the normal mode, where a letter
 is a command and types nothing. The prompt changes from `❯` to `❮`,
 `-- NORMAL --` shows, the cursor is a block, and the key bar names the
 keys of the mode. A click on an empty place of the view leaves the keys
