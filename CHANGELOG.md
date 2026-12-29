@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.32.0 - 2026-12-29
+
 ### Added
 
 - The reply of `search_code` tells an editor client why a search found nothing and what
