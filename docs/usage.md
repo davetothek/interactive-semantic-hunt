@@ -670,6 +670,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/more` | the full answer of the last question, from the chunks it read, with no new search |
 | `/sources` | the chunks the last answer read |
 | `/open N` | open source N of the last reply as `o N` after an answer of `ish ask` does: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its first line, or else show its link. A source of a server, or of a tree of a git or Subversion repository, opens as a copy of its whole file, in a file only you can read under the run-time directory |
+| `/copy` | copy the last answer, as `ish ask --copy` does |
 | `/new` | forget the chat so far, and keep the model and the filters |
 | `/chats` | the chats kept of this tree, the pinned ones first, then the one updated last first, each under its title. A pinned chat says `pinned` before its title |
 | `/resume N` | show chat N of `/chats` again, and go on with it |

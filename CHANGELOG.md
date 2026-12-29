@@ -24,6 +24,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keep the stopped answer. Under the keymap `vim`, Esc goes to the normal mode first.
 - In the chat of the terminal, PageUp and PageDown scroll the chat while the small
   question field has the focus.
+- `/copy` in the line chat copies the last answer, as `ish ask --copy` does.
 
 ### Changed
 

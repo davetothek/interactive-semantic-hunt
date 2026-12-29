@@ -77,7 +77,7 @@ from ish.interfaces.format import (
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session
 from ish.interfaces.stream import StreamedAnswer
-from ish.interfaces.vocabulary import Index, index_words
+from ish.interfaces.vocabulary import CHAT_HELP, ChatAction, Index, index_words
 
 # The commands that steer the next question, which ``steer()`` runs.
 STEERING = ("/model", "/type", "/label", "/under")
@@ -211,6 +211,7 @@ CHAT_COMMANDS = (
     ),
     ChatCommand("/sources", "", "the chunks the last answer read"),
     ChatCommand("/open", "N", "open source N in your editor, or show its link"),
+    ChatCommand("/copy", "", CHAT_HELP[ChatAction.COPY_ANSWER]),
     ChatCommand(
         "/new", "", "forget the chat so far, and keep the model and the filters"
     ),
@@ -610,7 +611,7 @@ def reply_text(reply: str) -> str:
 def copy_text(markdown: str) -> str:
     """Return the Markdown that Copy gives for a stored reply, *markdown*.
 
-    The chat of the terminal and the GUI both copy through this function,
+    Each chat that copies a reply does so through this function,
     for a new reply and for a kept one. A new reply gives the Markdown of
     ``chat_log.markdown_of()``, and a kept reply gives the Markdown it
     holds, so both are the form of ``ish ask --copy``: the answer, each

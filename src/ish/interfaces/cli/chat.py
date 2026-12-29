@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ish.application.answer import Answer
-from ish.application.chat import Chat, Reading, Turn
+from ish.application.chat import NO_ANSWER, Chat, Reading, Turn
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
 from ish.application.ports.language_model import LanguageModelError
@@ -38,6 +38,7 @@ from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.busy import ProgressLine, Ticker
+from ish.interfaces.cli.actions import copy_answer
 from ish.interfaces.cli.terminal import (
     MAX_WIDTH,
     fitted_footer,
@@ -52,6 +53,7 @@ from ish.interfaces.conversation import (
     UP_TO_DATE,
     changes_the_index,
     command_of,
+    copy_text,
     export,
     fork,
     forked_line,
@@ -203,6 +205,8 @@ class _Loop:
         self.theme = theme
         # The sources of the last reply, in the order of their numbers.
         self.cited: list[Chunk] = []
+        # The last answer of the kept chat that goes on, as it was kept.
+        self.kept_answer = ""
         # The kept chats that /chats listed last, which /resume numbers.
         self.listed: list[StoredChat] = []
         # What shows the full reply that runs as the model writes it.
@@ -215,6 +219,15 @@ class _Loop:
         # The lock keeps the test of it and a draw of the refresh together.
         self.replying = False
         self.line_lock = threading.Lock()
+
+    def copy(self) -> None:
+        """Copy the last answer, new or kept, as ``ish ask --copy`` does."""
+        last = self.chat.last
+        found = chat_log.markdown_of(self.session, last) if last else self.kept_answer
+        if found:
+            copy_answer(self.session.settings, copy_text(found))
+        else:
+            _say(NO_ANSWER)
 
     def reply(self, run: Callable[[], Turn], *, question: str, full: bool) -> None:
         """Run one reply behind a busy line, and print it, or why it failed.
@@ -304,7 +317,7 @@ class _Loop:
         """List the chunks the last answer read, or say there is none yet."""
         turn = self.chat.last
         if turn is None:
-            sys.stderr.write("There is no answer yet. Ask a question first.\n")
+            _say(NO_ANSWER)
             return
         if not turn.answer.sources:
             sys.stderr.write("The last answer read no chunk.\n")
@@ -699,6 +712,7 @@ def converse(
         # Show the last answer as it was kept. No model reads it again.
         loop.chat = start(chosen, loop.chat)
         loop.cited = []
+        loop.kept_answer = chosen.turns[-1].answer
         _list(chosen.turns[-1].answer)
         _say(plain_line(f"Going on with: {chosen.name}"))
 
@@ -790,6 +804,7 @@ def _talk(
         elif word == "/new":
             loop.chat.new()
             loop.cited = []
+            loop.kept_answer = ""
             sys.stderr.write("The chat starts again.\n")
         elif word == "/more":
             last = loop.chat.last
@@ -812,6 +827,8 @@ def _talk(
             _keeping(loop, word, value, go_on)
         elif word == "/sources":
             loop.sources()
+        elif word == "/copy":
+            loop.copy()
         elif word == "/open":
             loop.open(words)
         elif word in ("/tree", "/server"):

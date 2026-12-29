@@ -17,7 +17,7 @@ from ish.application.progress import DISCOVER, EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.interfaces import chat_log
 from ish.interfaces.cli.chat import HELP, PROMPT, converse, edited
-from ish.interfaces.conversation import EDIT_CANCELLED, NO_PIN
+from ish.interfaces.conversation import EDIT_CANCELLED, NO_PIN, copy_text
 from ish.interfaces.copies import NO_TEXT, Opening, opening
 from ish.interfaces.places import (
     NO_SERVER,
@@ -220,6 +220,28 @@ class TestCommands:
         )
         assert _chat(session, "why", "/sources") == 0
         assert "The last answer read no chunk." in capsys.readouterr().err
+
+    def test_copy_sends_the_last_answer_to_the_terminal(self, monkeypatch) -> None:
+        from ish.interfaces.cli import chat
+
+        copied: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            chat, "copy_answer", lambda settings, text: copied.append((settings, text))
+        )
+        session = Session()
+        assert _chat(session, "why?", "/copy", "/quit") == 0
+        [(settings, text)] = copied
+        assert settings is session.settings
+        assert text.startswith("# why?\n\n")
+
+    def test_copy_before_an_answer_says_so(self, capsys, monkeypatch) -> None:
+        from ish.interfaces.cli import chat
+
+        monkeypatch.setattr(chat, "copy_answer", None)
+        _chat(Session(), "/copy", "/quit")
+        assert (
+            "There is no answer yet. Ask a question first." in capsys.readouterr().err
+        )
 
     def test_new_forgets_the_chat(self, capsys) -> None:
         session = Session()
@@ -554,6 +576,7 @@ class TestCompletion:
                     "/why",
                     "/sources",
                     "/open",
+                    "/copy",
                     "/new",
                     "/chats",
                     "/resume",
@@ -1145,6 +1168,22 @@ class TestKeptChats:
         assert "Q: what does the watchdog do" in asked
         assert asked.endswith("Question: and then?")
         assert len(session.chat_store().chats()) == 1
+
+    def test_copy_takes_the_kept_answer_until_a_new_chat(
+        self, tmp_path, capsys, monkeypatch
+    ) -> None:
+        from ish.interfaces.cli import chat
+
+        copied: list[str] = []
+        monkeypatch.setattr(
+            chat, "copy_answer", lambda _settings, text: copied.append(text)
+        )
+        session = self.kept(tmp_path)
+        _chat(session, "what does the watchdog do")
+        [kept] = session.chat_store().chats()
+        _chat(session, "/chats", "/resume 1", "/copy", "/new", "/copy")
+        assert copied == [copy_text(kept.turns[-1].answer)]
+        assert "There is no answer yet." in capsys.readouterr().err
 
     @pytest.mark.parametrize("typed", ["/resume", "/resume x", "/resume 9"])
     def test_resume_needs_a_number_of_chats(self, tmp_path, capsys, typed) -> None:
