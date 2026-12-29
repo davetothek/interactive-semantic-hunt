@@ -25,7 +25,8 @@ one current index. `ish doctor` says whether a daemon runs, and what it did last
    `ish install vscode`, or from a `.vsix` built as described below.
 2. Install ish and a backend, as the [project README](https://github.com/davetothek/interactive-semantic-hunt#install)
    says. When ish is missing, the first search offers to install it with
-   uv or pipx, in a terminal. The extension cannot install the backend
+   uv or pipx, in a terminal. This offer opens by itself once in a window.
+   After that, the `Install ish` button opens it. The extension cannot install the backend
    that embeds, such as Ollama.
 3. Open a folder and click the ish icon in the activity bar, or press
    `Ctrl+Alt+I` (`Cmd+Alt+I` on a Mac).
@@ -255,7 +256,14 @@ no step while an answer runs, so the line says what an answer does.
 When the answer is there, the line names each step that ran, such as
 `searched · read 10 chunks · wrote the answer`.
 
+While the answer runs, you can write the next question. `Enter` then keeps
+the text in the field and says `Wait for the reply to finish.` A long
+answer shows from its question, and a short one shows whole. Of a long
+question, only the end shows above the answer. When you
+scrolled away from the end, the view stays where you are.
+
 While the answer runs, the button of the text box is a Stop button.
+`Enter` in an empty field does the same.
 Stop ends the answer: the view stops the server of the chat, and the
 next question starts it again. The server stops the model of the
 answer, such as `claude`, before it ends, so a stopped answer costs
@@ -289,7 +297,8 @@ line, the start of its text, and Open. A click on a chip, or on Open,
 opens the file and marks the lines of the source. Under each reply:
 
 - `Open the 3 cited` opens each cited source.
-- `Copy` puts the reply on the clipboard, as Markdown.
+- `Copy` puts the reply on the clipboard, as Markdown. The view says
+  `Copied the answer` for two seconds.
 - `/retry` asks the last question again, with a new search.
 - A grey line gives the time, the model, the chunks read, and the cost.
 
@@ -306,7 +315,7 @@ keys, and press Tab or Enter:
 | `/model NAME` | answer the next questions with another model of the settings. `/model` alone names the model and the choices |
 | `/type`, `/label`, `/under` | narrow the next searches. Each alone clears its filter |
 | `/more` | write the full answer of a brief one |
-| `/new` | start a new chat, with the side, the model, and the filters of the last one |
+| `/new` | start a new chat, with the side, the model, and the filters of the last one. After a change of the side, it asks the side you chose, with the model of the settings |
 
 The view asks ish for the commands of a chat once for each server, and
 lists those of them that it runs, in the words of `ish chat`. An ish of
@@ -328,19 +337,26 @@ the same in each chat of ish. The commands need an ish newer than
 To ask about code, select it, and choose `Ask ish about this` in the
 context menu of the editor. The text box gets the selection as a quote,
 with its file and lines. Write the question under it, and press Enter.
+`Chat about this`, a button of a result in the picker, starts a question
+about that result the same way.
 
 The buttons of the view title:
 
 | button | what it does |
 |---|---|
-| history | show a chat that ish kept of this tree, and go on with it. The buttons of a row pin a chat, unpin it, or delete it after a dialog asks. A pinned chat lists first. Pin and delete need an ish newer than 0.21.0 |
+| history | show a chat that ish kept of this tree, and go on with it. The buttons of a row pin a chat, unpin it, or delete it after a dialog asks. A pinned chat lists first. After a change of the side, it lists the chats of the side you chose. Pin and delete need an ish newer than 0.21.0 |
 | `+` | start a new chat. The chat you leave stays in the history |
 | `...` → Narrow the chat by type and label | narrow each question to the types and the labels you tick. The tree gives the values |
 | `...` → Choose where a search and a chat read | the side of Search and Chat: automatic, this machine, or the server. It writes `ish.source` |
 
 The filters stay with the workspace. The side is the setting `ish.source`,
 for Search and for Chat. A chat stays with the tree and the side of its
-first question, so a change of the side starts a new chat. The view holds the chats of
+first question. A change of the side leaves a chat with a question in view, and the
+next new chat asks the side you chose. A question that you type in the chat in
+view goes to the side of that chat. `Alt+Enter` in a search, `Chat about this`,
+and `Ask ish about this` start the new chat, so their text goes to the side you
+chose. While an answer runs in a chat of the other side, they ask you to wait.
+The view holds the chats of
 a window in memory, so a reload of the window forgets them. ish keeps
 each chat on this machine, as `ish chat` does, unless `keep_chats` is
 off, and the history opens a kept chat again. When the server
