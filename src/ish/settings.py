@@ -779,7 +779,7 @@ class Settings:
         default=False,
         metadata=_opt(
             SEARCH,
-            "Rank by vector similarity alone, with no lexical matching.",
+            "Rank by vector similarity alone, with no names, words, or types.",
             tree=True,
             scope="query",
             action="store_true",

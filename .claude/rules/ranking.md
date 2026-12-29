@@ -19,9 +19,21 @@ paths:
   names something: an underscore, an all-capital word, or mixed case.
   Fusing a lexical order into a plain description cost 10 points of top-1
   accuracy.
+- `reorder()` gives the last order, in the application, over `CANDIDATES`
+  of the store. It moves a candidate by its type, by the words of the query
+  in its text, and by a name. A store knows nothing of it.
+- The order of a search is not the order of its scores. A caller that joins
+  several searches joins them by place, as `merged()` and `candidates()` do.
+- `texts_for_ranking()` alone reads the texts of the candidates. It asks no
+  server, and reads through the files that the session reads through, so
+  a server over HTTP judges each path again.
 - Run `/benchmark` before any change to `SEMANTIC_WEIGHT`, `LEXICAL_WEIGHT`,
-  `RRF_K`, the gate, or the fusion. Put the table in the commit body.
+  `RRF_K`, the gate, the fusion, or a constant of `reorder()`, on all four
+  sets of questions. Never choose a value on the LevelDB set, so that one
+  set stays a fair test. Put the tables in the commit body.
 - The reported score is the cosine similarity, whether or not the lexical
   half ran.
-- Over-fetch only when something will trim: a filter, or the lexical half.
+- A search asks a store for `CANDIDATES`, or for its limit when that is more.
+  Past `MAX_FUSION_WIDTH`, no half offers more than the limit. Each chunk of a
+  slice is built, once for each index.
 - The lexical index holds `symbol` and `terms` only, never the body.
