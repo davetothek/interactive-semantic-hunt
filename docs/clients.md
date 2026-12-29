@@ -78,13 +78,16 @@ The list is an fzf-lua picker, and fzf-lua only draws it. The client reads
 each result, previews it, and opens it. A row shows what a row of the picker
 of the terminal shows: the kind, the name, `path:line`, and a score bar. The
 name tells two rows of one file apart, so a narrow list drops the score first.
+A list with a row of a server first cuts a long name a little, to keep the score
+and the line numbers.
 A long path loses folders from the left, so the name of the file stays.
 
 The prompt is `ish❯`, with the scope of the list when it has one: `ish here❯`,
 `ish cpp❯`. The first line of the header names the state of the index, the
 number of its chunks, and the side. It leaves out what the client does not
-know: a list of both sides names the sides alone. The second line names the
-keys. A narrow list drops some of them, and `F1` shows them all.
+know: a list of both sides names the sides alone. While the state is
+`refreshing`, the client asks again. The second line names the keys. A narrow
+list drops some of them, and `F1` shows them all.
 
 `:Ish resume` opens the last list again. While that list is the last one of
 fzf-lua, fzf-lua opens it. After another list, the client searches again for
@@ -121,8 +124,8 @@ why.
 | `alt-q`, `alt-Q` | the quickfix list and the location list |
 | `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard. The list stays open, and its header names the place |
 | `ctrl-l`, `alt-enter` | take the query to `:Ish ask` |
-| `Tab` | finish a filter word |
-| `F1` | show the keys in a window above the list. `F1`, `q`, and `Esc` close it and give the list back |
+| `Tab` | finish a filter word. The choices stay below the header until the query changes |
+| `F1` | show the keys in a window above the list. `F1`, `q`, and `Esc` close it and give the list back. In a small terminal, `j` and `k` scroll it |
 
 What you set for fzf-lua wins, in its `setup` or in `vim.g.fzf_colors`. A key
 that you bind there stays yours, and the header and `F1` leave it out. The same
