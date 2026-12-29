@@ -41,6 +41,8 @@ class TestPrefixTable:
             "embeddinggemma:300m",
             "ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf",
             "google/embeddinggemma-300m",
+            "embeddinggemma-2:270m",
+            "google/embeddinggemma-2",
         ],
     )
     def test_embeddinggemma_names_the_task_on_both_sides(self, model: str) -> None:

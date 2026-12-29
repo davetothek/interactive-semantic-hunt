@@ -302,9 +302,10 @@ paths:
 - A session drops a search through `Ish._drop()`. The search closes once no
   thread holds it, or with the session. Keep no list that holds it, because a
   long session then runs out of descriptors.
-- A change to what a vector means bumps `VECTORS_VERSION`. An index then
-  drops its vectors, and the shared store takes a new name through
-  `shared_name()`. Never mix vectors of two versions.
+- A change to what the vectors of every model mean bumps `VECTORS_VERSION`.
+  An index then drops its vectors, and the shared store takes a new name
+  through `shared_name()`. Never mix vectors of two versions. A change for
+  one model goes through `stored_name()`, as `embedders.md` says.
 - The index stores where a chunk is, never what it says: vectors, paths,
   line ranges, kinds, symbols. A preview reads the file.
 - Read the lines of a chunk from the text of its file with `lines_of()`.
