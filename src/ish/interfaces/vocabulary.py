@@ -342,6 +342,16 @@ def copied(what: str) -> str:
     return f"Copied {what}"
 
 
+def copies_the_command(key: str) -> str:
+    """Return what a front end says of *key* below a text that names a command."""
+    return f"{key} copies the command."
+
+
+def counted(count: int, noun: str) -> str:
+    """Return *count* with its *noun*, such as ``28 results`` or ``1 result``."""
+    return f"{count:,} {noun}" if count == 1 else f"{count:,} {noun}s"
+
+
 def bar_key(key: str) -> str:
     """Return *key*, as the list of keys writes it, in the short form of a key bar.
 

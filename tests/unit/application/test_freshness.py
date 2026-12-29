@@ -1,6 +1,6 @@
 """Verify each text about the age and the state of an index."""
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import get_args
 
 import pytest
@@ -12,6 +12,7 @@ from ish.application.freshness import (
     Heard,
     State,
     ago,
+    command_in,
     converted_now,
     freshness_of,
     last_check,
@@ -55,6 +56,28 @@ class TestTheStateOfAnIndex:
         assert no_index(TREE, building=True) == (
             f"{TREE} has no index yet. The ish daemon builds it now."
         )
+
+    def test_a_path_with_a_space_is_one_word_of_the_command(self) -> None:
+        """A shell read the path as two trees."""
+        text = no_index(Path("/me/my docs"))
+        assert text.startswith("/me/my docs has no index yet. ")
+        assert command_in(text) == "ish index '/me/my docs'"
+
+    def test_on_windows_the_command_quotes_as_its_shells_do(self) -> None:
+        tree = PureWindowsPath("C:/me/my docs")
+        assert command_in(no_index(tree, platform="win32")) == (
+            'ish index "C:\\me\\my docs"'
+        )
+
+    def test_a_text_gives_the_command_that_it_names(self) -> None:
+        assert command_in(no_index(TREE)) == f"ish index {TREE}"
+        assert command_in(no_index(TREE, on_a_server=True)) == f"ish --refresh {TREE}"
+
+    @pytest.mark.parametrize(
+        "text", ["", no_index(TREE, building=True), "The index failed. Run away."]
+    )
+    def test_a_text_that_names_no_command_gives_none(self, text: str) -> None:
+        assert command_in(text) == ""
 
     def test_a_refresh_that_runs(self) -> None:
         assert REFRESHING == (

@@ -444,6 +444,14 @@ class TestCompleting:
     def test_one_answer_offers_no_candidates(self, project: Path) -> None:
         assert _ish(project).candidates("type:d") == []
 
+    def test_the_values_of_a_filter_key_are_every_name_that_it_takes(
+        self, project: Path
+    ) -> None:
+        ish = _ish(project)
+        assert ish.values("under:") == ["/docs/", "/src/", "/tests/"]
+        assert {"code", "doc"} < set(ish.values("type:"))
+        assert ish.values("typo:") == []
+
 
 class TestReadingWhatIsStored:
     """Verify a stored read never brings the index up to date.
