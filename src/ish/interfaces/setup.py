@@ -23,6 +23,8 @@ from ish import programs
 from ish.application import named_servers
 from ish.settings import Settings
 
+# The name of the step that sets the language model.
+ANSWERS = "answers"
 # The value of a choice that asks the person to type a value.
 TYPED = "typed"
 # The value of a choice that changes nothing.
@@ -83,6 +85,19 @@ ANTHROPIC_MODELS = {
     "answer_model": "claude-sonnet-5-5",
     "rerank_model": "claude-haiku-5-5",
 }
+
+# The options that the Answers step writes.
+ANSWER_OPTIONS = ("language_model", "allowed_language_models", *ANTHROPIC_MODELS)
+
+
+def with_answers(held: Settings, written: Settings) -> Settings:
+    """Return *held* with the options of the Answers step from *written*.
+
+    A session that is open keeps every other option, because an option of the
+    command line can stand above the config files that gave *written*. It builds
+    its model at a question, so with these settings the next question works.
+    """
+    return replace(held, **{name: getattr(written, name) for name in ANSWER_OPTIONS})
 
 
 def consent(backend: str) -> str:
@@ -314,7 +329,7 @@ def steps(
             lambda s, c, t: _embedding_apply(s, c, t, pull=pull),
         ),
         Step(
-            "answers",
+            ANSWERS,
             "Answers",
             "Which language model may answer questions from your files?",
             _answers_stand,

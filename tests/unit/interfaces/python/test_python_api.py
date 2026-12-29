@@ -19,8 +19,10 @@ from ish.application.ports.daemon import (
     ProblemKind,
     TreeState,
 )
+from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
+from ish.interfaces import setup as setups
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings, load_settings
@@ -644,6 +646,29 @@ class TestAsk:
         assert len(built) == 1
         assert first.covered and first.model == "fake-model"
         assert first.parts[0].cites == (first.sources[0],)
+
+    def test_a_model_that_is_set_later_answers(
+        self, project: Path, offline, monkeypatch
+    ) -> None:
+        """The setup of the window sets a model while the session is open."""
+        built: list[str] = []
+
+        def build(settings, **_):
+            built.append(settings.language_model)
+            if not settings.language_model:
+                raise LanguageModelError("No language model is set.")
+            return self.Model()
+
+        monkeypatch.setattr(bootstrap, "build_language_model", build)
+        with _ish(project) as ish:
+            with pytest.raises(LanguageModelError):
+                ish.ask("how to configure")
+            written = Settings(
+                language_model="claude-cli", allowed_language_models=("claude-cli",)
+            )
+            ish.settings = setups.with_answers(ish.settings, written)
+            assert ish.ask("how to configure").covered
+        assert built == ["", "claude-cli"]
 
     def test_filters_narrow_what_the_model_reads(
         self, project: Path, offline, monkeypatch

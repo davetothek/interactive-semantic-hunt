@@ -49,7 +49,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - In the window, an empty chat names what it reads, and offers three questions that a
   click puts in the field.
 - In the window, a search and an answer that failed have the button Try again. With no
-  language model set, Choose a model opens the step of the setup that sets one.
+  language model set, Choose a model opens the step of the setup that sets one. That
+  model answers from the next question on, with no new start of the window.
 - In the picker, `ctrl+y` copies the command that builds the index of a tree that has
   none.
 

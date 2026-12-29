@@ -417,7 +417,7 @@ class Window:
                 if setup_steps is not None
                 else setups.steps(path=config_path)
             ),
-            load=load or (lambda: _load_settings(session.path)),
+            load=load or (lambda: _load_settings(self.session.path)),
         )
         self.settings_view = SettingsView(self)
         self.palette = Palette(self, self.palette_actions)
@@ -1719,8 +1719,19 @@ class Window:
 
     def choose_model(self) -> None:
         """Show the step of the Setup flow that sets the language model."""
-        self.setup_view.wanted = "answers"
+        self.setup_view.wanted = setups.ANSWERS
         self.open_setup()
+
+    def use_model(self, written: Settings) -> None:
+        """Answer with the language model of *written* from the next question on.
+
+        The sessions that are open take it, of the tree and of the server.
+        """
+        for session in (self.session, self.remote):
+            if session is not None:
+                session.settings = setups.with_answers(session.settings, written)
+        if self.session.settings.language_model:
+            self.chat_view.model_set()
 
     def close_setup(self) -> None:
         """Leave the Setup flow for the view it opened from."""

@@ -1010,6 +1010,8 @@ class ChatView:
         self._failed_shown: list[Any] = []
         # The way on below the last failed answer, while no question follows it.
         self._way_on: Any = None
+        # That answer, while it waits for a person to set a language model.
+        self._unset: FailedAnswer | None = None
         # The offer to build an index, which an empty chat shows.
         self.offer = IndexOffer(home, "chat")
         # Each turn shown, oldest first.
@@ -2286,8 +2288,18 @@ class ChatView:
         ):
             self.resume(kept)
 
+    def model_set(self) -> None:
+        """Offer the question that failed again, now that a model can answer it."""
+        failed = self._unset
+        if failed is None or self._way_on.is_deleted:
+            return
+        with self._way_on.parent_slot:
+            self._way_on.delete()
+            self._show_way_on(replace(failed, again=True, unset=False))
+
     def _show_way_on(self, failed: FailedAnswer) -> None:
         """Add what helps below an answer that failed, when something does."""
+        self._unset = failed if failed.unset else None
         if not failed.again and not failed.unset:
             return
         with (

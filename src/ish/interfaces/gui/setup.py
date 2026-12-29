@@ -160,7 +160,10 @@ class SetupView:
     async def take_step(
         self, step: Any, chosen: Any, typed: str, settings: Any
     ) -> None:
-        """Apply *chosen* for *step*, and show the steps again."""
+        """Apply *chosen* for *step*, and show the steps again.
+
+        A model that the step sets answers the next question of this window.
+        """
         loop = asyncio.get_running_loop()
         try:
             said = await self.home.lister.submit(
@@ -172,6 +175,8 @@ class SetupView:
                 ui.notify(f"Not done: {exc}", type="negative", multi_line=True)
             return
         self._setup_said[f"step:{step.name}"] = said
+        if step.name == setups.ANSWERS:
+            self.home.use_model(await self.home.lister.submit(loop, self._load))
         await self.show_setup()
 
     def _setup_row(self, target: Any, state: Any) -> None:

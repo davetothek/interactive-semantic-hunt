@@ -161,6 +161,10 @@ class Home(Protocol):
         """Show the step of the Setup flow that sets the language model."""
         ...
 
+    def use_model(self, written: Settings) -> None:
+        """Answer with the language model of *written* from the next question on."""
+        ...
+
     def show_found(self, text: str) -> None:
         """Show *text*, what the search found, in the status line of Search."""
         ...

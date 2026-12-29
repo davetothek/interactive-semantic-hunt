@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -663,6 +664,114 @@ class TestAFailedAnswer:
             assert window.tabs.value == "chat"
 
         simulate(session, test, tmp_path, setup_steps=[step])
+
+    @pytest.mark.parametrize("remote", [False, True])
+    def test_the_model_that_the_step_sets_answers_at_once(
+        self, remote: bool, tmp_path: Path
+    ) -> None:
+        """The session kept its settings, so the same failure came again."""
+        written: dict[str, Any] = {}
+        there = FakeRemote()
+        session = with_server()
+        # An option of the start of the window stays.
+        session.settings = replace(session.settings, limit=7)
+        asked = there if remote else session
+        answer = answered([chunk("alpha")])
+
+        def ask(question: str, **kwargs: Any) -> Answer:
+            if not asked.settings.language_model:
+                raise LanguageModelError("No language model is set.")
+            return answer(question, **kwargs)
+
+        asked.ask = ask  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            if remote:
+                await read_the_server(user, window)
+            window.tabs.set_value("chat")
+            await ready(window)
+            await sent(window, "why?")
+            user.find(marker="choose-model").click()
+            await user.should_see(marker="step-apply-answers")
+            user.find(marker="step-apply-answers").click()
+            await until(lambda: bool(written), "Not applied.", THREAD_SECONDS)
+            await until(
+                lambda: texts(the(user, "way-on")) == [RETRY_ASKS, "Try again"],
+                "No way on.",
+                THREAD_SECONDS,
+            )
+            for each in (window.session, asked):
+                assert each.settings.language_model == "claude-cli"
+                assert each.settings.allowed_language_models == ("claude-cli",)
+            assert window.session.settings.limit == 7
+            assert asked.settings.remote == "https://docs.example.invalid/mcp"
+            window.close_setup()
+            user.find(marker="try-again-chat").click()
+            await until(
+                lambda: len(window.chat_view.turns) == 1, "No answer.", THREAD_SECONDS
+            )
+            await user.should_not_see(marker="way-on")
+
+        simulate(
+            session,
+            test,
+            tmp_path,
+            connect=lambda: there,
+            setup_steps=[self.answers(written)],
+            load=lambda: Settings(limit=3, **written),
+        )
+
+    def test_a_step_that_sets_no_model_leaves_the_way_on(self, tmp_path: Path) -> None:
+        session = self.failing(LanguageModelError("No language model is set."))
+        written: dict[str, Any] = {}
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await ready(window)
+            await sent(window, "why?")
+            with user:
+                step = self.answers(written)
+                none = setups.Choice("none", "No answers")
+                await window.setup_view.take_step(step, none, "", Settings())
+            assert written == {"language_model": ""}
+            assert texts(the(user, "way-on")) == ["Choose a model"]
+
+        simulate(session, test, tmp_path, load=lambda: Settings(**written))
+
+    def test_another_step_changes_no_model(self, tmp_path: Path) -> None:
+        """The start of the window can name a model that no config file names."""
+        session = FakeSession(settings=Settings(language_model="ollama"))
+        written: dict[str, Any] = {}
+
+        async def test(user: User, window: app.Window) -> None:
+            step = replace(self.answers(written), name="server")
+            with user:
+                choice = setups.Choice("claude-cli", "claude")
+                await window.setup_view.take_step(step, choice, "", Settings())
+            assert written
+            assert window.session.settings.language_model == "ollama"
+
+        simulate(session, test, tmp_path, load=lambda: Settings(**written))
+
+    def answers(self, written: dict[str, Any]) -> setups.Step:
+        """Return the step of the model, which writes to *written*."""
+
+        def apply(_settings: Any, choice: setups.Choice, _typed: str) -> list[str]:
+            if choice.value == "none":
+                written["language_model"] = ""
+            else:
+                written["language_model"] = choice.value
+                written["allowed_language_models"] = (choice.value,)
+            return ["Done."]
+
+        return setups.Step(
+            "answers",
+            "Answers",
+            "Which model answers?",
+            lambda s: setups.Standing(bool(s.language_model), "The model."),
+            lambda _s: [setups.Choice("claude-cli", "claude", recommended=True)],
+            apply,
+        )
 
     def test_with_a_model_set_it_names_no_setting(self, tmp_path: Path) -> None:
         session = self.failing(

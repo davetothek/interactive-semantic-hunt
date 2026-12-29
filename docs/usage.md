@@ -1952,7 +1952,9 @@ chat shows the same text and the same button as Search.
 
 An answer that failed shows its reason in the color of an error, and the button
 Try again does what `/retry` does. With no language model set, the button Choose a
-model opens that step of the [setup](#set-up-ish) in its place.
+model opens that step of the [setup](#set-up-ish) in its place. The model that you
+choose there answers from the next question on, and Try again takes the place of
+the button.
 
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. A question asked while the window refreshes the tree
