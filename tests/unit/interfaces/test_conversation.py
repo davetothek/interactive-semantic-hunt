@@ -7,16 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.answer import Answer, AnswerPart, Reason
-from ish.application.chat import Chat, Reading
+from ish.application.answer import Answer, AnswerBlock, AnswerPart, Reason
+from ish.application.chat import Chat, NothingToRead, Reading
 from ish.application.files import Files
 from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat, StoredSource, StoredTurn
+from ish.application.ports.language_model import LanguageModelError
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import (
     AGAIN,
     CHAT_COMMANDS,
+    CHAT_HINTS,
     DELETE_WHILE_REPLYING,
+    EXAMPLE_QUESTIONS,
     LABELS,
     MAY_HAVE_CHANGED,
     MODELS,
@@ -26,8 +29,11 @@ from ish.interfaces.conversation import (
     READ_AGAIN,
     READING_AGAIN,
     REPLACE,
+    RETRY_ASKS,
+    SAME,
     TYPES,
     Conversation,
+    FailedAnswer,
     KeptText,
     Suggestion,
     chat_commands,
@@ -36,6 +42,7 @@ from ish.interfaces.conversation import (
     export,
     export_form,
     exports,
+    failed_answer,
     filters_line,
     first_mark,
     fork,
@@ -1031,3 +1038,99 @@ class TestTheCreditsOfAKeptAnswer:
         assert kept_credits(text) == ["Credit: Example Wiki", "Credit: The team"]
         assert "Example" not in reply_text(text)
         assert "Credit: The team" in copy_text(text)
+
+
+class TestAFailedAnswer:
+    """The terminal and the window say the same of an answer that failed."""
+
+    UNSET = Settings()
+    SET = Settings(language_model="ollama", allowed_language_models=("ollama",))
+
+    def test_with_no_model_set_it_names_the_settings(self) -> None:
+        failed = failed_answer(LanguageModelError("No model."), self.UNSET)
+        assert failed == FailedAnswer(
+            "No model.\n\nName a language model: `language_model` and "
+            "`allowed_language_models` in the config file of the user.",
+            unset=True,
+        )
+
+    def test_with_a_model_set_it_names_no_setting(self) -> None:
+        """A model that did not answer read as a setting that nobody made."""
+        failed = failed_answer(LanguageModelError("The model is gone."), self.SET)
+        assert failed == FailedAnswer("The model is gone.", again=True)
+
+    def test_any_other_failure_can_be_asked_again(self) -> None:
+        failed = failed_answer(RuntimeError("time\x1b[31mout"), self.UNSET)
+        assert failed == FailedAnswer("The question failed: time[31mout", again=True)
+
+    @pytest.mark.parametrize("kind", [LookupError, NothingToRead])
+    def test_a_question_that_asked_no_model_offers_no_other_try(
+        self, kind: type[Exception]
+    ) -> None:
+        failed = failed_answer(kind("There is no last answer."), self.UNSET)
+        assert failed == FailedAnswer("There is no last answer.")
+
+    def test_a_failed_full_answer_names_the_command_that_writes_it(self) -> None:
+        """/retry gave a new brief answer in place of the full one that failed."""
+        failed = failed_answer(RuntimeError("timeout"), self.UNSET, SAME)
+        assert failed.way_on == "/more asks for the full answer again."
+
+    def test_the_way_on_is_empty_when_no_command_helps(self) -> None:
+        assert failed_answer(RuntimeError("x"), self.UNSET).way_on == RETRY_ASKS
+        assert failed_answer(LookupError("x"), self.UNSET, SAME).way_on == ""
+        assert failed_answer(LanguageModelError("x"), self.UNSET, SAME).way_on == ""
+
+    def test_a_stop_and_a_failure_name_the_same_way_on(self) -> None:
+        assert RETRY_ASKS == "/retry asks it again."
+
+
+class TestAnAnswerThatTheDocumentsDoNotCover:
+    """The reply said so alone, and nobody saw what the model read."""
+
+    NEAR = Chunk(Path("/t/b.md"), "x", "section", "markdown", "Near", 1, 3)
+
+    def reply(self, *blocks: AnswerBlock):
+        near = self.NEAR
+
+        class Uncovered(Session):
+            def ask(self, question: str, *, brief=False, reading=None, **kw) -> Answer:
+                for block in blocks:
+                    kw["on_block"](block)
+                return Answer(parts=(), covered=False, sources=(near,))
+
+            def text_of(self, chunk: Chunk) -> str | None:
+                return "text of a server"
+
+        conversation = Conversation(Uncovered(), brief=not blocks)
+        return conversation, conversation.reply("Who feeds the cat?")
+
+    def test_it_gives_what_the_model_read_as_the_closest_sources(self) -> None:
+        conversation, reply = self.reply()
+        assert reply.text == "The documents do not answer this."
+        assert (reply.cited, reply.closest) == ([], (self.NEAR,))
+        # A window shows the text that the server sent of it.
+        assert conversation.text_of(self.NEAR) == "text of a server"
+
+    def test_a_block_that_came_first_changes_nothing_of_that(self) -> None:
+        part = AnswerPart("Perhaps the keeper.", (self.NEAR,))
+        _conversation, reply = self.reply(AnswerBlock("prose", parts=(part,)))
+        assert (reply.cited, reply.closest) == ([], (self.NEAR,))
+        assert reply.text.endswith("The documents do not answer this.")
+
+    def test_a_covered_answer_has_no_closest_source(self) -> None:
+        assert Conversation(Session()).reply("why?").closest == ()
+
+
+class TestAnEmptyChat:
+    def test_the_hints_name_a_command_and_the_key_bar(self) -> None:
+        assert CHAT_HINTS == (
+            "/ lists the commands.",
+            "The bar below shows the first keys, and F1 shows all.",
+        )
+
+    def test_the_examples_fit_any_tree(self) -> None:
+        assert EXAMPLE_QUESTIONS == (
+            "What does this tree do?",
+            "Where does the program start?",
+            "How do I run the tests?",
+        )

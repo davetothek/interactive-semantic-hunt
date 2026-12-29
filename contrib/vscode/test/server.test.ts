@@ -177,6 +177,21 @@ test("search reads the results from _meta, not from the text", async () => {
   }
 });
 
+test("search gives why nothing matched, and that a filter word is half typed", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("reason", "/tree", 40), {
+      lines: [],
+      nothing: { text: "No type has the name x.", step: "Press Tab after type: to see the names." },
+      typing: true,
+    });
+    // Another shape, and none from an older server, give no field.
+    assert.deepEqual(await server.search("bad reason", "/tree", 40), { lines: [] });
+  } finally {
+    server.stop();
+  }
+});
+
 test("search passes on the entries of _meta beside the lines", async () => {
   const server = fake();
   try {
@@ -341,6 +356,11 @@ test("an idle status has no refreshing field", () => {
 test("a status says why a search leaves an index out", () => {
   const text = "Index for x\n  refreshing: no\n  left out : An older ish wrote it.\n  chunks   : 0\n";
   assert.deepEqual(parseStatus(text), { chunks: 0, leftOut: "An older ish wrote it." });
+});
+
+test("the status gives the reason of a refresh that failed", () => {
+  const text = "Index for x\n  refreshing: no\n  chunks   : 0\n  problem  : /a: no model\n  problem  : /b: locked\n";
+  assert.deepEqual(parseStatus(text), { chunks: 0, problem: "/a: no model /b: locked" });
 });
 
 test("a status with nothing readable is empty", () => {

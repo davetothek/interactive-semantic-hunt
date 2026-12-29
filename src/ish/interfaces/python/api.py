@@ -2397,6 +2397,14 @@ class Ish:
         """
         return completion.candidates(text, self.settings, self.path, self._served)
 
+    def values(self, key: str) -> list[str]:
+        """Return every value that the filter *key*, such as ``lang:``, takes.
+
+        The folders of ``under:`` come from the disk, so do not call this where
+        a person waits for a key.
+        """
+        return completion.values(key, self.settings, self.path, self._served)
+
     @_one_listing
     def status(self) -> dict[str, object]:
         """Report what is indexed for this tree.

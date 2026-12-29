@@ -77,22 +77,29 @@ class RemoteTools:
         a hit, which this machine finds. An older server sends its text
         alone, and a client then reads its lines. A reply with no result
         gives an empty ``results``, so no client reads its prose as a
-        result.
+        result, and the ``nothing`` of the server. ``typing`` travels too, so
+        the server gets the query with the space that ends its last word.
         """
         query = _text(arguments, "query")
         found = self._remote.results(
-            query,
+            str(arguments["query"]),
             int(arguments.get("limit") or self._settings.limit),
             shape=str(arguments.get("format") or ""),
             **narrowing_of(arguments),
         )
         if not found.text:
             nothing = f"{NO_RESULTS} {query!r} on {self.host}."
-            return found_reply([], None, nothing=nothing)
+            reply = found_reply([], None, nothing=nothing)
+            if found.nothing is not None:
+                reply.meta["nothing"] = dict(found.nothing)
+            if found.typing:
+                reply.meta["typing"] = True
+            return reply
         beside = {
             "results": found.results,
             "entries": found.entries,
             "note": found.note,
+            "typing": found.typing or None,
         }
         sent = {name: part for name, part in beside.items() if part is not None}
         if not sent:

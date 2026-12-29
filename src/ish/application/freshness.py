@@ -11,10 +11,13 @@ complete pass over its tree. It needs no server. An index can have no such time.
 An ish that keeps none can have made it, or no pass reached its end.
 """
 
+import shlex
+import subprocess
+import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from ish.application.ports.daemon import (
     Absence,
@@ -27,24 +30,41 @@ from ish.application.ports.daemon import (
 from ish.application.progress import EMBED, READ, Progress
 from ish.application.stored import named_trees
 
+# The words of ``no_index()`` around the command that it names.
+_RUN = "has no index yet. Run "
+_TO_MAKE_ONE = " to make one."
+
 
 def no_index(
-    tree: Path,
+    tree: PurePath,
     *,
     on_a_server: bool = False,
     building: bool = False,
+    platform: str = sys.platform,
 ) -> str:
     """Return what a read of *tree* says when no index of it is stored.
 
     Every interface shows this text, so a search, a listing, and a check
     name the same command. Only a refresh reads a tree *on_a_server*.
     With *building*, the ish daemon builds the index now, so the text
-    asks for no second build.
+    asks for no second build. The command quotes the path as the shells of
+    *platform* read it.
     """
     if building:
         return f"{tree} has no index yet. The ish daemon builds it now."
-    command = f"ish --refresh {tree}" if on_a_server else f"ish index {tree}"
-    return f"{tree} has no index yet. Run {command} to make one."
+    quoted = (
+        subprocess.list2cmdline([str(tree)])
+        if platform == "win32"
+        else shlex.quote(str(tree))
+    )
+    command = f"ish --refresh {quoted}" if on_a_server else f"ish index {quoted}"
+    return f"{tree} {_RUN}{command}{_TO_MAKE_ONE}"
+
+
+def command_in(text: str) -> str:
+    """Return the command that a *text* of ``no_index()`` names, or empty."""
+    _tree, names_one, rest = text.partition(_RUN)
+    return rest.rpartition(_TO_MAKE_ONE)[0] if names_one else ""
 
 
 # What a reply says when it reads the index while a refresh of the tree

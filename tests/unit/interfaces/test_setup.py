@@ -1,5 +1,6 @@
 """Test the steps of ish setup: how each stands, what it offers, what it writes."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -134,6 +135,27 @@ class TestAnswers:
     def test_consent_names_another_backend_as_it_is(self) -> None:
         assert setup.consent("other").endswith("to other.")
         assert "Ollama daemon" in setup.consent("ollama")
+
+
+class TestTheSettingsOfAnOpenSession:
+    def test_they_take_the_options_of_an_answer_alone(self) -> None:
+        held = Settings(limit=7, type=("doc",), answer_model="older")
+        written = Settings(
+            limit=3,
+            language_model="anthropic",
+            allowed_language_models=("anthropic",),
+            answer_model="writer",
+            rerank_model="ranker",
+        )
+        assert setup.with_answers(held, written) == replace(
+            written, limit=7, type=("doc",)
+        )
+
+    def test_every_option_that_the_step_writes_is_one_of_them(self) -> None:
+        config = Config()
+        answers = step(made(config), "answers")
+        answers.apply(Settings(), choice(answers, Settings(), "anthropic"), "")
+        assert set(config.values) == set(setup.ANSWER_OPTIONS)
 
 
 class TestEmbedding:

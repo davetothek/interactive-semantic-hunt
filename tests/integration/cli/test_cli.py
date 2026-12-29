@@ -513,20 +513,21 @@ class TestAPathWithAControlCharacter:
         monkeypatch.setattr("ish.interfaces.tui.app.IshApp", app)
         monkeypatch.setattr("ish.interfaces.cli.main._sync_terminal_size", lambda: None)
         monkeypatch.setattr("sys.stdout.isatty", lambda: True)
-        started: list[tuple[str, bool]] = []
+        monkeypatch.setattr("ish.interfaces.cli.main._reached", lambda ish: 0)
+        started: list[tuple[str, Path]] = []
 
-        def chat(args, question: str = "") -> int:
-            started.append((question, bool(args.path)))
+        def chat(_session, _settings, **given) -> int:
+            started.append((given["question"], given["tree"]))
             return 0
 
-        monkeypatch.setattr("ish.interfaces.cli.main._run_chat", chat)
+        monkeypatch.setattr("ish.interfaces.cli.chat.run", chat)
         assert main(["", str(tree), "-i"]) == 0
-        assert started == [("lang:python what resets?", True)]
+        assert started == [("lang:python what resets?", tree)]
         assert app.call_args.kwargs["asks"] is True
         assert capsys.readouterr().out == ""
 
     @pytest.mark.parametrize("no_cache", [True, False])
-    def test_a_picker_that_asks_hands_its_session_over_only_without_a_cache(
+    def test_a_picker_that_asks_hands_its_session_over(
         self, tree: Path, monkeypatch, no_cache: bool
     ) -> None:
         from unittest.mock import MagicMock
@@ -554,7 +555,7 @@ class TestAPathWithAControlCharacter:
         assert question == "what resets?"
         assert settings.type == ()
         picker = app.call_args.args[0]
-        assert (session is picker) == no_cache
+        assert session is picker
 
 
 class TestRefreshReportsProgress:

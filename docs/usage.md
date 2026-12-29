@@ -575,7 +575,19 @@ the answer from its first line. A short answer shows whole. The chat keeps
 its place when you scroll up, and follows the end again when you go there.
 
 A reply lists no sources of its own, at any width. The Sources box lists
-them, for a new reply and for a reply of a kept chat.
+them, for a new reply and for a reply of a kept chat. When the documents do
+not answer the question, the box lists what the model read under
+`Closest sources`. They have no number, because the reply cites none of
+them, and they open as any other source does.
+
+An empty chat names what it reads, and how to find the commands and the
+keys. In a tree with no index, it shows the text of
+[A tree with no index](#a-tree-with-no-index).
+
+An answer that failed shows the reason in the color of an error. The line
+`/retry asks it again.` stands below it. Below a `/more` that failed, the line
+is `/more asks for the full answer again.`. With no language model set, the
+reply names the settings that choose one, and no command.
 
 | key | what it does |
 |---|---|
@@ -595,6 +607,7 @@ them, for a new reply and for a reply of a kept chat.
 | ctrl+f | show the Type and Label filters, or hide them |
 | ctrl+l | list the chats kept of this tree, the pinned ones first. In the list, Enter opens the marked chat, `p` pins a chat or unpins it, and `d` deletes it after `y` confirms. The arrows, or `j` and `k`, mark a chat, and Esc closes the list. With no chat kept, the chat says so, as `/chats` does |
 | ctrl+r | list the trees and the server, to open another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
+| ctrl+p | go to the search. See [Go from the chat to the search and back](#go-from-the-chat-to-the-search-and-back) |
 | alt+left, alt+right | give the sources less or more room, beside the chat or below it |
 | alt+up, alt+down | make the list of sources shorter or taller |
 | drag a border | resize the boxes on each side of it |
@@ -685,6 +698,7 @@ its lines, in a terminal that follows links. In the line mode:
 | `/resume N` | show chat N of `/chats` again, and go on with it |
 | `/tree` | the trees of this machine and the server, one a line |
 | `/tree PATH`, `/server` | open the tree at `PATH`, or read the server. `/server NAME` reads the server `NAME`. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
+| `/search` | go to the search, in the chat of a terminal alone. The line mode says how to start one. See [Go from the chat to the search and back](#go-from-the-chat-to-the-search-and-back) |
 | `/quit` | end the chat, as Ctrl-D does |
 
 On a terminal, Tab finishes a command, and the arrow keys reach the
@@ -703,6 +717,40 @@ you may choose, or the types or labels the tree holds. No value is
 marked at first, so Enter runs `/model` alone, which names the
 choices. Under the keymap `vim`, Esc closes the list first, and the
 field stays in the insert mode. The normal mode shows no list.
+
+#### Go from the chat to the search and back
+
+`ctrl+p` or `/search` in the chat of the terminal opens the search, on the
+tree or the server of the chat. When the chat began in the picker, the
+picker shows its query, its list, and the marked result again at once. A
+chat of `ish chat` or `ish remote chat` opens the search with an empty
+query. The index stays open and refreshes once, for both windows. The theme
+and each option that you change with F2 go along. The filters of
+`ish remote chat`, such as `--type code`, start the query of its search as
+`type:code`, so you can change them there. A folder with a space in its name
+stays behind, because a query cannot hold it.
+
+With no words in the query, `ctrl+l` or `alt+enter` goes back to the chat
+that you left, with its replies and its draft. It asks no model. The key bar
+of the search says `^l chat` then.
+
+A question from the search is a new subject, so with words in the query
+`ctrl+l` starts a new chat. The new chat keeps the model and the filters of
+the last one, as `/new` does. A pin does not come back. The chat before it is
+in the kept chats. `ctrl+l` in the chat lists them, and Enter goes on with
+one. A question that you wrote and did not send is in
+the field of the next chat. A command, and a question under `/edit`, stay
+behind.
+
+While an answer runs, the first `ctrl+p` or `/search` says so and stops
+nothing. Read the notice, then press again within 5 seconds to stop the
+answer and go to the search. A press that comes less than a second after the
+last one does nothing, so a held key or a double click stops no answer. With `keep_chats = false`, no chat is kept, so ish asks once before it
+leaves a chat that holds an answer.
+
+The end of the chat ends the program, also when the chat began in the picker.
+A few terminals keep `ctrl+p` for a command of their own. `/search`
+works in each of them.
 
 #### Go to another tree or the server
 
@@ -862,7 +910,9 @@ of a first question.
 
 When the answer to a question fails, `/retry` asks that question again
 as a new turn, and `/edit` puts that question in the field. The turn
-before it stays.
+before it stays. When the answer to a question that you changed with `/edit`
+fails, the last answer stays. `/retry` then asks the changed question in place
+of the last turn.
 
 To go on with the last chat of the tree, start the chat with
 `--continue`. The chat shows the kept answer again and asks no model.
@@ -1218,7 +1268,7 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - A status line: the tree, the state of its index, and the place it
   reads: this machine, or the host of the server.
 - The query box, with the filters of the query at its right, and the
-  count and time of the search on its border.
+  count and time of the search on its border, such as `28 results · 2 ms`.
 - The results, one line each: the kind, the name, the path and the first
   line, and a bar of five cells for the score. A part that does not fit
   ends in `…`.
@@ -1232,6 +1282,23 @@ The picker fits a terminal of 80 columns. From the top, it shows:
 - A key bar. A click on a key runs it, and so does a click on the key of a
   border. In a narrow window, the bar leaves out the least important keys.
 
+With nothing to list, the box of the results says why, and below it what
+helps:
+
+- No result: the words and the filters that found nothing, or the filter
+  value that names no language, type, or label. The line below names only
+  filters of the query, because a filter of the settings stays. On a server, the box does
+  not judge a name, because this machine does not know the names there.
+- No index: the text of [A tree with no index](#a-tree-with-no-index).
+  `ctrl+y` copies the command that it names. The picker builds no index.
+- A search that failed: the reason, in the color of an error, in place of
+  the results of the query before. An embedder that does not answer is one.
+
+The results stay while you write a filter word, such as `type:co`. They
+answer the words before it. The picker searches again when the word is
+complete, or after a space. A folder needs no slash at its end, so
+`under:/src` is complete.
+
 Below 120 columns the results stand above the preview, and the list is
 flat. At 120 columns and more the two stand side by side, and the list
 groups the results by file. A resize lays the picker out again.
@@ -1242,8 +1309,8 @@ groups the results by file. A resize lays the picker out again.
 | `enter` | open the highlighted result in this terminal: `$VISUAL` or `$EDITOR`, or else the `editor` setting, at its line. A PDF, Word, PowerPoint, or Excel file opens in its own program. The picker comes back with its query and its list. When output is not a terminal, enter ends the picker and prints `path:line`. For a result of the server, it prints the path of a copy of the file on this machine |
 | click, double click | mark a result and show its preview, or open it. The query keeps the focus |
 | `tab` | finish a filter word |
-| `ctrl+y` | copy `path:line` of the highlighted result, in every keymap |
-| `ctrl+l`, `alt+enter` | end the picker and ask about the query. `ctrl+l` works in every terminal. `alt+enter` works too, unless the terminal or the desktop keeps that key for itself. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
+| `ctrl+y` | copy `path:line` of the highlighted result, in every keymap. In a tree with no index, copy the command that makes one |
+| `ctrl+l`, `alt+enter` | go to the chat and ask about the query. `ctrl+p` in the chat comes back to this list. See [Go from the chat to the search and back](#go-from-the-chat-to-the-search-and-back). `ctrl+l` works in every terminal. `alt+enter` works too, unless the terminal or the desktop keeps that key for itself. The chat of the terminal opens in the same process and sends the query, with its filters, as its first question. The chat shows the question from its first frame. It waits for the refresh of the index, with a note that names the step. Text you type meanwhile stays in the field. A question that starts with a slash is asked as a question. With no language model set, or with no index, the picker says so and stays. A query of filters alone, such as `type:code`, asks nothing. When output is not a terminal, the picker says so and stays |
 | `ctrl+r` | list the trees and the server, to search another one. See [Go to another tree or the server](#go-to-another-tree-or-the-server) |
 | `ctrl+g` | group the results by file, or list them flat |
 | `alt+p` | hide the preview, so that the list gets every row, or show it again |
@@ -1340,7 +1407,8 @@ the colors of the terminal, so each text reads there:
 
 - The terminal does not answer in 0.1 seconds. Then light or dark is a
   guess: ish reads `COLORFGBG`, and else takes a dark terminal. A slow
-  connection and the console of Windows give no answer.
+  connection and the console of Windows give no answer. An answer that comes
+  later changes nothing, and none of it comes into the field.
 - The terminal shows fewer than 256 colors, as `TERM` and `COLORTERM` say.
 - `NO_COLOR` is set. Then the picker draws in monochrome.
 
@@ -1873,6 +1941,16 @@ The server side shows its own queries, and no tree. A click on a query
 searches it again, with its chips. The window keeps a query when you
 open, copy, or mark one of its results.
 
+When a search finds nothing, the list says why, and what helps below it: the
+filter to remove, or the value that names no language, type, or label. While you
+write a filter word such as `type:co`, the list keeps the results of the words
+before it. A search that failed shows its reason there, with the button Try again.
+
+In a tree with no index, the list shows the text of
+[A tree with no index](#a-tree-with-no-index) and the button Index this tree. The
+button builds the index, as Build the index in Trees does. The step and the bar
+of the run take its place. The view of a server has no such button.
+
 The query has the focus when Search opens. A letter goes to the query while
 it has the focus. `F1` shows these keys:
 
@@ -1904,6 +1982,16 @@ A right click on the chat opens it, and so do the context-menu key and
 `shift+F10` on the focused chat, and the `⋯` button that shows on hover
 and on focus. Delete chat asks in a dialog first, and Cancel has the
 focus. When you delete the chat that shows, a new chat starts.
+
+An empty chat names what it reads, and offers three questions. A click on one
+puts it in the question field, and Enter sends it. In a tree with no index, the
+chat shows the same text and the same button as Search.
+
+An answer that failed shows its reason in the color of an error, and the button
+Try again does what `/retry` does. With no language model set, the button Choose a
+model opens that step of the [setup](#set-up-ish) in its place. The model that you
+choose there answers from the next question on, and Try again takes the place of
+the button.
 
 The middle holds the chat. Its head names the chat, the side it reads,
 and the model. A question asked while the window refreshes the tree
@@ -1949,7 +2037,9 @@ the question field, in quotes. Copy gives an answer, new or of a kept
 chat, by one rule, as `yy` of the chat of the terminal does. It gives
 the answer and the list of its sources, as `ish ask --copy` does. The
 number of a citation is the number of its source. The panel shows the
-sources, so the text of the answer on screen holds no list.
+sources, so the text of the answer on screen holds no list. When the documents do
+not answer the question, the panel lists what the model read under Closest
+sources, with no number.
 
 #### The keys of Vim in the window
 

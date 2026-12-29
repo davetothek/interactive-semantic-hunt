@@ -217,22 +217,24 @@ class TestAQuestionFromTheLastPlace:
         assert given["question"] == "what is it?"
         assert given["where"] == "server"
 
-    def test_a_tree_with_no_cache_keeps_its_session_and_ends_its_refresh(
-        self, trees: Path, windows, monkeypatch
+    @pytest.mark.parametrize("flags", [[], ["--no-cache"]])
+    def test_the_chat_keeps_the_session_and_the_refresh_of_the_picker(
+        self, trees: Path, windows, monkeypatch, flags: list[str]
     ) -> None:
-        """The index lives in the session, so two refreshes must not fill it."""
-        seen: list[tuple[Any, bool]] = []
+        """One refresh fills the index, for both windows."""
+        seen: list[tuple[Any, Any, bool]] = []
 
-        def run(session: Any, _settings: Any, **_given: Any) -> int:
-            ended = windows.shown[-1].given["refresher"]._refresher.stopped
-            seen.append((session, ended))
+        def run(session: Any, _settings: Any, **given: Any) -> int:
+            refresh = given["refresher"]
+            seen.append((session, refresh, refresh._refresher.stopped))
             return 0
 
         monkeypatch.setattr(chat_program, "run", run)
         monkeypatch.setattr(main_module, "_reached", lambda ish: 0)
         windows.acts = [to_tree(trees / "docs"), lambda _window: AskThis("what is it?")]
-        assert main(["", str(trees / "app"), "-i", "--no-cache"]) == 0
-        assert seen == [(windows.shown[-1].session, True)]
+        assert main(["", str(trees / "app"), "-i", *flags]) == 0
+        last = windows.shown[-1]
+        assert seen == [(last.session, last.given["refresher"], False)]
 
 
 class TestTheThemeOfTheStart:

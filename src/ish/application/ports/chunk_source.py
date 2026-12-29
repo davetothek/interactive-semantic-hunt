@@ -9,7 +9,7 @@ machine that asks decides which model reads the text.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -91,12 +91,19 @@ class Found:
     place, the name, and the score of each one, in the same order.
     *note* is the text of a partial answer. A source that sends only its
     text gives None for each of the three.
+
+    *nothing* says why nothing matches, as ``text``, and what helps, as
+    ``step``. *typing* says that the last word of the query is a filter word
+    half typed. Both are for the person who types, and no part of what the
+    search found, so they do not make two answers different.
     """
 
     text: str
     results: tuple[str, ...] | None = None
     entries: tuple[Mapping[str, Any], ...] | None = None
     note: str | None = None
+    nothing: Mapping[str, str] | None = field(default=None, compare=False)
+    typing: bool = field(default=False, compare=False)
 
 
 @runtime_checkable

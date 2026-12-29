@@ -19,8 +19,10 @@ from ish.application.ports.daemon import (
     ProblemKind,
     TreeState,
 )
+from ish.application.ports.language_model import LanguageModelError
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
+from ish.interfaces import setup as setups
 from ish.interfaces.python import api
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings, load_settings
@@ -444,6 +446,20 @@ class TestCompleting:
     def test_one_answer_offers_no_candidates(self, project: Path) -> None:
         assert _ish(project).candidates("type:d") == []
 
+    def test_the_values_of_a_filter_key_are_every_name_that_it_takes(
+        self, project: Path
+    ) -> None:
+        ish = _ish(project)
+        assert ish.values("under:") == ["/docs/", "/src/", "/tests/"]
+        assert {"code", "doc"} < set(ish.values("type:"))
+        assert ish.values("typo:") == []
+
+    def test_every_value_of_a_filter_is_named(self, project: Path) -> None:
+        """A single value is one too, and ``candidates()`` leaves it out."""
+        ish = _ish(project)
+        assert ish.values("type:") == ["code", "config", "doc", "test"]
+        assert ish.values("walrus") == []
+
 
 class TestReadingWhatIsStored:
     """Verify a stored read never brings the index up to date.
@@ -636,6 +652,31 @@ class TestAsk:
         assert len(built) == 1
         assert first.covered and first.model == "fake-model"
         assert first.parts[0].cites == (first.sources[0],)
+
+    def test_a_model_that_is_set_later_answers(
+        self, project: Path, offline, monkeypatch
+    ) -> None:
+        """The setup of the window sets a model while the session is open."""
+        built: list[str] = []
+
+        def build(settings, **_):
+            built.append(settings.language_model)
+            if not settings.language_model:
+                raise LanguageModelError("No language model is set.")
+            return self.Model()
+
+        monkeypatch.setattr(bootstrap, "build_language_model", build)
+        # The backend has a default model for the rerank, which needs its command.
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: None)
+        with _ish(project) as ish:
+            with pytest.raises(LanguageModelError):
+                ish.ask("how to configure")
+            written = Settings(
+                language_model="claude-cli", allowed_language_models=("claude-cli",)
+            )
+            ish.settings = setups.with_answers(ish.settings, written)
+            assert ish.ask("how to configure").covered
+        assert built == ["", "claude-cli"]
 
     def test_filters_narrow_what_the_model_reads(
         self, project: Path, offline, monkeypatch

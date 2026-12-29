@@ -782,6 +782,9 @@ export const WAIT = "Wait for the reply to finish.";
 /** What the view says to a click on `commands` with a text in the field. */
 export const NOT_EMPTY = "A command starts the text. Clear the field first.";
 
+/** What the page says to a click on an example question while the field holds a text. */
+export const KEEPS_TEXT = "The field holds a text. Clear it first.";
+
 /**
  * The key bar, in the order of every chat of ish. The page shows `stop`
  * while an answer runs, and `ask` at each other time.
@@ -1107,12 +1110,38 @@ function actionsHtml(turn: Turn, index: number, last: boolean, busy: boolean): s
   return `<div class="actions">${buttons.join("")}<span class="spacer"></span>${footer}</div>`;
 }
 
-/** The turns of a chat as HTML, oldest first. *busy* says an answer is on its way. */
-export function turnsHtml(turns: readonly Turn[], busy = false): string {
+/** Questions that fit any tree, for a person who does not know what to ask. */
+export const EXAMPLES: readonly string[] = [
+  "What does this tree do?",
+  "Where does the program start?",
+  "How do I run the tests?",
+];
+
+/**
+ * What a new chat about *folder* reads. The words of the side are those of
+ * `nextSideName`, with the same *mode* and *local*.
+ */
+export function readsLine(folder: string, mode: Mode, local: boolean | undefined): string {
+  const here = `${folder} on ${THIS_MACHINE}`;
+  const there = `the tree of ${THE_SERVER}`;
+  const side = nextSideName(mode, local);
+  const places = side === THIS_MACHINE ? here : side === THE_SERVER ? there : `${here} or ${there}`;
+  return `An answer reads ${places}, and names its sources.`;
+}
+
+/**
+ * The turns of a chat as HTML, oldest first. *busy* says an answer is on
+ * its way. A chat with no turn says what it *reads*, and offers questions.
+ */
+export function turnsHtml(turns: readonly Turn[], busy = false, reads = ""): string {
   if (turns.length === 0) {
+    const examples = EXAMPLES.map(
+      (question) => `<button type="button" class="example" data-action="example">${question}</button>`,
+    );
     return (
-      '<p class="empty">Ask a question about this tree. A follow-up is read in the light ' +
-      "of the chat. Type / for the commands.</p>"
+      `<div class="empty">${reads === "" ? "" : `<p class="reads">${escapeHtml(reads)}</p>`}` +
+      `<div class="examples" role="group" aria-label="Example questions">${examples.join("")}</div>` +
+      "<p>The chat reads a follow-up with the turns before it. Type / for the commands.</p></div>"
     );
   }
   return turns
@@ -1249,6 +1278,15 @@ export function page(nonce: string): string {
   .answer code { font-family: var(--vscode-editor-font-family); }
   .answer :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--ish-chip); }
   .searched, .empty { color: var(--vscode-descriptionForeground); }
+  .empty { line-height: 1.5; }
+  .empty p { margin: 0 0 12px; }
+  .empty .reads { color: var(--vscode-foreground); overflow-wrap: anywhere; }
+  .examples { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 14px; }
+  .example { max-width: 100%; padding: 5px 12px; border-radius: 7px; cursor: pointer; font: inherit; text-align: left;
+    color: var(--vscode-foreground); background: transparent;
+    border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border))); }
+  .example:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .example:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
   .searched { font-size: 0.9em; margin-bottom: 4px; }
   .error { color: var(--vscode-errorForeground); margin-bottom: 6px; }
   .stopped { color: var(--vscode-descriptionForeground); }
@@ -1409,6 +1447,8 @@ ${PARTS_SCRIPT}
   const STOP = ${JSON.stringify(ICON_STOP)};
   const WAIT = ${JSON.stringify(WAIT)};
   const NOT_EMPTY = ${JSON.stringify(NOT_EMPTY)};
+  const KEEPS_TEXT = ${JSON.stringify(KEEPS_TEXT)};
+  const EXAMPLES = ${JSON.stringify(EXAMPLES)};
   const vscode = acquireVsCodeApi();
   const turns = document.getElementById("turns");
   const list = document.getElementById("list");
@@ -1860,6 +1900,8 @@ ${PARTS_SCRIPT}
     const turn = Number(at || 0);
     if (target.dataset.action !== undefined && target.dataset.source !== undefined) {
       runSource(target.dataset.action, target);
+    } else if (target.dataset.action === "example") {
+      fillExample(target.textContent);
     } else if (target.dataset.action !== undefined) {
       vscode.postMessage({ type: target.dataset.action, turn });
     } else if (target.dataset.source !== undefined) {
@@ -1880,6 +1922,18 @@ ${PARTS_SCRIPT}
   function unfold() {
     if (unfolded.size === 0) { return; }
     for (const fold of list.querySelectorAll(".read-list")) { fold.open = unfolded.has(fold.dataset.turn); }
+  }
+  // Put an example question in the field, for the person to change or send.
+  function fillExample(text) {
+    question.focus();
+    if (question.value.trim() !== "" && !EXAMPLES.includes(question.value)) {
+      say(KEEPS_TEXT);
+      return;
+    }
+    question.value = text;
+    question.setSelectionRange(text.length, text.length);
+    redraw();
+    closeList();
   }
   // List the commands, for an empty field or a command that a person types.
   function listCommands() {

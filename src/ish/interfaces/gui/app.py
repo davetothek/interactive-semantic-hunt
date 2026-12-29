@@ -71,6 +71,7 @@ from ish.interfaces.gui.setup import SetupView
 from ish.interfaces.gui.source_view import SourceView
 from ish.interfaces.gui.trees import TICK_SECONDS, TreesView
 from ish.interfaces.icons import ICON
+from ish.interfaces.nothing import EMPTY_INDEX
 from ish.interfaces.places import (
     PLACE_CELLS,
     RECENT_TREES,
@@ -329,6 +330,8 @@ class Window:
         # The text of a partial answer, from the sources beside a tree
         # with no index. Each local search shows it.
         self.note: str | None = None
+        # The text of an open tree with no index, or "".
+        self.missing = ""
         self._long_lines = LongLines()
         # The text of each source the Chat view lists. A server keeps the
         # texts of the last answer alone, so a source of an earlier answer
@@ -414,7 +417,7 @@ class Window:
                 if setup_steps is not None
                 else setups.steps(path=config_path)
             ),
-            load=load or (lambda: _load_settings(session.path)),
+            load=load or (lambda: _load_settings(self.session.path)),
         )
         self.settings_view = SettingsView(self)
         self.palette = Palette(self, self.palette_actions)
@@ -691,19 +694,49 @@ class Window:
             left_out = await self.indexer.submit(loop, self.session.left_out, held)
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
-            self.status.set_text(f"Cannot read the index: {exc}")
+            why = f"Cannot read the index: {exc}"
+            self.status.set_text(why)
+            if not self.remote_on:
+                self.search_view.show_reason(why, failed=True)
             return
         self._ready = self.stored = True
         self.note = None if reach.empty else joined(reach.gaps, left_out)
         if reach.empty or not held:
-            missing = reach.missing or left_out
-            self.status.set_text(missing or "The index holds no chunk yet.")
+            missing = reach.missing or left_out or EMPTY_INDEX
+            self.status.set_text(missing)
+            self.show_missing(missing if reach.empty else "")
+            if not reach.empty and not self.remote_on:
+                self.search_view.show_reason(missing)
             self.listed = True
             await self.trees_view.show_tree_status()
             return
+        self.show_missing("")
         await self.search_again()
         self.listed = True
         await self.trees_view.show_tree_status()
+
+    def show_missing(self, text: str) -> None:
+        """Say in Search and in Chat that the open tree has no index, or stop that."""
+        if text == self.missing:
+            return
+        self.missing = text
+        if text and not self.remote_on:
+            self.search_view.show_missing()
+        self.chat_view.show_hello()
+
+    @property
+    def indexing(self) -> Pill | None:
+        """Return the step of the index run of the open tree, or None with no run."""
+        return self.trees_view.running(self.session.path)
+
+    async def index_tree(self) -> str:
+        """Build the index of the open tree, as its row in Trees does."""
+        return await self.trees_view.build_index(self.session.path)
+
+    def show_indexing(self) -> None:
+        """Show the step of the index run of the open tree where a view offers one."""
+        self.search_view.offer.show()
+        self.chat_view.offer.show()
 
     def _held(self) -> list[Chunk]:
         return self.session.chunks()
@@ -1232,6 +1265,7 @@ class Window:
         """Tell each view that the open tree changed, and wait for its index."""
         self._ready = self.stored = self.listed = False
         self.note = None
+        self.missing = ""
         self._forget_views(tree=True)
         self.status.set_text(f"{sentence(index_words(Index.OPENING))}...")
 
@@ -1682,6 +1716,22 @@ class Window:
     def open_setup(self) -> None:
         """Show the Setup flow on its own, until the person is done with it."""
         self.tabs.set_value(SETUP)
+
+    def choose_model(self) -> None:
+        """Show the step of the Setup flow that sets the language model."""
+        self.setup_view.wanted = setups.ANSWERS
+        self.open_setup()
+
+    def use_model(self, written: Settings) -> None:
+        """Answer with the language model of *written* from the next question on.
+
+        The sessions that are open take it, of the tree and of the server.
+        """
+        for session in (self.session, self.remote):
+            if session is not None:
+                session.settings = setups.with_answers(session.settings, written)
+        if self.session.settings.language_model:
+            self.chat_view.model_set()
 
     def close_setup(self) -> None:
         """Leave the Setup flow for the view it opened from."""

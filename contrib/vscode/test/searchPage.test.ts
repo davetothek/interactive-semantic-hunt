@@ -19,6 +19,7 @@ import {
   noticesHtml,
   optionsHtml,
   orderOf,
+  recentHtml,
   searchKey,
   searchPage,
   switchHtml,
@@ -128,8 +129,46 @@ test("each text of a server is escaped", () => {
 test("the switch shows only when a server is set, with the side pressed", () => {
   assert.equal(switchHtml({ local: true, remote: false }, false), "");
   const html = switchHtml({ local: false, remote: true }, true);
-  assert.match(html, /data-mode="local" aria-pressed="false">This machine</);
-  assert.match(html, /data-mode="remote" aria-pressed="true">The server</);
+  assert.match(html, /data-mode="local" aria-pressed="false" title="Search this machine">This machine</);
+  assert.match(html, /data-mode="remote" aria-pressed="true" title="Search the server">The server</);
+  assert.match(html, /data-mode="auto" aria-pressed="false" title="[^"]*A search reads both\.[^"]*">Both</);
+});
+
+test("the switch presses one part: Both for a search of both sides", () => {
+  const pressed = (local: boolean, remote: boolean) =>
+    [...switchHtml({ local, remote }, true).matchAll(/data-mode="(\w+)" aria-pressed="true"/g)].map(([, mode]) => mode);
+  assert.deepEqual(pressed(true, true), ["auto"]);
+  assert.deepEqual(pressed(true, false), ["local"]);
+  assert.deepEqual(pressed(false, true), ["remote"]);
+  assert.deepEqual(pressed(false, false), []);
+});
+
+test("an empty list says the reason, and the step below it", () => {
+  const html = noticesHtml([{ text: "No results for <a>.", level: "info", step: "Remove type:x to search all." }]);
+  assert.equal(
+    html,
+    '<div class="notice info">No results for &lt;a&gt;.<div class="step">Remove type:x to search all.</div></div>',
+  );
+  assert.ok(!noticesHtml([{ text: "None.", level: "info", step: "" }]).includes("step"));
+});
+
+test("a notice has the button that helps", () => {
+  const button = (action: "install" | "build" | "retry") =>
+    /<button type="button" class="act" data-action="(\w+)">([^<]+)<\/button>/
+      .exec(noticesHtml([{ text: "a", level: "error", action }]))?.slice(1);
+  assert.deepEqual(button("install"), ["install", "Install ish"]);
+  assert.deepEqual(button("build"), ["build", "Build the index"]);
+  assert.deepEqual(button("retry"), ["retry", "Try again"]);
+});
+
+test("the last searches show as buttons, each with a button that removes it", () => {
+  assert.equal(recentHtml([]), "");
+  const html = recentHtml(["reset cause", 'a "b" <c>']);
+  assert.match(html, /^<h2 id="recent-title">Recent searches<\/h2><ul aria-labelledby="recent-title">/);
+  assert.match(html, /<button type="button" class="again" data-again="reset cause" title="reset cause">reset cause<\/button>/);
+  assert.match(html, /<button type="button" class="forget" data-forget="a &quot;b&quot; &lt;c&gt;" /);
+  assert.match(html, /title="Remove from the list" aria-label="Remove reset cause from the list"/);
+  assert.ok(!html.includes("<c>"));
 });
 
 test("the key bar has the shared keys in the order of every screen", () => {
@@ -313,7 +352,7 @@ test("the keys of a result send what they do, with the list they are for", () =>
 
 test("a click on the button of a notice asks for the install, and a click on its text does not", () => {
   const page = started();
-  page.state({ notices: noticesHtml([{ text: "ish is missing.", level: "error", install: true }]) });
+  page.state({ notices: noticesHtml([{ text: "ish is missing.", level: "error", action: "install" }]) });
   const [, action] = /<button[^>]* data-action="(\w+)"/.exec(page.get("notices").innerHTML) ?? [];
   const click = (action?: string) =>
     page.get("notices").listeners.get("click")?.({
@@ -324,6 +363,70 @@ test("a click on the button of a notice asks for the install, and a click on its
   assert.equal(page.sent.length, before);
   click(action);
   assert.deepEqual(page.sent.slice(before), [{ type: "install" }]);
+});
+
+/** Click a button with *dataset* in the part *id* of the page. */
+function click(page: ReturnType<typeof started>, id: string, dataset: Record<string, string>, more = {}) {
+  const attribute = (name: string) => `[data-${name}]`;
+  const names = Object.keys(dataset).map(attribute);
+  page.get(id).listeners.get("click")?.({
+    target: {
+      closest: (selector: string) => (selector.split(", ").some((part) => names.includes(part)) ? { dataset } : null),
+    },
+    ...more,
+  });
+}
+
+test("the button of a notice sends its own action", () => {
+  const page = started();
+  for (const action of ["build", "retry"]) {
+    click(page, "notices", { action });
+    assert.deepEqual(page.sent.at(-1), { type: action });
+  }
+});
+
+test("the field takes the focus of a button that goes with the next state", () => {
+  const page = started();
+  let focused = 0;
+  page.query.focus = () => void focused++;
+  click(page, "notices", { action: "build" });
+  assert.equal(focused, 1);
+  click(page, "notices", { action: "retry" });
+  assert.equal(focused, 2);
+  // The dialog of the install takes the focus itself.
+  click(page, "notices", { action: "install" });
+  assert.equal(focused, 2);
+});
+
+test("a recent search goes in the field and runs, and its other button removes it", () => {
+  const page = started();
+  let focused = 0;
+  page.query.focus = () => void focused++;
+  page.state({ recent: recentHtml(["reset cause"]) });
+  assert.match(page.get("recent").innerHTML, /reset cause/);
+  click(page, "recent", { again: "reset cause" });
+  assert.equal(page.query.value, "reset cause");
+  assert.equal(page.query.selectionStart, "reset cause".length);
+  assert.deepEqual(page.sent.at(-1), { type: "again", text: "reset cause" });
+  click(page, "recent", { forget: "reset cause" });
+  assert.deepEqual(page.sent.at(-1), { type: "forget", text: "reset cause" });
+  assert.equal(page.query.value, "reset cause");
+  assert.equal(focused, 2);
+  const before = page.sent.length;
+  click(page, "recent", {});
+  assert.equal(page.sent.length, before);
+});
+
+test("a click on a facet gives the focus back to the field, and a key on it keeps the focus", () => {
+  const page = started();
+  let focused = 0;
+  page.query.focus = () => void focused++;
+  // A browser counts no click for a key on a button.
+  click(page, "facets", { facet: "doc" }, { detail: 0 });
+  assert.equal(focused, 0);
+  click(page, "facets", { facet: "doc" }, { detail: 1 });
+  assert.equal(focused, 1);
+  assert.deepEqual(page.sent.at(-1), { type: "facet", name: "doc" });
 });
 
 test("Tab finishes a filter word, and takes a candidate", () => {
@@ -374,6 +477,19 @@ test("a click previews and keeps the focus in the query, a double click opens", 
   page.get("list").listeners.get("dblclick")?.({ target });
   assert.equal(page.sent.at(-1)?.type, "open");
   assert.equal(page.sent.at(-1)?.index, 1);
+});
+
+test("a double click opens the row it points at, whatever the query says since", () => {
+  const page = started();
+  page.state();
+  page.type("watchdog type:c");
+  const row = element();
+  row.dataset = { index: "1" };
+  const target = { closest: () => row };
+  page.get("list").listeners.get("click")?.({ target, detail: 1 });
+  page.get("list").listeners.get("click")?.({ target, detail: 2 });
+  page.get("list").listeners.get("dblclick")?.({ target, detail: 2 });
+  assert.deepEqual(page.sent.at(-1), { type: "open", how: "here", index: 1, version: 4 });
 });
 
 test("with the preview off, a click opens the result, and a double click opens it once", () => {

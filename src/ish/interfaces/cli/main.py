@@ -5,12 +5,13 @@ Parse arguments, delegate wiring to the bootstrap module, format output.
 unless it names a program of its own.
 """
 
+import contextlib
 import logging
 import os
 import shlex
 import shutil
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -613,92 +614,208 @@ def _run_tui(args: CliArgs) -> int:
     Textual draws on stderr-safe terminal streams, so stdout stays
     reserved for the selection and supports `nvim $(ish -i src/)`.
     When stdout is a terminal, enter opens the result in that terminal
-    and nothing is printed.
-
-    The person can go on in another tree or on the server. The selection
-    and the question come from the place that shows last.
+    and nothing is printed. A question then starts the chat, which goes
+    back to the search.
     """
-    from ish.interfaces import updates
     from ish.interfaces.cli import opening
-    from ish.interfaces.cli.terminal import tui_theme
-    from ish.interfaces.places import Opened, Refresh, in_turn
-    from ish.interfaces.tui.app import AskThis, IshApp
+    from ish.interfaces.places import Opened, Refresh
 
     _sync_terminal_size()
-    # A terminal opens the result here. A pipe gets the selection.
-    terminal = sys.stdout.isatty()
-    theme = tui_theme(args.settings.tui_theme)
-    session = _session(args)
-    first = Opened(session, refresh=Refresh(session))
-    places = opening.places(first, args.settings, args.overrides, chat=False)
+    # A pipe gets the selection, and no chat.
+    asks = sys.stdout.isatty()
+    settings, narrowing = args.settings, {}
+    if asks:
+        settings, narrowing = opening.for_chat_of_a_tree(settings)
+    session = _session(args, settings)
+    first = Opened(session, narrowing, Refresh(session))
+    turns = Turns(first, args.settings, args.overrides, chat=asks, path=args.path)
+    with contextlib.closing(turns.places):
+        return turns.from_search()
 
-    def one(carried: "Carried") -> Any:
-        """Run the picker on the place that shows."""
-        nonlocal theme
-        now = places.shown
+
+class Turns:
+    """The picker and the chat of one program, which run in turn.
+
+    ``ish -i``, ``ish chat``, and ``ish remote chat`` all run here. Both windows
+    read the same ``Places``, so the session of a tree, its index, and its
+    refresh stay open from one window to the next. *first* is the place that the
+    line named, at *path* for a tree of this machine. *settings* are those of the
+    line, and *follow_up* is the line that goes on with its chat later. With
+    *chat*, each place opens with the settings of a chat. *full* is for the line
+    chat of a pipe.
+    """
+
+    def __init__(
+        self,
+        first: "Opened",
+        settings: Settings,
+        overrides: Mapping[str, Any],
+        *,
+        chat: bool = True,
+        path: Path | None = None,
+        full: bool = False,
+        follow_up: str = "",
+    ) -> None:
+        from ish.interfaces.cli import opening
+        from ish.interfaces.cli.chat import Later
+        from ish.interfaces.places import NOTHING
+
+        self.places = opening.places(first, settings, overrides, chat=chat)
+        self._first = first
+        self._path = path
+        self._settings = settings
+        self._config = overrides.get(CONFIG_OPTION)
+        self._full = full
+        if path is not None:
+            follow_up = continue_line(path=path, config=self._config)
+        self._follow_up = follow_up
+        self._later = Later()
+        # The filters of the line, for the first search of the server that it named.
+        self._line_query = opening.query_of(first)
+        # What the next picker and the next chat get.
+        self._search: Carried = NOTHING
+        self._chat: Carried = NOTHING
+        # The theme that the last window ended in, or nothing before the first.
+        # A second question to the terminal can get another answer, or none.
+        self._theme = ""
+
+    def from_search(self) -> int:
+        """Show the picker first. Return the exit code of the program."""
+        from ish.interfaces.tui.app import AskThis
+
+        while isinstance(ended := self._pick(), AskThis):
+            code = self._ask(ended.query)
+            if code is not None:
+                return code
+        self._later.tell(self._settings, self._config)
+        return _print_selection(ended[0], self.places.shown) if ended else 0
+
+    def from_chat(self, *, go_on: bool = False) -> int:
+        """Show the chat first. Return the exit code of the program."""
+        code = self._ask(go_on=go_on)
+        return self.from_search() if code is None else code
+
+    def _pick(self) -> Any:
+        """Run the picker, on each place in turn. Return what the last one gave."""
+        from ish.interfaces.places import in_turn
+        from ish.interfaces.tui.app import AskThis
+
+        if self._line_query and self.places.shown is self._first:
+            self._search = replace(self._search, text=self._line_query)
+            self._line_query = ""
+        ended = in_turn(self.places, self._picker, self._search)
+        if isinstance(ended, AskThis):
+            self.places.shown.workers.extend(ended.workers)
+            self._search = ended.carried
+        return ended
+
+    def _picker(self, carried: "Carried") -> Any:
+        """Run one picker on the place that shows, and return its value."""
+        from ish.interfaces import updates
+        from ish.interfaces.cli.opening import turn_to_search
+        from ish.interfaces.cli.terminal import tui_theme
+        from ish.interfaces.places import Refresh
+        from ish.interfaces.tui.app import IshApp
+
+        now = self.places.shown
+        turn_to_search(now)
+        if now.refresh is None and now.place.host is None:
+            now.refresh = Refresh(now.session)
         own = now.session.settings
+        # A terminal opens the result here.
+        terminal = sys.stdout.isatty()
         app = IshApp(
             now.session,
-            _root_of(now, first, args),
+            _root_of(now, self._first, self._path),
             limit=own.tui_limit,
             debounce_ms=own.tui_debounce_ms,
-            theme=theme,
-            find_update=lambda: updates.available(args.settings.check_updates),
-            config=args.overrides.get(CONFIG_OPTION),
+            theme=self._theme or tui_theme(self._settings.tui_theme),
+            find_update=lambda: updates.available(self._settings.check_updates),
+            config=self._config,
             opens=terminal,
             asks=terminal,
             refresher=now.refresh,
-            places=places,
+            places=self.places,
             carried=carried,
         )
         ended = app.run()
-        theme = app.theme
+        self._theme = app.theme
         if app.theme_failure:
-            hint(args.settings, app.theme_failure)
+            hint(self._settings, app.theme_failure)
         return ended
 
-    try:
-        selected = in_turn(places, one)
-        now = places.shown
+    def _ask(self, question: str = "", *, go_on: bool = False) -> int | None:
+        """Run the chat on the place that shows, and ask *question* when it opens.
+
+        A question of the picker is a new subject, so it starts a new chat, under
+        the model and the filters of the last one. That one stays among the kept
+        chats. With no question, go on with the last one. Return None when the
+        person goes back to the search, and else the exit code: 1 for a tree with
+        no index, and 3 when only the sources beside such a tree answer.
+        """
+        from ish.interfaces.cli import chat
+        from ish.interfaces.cli.opening import turn_to_chat
+        from ish.interfaces.places import Refresh, ToSearch
+
+        now = self.places.shown
         here = now.place.host is None
-        if not isinstance(selected, AskThis):
-            return _print_selection(selected[0], now) if selected else 0
-        # The chat goes on in the theme that the picker ended in. A second
-        # question to the terminal can get another answer, or none.
-        settings = replace(now.session.settings, tui_theme=theme)
+        state = 0
         if here:
-            root = _root_of(now, first, args)
-            args = replace(args, path=root, settings=settings)
-        if here and args.settings.no_cache:
-            # The index lives in this session alone, so the chat reads it
-            # here. A new session would embed the whole tree again. The chat
-            # starts a refresh of its own.
-            if now.refresh is not None:
-                now.refresh.end(wait=False)
-            return _run_chat(args, question=selected.query, session=now.session)
-    finally:
-        places.close()
-    # The chat takes the query, with its filters, as its first question.
-    if here:
-        return _run_chat(args, question=selected.query)
-    from ish.interfaces.cli import remote
+            cap_blas_threads()
+            state = _reached(now.session)
+            if state == 1:
+                return 1
+            if state == 0 and now.refresh is None:
+                now.refresh = Refresh(now.session)
+        turn_to_chat(now)
+        if question:
+            self.places.keep(replace(self.places.kept, chat=None))
+        # The options that F2 changed in the picker hold in the chat too.
+        options = self._search.options
+        carried = replace(self._chat, theme=self._theme, options=options)
+        ended = chat.run(
+            now.session,
+            self._settings,
+            full=self._full,
+            terminal=chat.on_a_terminal(),
+            narrowing=now.narrowing,
+            go_on=go_on,
+            follow_up=(
+                self._follow_up
+                if now is self._first
+                else chat.line_of(now.place, self._config)
+            ),
+            where="tree" if here else "server",
+            tree=_root_of(now, self._first, self._path) if here else None,
+            config=self._config,
+            refresher=now.refresh,
+            question=question,
+            places=self.places,
+            carried=carried,
+            later=self._later,
+        )
+        if not isinstance(ended, ToSearch):
+            return ended or state
+        self.places.shown.workers.extend(ended.workers)
+        self._chat = ended.carried
+        self._theme = ended.carried.theme
+        self._search = replace(
+            self._search,
+            found=self._search.found if self.places.shown is now else None,
+            theme=self._theme,
+            options=ended.carried.options,
+        )
+        return None
 
-    return remote.chat(
-        settings,
-        follow_up=continue_line(server=True, config=args.overrides.get(CONFIG_OPTION)),
-        overrides=args.overrides,
-        question=selected.query,
-    )
 
-
-def _root_of(now: "Opened", first: "Opened", args: CliArgs) -> Path:
+def _root_of(now: "Opened", first: "Opened", path: Path | None) -> Path:
     """Return the path that the picker names for *now*.
 
-    The place the line started on keeps the path of the line. A server
-    has no path here, so it gets the working directory.
+    The place *first*, which the line started on, keeps the *path* of the line. A
+    server has no path here, so it gets the working directory.
     """
-    if now is first:
-        return args.path
+    if now is first and path is not None:
+        return path
     return Path.cwd() if now.place.host is not None else now.place.path
 
 
@@ -781,13 +898,10 @@ def _refresh_first(args: CliArgs) -> bool:
     return False
 
 
-def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -> int:
+def _run_chat(args: CliArgs) -> int:
     """Chat about the files of the path, until the person ends it.
 
-    The window asks *question* when it opens. The picker passes the query
-    of a search that way. With *session*, the chat reads that open session
-    in place of a new one. The person can go on in another tree or on the
-    server.
+    The person can go on in another tree or on the server, and in the search.
 
     Start at once on what the index holds, and refresh the index on a
     thread, as the picker does. After an upgrade that reads every file
@@ -795,43 +909,14 @@ def _run_chat(args: CliArgs, question: str = "", session: "Ish | None" = None) -
     Return 1 for a tree with no index, and build none. Return 3 when
     only the sources beside such a tree answer.
     """
-    from ish.interfaces.cli import chat, opening
-    from ish.interfaces.places import Opened, Refresh
+    from ish.interfaces.cli import opening
+    from ish.interfaces.places import Opened
 
-    cap_blas_threads()
     settings, narrowing = opening.for_chat_of_a_tree(args.settings)
-    terminal = chat.on_a_terminal()
-    config = args.overrides.get(CONFIG_OPTION)
-    if session is not None:
-        # The filters of the picker end here, and the chat takes its own.
-        session.settings = settings
-    else:
-        session = _session(args, settings)
-    shown = Opened(session, narrowing)
-    places = opening.places(shown, args.settings, args.overrides, chat=True)
-    try:
-        state = _reached(session)
-        if state == 1:
-            return 1
-        if state == 0:
-            shown.refresh = Refresh(session)
-        ended = chat.run(
-            session,
-            args.settings,
-            full=args.full,
-            terminal=terminal,
-            narrowing=narrowing,
-            go_on=args.continue_chat,
-            follow_up=continue_line(path=args.path, config=config),
-            tree=args.path,
-            config=config,
-            refresher=shown.refresh,
-            question=question,
-            places=places,
-        )
-        return ended or state
-    finally:
-        places.close()
+    first = Opened(_session(args, settings), narrowing)
+    turns = Turns(first, args.settings, args.overrides, path=args.path, full=args.full)
+    with contextlib.closing(turns.places):
+        return turns.from_chat(go_on=args.continue_chat)
 
 
 def _run_scan(args: CliArgs) -> int:

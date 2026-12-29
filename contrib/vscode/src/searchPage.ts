@@ -14,6 +14,8 @@ import {
 } from "./parts";
 import { linesOf } from "./pick";
 import { creditLine, type Result } from "./results";
+import { sentence, SIDE_CHOICES, THE_SERVER, THIS_MACHINE } from "./side";
+import type { Mode } from "./source";
 import { ACCENT_CSS } from "./style";
 import { EDIT_KEYS, editingScript, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS } from "./vim";
 
@@ -211,35 +213,66 @@ export function facetsHtml(listing: readonly Entry[], facet: string, note: strin
 export interface Notice {
   text: string;
   level: "info" | "warn" | "error";
-  /** Whether the notice holds the button that installs ish. */
-  install?: boolean;
+  /** What helps, on a line of its own. */
+  step?: string;
+  /** The button that helps. */
+  action?: NoticeAction;
 }
 
 /** The label of each button that opens the dialog of the install. */
 export const INSTALL = "Install ish";
 
+/** What a button of a notice does, with its label. */
+export const NOTICE_ACTIONS = { install: INSTALL, build: "Build the index", retry: "Try again" } as const;
+
+export type NoticeAction = keyof typeof NOTICE_ACTIONS;
+
 export function noticesHtml(notices: readonly Notice[]): string {
   return notices
-    .map((notice) => {
-      const button = notice.install
-        ? `<button type="button" class="install" data-action="install">${INSTALL}</button>`
-        : "";
-      return `<div class="notice ${notice.level}">${escapeHtml(notice.text)}${button}</div>`;
+    .map(({ text, level, step, action }) => {
+      const below = step ? `<div class="step">${escapeHtml(step)}</div>` : "";
+      const button = action === undefined
+        ? ""
+        : `<button type="button" class="act" data-action="${action}">${NOTICE_ACTIONS[action]}</button>`;
+      return `<div class="notice ${level}">${escapeHtml(text)}${below}${button}</div>`;
     })
     .join("");
 }
 
+/** The searches of *queries* as buttons, each with a button that removes it. */
+export function recentHtml(queries: readonly string[]): string {
+  if (queries.length === 0) {
+    return "";
+  }
+  const rows = queries.map(escapeHtml).map(
+    (query) =>
+      `<li><button type="button" class="again" data-again="${query}" title="${query}">${query}</button>` +
+      `<button type="button" class="forget" data-forget="${query}" title="Remove from the list" ` +
+      `aria-label="Remove ${query} from the list">×</button></li>`,
+  );
+  return `<h2 id="recent-title">Recent searches</h2><ul aria-labelledby="recent-title">${rows.join("")}</ul>`;
+}
+
 /**
- * The switch of the side, with the side that a search reads pressed. It
- * shows only when a server is set, so *serverSet* false gives nothing.
+ * The switch of the side, with the part that a search reads pressed: one
+ * side, or both. It shows only when a server is set, so *serverSet* false
+ * gives nothing.
  */
 export function switchHtml(reads: { local: boolean; remote: boolean }, serverSet: boolean): string {
   if (!serverSet) {
     return "";
   }
-  const part = (mode: string, label: string, on: boolean) =>
-    `<button type="button" class="seg ${mode}" data-mode="${mode}" aria-pressed="${on}">${label}</button>`;
-  return part("local", "This machine", reads.local) + part("remote", "The server", reads.remote);
+  const both = reads.local && reads.remote;
+  const part = (mode: Mode, label: string, title: string, on: boolean) =>
+    `<button type="button" class="seg ${mode}" data-mode="${mode}" aria-pressed="${on}" ` +
+    `title="${escapeHtml(title)}">${label}</button>`;
+  const side = (mode: Mode, words: string, on: boolean) => part(mode, sentence(words), `Search ${words}`, on);
+  const automatic = SIDE_CHOICES.find((choice) => choice.mode === "auto")?.detail ?? "";
+  return (
+    side("local", THIS_MACHINE, reads.local && !both) +
+    side("remote", THE_SERVER, reads.remote && !both) +
+    part("auto", "Both", automatic, both)
+  );
 }
 
 /** The key bar, in the order of the shared keys of every screen of ish. */
@@ -431,6 +464,7 @@ export function searchPage(nonce: string): string {
   .seg[aria-pressed="true"] { background: var(--vscode-sideBar-background); font-weight: 600;
     color: var(--ish-local); border-color: var(--vscode-contrastBorder, transparent); }
   .seg.remote[aria-pressed="true"] { color: var(--ish-server); }
+  .seg.auto[aria-pressed="true"] { color: var(--vscode-foreground); }
   #box { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px;
     background: var(--vscode-input-background); border: 1px solid var(--ish-accent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--ish-accent) 18%, transparent); }
@@ -460,11 +494,26 @@ export function searchPage(nonce: string): string {
     overflow-wrap: anywhere; }
   .notice.warn { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
   .notice.error { color: var(--vscode-errorForeground); }
-  .install { display: block; margin-top: 8px; padding: 4px 12px; border-radius: 7px; cursor: pointer;
+  .step { margin-top: 2px; color: var(--ish-muted); }
+  .act { display: block; margin-top: 8px; padding: 4px 12px; border-radius: 7px; cursor: pointer;
     font: inherit; font-weight: 500; color: var(--ish-on); background: var(--ish-accent);
     border: 1px solid var(--vscode-contrastBorder, transparent); }
-  .install:hover { filter: brightness(1.1); }
-  .install:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  .act:hover { filter: brightness(1.1); }
+  .act:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  #recent { padding: 4px 8px; }
+  #recent:empty { display: none; }
+  #recent h2 { margin: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+    text-transform: uppercase; color: var(--ish-muted); }
+  #recent ul { list-style: none; margin: 0; padding: 0; }
+  #recent li { display: flex; align-items: center; border-radius: 7px; }
+  #recent li:hover, #recent li:focus-within { background: var(--vscode-list-hoverBackground); }
+  .again { flex: 1; min-width: 0; padding: 5px 8px; border: none; background: transparent; text-align: left;
+    font-size: var(--vscode-font-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .forget { flex: none; width: 24px; height: 24px; margin-right: 4px; padding: 0; border: none; border-radius: 5px;
+    background: transparent; color: var(--ish-muted); font-size: 15px; line-height: 1; opacity: 0; }
+  #recent li:hover .forget, #recent li:focus-within .forget { opacity: 1; }
+  .forget:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+  .again:focus-visible, .forget:focus-visible { outline-offset: -1px; }
   .group { display: flex; align-items: baseline; padding: 10px 16px 3px; font-family: var(--ish-mono);
     font-size: 12px; white-space: nowrap; min-width: 0; }
   .folder { color: var(--ish-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0;
@@ -531,6 +580,7 @@ export function searchPage(nonce: string): string {
 </div>
 <div id="main">
   <div id="notices" role="status"></div>
+  <div id="recent"></div>
   <div id="list" role="listbox" aria-label="Results"></div>
 </div>
 <div id="foot">${TOAST_HTML}</div>
@@ -795,7 +845,10 @@ ${PARTS_SCRIPT}
   });
   list.addEventListener("dblclick", (event) => {
     const row = event.target.closest("[data-index]");
-    if (!clickOpens && row !== null && row.dataset.action === undefined) { open("here"); }
+    if (!clickOpens && row !== null && row.dataset.action === undefined) {
+      // No text goes along: the row that the person points at opens, whatever the field says.
+      vscode.postMessage({ type: "open", how: "here", index: selected, version });
+    }
   });
   options.addEventListener("mousedown", (event) => {
     const row = event.target.closest("[data-candidate]");
@@ -805,10 +858,33 @@ ${PARTS_SCRIPT}
   });
   facets.addEventListener("click", (event) => {
     const button = event.target.closest("[data-facet]");
-    if (button !== null) { vscode.postMessage({ type: "facet", name: button.dataset.facet }); }
+    if (button === null) { return; }
+    vscode.postMessage({ type: "facet", name: button.dataset.facet });
+    // Enter and Space on a button give a click with no detail, and keep the focus there.
+    if (event.detail !== 0) { query.focus(); }
   });
   byId("notices").addEventListener("click", (event) => {
-    if (event.target.closest("[data-action]") !== null) { vscode.postMessage({ type: "install" }); }
+    const button = event.target.closest("[data-action]");
+    if (button === null) { return; }
+    const { action } = button.dataset;
+    vscode.postMessage({ type: action });
+    // The button goes with the next state, so the field takes the focus. A dialog takes it itself.
+    if (action !== "install") { query.focus(); }
+  });
+  byId("recent").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-again], [data-forget]");
+    if (button === null) { return; }
+    const { again, forget } = button.dataset;
+    if (again !== undefined) {
+      query.value = again;
+      query.setSelectionRange(again.length, again.length);
+      redraw();
+      vscode.postMessage({ type: "again", text: again });
+    } else {
+      vscode.postMessage({ type: "forget", text: forget });
+    }
+    // The button goes with the next state, so the field takes the focus.
+    query.focus();
   });
   byId("switch").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
@@ -870,6 +946,7 @@ ${PARTS_SCRIPT}
       if (again !== null) { again.focus(); }
     }
     byId("notices").innerHTML = data.notices;
+    byId("recent").innerHTML = data.recent ?? "";
     list.innerHTML = data.list;
     if (fresh) { byId("main").scrollTop = 0; }
     query.setAttribute("aria-expanded", String(offered !== null || order.length > 0));

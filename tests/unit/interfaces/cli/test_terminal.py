@@ -10,6 +10,7 @@ import pytest
 from ish.application.answer import Answer, AnswerBlock, AnswerPart, AnswerRow
 from ish.domain.chunk import Chunk
 from ish.interfaces import format as fmt
+from ish.interfaces import terminal_replies
 from ish.interfaces.cli import terminal as term
 from ish.interfaces.cli.terminal import GREY, THEMES, grey, rendered
 from ish.interfaces.format import SourceLine, SourceList, format_answer
@@ -468,6 +469,61 @@ class TestAskTheTerminal:
         finally:
             for fd in fds:
                 os.close(fd)
+
+    @pytest.mark.parametrize(
+        ("before", "answers", "typed"),
+        [
+            # Keys before the question, before the reply, and after it.
+            (b"wat", [b"ch\x1b]11;rgb:ffff/ffff/ffff\x1b\\", b""], "watch"),
+            (b"", [b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\!"], "!"),
+            # A reply in pieces, with a key between the question and the reply.
+            (b"", [b"a", b"\x1b]11;rgb:ffff/", b"ffff/ffff\x1b", b"\\"], "a"),
+            # This mode reads the Enter key as a line feed.
+            (b"why\r", [b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\"], "why\r"),
+            ("\u00e6".encode(), [b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\"], "\u00e6"),
+        ],
+    )
+    def test_the_keys_of_the_person_are_kept(
+        self, monkeypatch, before: bytes, answers: list[bytes], typed: str
+    ) -> None:
+        import os
+        import pty
+        import select
+
+        main, side = pty.openpty()
+        asks = select.select
+        pieces = list(answers)
+
+        def answering(*given):
+            """Answer with the next piece once nothing else waits."""
+            if pieces and not asks([side], [], [], 0)[0]:
+                os.write(main, pieces.pop(0))
+            return asks(*given)
+
+        monkeypatch.setattr(select, "select", answering)
+        try:
+            os.write(main, before)
+            assert term.background_reply(os.ttyname(side), seconds=5) == (
+                "\x1b]11;rgb:ffff/ffff/ffff\x1b\\"
+            )
+            assert terminal_replies.take_typed() == typed
+        finally:
+            os.close(main)
+            os.close(side)
+
+    def test_the_keys_are_kept_when_no_reply_comes(self) -> None:
+        import os
+        import pty
+
+        main, side = pty.openpty()
+        try:
+            os.write(main, b"watch")
+            assert term.background_reply(os.ttyname(side), seconds=0.05) is None
+            assert terminal_replies.take_typed() == "watch"
+            assert terminal_replies.take_typed() == ""
+        finally:
+            os.close(main)
+            os.close(side)
 
     def test_a_file_that_is_no_terminal_gives_nothing(self, tmp_path) -> None:
         plain = tmp_path / "plain"

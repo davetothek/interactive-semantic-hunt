@@ -12,6 +12,7 @@ local M = {}
 -- The state of an index, as `Index` of the vocabulary writes it.
 local STATES = { current = 'up to date', refreshing = 'refreshing', missing = 'no index' }
 local HERE, SERVER = 'this machine', 'server'
+M.HERE, M.SERVER = HERE, SERVER
 
 -- The shared keys in the order of the bar. Each has the name of the key in
 -- fzf, its short form in the bar, its label there, and its sentence in the

@@ -15,7 +15,7 @@ from nicegui import ui
 from ish.interfaces import doctor
 from ish.interfaces import install as installs
 from ish.interfaces import setup as setups
-from ish.interfaces.gui.home import Home, tilde
+from ish.interfaces.gui.home import Home, reveal, tilde
 
 # The icon of a target of the view, by whether it is installed and
 # whether it is current and in use.
@@ -50,6 +50,10 @@ class SetupView:
         # and the settings they read, read again after each step.
         self._steps = list(setup_steps)
         self._load = load
+        # The step that the next show brings into view, or "".
+        self.wanted = ""
+        # The row of each step that the flow shows, by its name.
+        self._step_rows: dict[str, Any] = {}
 
     def build(self) -> None:
         """Add the widgets of the view to the page."""
@@ -93,18 +97,23 @@ class SetupView:
         steps = await self.home.lister.submit(loop, self._read_steps)
         read = await self.home.lister.submit(loop, self._read_setup)
         self.setup_list.clear()
+        self._step_rows = {}
         with self.setup_list:
             for step, stood, choices, settings in steps:
                 self._step_row(step, stood, choices, settings)
             ui.separator()
             for target, state in read:
                 self._setup_row(target, state)
+        if row := self._step_rows.get(self.wanted):
+            reveal(row)
+        self.wanted = ""
 
     def _step_row(
         self, step: Any, stood: Any, choices: list[Any], settings: Any
     ) -> None:
         name = step.name
-        with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting"):
+        with ui.row().classes("w-full items-start no-wrap gap-3 ish-setting") as row:
+            self._step_rows[name] = row
             ui.icon(SETUP_ICONS[True, stood.done]).classes(
                 f"ish-level-{doctor.OK if stood.done else doctor.WARN} text-xl"
             )
@@ -151,7 +160,10 @@ class SetupView:
     async def take_step(
         self, step: Any, chosen: Any, typed: str, settings: Any
     ) -> None:
-        """Apply *chosen* for *step*, and show the steps again."""
+        """Apply *chosen* for *step*, and show the steps again.
+
+        A model that the step sets answers the next question of this window.
+        """
         loop = asyncio.get_running_loop()
         try:
             said = await self.home.lister.submit(
@@ -163,6 +175,8 @@ class SetupView:
                 ui.notify(f"Not done: {exc}", type="negative", multi_line=True)
             return
         self._setup_said[f"step:{step.name}"] = said
+        if step.name == setups.ANSWERS:
+            self.home.use_model(await self.home.lister.submit(loop, self._load))
         await self.show_setup()
 
     def _setup_row(self, target: Any, state: Any) -> None:

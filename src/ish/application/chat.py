@@ -313,6 +313,9 @@ class Chat:
         # The question whose answer failed, which /retry and /edit ask
         # again as a new turn, or None.
         self._failed: str | None = None
+        # The question whose answer in place of the last turn failed, which
+        # /retry and /edit ask in place of that turn again, or None.
+        self._replacing: str | None = None
 
     @property
     def id(self) -> str:
@@ -405,6 +408,7 @@ class Chat:
         thread that answers can end later, and says nothing here then.
         """
         self._failed = question
+        self._replacing = None
 
     @property
     def failed(self) -> str | None:
@@ -435,13 +439,15 @@ class Chat:
 
         Ask the question whose answer failed as a new turn, and the last
         question of a kept chat before this chat answers. Else answer the
-        last question in place of its turn. Raise ``LookupError`` before
-        the first answer, as ``more`` does.
+        last question in place of its turn, or the edited one whose answer
+        failed. Raise ``LookupError`` before the first answer, as ``more``
+        does.
         """
         again = self._failed or self._kept_question()
         if again is not None:
             return self._answer(again, stop, steering)
-        return self._again(self.latest("/retry").question, stop, steering)
+        last = self.latest("/retry")
+        return self._again(self._replacing or last.question, stop, steering)
 
     def edit(
         self,
@@ -466,11 +472,12 @@ class Chat:
     def last_question(self) -> str:
         """Return the question for a person to change before ``edit``.
 
-        Return the question whose answer failed, the last question of a
-        kept chat before this chat answers, or else the last question.
+        Return the question whose answer failed, an edited one too, the last
+        question of a kept chat before this chat answers, or else the last
+        question.
         Raise ``LookupError`` before the first answer, as ``more`` does.
         """
-        again = self._failed or self._kept_question()
+        again = self._failed or self._kept_question() or self._replacing
         if again is not None:
             return again
         return self.latest("/edit").question
@@ -494,10 +501,21 @@ class Chat:
 
         The history of the answer leaves out the turn it replaces. When
         the answer fails, the last turn stays, and so does the session
-        of the model. The turn is kept, and heard, only after the answer.
+        of the model. Remember *question* then, so ``retry`` and ``edit``
+        ask it, and not the question of that turn. A stop remembers no other
+        question. The turn is kept, and heard, only after the answer.
         """
         session = uuid.uuid4().hex
-        turn = self._turn(question, self._turns[:-1], session, stop, steering)
+        try:
+            turn = self._turn(question, self._turns[:-1], session, stop, steering)
+        except Stopped:
+            if question != self._replacing:
+                self._replacing = None
+            raise
+        except BaseException:
+            self._replacing = question
+            raise
+        self._replacing = None
         self._session = session
         self._turns[-1] = turn
         self._heard()
@@ -517,8 +535,9 @@ class Chat:
             raise
         except BaseException:
             self._failed = question
+            self._replacing = None
             raise
-        self._failed = None
+        self._failed = self._replacing = None
         self._turns.append(turn)
         self._heard()
         return turn
@@ -688,6 +707,7 @@ class Chat:
             ),
         )
         turn = Turn(last.question, answer, last.asked, False, note=answer.note or note)
+        self._replacing = None
         self._turns[-1] = turn
         self._heard()
         return turn
@@ -736,7 +756,7 @@ class Chat:
         self._numbers = SourceNumbers()
         self._prior = ""
         self._prior_question = ""
-        self._failed = None
+        self._failed = self._replacing = None
 
     def _same(self, session: str) -> dict:
         """Return the conversation and the numbering every answer of the chat shares.

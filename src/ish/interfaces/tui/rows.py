@@ -18,7 +18,7 @@ from textual.style import Style
 from textual.visual import RenderOptions, Visual
 
 from ish.interfaces.format import cell_width, cut_left
-from ish.interfaces.plain import plain_line
+from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.results import tag_of
 from ish.interfaces.tui.theme import NO_TEXT
 
@@ -166,12 +166,13 @@ def group_heading(shown: Path, count: int) -> Callable[[int], Content]:
 
 
 def source_line(
-    number: int, name: str, where: str, kind: str, name_width: int
+    number: int | None, name: str, where: str, kind: str, name_width: int
 ) -> Callable[[int], Content]:
     """Return the layout of one source of a reply in the list of the chat.
 
     The line starts with one blank cell for the bar of the highlighted
-    row, then the number the reply cites, the name, and the place. What
+    row, then the number the reply cites, the name, and the place. A source
+    that the reply does not cite has no number. What
     the source holds, such as code or doc, sits at the right end. The
     name column takes *name_width* cells, and at most two fifths of the
     line.
@@ -179,11 +180,9 @@ def source_line(
     name, where, kind = plain_line(name), plain_line(where), plain_line(kind)
 
     def lay(width: int) -> Content:
-        head = [
-            Content(" "),
-            Content.styled(f"[{number}]", "bold $accent"),
-            Content(" "),
-        ]
+        head = [Content(" ")]
+        if number is not None:
+            head += [Content.styled(f"[{number}]", "bold $accent"), Content(" ")]
         tail = [Content(" "), Content.styled(kind, QUIET)] if kind else []
         rest = width - sum(p.cell_length for p in head + tail)
         if rest < NAME_CELLS:
@@ -229,6 +228,15 @@ def question_heading(question: str) -> Callable[[int], Content]:
     return lay
 
 
+def sources_heading(text: str) -> Callable[[int], Content]:
+    """Return the layout of a heading above a part of the sources of a reply."""
+
+    def lay(width: int) -> Content:
+        return fit(Content.styled(text, "bold $foreground"), width)
+
+    return lay
+
+
 def credit_line(credit: str) -> Callable[[int], Content]:
     """Return a line of the list that gives *credit*, dim, below the sources."""
 
@@ -236,6 +244,18 @@ def credit_line(credit: str) -> Callable[[int], Content]:
         return fit(Content.styled(credit, QUIET), width)
 
     return lay
+
+
+def reason(text: str, step: str = "", *, failed: bool = False) -> Content:
+    """Return what an empty box says: *text*, then the next *step* in a quiet color.
+
+    A box wraps the text at its width. With *failed*, the text has the color of
+    an error.
+    """
+    said = Content.styled(plain(text), "$error" if failed else "$foreground")
+    if not step:
+        return said
+    return Content.assemble(said, "\n\n", (plain(step), "$text-muted"))
 
 
 def spread(left: Content, right: Content, width: int) -> Content:

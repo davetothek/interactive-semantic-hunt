@@ -7,7 +7,9 @@ it still stands where it put the last question. So a person who scrolled up
 keeps the place, and one who goes to the end follows the chat again.
 """
 
-from textual.containers import VerticalScroll
+from textual.app import RenderResult
+from textual.containers import Vertical, VerticalScroll
+from textual.content import Content
 from textual.widget import Widget
 
 from ish.interfaces.tui.frame import NormalKeys
@@ -17,6 +19,24 @@ from ish.interfaces.tui.frame import NormalKeys
 QUESTION_SHARE = 3
 # The rows of a question of one line, which show in a box of any height.
 QUESTION_ROWS = 2
+
+
+class Turns(Vertical):
+    """The questions and the replies. With none, *hello* stands in the middle."""
+
+    DEFAULT_CSS = """
+    Turns { content-align: center middle; text-align: center; }
+    """
+
+    hello = Content("")
+
+    def say(self, hello: Content) -> None:
+        """Show *hello* while the chat holds no question."""
+        self.hello = hello
+        self.refresh()
+
+    def render(self) -> RenderResult:
+        return super().render() if self.children else self.hello
 
 
 class Replies(NormalKeys, VerticalScroll):

@@ -30,6 +30,7 @@ from tests.unit.interfaces.tui.fakes import (
     _until,
     ask,
     chunk,
+    empty_text,
 )
 
 
@@ -411,9 +412,10 @@ class TestTheWheel:
                 await _ready(app, pilot)
                 pane = app.query_one("#preview-pane", SourcePane)
                 await pilot._post_mouse_events([events.MouseScrollDown], pane)
-                return str(pane.content)
+                await _until(lambda: empty_text(app))
+                return str(pane.content), empty_text(app)
 
-        assert run(body()) == "No results found."
+        assert run(body()) == ("", "The index holds no chunk yet.")
 
 
 def shown(app: ChatApp) -> str | None:

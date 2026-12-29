@@ -14,6 +14,7 @@ type Listener = (event: never) => unknown;
 /** A quick pick with the parts that the picker uses and the Chat view does not. */
 class Picker extends fake.FakeQuickPick<Record<string, unknown>> {
   value = "";
+  busy = false;
   activeItems: Array<Record<string, unknown>> = [];
   private readonly typed: Array<(value: string) => void> = [];
   private readonly moved: Array<(items: unknown[]) => void> = [];
@@ -158,6 +159,19 @@ test("the picker previews and opens a result of the server that the folder does 
   assert.deepEqual(calls("open_source").map(({ args }) => args), [asked, asked]);
   // A slow file must not hold a search, so another process reads it.
   assert.notEqual(calls("open_source")[0].pid, calls("search_code")[0].pid);
+});
+
+test("the picker keeps its rows while a filter word is half typed, then says why there are none", async () => {
+  const { picker } = await searched("reset");
+  const rows = picker.items;
+  picker.type("reset type:c");
+  await until("search", () => calls("search_code").some(({ args }) => args.query === "reset type:c"));
+  await until("answer", () => !picker.busy);
+  assert.deepEqual(picker.items, rows);
+  picker.type("reset type:c ");
+  await until("reason", () => picker.items.length === 1);
+  const [{ label, detail }] = picker.items;
+  assert.deepEqual([label, detail], ["$(info) No type has the name c.", "Press Tab after type: to see the names."]);
 });
 
 test("a preview that arrives after the picker closed shows nothing", async () => {
@@ -340,6 +354,42 @@ test("with ish missing, the dialog of the install opens once by itself, then fro
   } finally {
     values.command = program;
     fake.window.showWarningMessage = real;
+  }
+});
+
+test("a build of the index that ish refuses says why in the Search view", async () => {
+  choose("local");
+  try {
+    const { last, send } = drawn("ish.search");
+    const notices = () => String(last("state")?.notices);
+    send({ type: "query", text: "unread" });
+    await until("button", () => notices().includes('data-action="build"'));
+    assert.ok(notices().includes("ish has no index of the tree."));
+    send({ type: "build" });
+    await until("reason", () => notices().includes("ish cannot start its daemon."));
+    assert.ok(notices().includes('data-action="build"'));
+    assert.equal(calls("refresh_index").length, 1);
+  } finally {
+    choose("remote");
+  }
+});
+
+test("a server that does not answer says how to ask again, and that works", async () => {
+  const { last, send } = drawn("ish.search");
+  const search = (text: string) => send({ type: "query", text });
+  values.askCommand = path.join(folder, "no-such-ish");
+  commands.get("ish.restart")?.();
+  try {
+    search("reset one");
+    await until("step", () => String(last("state")?.notices).includes("run `ish: Restart the server`"));
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+    search("reset two");
+    await until("results", () => String(last("state")?.list).includes("far.py"));
+    assert.equal(last("state")?.notices, "");
+  } finally {
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
   }
 });
 

@@ -1358,6 +1358,31 @@ class TestALinkOutOfTheServedTreeStaysOutOfAReply:
         assert not failed, text
         assert "dirlink" not in text
 
+    @pytest.mark.parametrize("word", ["under:/dirl", "under:/dirlink/deep"])
+    def test_a_half_typed_directory_of_a_link_out_is_not_known(
+        self, served, world, word: str
+    ) -> None:
+        """A client could spell a directory outside the tree, a letter at a time."""
+        stdio = server_module.IshTools(world.settings, world.project)
+        asked = {"query": f"watchdog {word}"}
+        try:
+            search = next(t for t in stdio.tools() if t.name == "search_code")
+            assert search.handler(asked).meta["typing"] is True  # type: ignore[attr-defined]
+        finally:
+            stdio.close()
+        params = {"name": "search_code", "arguments": asked}
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+        meta = served.post(message)[1]["result"]["_meta"]
+        # The text repeats the query of the client, and names no other path.
+        assert meta == {
+            "results": [],
+            "entries": [],
+            "nothing": {
+                "text": f"No results for watchdog with {word}.",
+                "step": f"Remove {word} to search all.",
+            },
+        }
+
     def test_about_names_no_place_of_a_source(self, served, local, world) -> None:
         """about over HTTP sent where each source is, as list did before."""
         here = json.loads(local.about({}))["here"]["sources"]

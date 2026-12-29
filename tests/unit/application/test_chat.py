@@ -26,6 +26,7 @@ from ish.application.filters import Filters
 from ish.application.ports.language_model import LanguageModelError, Title
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.stop import Stopped
 
 
 def _chunk(name: str) -> Chunk:
@@ -746,6 +747,83 @@ class TestRetryAfterAFailedAnswer:
         assert chat.failed is None
         with pytest.raises(LookupError, match="There is no answer yet"):
             chat.retry()
+
+
+class TestRetryAfterAFailedEdit:
+    """/retry after a failed edit asked the question before the edit, and lost it."""
+
+    @staticmethod
+    def _chat() -> tuple[Chat, list[Exception]]:
+        """Return a chat with one answer, and the failures of the next answers."""
+        failures: list[Exception] = []
+
+        def ask(text, _reading, _short):
+            if failures:
+                raise failures.pop(0)
+            return _answer(f"To {text.rpartition('Question: ')[2]}.", WATCHDOG)
+
+        chat = Chat(ask)
+        chat.ask("first question")
+        failures.append(LanguageModelError("The model did not reply."))
+        with pytest.raises(LanguageModelError):
+            chat.edit("edited question")
+        return chat, failures
+
+    def test_retry_asks_the_edited_question_in_place_of_the_last_turn(self) -> None:
+        chat, _failures = self._chat()
+        assert [t.question for t in chat.turns] == ["first question"]
+        assert chat.asks_again is False
+        assert chat.last_question() == "edited question"
+        chat.retry()
+        assert [t.question for t in chat.turns] == ["edited question"]
+        assert chat.retry().question == "edited question"
+
+    def test_a_retry_that_fails_too_keeps_it(self) -> None:
+        chat, failures = self._chat()
+        failures.append(LanguageModelError("The model did not reply."))
+        with pytest.raises(LanguageModelError):
+            chat.retry()
+        assert chat.retry().question == "edited question"
+
+    def test_a_new_question_takes_its_place(self) -> None:
+        chat, failures = self._chat()
+        chat.ask("next question")
+        assert chat.last_question() == "next question"
+        chat, failures = self._chat()
+        failures.append(LanguageModelError("The model did not reply."))
+        with pytest.raises(LanguageModelError):
+            chat.ask("next question")
+        chat.retry()
+        assert [t.question for t in chat.turns] == ["first question", "next question"]
+        assert chat.last_question() == "next question"
+
+    def test_a_stopped_question_takes_its_place(self) -> None:
+        chat, _failures = self._chat()
+        chat.remember("stopped question")
+        chat.retry()
+        assert chat.last_question() == "stopped question"
+
+    def test_a_full_answer_of_the_last_turn_takes_its_place(self) -> None:
+        chat, _failures = self._chat()
+        chat.more()
+        assert chat.last_question() == "first question"
+
+    def test_a_new_chat_forgets_it(self) -> None:
+        chat, _failures = self._chat()
+        chat.new()
+        with pytest.raises(LookupError, match="There is no answer yet"):
+            chat.last_question()
+
+    def test_a_stop_of_its_retry_keeps_it_and_of_another_edit_does_not(self) -> None:
+        chat, failures = self._chat()
+        failures.append(Stopped())
+        with pytest.raises(Stopped):
+            chat.retry()
+        assert chat.last_question() == "edited question"
+        failures.append(Stopped())
+        with pytest.raises(Stopped):
+            chat.edit("another edit")
+        assert chat.last_question() == "first question"
 
 
 class TestEdit:

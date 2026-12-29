@@ -91,6 +91,7 @@ from ish.interfaces import chat_log
 from ish.interfaces.busy import STEP_LOG_SECONDS, Pacer, StepLog
 from ish.interfaces.conversation import (
     AGAIN,
+    CHAT_HINTS,
     EDIT_CANCELLED,
     EDITING,
     KEEPING,
@@ -108,10 +109,12 @@ from ish.interfaces.conversation import (
     Conversation,
     KeptText,
     Suggestion,
+    ask_about,
     changes_the_index,
     chat_commands,
     command_of,
     copy_text,
+    failed_answer,
     filters_line,
     first_mark,
     forked_line,
@@ -119,7 +122,6 @@ from ish.interfaces.conversation import (
     kept_credits,
     kept_opening,
     model_failed,
-    no_model,
     picked,
     read_kept,
     refresh_failed,
@@ -134,6 +136,7 @@ from ish.interfaces.conversation import (
 from ish.interfaces.copies import Opening
 from ish.interfaces.editor import Started, start
 from ish.interfaces.format import (
+    CLOSEST_SOURCES,
     citations,
     credit_lines,
     display_path,
@@ -153,6 +156,7 @@ from ish.interfaces.places import (
     Opened,
     Places,
     Switch,
+    ToSearch,
     arrival,
     login_command,
     needs_login,
@@ -187,13 +191,15 @@ from ish.interfaces.tui.frame import (
 )
 from ish.interfaces.tui.hints import Hint, HintLine, clicked, show_on_border
 from ish.interfaces.tui.question import QuestionField
-from ish.interfaces.tui.replies import Replies
+from ish.interfaces.tui.replies import Replies, Turns
 from ish.interfaces.tui.rows import (
     Row,
     command_line,
     credit_line,
     question_heading,
+    reason,
     source_line,
+    sources_heading,
 )
 from ish.interfaces.tui.screens import ChatsScreen, ConfirmScreen
 from ish.interfaces.tui.source import SourcePane
@@ -201,11 +207,16 @@ from ish.interfaces.vocabulary import (
     CHAT_HELP,
     LARGE_HELP,
     LARGE_KEY,
+    SEARCH_BAR,
+    SEARCH_COMMAND,
+    SEARCH_HELP,
+    SEARCH_KEY,
     ChatAction,
     HelpGroup,
     Index,
     Shared,
     bar_key,
+    counted,
     index_words,
     state_of,
 )
@@ -237,11 +248,24 @@ COMMANDS = (
     "/export",
     "/tree",
     "/server",
+    SEARCH_COMMAND,
     "/quit",
 )
 
 # The commands that change the place.
 PLACES = ("/tree", "/server")
+
+# What the first press of the key of the search says while an answer runs, and how
+# long a second press goes back, in seconds. The notice shows for that time.
+LEAVE_ANSWER = (
+    f"An answer runs. Press {SEARCH_KEY} again to stop it and go back to the search."
+)
+LEAVE_SECONDS = 5.0
+
+# How long a pause the second press needs, in seconds. A held key and a double click
+# come faster, before a person can read the notice. A held key repeats after 0.25 to
+# 1 second on most desktops, and then many times a second.
+READ_SECONDS = 1.0
 
 # The commands that the list over the question field offers.
 OFFERED = chat_commands(COMMANDS)
@@ -315,6 +339,7 @@ CHAT_KEYS: Help = {
         ("pageup, pagedown", "scroll the chat a page, from a small question"),
     ),
     HelpGroup.VIEW: (
+        (SEARCH_KEY, SEARCH_HELP),
         ("alt+left, alt+right", "less or more room for the sources"),
         ("alt+up, alt+down", "a shorter or a taller list of sources"),
         ("ctrl+q", "end the chat, as ctrl+c does with no answer to stop"),
@@ -352,19 +377,6 @@ def as_text(text: str) -> str:
     shape.
     """
     return text.replace("[", r"\[")
-
-
-def failed_text(exc: Exception) -> str:
-    """Return the Markdown a reply shows when its answer fails with *exc*."""
-    failure = plain(str(exc))
-    if isinstance(exc, LanguageModelError):
-        return no_model(failure)
-    if isinstance(exc, LookupError):
-        return failure
-    text = f"The question failed: {failure}"
-    if needs_login(failure):
-        text += f"\n\nSign in with: `{login_command(failure)}`"
-    return text
 
 
 class TickList(NormalKeys, SelectionList[str]):
@@ -528,7 +540,7 @@ def usage_line(usage: str, number: int) -> UsageLine:
     )
 
 
-class ChatApp(Framed[Switch | None]):
+class ChatApp(Framed[Switch | ToSearch | None]):
     """A chat about the files of one session, with its sources below it."""
 
     CSS = (
@@ -537,6 +549,7 @@ class ChatApp(Framed[Switch | None]):
     #main { height: 1fr; layout: vertical; }
     #messages { height: 1fr; padding: 0 1; }
     #turns { height: auto; min-height: 100%; }
+    .failed MarkdownBlock { color: $error; }
     .said { height: auto; }
     .who { width: 5; color: $text-muted; text-style: bold; }
     .who.ish { color: $accent; }
@@ -634,6 +647,8 @@ class ChatApp(Framed[Switch | None]):
         ("ctrl+s", "toggle_sources", "Sources"),
         ("ctrl+f", "filters", "Filters"),
         ("ctrl+l", "chats", "Chats"),
+        # Priority, so the window ends before the field takes the text after the key.
+        Binding(SEARCH_KEY, "search", SEARCH_HELP, priority=True),
         (LARGE_KEY, "large", LARGE_HELP),
         # Priority, because the question field deletes to its end with
         # ctrl+k. A terminal sends ctrl+j as a line feed, which Textual
@@ -799,6 +814,11 @@ class ChatApp(Framed[Switch | None]):
         self._clock = clock
         # The time the notice of the key that quits showed last, or None.
         self._quit_key_shown: float | None = None
+        # When the notice of the answer that runs showed, and the last press since.
+        self._leave_asked: float | None = None
+        self._leave_pressed = 0.0
+        # True while the chat asks whether to leave turns that no store keeps.
+        self._confirming = False
 
     def compose(self) -> ComposeResult:
         yield StatusLine(id="status")
@@ -806,7 +826,7 @@ class ChatApp(Framed[Switch | None]):
             with Replies(id="messages", classes="box"):
                 # At least as tall as the box, so a short chat starts at
                 # the top. The anchor of the box puts its end at the bottom.
-                yield Vertical(id="turns")
+                yield Turns(id="turns")
             with Vertical(id="side"):
                 # Hidden until ctrl+f. Its heading names what is ticked.
                 with Filters(id="filters-box"):
@@ -838,6 +858,8 @@ class ChatApp(Framed[Switch | None]):
         self.follow_focus()
         messages = self.query_one("#messages", VerticalScroll)
         messages.border_title = "Chat"
+        hello = "\n".join([ask_about(self.place.name), "", *CHAT_HINTS])
+        self._turns().say(Content.styled(hello, "$text-muted"))
         show_on_border(messages, Hint("^l", ChatAction.CHATS, "chats"))
         sources = self.query_one("#sources-box")
         sources.border_title = "Sources"
@@ -1103,6 +1125,8 @@ class ChatApp(Framed[Switch | None]):
     def _refresh_ready(self, reach: "Reach") -> None:
         """Say that the refresh ended, from its thread."""
         self._from_thread(self.refreshed, state_of(reach))
+        if reach.empty:
+            self._from_thread(self.show_missing, str(reach.missing))
         said = reach.missing if self.arrived else None
         for text in (said, reach.left, reach.aged):
             if text is not None:
@@ -1119,6 +1143,10 @@ class ChatApp(Framed[Switch | None]):
     def show_model_failed(self, text: str) -> None:
         """Say *text*, why the embedding model did not load, in a notice."""
         self.notify(text, severity="warning", markup=False)
+
+    def show_missing(self, text: str) -> None:
+        """Say in an empty chat that the tree has no index. *text* says it."""
+        self._turns().say(reason(text))
 
     def show_notice(self, text: str) -> None:
         """Say *text*, what the index that opened lacks, in a notice."""
@@ -1221,9 +1249,14 @@ class ChatApp(Framed[Switch | None]):
         bound = self.shared_keys(normal=normal)
         if self._on_the_sources():
             bound[Shared.OPEN] = bound.pop(Shared.ASK)
+        elif self.places is not None and not self._wide:
+            # The box of the question names Enter too. Its cells hold the way
+            # back to the search in 80 columns.
+            del bound[Shared.ASK]
         shared = shared_hints(bound, self.SHARED_ACTIONS)
         if self.places is not None:
             shared.append(Hint("^r", "tree", "places"))
+            shared.append(Hint(bar_key(SEARCH_KEY), SEARCH_BAR, "search"))
         # The normal mode keeps the way to more sources longest. The box of the
         # replies names the key of the kept chats too.
         sources = Hint(
@@ -1287,9 +1320,9 @@ class ChatApp(Framed[Switch | None]):
             Shared.KEYS: "f1, ctrl+/",
         }
 
-    def _turns(self) -> Vertical:
+    def _turns(self) -> Turns:
         """Return the container of the questions and the replies."""
-        return self.query_one("#turns", Vertical)
+        return self.query_one("#turns", Turns)
 
     def _narrowing(self) -> dict[str, object]:
         """Return the filters of the next question that the chat does not hold."""
@@ -1585,6 +1618,7 @@ class ChatApp(Framed[Switch | None]):
     def _answers(self, running: bool) -> None:
         """Say whether an answer runs, and name the key of the box."""
         self.answering = running
+        self._leave_asked = None
         self._show_ask_border()
 
     def _stops_on_escape(self) -> bool:
@@ -1650,6 +1684,9 @@ class ChatApp(Framed[Switch | None]):
             return
         if line in QUIT:
             self.exit()
+            return
+        if line == SEARCH_COMMAND:
+            self.action_search()
             return
         # The handed-over question was asked first, so the screen shows the
         # questions in the order they were asked.
@@ -1735,17 +1772,60 @@ class ChatApp(Framed[Switch | None]):
             return self.go(place)
         return True
 
+    def action_search(self) -> None:
+        """Go back to the search. While an answer runs, say so first.
+
+        A second press while the notice shows leaves, and the end of the
+        window stops the answer. It counts only after a pause of ``READ_SECONDS``,
+        so a held key or a double click stops no answer by accident. A chat that
+        no store keeps asks first too.
+        """
+        if self.places is None:
+            self.notify(ONE_PLACE)
+            return
+        if self.answering and not self._leaves_the_answer():
+            return
+        self.settle()
+        self.before_going(self._to_search)
+
+    def _leaves_the_answer(self) -> bool:
+        """Return True for the second press while an answer runs, and else say so."""
+        now, asked = self._clock(), self._leave_asked
+        paused = now - self._leave_pressed >= READ_SECONDS
+        self._leave_pressed = now
+        if asked is not None and now - asked < LEAVE_SECONDS:
+            return paused
+        self._leave_asked = now
+        self.notify(LEAVE_ANSWER, severity="warning", timeout=LEAVE_SECONDS)
+        return False
+
+    def _to_search(self) -> None:
+        """End the window for the picker, which can go back to this chat.
+
+        A draft goes to the next chat.
+        """
+        assert self.places is not None
+        self.places.keep(self.kept())
+        self.exit(ToSearch(self.state(), self.readers()))
+
     def stays(self) -> str:
         """Return why the chat cannot leave its place: a reply that runs."""
         return WAIT if self.answering else ""
 
     def before_going(self, go: Callable[[], None]) -> None:
-        """Run *go*, after a question when the chat holds turns that no store keeps."""
+        """Run *go*, after a question when the chat holds turns that no store keeps.
+
+        Do nothing while that question waits for its answer.
+        """
+        if self._confirming:
+            return
         if not chat_log.is_unkept(self.session, self.conversation.chat):
             go()
             return
+        self._confirming = True
 
         def answered(leave: bool | None) -> None:
+            self._confirming = False
             if leave:
                 go()
 
@@ -1771,9 +1851,18 @@ class ChatApp(Framed[Switch | None]):
             kept=chat_log.for_return(self.session, chat) is not None,
             list_with="ctrl+l",
         )
+        return replace(self.state(), notice=told)
+
+    def state(self) -> Carried:
+        """Return what the next chat gets: the draft and the size of each pane.
+
+        The last question under edit and a command are no draft.
+        """
+        carried = super().state()
+        if self.editing or carried.text.lstrip().startswith("/"):
+            carried = replace(carried, text="")
         return replace(
-            super().carry(opened),
-            notice=told,
+            carried,
             list_lines=self.list_lines,
             short_lines=self.short_lines,
             grown=self.grown,
@@ -1886,6 +1975,9 @@ class ChatApp(Framed[Switch | None]):
         The blocks of a stopped reply stay, above the text that says so.
         """
         messages = self.query_one("#messages", Replies)
+        # From now on, no command asks for the answer of an old failure.
+        for way_on in self.query(".way-on"):
+            await way_on.remove()
         question = said("you", verbatim(asked, "question"))
         await self._turns().mount(question)
         log = StepLog()
@@ -1931,7 +2023,16 @@ class ChatApp(Framed[Switch | None]):
             finally:
                 stepping.stop()
         except Exception as exc:
-            await update(failed_text(exc))
+            failed = failed_answer(exc, self.session.settings, turn)
+            reply.add_class("failed")
+            text = failed.text
+            if needs_login(text):
+                text += f"\n\nSign in with: `{login_command(text)}`"
+            if failed.way_on:
+                way_on = verbatim(failed.way_on, "aside way-on")
+                await self._turns().mount(way_on)
+                parts.append(way_on)
+            await update(text)
             self._keep_shown(parts, turn)
             return
         if this.said:
@@ -1964,10 +2065,11 @@ class ChatApp(Framed[Switch | None]):
             self._last_shown = parts
             self._last_sources = len(self._sources)
         # The answer read each source, so this asks no server.
-        credits = credit_lines(
-            (chunk.path for chunk in answered.cited), self.session.credit_of
+        listed = [*answered.cited, *answered.closest]
+        credits = credit_lines((c.path for c in listed), self.session.credit_of)
+        reply.rows = self._list_sources(
+            asked, listed, credits, closest=bool(answered.closest)
         )
-        reply.rows = self._list_sources(asked, answered.cited, credits)
         messages.show_reply(question, hold)
 
     async def _show_usage(self, usage: str, markdown: str) -> Widget:
@@ -1999,23 +2101,33 @@ class ChatApp(Framed[Switch | None]):
         del self._sources[self._last_sources :]
 
     def _list_sources(
-        self, asked: str, cited: list[Chunk], credits: Sequence[str]
+        self,
+        asked: str,
+        cited: list[Chunk],
+        credits: Sequence[str],
+        *,
+        closest: bool = False,
     ) -> range:
-        """Add the sources of one reply to the list, and return their rows.
+        """Add the sources of one reply to the list, and return the rows it cites.
 
         They stand under the question, and the line of each of *credits*
         stands under them. Mark the first of them, so the
-        newest sources are in view.
+        newest sources are in view. With *closest*, the reply cites none of
+        them, so they have a heading and no number.
         """
         listed = self.query_one("#sources", OptionList)
         listed.add_option(Option(Row(question_heading(asked)), disabled=True))
         self._sources.append(None)
+        if closest:
+            heading = Row(sources_heading(CLOSEST_SOURCES))
+            listed.add_option(Option(heading, disabled=True))
+            self._sources.append(None)
         first = len(self._sources)
         width = max((len(symbol_of(chunk)) for chunk in cited), default=0)
         for number, chunk in enumerate(cited, 1):
             shown = display_path(chunk.path, files=self.session.files, openable=False)
             lay = source_line(
-                number,
+                None if closest else number,
                 symbol_of(chunk),
                 f"{shown}{chunk.location.render()}",
                 self.session.kind_of(chunk),
@@ -2026,12 +2138,16 @@ class ChatApp(Framed[Switch | None]):
         for credit in credits:
             listed.add_option(Option(Row(credit_line(credit)), disabled=True))
             self._sources.append(None)
-        self.query_one("#sources-box").border_subtitle = f"{len(cited)} cited"
+        self.query_one("#sources-box").border_subtitle = (
+            counted(len(cited), "closest source") if closest else f"{len(cited)} cited"
+        )
         if cited:
             listed.highlighted = first
-            # The short list then shows sources alone, its question above it.
-            self.call_after_refresh(listed.scroll_to, y=first, animate=False)
-        return range(first, first + len(cited))
+            # The short list then shows sources alone, its question above it. The
+            # heading of the closest sources stays.
+            top = first - 1 if closest else first
+            self.call_after_refresh(listed.scroll_to, y=top, animate=False)
+        return range(first, first if closest else first + len(cited))
 
     def on_click(self, event: events.Click) -> None:
         """Show the source of the list that a click marked. A second click opens it.

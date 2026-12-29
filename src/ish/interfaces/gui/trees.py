@@ -500,6 +500,11 @@ class TreesView:
                 self._draw_row(tree)
         if tree == self.home.session.path and not self.home.remote_on:
             self.home.show_fresh(self._shown(tree))
+            self.home.show_indexing()
+
+    def running(self, tree: Path) -> Pill | None:
+        """Return the step of the index run of *tree*, or None when none runs."""
+        return self._building.get(tree)
 
     def _row_of(self, tree: Path) -> tuple[Pill, bool, bool]:
         """Return the pill of *tree*, and whether ish watches and indexes it."""
@@ -839,6 +844,8 @@ class TreesView:
                 self._steps[tree] = f"{step}..."
                 self.home.status.set_text(self._steps[tree])
                 self._building[tree] = shown_now
+                if tree == self.home.session.path:
+                    self.home.show_indexing()
 
         def report(step: Progress) -> None:
             loop.call_soon_threadsafe(shown, step)
@@ -846,8 +853,10 @@ class TreesView:
         return report
 
     @anchored
-    async def build_index(self, tree: Path) -> None:
+    async def build_index(self, tree: Path) -> str:
         """Build or refresh the index of *tree*, as the Refresh of the window does.
+
+        Return why the run did not end well, as the status line says it, or "".
 
         The open tree goes through its own session. Another tree opens a
         session of its own for the run, and closes it after. A run can take
@@ -856,21 +865,23 @@ class TreesView:
         """
         home = self.home
         if tree == home.session.path:
-            await self.refresh()
-            return
+            return await self.refresh()
+        why = ""
         if tree in self._indexing:
             home.status.set_text(REFRESHING_NOW)
-            return
+            return REFRESHING_NOW
         report = self._progress(asyncio.get_running_loop(), tree)
         self._indexing.add(tree)
         try:
             chunks = await self._follow(tree, report)
             if chunks is None:
-                return
+                return why
         except NOT_OURS as exc:
-            home.status.set_text(str(exc))
+            why = str(exc)
+            home.status.set_text(why)
         except Exception as exc:
-            home.status.set_text(f"Error building the index of {tree.name}: {exc}")
+            why = f"Error building the index of {tree.name}: {exc}"
+            home.status.set_text(why)
         else:
             home.status.set_text("Ready")
             if chunks:
@@ -882,6 +893,7 @@ class TreesView:
         # The daemon holds why it left an index as it is.
         await self.daemon.ask()
         await self._read_again([tree])
+        return why
 
     async def _follow(
         self, tree: Path, report: Callable[[Progress], None]
@@ -1060,8 +1072,10 @@ class TreesView:
         self.home.status.set_text("Ready" if ended else before)
 
     @anchored
-    async def refresh(self) -> None:
+    async def refresh(self) -> str:
         """Bring the index of the open tree up to date again, and show what it holds.
+
+        Return why the refresh did not end well, as the status line says it, or "".
 
         The index of a server is the server's to refresh, so on the
         server this reads its status again and changes nothing. A
@@ -1075,8 +1089,9 @@ class TreesView:
         runs = home.session.path in self._indexing or home.session.refreshing
         if not home.remote_on and runs:
             home.status.set_text(REFRESHING_NOW)
-            return
+            return REFRESHING_NOW
         self._asked += 1
+        why = ""
         if not home.remote_on:
             loop = asyncio.get_running_loop()
             session, path = home.session, home.session.path
@@ -1091,13 +1106,14 @@ class TreesView:
             except StoreBusy:
                 if not following.stopped:
                     self.refresh_behind(build=True)()
-                return
+                return why
             except NOT_OURS as exc:
                 chunks, why = None, str(exc)
             except Exception as exc:
                 if not following.stopped:
-                    home.status.set_text(f"Error building the index: {exc}")
-                return
+                    why = f"Error building the index: {exc}"
+                    home.status.set_text(why)
+                return why
             finally:
                 self._indexing.discard(path)
                 self._building.pop(path, None)
@@ -1105,17 +1121,18 @@ class TreesView:
                 ended.set()
             if following.stopped:
                 # The window left the tree as the refresh ended.
-                return
+                return why
             if chunks is None:
                 await self.daemon.ask()
                 await self.show_tree_status()
                 if session is home.session:
                     # Say it last. A search that began before can end in between.
                     home.status.set_text(why)
-                return
+                return why
             await self._show_indexed(path, chunks)
-            return
+            return why
         await self.show_tree_status()
+        return why
 
     async def _show_indexed(self, path: Path, chunks: int) -> None:
         """Show the open tree at *path* after a Refresh, which left *chunks* in it."""
@@ -1134,6 +1151,7 @@ class TreesView:
         """
         home, loop = self.home, asyncio.get_running_loop()
         reach = await home.indexer.submit(loop, home.session.reach)
+        home.show_missing(str(reach.missing) if reach.empty else "")
         left_out = await home.indexer.submit(loop, home.session.left_out)
         return joined(reach.gaps, left, left_out)
 

@@ -17,6 +17,8 @@ from ish.interfaces.vocabulary import (
     Index,
     Shared,
     copied,
+    copies_the_command,
+    counted,
     host_of,
     index_words,
     nothing_to_ask,
@@ -195,3 +197,22 @@ class TestTheEmptyQueryField:
         assert text == "Search, or narrow with"
         assert (filters.lang, filters.type) == (("cpp",), ("doc",))
         assert filters.under == "/src/"
+
+
+class TestACount:
+    @pytest.mark.parametrize(
+        ("count", "noun", "text"),
+        [
+            (0, "result", "0 results"),
+            (1, "result", "1 result"),
+            (28, "result", "28 results"),
+            (11543, "chunk", "11,543 chunks"),
+        ],
+    )
+    def test_it_has_a_noun(self, count: int, noun: str, text: str) -> None:
+        assert counted(count, noun) == text
+
+
+class TestTheCommandOfAText:
+    def test_the_words_name_the_key(self) -> None:
+        assert copies_the_command("ctrl+y") == "ctrl+y copies the command."

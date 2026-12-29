@@ -120,6 +120,26 @@ class TestSearch:
         reply = _tools().search({"query": "foo:1:2:"})
         assert reply.meta == {"results": []}
 
+    def test_the_reason_of_the_server_travels(self, server: Server) -> None:
+        server.lines = ""
+        nothing = {"text": "No results for walrus.", "step": ""}
+        server.beside = {"nothing": nothing, "typing": True}
+        reply = _tools().search({"query": "walrus type:"})
+        assert reply == "No results for 'walrus type:' on docs.example.invalid."
+        assert reply.meta == {"results": [], "nothing": nothing, "typing": True}
+
+    def test_a_half_typed_word_travels_beside_the_results(self, server: Server) -> None:
+        server.beside = {"results": (server.lines,), "typing": True}
+        reply = _tools().search({"query": "exposure type:"})
+        assert reply.meta["typing"] is True
+
+    def test_the_server_gets_the_space_that_ends_a_filter_word(
+        self, server: Server
+    ) -> None:
+        """The server cannot tell ``type:c`` from a word that ended without it."""
+        _tools().search({"query": "exposure type:c "})
+        assert server.searches[-1][0] == "exposure type:c "
+
     def test_the_meta_of_the_server_travels(self, server: Server) -> None:
         """An editor read the lines of a result, which name no last line."""
         entry = {"path": "exposure.md", "location": {"start": 1, "end": 3}}

@@ -1,7 +1,9 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { candidatesFor, Latest, Pause, type Searcher, searchSides } from "../src/find";
+import {
+  candidatesFor, halfTyped, Latest, Pause, type Searcher, searchSides, type SideResults, whyNothing,
+} from "../src/find";
 
 function side(lines: string[], note?: string): Searcher & { asked: string[] } {
   const asked: string[] = [];
@@ -77,4 +79,57 @@ test("a pause runs the last call alone, and a cancel runs none", (t) => {
   pause.cancel();
   t.mock.timers.tick(200);
   assert.deepEqual(ran, ["b"]);
+});
+
+/** The answer of one side that found nothing. */
+function empty(more: Partial<SideResults> = {}): SideResults {
+  return { onServer: false, results: [], ...more };
+}
+
+const REASON = { text: "No type has the name x.", step: "Press Tab after type: to see the names." };
+
+test("an empty list says the reason of the side, and once when both sides say the same", () => {
+  assert.deepEqual(whyNothing([empty({ nothing: REASON })], "a type:x"), [REASON]);
+  assert.deepEqual(whyNothing([empty({ nothing: REASON }), empty({ onServer: true, nothing: REASON })], "a"), [REASON]);
+});
+
+test("two reasons name their sides", () => {
+  const other = { text: "No results for a.", step: "" };
+  assert.deepEqual(whyNothing([empty({ nothing: other }), empty({ onServer: true, nothing: REASON })], "a"), [
+    { text: "This machine: No results for a.", step: "" },
+    { text: "The server: No type has the name x.", step: REASON.step },
+  ]);
+});
+
+test("a server that sends no reason leaves the client a text of its own", () => {
+  assert.deepEqual(whyNothing([empty()], "watchdog"), [{ text: "No results for watchdog.", step: "" }]);
+  // The reason of a newer side says more than the text of the client.
+  assert.deepEqual(whyNothing([empty(), empty({ onServer: true, nothing: REASON })], "watchdog"), [REASON]);
+});
+
+test("a list with a result, and a side that failed, are not empty", async () => {
+  const [full] = await searchSides({ local: side([LINE]) }, "q", "/tree", 7);
+  assert.deepEqual(whyNothing([full, empty({ onServer: true, nothing: REASON })], "q"), []);
+  assert.deepEqual(whyNothing([empty({ failed: "gone" }), empty({ onServer: true, nothing: REASON })], "q"), []);
+});
+
+test("a side passes on the reason and the half-typed word of its server", async () => {
+  const from: Searcher = {
+    ...side([]),
+    search: async () => ({ lines: [], nothing: REASON, typing: true }),
+  };
+  const [found] = await searchSides({ local: from }, "q", "/tree", 7);
+  assert.deepEqual([found.nothing, found.typing], [REASON, true]);
+});
+
+test("a half-typed word holds the list back, unless a side has results or failed", async () => {
+  const [full] = await searchSides({ local: side([LINE]) }, "q", "/tree", 7);
+  assert.equal(halfTyped([empty({ typing: true })]), true);
+  assert.equal(halfTyped([empty()]), false);
+  // The other side knows no name that starts so, and found nothing.
+  assert.equal(halfTyped([empty(), empty({ typing: true })]), true);
+  assert.equal(halfTyped([full, empty({ typing: true })]), false);
+  assert.equal(halfTyped([empty({ failed: "gone" }), empty({ typing: true })]), false);
+  // `type:` alone finds what the words before it find, in another order.
+  assert.equal(halfTyped([{ ...full, typing: true }]), true);
 });

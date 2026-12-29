@@ -42,6 +42,7 @@ from tests.unit.interfaces.tui.fakes import (
     _until,
     chunk,
     drawn_parts,
+    empty_text,
     row_text,
     status_text,
     two_files,
@@ -175,8 +176,9 @@ class TestStartup:
 
         async def body():
             async with app.run_test():
-                await _until(lambda: "No results" in preview_text(app))
-                assert "No results" in preview_text(app)
+                await _until(lambda: empty_text(app))
+                assert empty_text(app) == "The index holds no chunk yet."
+                assert preview_text(app) == ""
 
         run(body())
 
@@ -474,7 +476,7 @@ class TestKeyboardNavigation:
 
         async def body():
             async with app.run_test() as pilot:
-                await _until(lambda: "No results" in preview_text(app))
+                await _until(lambda: empty_text(app) == "The index holds no chunk yet.")
                 await pilot.press("down")
                 await pilot.pause()
 
@@ -499,7 +501,7 @@ class TestKeyboardNavigation:
 
         async def body():
             async with app.run_test():
-                await _until(lambda: "No results" in preview_text(app))
+                await _until(lambda: empty_text(app) == "The index holds no chunk yet.")
                 app._choose(None)
                 app._choose(99)
 
@@ -657,7 +659,7 @@ class TestInlineFilters:
 
         shown, counted = run(body())
         assert shown == ""
-        assert counted.isdigit()
+        assert counted == "2 chunks"
 
     def test_a_value_under_refuses_does_not_crash(self) -> None:
         """`under:a|b` is a value that `under` refuses."""
@@ -846,7 +848,7 @@ class TestListingIsCapped:
         async def body() -> None:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                assert count_of(app) == "25 of 500"
+                assert count_of(app) == "25 of 500 chunks"
 
         run(body())
 
@@ -856,7 +858,7 @@ class TestListingIsCapped:
         async def body() -> None:
             async with app.run_test() as pilot:
                 await _ready(app, pilot)
-                assert count_of(app) == "3"
+                assert count_of(app) == "3 chunks"
 
         run(body())
 
@@ -884,7 +886,7 @@ class TestListingIsCapped:
                 await pilot.press(*"lang:python")
                 await _idle(app)
                 assert "lang: python" in filters_shown(app)
-                assert count_of(app) == "25 of 500"
+                assert count_of(app) == "25 of 500 chunks"
 
         run(body())
 
@@ -2366,7 +2368,7 @@ class TestAResultLineAt80Columns:
                 await _until(lambda: app._scored)
                 return count_of(app)
 
-        assert re.fullmatch(r"1 · \d+ ms", run(body()))
+        assert re.fullmatch(r"1 result · \d+ ms", run(body()))
 
 
 class TestGroupedOrFlat:
@@ -3068,7 +3070,7 @@ class TestEnterOpensInThisTerminal:
 
         async def body():
             async with app.run_test() as pilot:
-                await _until(lambda: "No results" in preview_text(app))
+                await _until(lambda: empty_text(app) == "The index holds no chunk yet.")
                 await pilot.press("enter")
                 await pilot.pause()
                 assert app.is_running

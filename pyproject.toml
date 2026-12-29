@@ -170,6 +170,7 @@ select = [
   "B",      # Find common bugs with flake8-bugbear
   "C4",     # Improve list comprehensions with flake8-comprehensions
   "UP",     # Utilize pyupgrade for automatic syntax upgrades
+  "TC004",  # Find a name of a type-checking block that runs, which fails before Python 3.14
 ]
 
 [tool.ruff.format]
