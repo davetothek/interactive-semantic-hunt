@@ -420,7 +420,15 @@ class CliArgs:
         """
         words = list(sys.argv[1:] if argv is None else argv)
         command = words[0] if words and words[0] in COMMANDS else ""
-        args = build_parser(command).parse_args(words[1:] if command else words)
+        given = words[1:] if command else words
+        parser = build_parser(command)
+        # argparse of Python 3.12.3 gives the path no value when an option stands
+        # before it. The intermixed form reads that line, and reads the words
+        # after `--` as options there.
+        if "--" in given:
+            args = parser.parse_args(given)
+        else:
+            args = parser.parse_intermixed_args(given)
 
         # Positional resolution: `ish src/` binds "src/" to `query`, so move
         # a value to `path` when it is written as a path and exists on disk.

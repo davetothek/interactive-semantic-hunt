@@ -292,3 +292,27 @@ class TestVersionNamesAnUpdate:
             CliArgs.from_args(["--version"])
         assert stopped.value.code == 0
         assert len(capsys.readouterr().out.splitlines()) == 1
+
+
+class TestAPathAfterAnOption:
+    """argparse of Python 3.12.3 gives the path no value when an option is before it."""
+
+    @pytest.mark.parametrize(
+        ("line", "query", "limit"),
+        [
+            (["reset", "-i", "src"], "reset", None),
+            (["reset", "--limit", "5", "src"], "reset", 5),
+            (["--limit", "5", "reset", "src"], "reset", 5),
+            (["ask", "reset", "--brief", "src"], "reset", None),
+            (["", "-i", "src"], "", None),
+        ],
+    )
+    def test_the_line_keeps_its_path(self, line, query, limit) -> None:
+        args = CliArgs.from_args(line)
+        assert (args.query, args.path) == (query, Path("src").resolve())
+        assert args.overrides["limit"] == limit
+
+    def test_the_words_after_two_dashes_are_no_option(self) -> None:
+        args = CliArgs.from_args(["--limit", "5", "--", "--brief", "src"])
+        assert (args.query, args.path) == ("--brief", Path("src").resolve())
+        assert args.brief is False

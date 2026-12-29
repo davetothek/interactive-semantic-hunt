@@ -21,6 +21,7 @@ from ish.interfaces.copies import Opening
 from ish.interfaces.places import short_path as short_path
 from ish.interfaces.python.session import Session
 from ish.interfaces.worker import DaemonWorker
+from ish.settings import Settings
 
 # Settings opens from the gear, and Setup from Settings or at the first
 # start. Neither is a place of the rail.
@@ -57,7 +58,6 @@ if TYPE_CHECKING:
     from ish.interfaces.places import Place
     from ish.interfaces.python.api import Ish
     from ish.interfaces.python.remote import RemoteIsh
-    from ish.settings import Settings
 
 
 class View(Protocol):
