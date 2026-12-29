@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from ish.application.filters import Filters
 from ish.application.ports.chat_store import StoredChat
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -35,6 +36,7 @@ from tests.integration.cli.test_cli_picker import (
 __all__ = ["trees", "windows"]
 
 RESET = Chunk(Path("a.md"), "", "section", "markdown", "Reset", 1, 3)
+STORED = StoredChat("a", "app", 1.0, 1.0)
 FOUND = Listed((Match(RESET, 0.9),), 0, "1 · 8 ms", "")
 
 
@@ -123,20 +125,40 @@ class TestTheWayBack:
 
         def talks(window: Any) -> ToSearch:
             kept.append(window.places.kept)
-            window.places.keep(Kept(model="fast"))
+            window.places.keep(Kept(STORED, model="fast"))
             return ToSearch(Carried(text="half a que", large=True))
 
         first = asks("one", Carried(options=(("tui_keymap", "vim"),)))
         windows.acts = [first, asks("two"), ends]
         chats.acts = [talks, talks]
         assert main(["", str(trees / "app"), "-i"]) == 0
-        assert kept == [Kept(), Kept()]
+        # The model and the filters of the last chat steer the next one too.
+        assert kept == [Kept(), Kept(model="fast")]
         assert [window.given["question"] for window in chats.shown] == ["one", "two"]
         # The first chat gets no words of the picker, and the options of F2.
         assert chats.shown[0].given["carried"].text == ""
         assert chats.shown[0].given["carried"].options == (("tui_keymap", "vim"),)
         assert chats.shown[1].given["carried"].text == "half a que"
         assert chats.shown[1].given["carried"].large
+
+    def test_no_question_goes_back_to_the_chat(
+        self, trees: Path, windows, chats
+    ) -> None:
+        """The picker gives an empty question, and the chat gets no question."""
+        kept: list[Kept] = []
+        left = Kept(STORED, Filters(type=("doc",)), "fast")
+
+        def talks(window: Any) -> ToSearch:
+            kept.append(window.places.kept)
+            window.places.keep(left)
+            return ToSearch(Carried(text="my draft"))
+
+        windows.acts = [asks(""), ends]
+        chats.acts = [talks, talks]
+        assert main(["chat", str(trees / "app")]) == 0
+        assert kept == [Kept(), left]
+        assert [window.given["question"] for window in chats.shown] == ["", ""]
+        assert chats.shown[1].given["carried"].text == "my draft"
 
     def test_ish_chat_opens_the_search_of_its_tree(
         self, trees: Path, windows, chats

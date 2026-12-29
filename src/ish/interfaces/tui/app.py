@@ -93,6 +93,8 @@ from ish.interfaces.tui.rows import (
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
+    BACK_TO_CHAT_HELP,
+    CHAT_BAR,
     SEARCH_PLACEHOLDER,
     HelpGroup,
     Index,
@@ -147,6 +149,8 @@ class PickList(ResultList):
 @dataclass(frozen=True, slots=True)
 class AskThis:
     """The result of a picker that ends to ask: the query of the search.
+
+    An empty query goes back to the chat that the person left.
 
     *carried* is for the picker that the person comes back to, and *workers*
     are the workers of the one that ends.
@@ -600,6 +604,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         shared = shared_hints(
             self.shared_keys(normal=self.modes.normal), self.SHARED_ACTIONS
         )
+        if self._goes_back():
+            asks = self.SHARED_ACTIONS[Shared.ASK]
+            shared = [
+                hint._replace(does=CHAT_BAR) if hint.action == asks else hint
+                for hint in shared
+            ]
         if self.places is not None:
             shared.append(Hint("^r", "tree", "places"))
         # The shared keys come first, then the keys of the screen, the most
@@ -628,6 +638,24 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             ]
             back = 1
         self.key_bar(keys, front=len(shared), back=back)
+
+    def _left_a_chat(self) -> bool:
+        """Return True once the person left a chat of the place that shows."""
+        return self.places is not None and self.places.kept.left
+
+    def _goes_back(self) -> bool:
+        """Return True while the key that asks goes back to the chat the person left.
+
+        A query with no words asks nothing, so the key costs no answer then.
+        """
+        return self._left_a_chat() and not asks_about(self.query_one(Input).value)
+
+    def key_help(self) -> dict[HelpGroup, list[tuple[str, str]]]:
+        """Return each key for F1, with the way back to a chat that the person left."""
+        shown = super().key_help()
+        if self._left_a_chat():
+            shown[HelpGroup.QUERY].append((ASK_KEYS_TERMINAL, BACK_TO_CHAT_HELP))
+        return shown
 
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
         """Return the key of each shared action the picker answers."""
@@ -1046,6 +1074,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     async def on_input_changed(self, event: Input.Changed) -> None:
         """Triggered when the user types in the search bar."""
+        if self._left_a_chat():
+            self.show_keys()
         again, self._shown_again = self._shown_again, False
         if again and event.value == self._answered:
             return
@@ -1233,11 +1263,14 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     def action_ask(self) -> None:
         """End the picker to ask about the query, when a chat can answer it.
 
-        Say why instead, and stay, for an empty query, an output that is
+        With no words in the query, go back to the chat that the person left. The
+        question is then empty. Say why instead, and stay, for an empty query, an output that is
         no terminal, or a language model that is not set.
         """
         query = self.query_one(Input).value.strip()
-        if not asks_about(query):
+        if self._goes_back():
+            query = ""
+        elif not asks_about(query):
             self.notify(nothing_to_ask(ASK_KEYS_TERMINAL))
             return
         if not self._asks:

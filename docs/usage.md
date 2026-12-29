@@ -715,9 +715,15 @@ chat of `ish chat` or `ish remote chat` opens the search with an empty
 query. The index stays open and refreshes once, for both windows. The theme
 and each option that you change with F2 go along.
 
-A question from the search is a new subject, so `ctrl+l` starts a new chat.
-The chat before it is in the kept chats. `ctrl+l` in the chat lists them,
-and Enter goes on with one. A question that you wrote and did not send is in
+With no words in the query, `ctrl+l` or `alt+enter` goes back to the chat
+that you left, with its replies and its draft. It asks no model. The key bar
+of the search says `^l chat` then.
+
+A question from the search is a new subject, so with words in the query
+`ctrl+l` starts a new chat. The new chat keeps the model and the filters of
+the last one, as `/new` does. A pin does not come back. The chat before it is
+in the kept chats. `ctrl+l` in the chat lists them, and Enter goes on with
+one. A question that you wrote and did not send is in
 the field of the next chat. A command, and a question under `/edit`, stay
 behind.
 

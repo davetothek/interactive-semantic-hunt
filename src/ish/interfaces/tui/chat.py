@@ -1797,7 +1797,12 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         return False
 
     def _to_search(self) -> None:
-        """End the window for the picker. A draft goes to the next chat."""
+        """End the window for the picker, which can go back to this chat.
+
+        A draft goes to the next chat.
+        """
+        assert self.places is not None
+        self.places.keep(self.kept())
         self.exit(ToSearch(self.state(), self.readers()))
 
     def stays(self) -> str:

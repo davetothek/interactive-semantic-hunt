@@ -46,14 +46,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   shows its query, its list, and the marked result again at once, and refreshes nothing
   twice. A chat of `ish chat` or `ish remote chat` opens the search of its tree or its
   server. While an answer runs, the first press says so, and a second one stops it.
-  A held key or a double click stops nothing.
+  A held key or a double click stops nothing. `ctrl+l` in the search goes back to that
+  chat while the query has no words, with its replies and its draft.
 - Enter on the list of sources in the chat of the terminal opens the marked source. The
   key bar says `↵ open` while the list has the focus.
 
 ### Changed
 
 - A question from the picker always starts a new chat, also after you come back from one.
-  The chat before it is in the kept chats. In 80 columns, the key bar of the chat leaves
+  The chat before it is in the kept chats, and the new one keeps its model and its
+  filters. In 80 columns, the key bar of the chat leaves
   out `↵ ask`, which the box of the question shows too.
 - In the window, each copy says what it copied, such as `Copied chat.py:303`, for 2
   seconds. An arrow key in the list of results moves the mark and no longer scrolls the

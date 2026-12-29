@@ -942,8 +942,11 @@ class Framed[R](App[R]):
         go()
 
     def kept(self) -> Kept:
-        """Return what the program keeps for this place while another one shows."""
-        return Kept()
+        """Return what the program keeps for this place while another one shows.
+
+        A window with no chat keeps the chat that ran here before.
+        """
+        return Kept() if self.places is None else self.places.kept
 
     def carry(self, opened: Opened) -> Carried:
         """Return what the next window gets from this one. *opened* is its place."""

@@ -717,6 +717,11 @@ class Kept:
     filters: Filters | None = None
     model: str = ""
 
+    @property
+    def left(self) -> bool:
+        """Return True once the person left a chat of the place."""
+        return self.filters is not None
+
 
 @dataclass(frozen=True)
 class Listed:

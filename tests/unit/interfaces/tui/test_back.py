@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from textual.widgets import Static
 
+from ish.application.filters import Filters
 from ish.interfaces import chat_log, refresher
 from ish.interfaces.places import ONE_PLACE, Kept, ToSearch
 from ish.interfaces.tui.chat import (
@@ -276,6 +277,39 @@ class TestAnAnswerThatRuns:
 
         assert chat_of(machine, act, clock=lambda: 0.0) is None
         tree.answer.set()
+
+
+class TestTheWayBackToTheChat:
+    """The place keeps the chat, so the search can go back to it."""
+
+    def test_it_shows_its_turns_and_its_draft_and_asks_no_model(self, tmp_path) -> None:
+        machine = Machine(tmp_path)
+        tree = machine.trees["app"]
+
+        async def leaves(app: Any, pilot: Any) -> None:
+            await ask(app, pilot, "why", 1)
+            app.conversation.steer("/model", "haiku")
+            app.conversation.steer("/type", "doc")
+            field(app).value = "my draft"
+            await pilot.press(SEARCH_KEY)
+
+        value = chat_of(machine, leaves)
+        kept = machine.places.kept
+        assert kept.left
+        assert kept.chat is not None
+        assert [turn.question for turn in kept.chat.turns] == ["why"]
+        assert (kept.filters, kept.model) == (Filters(type=("doc",)), "haiku")
+        asked = len(tree.asked)
+
+        async def back(app: Any, pilot: Any) -> None:
+            await _until(lambda: len(replies(app)) == 1)
+            assert field(app).value == "my draft"
+            assert app.conversation.chat.filters == Filters(type=("doc",))
+            assert app.conversation.chat.model == "haiku"
+            app.exit()
+
+        chat_of(machine, back, carried=value.carried)
+        assert len(tree.asked) == asked
 
 
 class TestAChatThatNobodyKeeps:

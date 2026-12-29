@@ -742,14 +742,15 @@ class Turns:
     def _ask(self, question: str = "", *, go_on: bool = False) -> int | None:
         """Run the chat on the place that shows, and ask *question* when it opens.
 
-        A question of the picker is a new subject, so it starts a new chat. The
-        chat before stays among the kept ones. Return None when the person goes
+        A question of the picker is a new subject, so it starts a new chat, under
+        the model and the filters of the last one. That one stays among the kept
+        chats. With no question, go on with the last one. Return None when the person goes
         back to the search, and else the exit code: 1 for a tree with no index,
         and 3 when only the sources beside such a tree answer.
         """
         from ish.interfaces.cli import chat
         from ish.interfaces.cli.opening import turn_to_chat
-        from ish.interfaces.places import Kept, Refresh, ToSearch
+        from ish.interfaces.places import Refresh, ToSearch
 
         now = self.places.shown
         here = now.place.host is None
@@ -763,7 +764,7 @@ class Turns:
                 now.refresh = Refresh(now.session)
         turn_to_chat(now)
         if question:
-            self.places.keep(Kept())
+            self.places.keep(replace(self.places.kept, chat=None))
         # The options that F2 changed in the picker hold in the chat too.
         options = self._search.options
         carried = replace(self._chat, theme=self._theme, options=options)

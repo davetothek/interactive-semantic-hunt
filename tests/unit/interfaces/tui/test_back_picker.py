@@ -9,15 +9,18 @@ from typing import Any
 import pytest
 from textual.widgets import Static
 
+from ish.application.filters import Filters
+from ish.application.ports.chat_store import StoredChat
 from ish.domain.match import Match
 from ish.interfaces import refresher
-from ish.interfaces.places import NOTHING, Carried, Listed
+from ish.interfaces.places import NOTHING, Carried, Kept, Listed, Switch
 from ish.interfaces.tui import app as picker_module
 from ish.interfaces.tui.app import AskThis, IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import ResultList
 from tests.unit.interfaces.tui.fakes import _ready, _until
-from tests.unit.interfaces.tui.test_switch import Machine, driven, field, over
+from tests.unit.interfaces.tui.test_keys import keys_text
+from tests.unit.interfaces.tui.test_switch import Machine, driven, field, over, told
 from tests.unit.interfaces.tui.test_switch_picker import Pickers, Tree, names
 
 
@@ -185,6 +188,86 @@ class TestThePickerThatComesBack:
         tree.answer.set()
         assert value == AskThis("reset now")
         assert value.carried.found is None
+
+
+LEFT = Kept(StoredChat("a", "app", 1.0, 1.0), Filters(), "haiku")
+BACK = "go back to the chat that you left, from a query with no words"
+
+
+class TestTheWayBackToTheChat:
+    """A query with no words goes back to the chat that the person left."""
+
+    @pytest.mark.parametrize("key", ["ctrl+l", "alt+enter"])
+    @pytest.mark.parametrize("query", ["", "type:doc "])
+    def test_the_key_goes_back(self, tmp_path, key: str, query: str) -> None:
+        machine = Pickers(tmp_path)
+        machine.places.keep(LEFT)
+
+        async def act(app: Any, pilot: Any) -> None:
+            field(app).value = query
+            await pilot.press(key)
+
+        value = picker_of(machine, act)
+        assert value == AskThis("")
+        assert value.carried.text == query
+
+    def test_words_ask_a_new_question(self, tmp_path) -> None:
+        machine = Pickers(tmp_path)
+        machine.places.keep(LEFT)
+
+        async def act(app: Any, pilot: Any) -> None:
+            field(app).value = "reset"
+            await pilot.press("ctrl+l")
+
+        assert picker_of(machine, act) == AskThis("reset")
+
+    def test_the_bar_and_f1_say_so_after_a_chat_alone(self, tmp_path) -> None:
+        machine = Pickers(tmp_path)
+        bars: list[tuple[bool, bool]] = []
+
+        def look(app: Any) -> None:
+            bar = keys_text(app).split("  ")
+            bars.append(("^l chat" in bar, "^l ask" in bar))
+
+        async def act(app: Any, pilot: Any) -> None:
+            look(app)
+            for text in ("reset", "type:doc", ""):
+                field(app).value = text
+                await pilot.pause()
+                look(app)
+            shown = [does for part in app.key_help().values() for _key, does in part]
+            assert (BACK in shown) is machine.places.kept.left
+            app.exit()
+
+        picker_of(machine, act)
+        assert bars == [(False, True)] * 4
+        bars.clear()
+        machine.places.keep(LEFT)
+        picker_of(machine, act)
+        assert bars == [(True, False), (False, True), (True, False), (True, False)]
+
+    def test_a_picker_that_leaves_the_place_keeps_its_chat(self, tmp_path) -> None:
+        machine = Pickers(tmp_path)
+        machine.places.keep(LEFT)
+        first = machine.places.shown
+
+        async def act(app: Any, pilot: Any) -> None:
+            app.go(machine.path("docs"))
+
+        value = picker_of(machine, act)
+        assert isinstance(value, Switch)
+        assert machine.places.shown is first
+        assert machine.places.kept == LEFT
+
+    def test_with_no_chat_the_key_asks_for_words(self, tmp_path) -> None:
+        async def act(app: Any, pilot: Any) -> None:
+            await pilot.press("ctrl+l")
+            assert told(app) == [
+                "Add words to the query first. ctrl+l, alt+enter asks about them."
+            ]
+            app.exit()
+
+        assert picker_of(Pickers(tmp_path), act) is None
 
 
 class TestWhatF2Changes:
