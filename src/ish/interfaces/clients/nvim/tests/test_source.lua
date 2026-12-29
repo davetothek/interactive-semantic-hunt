@@ -9,7 +9,7 @@
 -- exits with an error when one fails.
 
 local here = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
-for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_commands' }) do
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_look', 'ish_commands' }) do
   package.preload['utils.' .. name] = function()
     return dofile(here .. '/' .. name .. '.lua')
   end
@@ -22,6 +22,37 @@ local function check(name, got, want)
     failures = failures + 1
     print('FAIL ' .. name .. ': got ' .. vim.inspect(got) .. ', want ' .. vim.inspect(want))
   end
+end
+
+-- The Python source holds the values that every front end of ish shares. The
+-- checks read them there, so a copy in the client cannot drift. `python` is
+-- global, because a Lua chunk takes at most 200 local names.
+python = {}
+
+-- Return the text of the block that starts with *head*, up to *close*.
+function python.block(file, head, close)
+  local source = '\n' .. table.concat(vim.fn.readfile(vim.fn.fnamemodify(here, ':h:h') .. '/' .. file), '\n')
+  local _, from = source:find('\n' .. head, 1, true)
+  assert(from, head .. ' is not in ' .. file)
+  return source:sub(from + 1, source:find('\n' .. close, from, true))
+end
+
+-- Return the `"key": "value"` pairs of the dict *name*.
+function python.dict(file, name)
+  local found = {}
+  for key, value in python.block(file, name .. ' = {', '}'):gmatch('"([%w_]+)": "([^"]+)"') do
+    found[key] = value
+  end
+  return found
+end
+
+-- Return the colors of the palette *name* by role.
+function python.palette(name)
+  local found = {}
+  for role, color in python.block('palettes.py', name .. ' = Palette(', ')'):gmatch('([%w_]+)="(#%x+)"') do
+    found[role] = color
+  end
+  return found
 end
 
 local server = require('utils.ish_server')
@@ -489,10 +520,21 @@ ish._internal.new_list('/tree')
 local laid = row('src/app.py:12:1:[0.71] function  parse_config', lines_entry('src/app.py', 12, 27))
 local shown = field(laid, 1)
 local at = {
-  shown:find('fn', 1, true), shown:find('src/app.py', 1, true), shown:find('parse_config', 1, true),
-  shown:find('12-27', 1, true), shown:find('━', 1, true),
+  shown:find('fn', 1, true), shown:find('parse_config', 1, true), shown:find('src/app.py:12 ', 1, true), shown:find('━', 1, true),
 }
-check('a row shows kind, path, name, lines, and score in that order', at[1] < at[2] and at[2] < at[3] and at[3] < at[4] and at[4] < at[5], true)
+check('a row shows kind, name, path:line, and score in that order', { at[1], at[1] < at[2], at[2] < at[3], at[3] < at[4] }, { 1, true, true, true })
+check('a row is laid out as the picker of the terminal does', shown, 'fn  parse_config  src/app.py:12' .. (' '):rep(14) .. '━━━━━')
+check('a row shows no other number', { shown:find('27', 1, true), shown:find('0.7', 1, true) }, {})
+do
+  local tags = python.dict('results.py', 'TEXT_TAGS')
+  check('the test reads the tags of the picker', { tags['function'], tags.section }, { 'fn', 'sec' })
+  check('a row has the tag that the picker of the terminal gives its kind', ish._internal.tags, tags)
+  check('any other kind keeps its first three letters', field(row('a.py:1:1:[0.5] widget  W'), 1):sub(1, 5), 'wid W')
+  local score = function(value) return vim.fn.strchars((field(row(('a.py:1:1:[%s] function  f'):format(value), nil, {
+    dim = function() return '' end, kind = function() return '' end, path = function() return '' end,
+  }), 1):gsub('[^━]', ''))) end
+  check('the bar is filled in the share of the score', { score('0.0'), score('0.45'), score('0.71'), score('1.0') }, { 0, 2, 4, 5 })
+end
 check('a row holds the number of its place after one tab', { #vim.split(laid, SEP, { plain = true }), field(laid, 2):match('^%d+%-%d+$') ~= nil }, { 2, true })
 check('a row knows its place', {
   place_of(laid).path, place_of(laid).line, place_of(laid).first, place_of(laid).last, place_of(laid).text, place_of(laid).abs,
@@ -534,13 +576,51 @@ do
     end
     check(('a list of %d cells shows each name whole'):format(width), whole, { true, true, true })
   end
-  check('a narrow list drops the score and the lines', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
+  check('a narrow list drops the score', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
   check('a wide list shows the score', rows_at(70, lines, far)[1]:find('━', 1, true) ~= nil, true)
-  check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/file_name.py ', 1, true) ~= nil, true)
+  do
+    -- The list of 140 columns has a window of 55 cells.
+    local rows = rows_at(55, {
+      'guide/ops.md:12:1:[0.52] [server] section  Operations > Restart the service',
+      'src/app.py:2:1:[0.90] function  refresh',
+    }, { true })
+    check('a list of 55 cells with a server row shows the score, and the name gives up the cells', {
+      rows[1]:find('━', 1, true) ~= nil, rows[2]:find('━', 1, true) ~= nil, rows[1]:find('server', 1, true) ~= nil,
+      rows[1]:find('Operations > Res', 1, true) ~= nil, rows[1]:find('…', 1, true) ~= nil,
+      vim.fn.strdisplaywidth(rows[1]) <= 51,
+    }, { true, true, true, true, true, true })
+    rows = rows_at(55, {
+      'guide/ops.md:12:1:[0.52] [server] section  Operations > Restart the service',
+      'src/interfaces/refresher.py:20:1:[0.66] class  Refresher',
+    }, { true })
+    check('the name gives up cells until each file keeps its line', {
+      rows[1]:find('ops.md:12', 1, true) ~= nil, rows[2]:find('refresher.py:20', 1, true) ~= nil, rows[2]:find('━', 1, true) ~= nil,
+    }, { true, true, true })
+  end
+  check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/the/tree/file_name.py:1 ', 1, true) ~= nil, true)
   local long = { 'src/app.py:2:1:[0.90] function  ' .. string.rep('n', 200), 'b.py:2:1:[0.90] function  f' }
   local rows = rows_at(50, long, {})
   check('a long name leaves the end of the path', { rows[1]:find('app.py', 1, true) ~= nil, vim.fn.strdisplaywidth(rows[1]) <= 46 }, { true, true })
-  check('the names of a list start in one column', vim.fn.strdisplaywidth(rows[1]:match('^(.-)nnn')), vim.fn.strdisplaywidth(rows[2]:match('^(.-)f *$')))
+  check('the names of a list start in one column', { rows[1]:match('^(.-)nnn'), rows[2]:match('^(.-)f  ') }, { 'fn  ', 'fn  ' })
+  check('the places of a list start in one column', vim.fn.strdisplaywidth(rows[1]:match('^(.-)src/app.py:2')), vim.fn.strdisplaywidth(rows[2]:match('^(.-)b.py:2')))
+  local screen = vim.o.columns
+  vim.o.columns = 200
+  for _, width in ipairs({ 50, 60, 80, 120 }) do
+    local text = rows_at(width, long, {})[1]
+    check(('a name takes at most two fifths of a list of %d cells'):format(width), {
+      vim.fn.strdisplaywidth(text:match('(n+…)')) <= math.max(20, (width - 4) * 2 / 5), text:find('src/app.py:2 ', 1, true) ~= nil,
+      vim.fn.strdisplaywidth(text),
+    }, { true, true, width - 4 })
+  end
+  vim.o.columns = screen
+  local wide = rows_at(50, { ('src/app.py:2:1:[0.90] function  %s'):format(('日'):rep(60)) }, {})[1]
+  check('a name of wide characters keeps the columns', { wide:match('^fn  (.-…)'), vim.fn.strdisplaywidth(wide) }, { ('日'):rep(9) .. '…', 46 })
+  local placed = ish._internal.placed
+  check('a place is cut at a folder, and then loses its folders before its line', {
+    placed('src/deep/er/mod.py', 7, 20), placed('src/deep/er/mod.py', 7, 19), placed('src/deep/er/mod.py', 7, 13),
+    placed('src/deep/er/mod.py', 7, 9), placed('src/deep/er/mod.py', 7, 7), placed('src/deep/er/mod.py', 7, 5),
+  }, { 'src/deep/er/mod.py:7', '…/deep/er/mod.py:7', '…/er/mod.py:7', 'mod.py:7', 'mod.py', '…d.py' })
+  check('a wide character counts as two cells in a place', placed('日本/日本.py', 1, 10), '日本.py:1')
   package.loaded['fzf-lua'] = saved_fzf
 end
 local started_at = vim.uv.hrtime()
@@ -551,7 +631,7 @@ check('lines that are no lines are not used', { odd_lines.first, odd_lines.last 
 local huge_end = place_of(row('a.py:3:1:[0.5] function  f', lines_entry('a.py', 3, 1e15)))
 check('an end past any file is bounded, and the mark cuts it', { huge_end.first, huge_end.last }, { 3, 2147483647 })
 check('a row of this machine has no word server', field(row('t.py:2:1:[0.90] function  there'), 1):find('server', 1, true), nil)
-local painted = row('t.py:2:1:[0.90] [server] function  there', nil, {
+local painted = row('t.py:2:1:[0.71] [server] function  there', nil, {
   kind = function(t) return '<k>' .. t .. '</k>' end,
   dim = function(t) return '<d>' .. t .. '</d>' end,
   score = function(t) return '<s>' .. t .. '</s>' end,
@@ -559,8 +639,8 @@ local painted = row('t.py:2:1:[0.90] [server] function  there', nil, {
   server = function(t) return '<v>' .. t .. '</v>' end,
 })
 check('each part has its own paint', {
-  painted:find('<k>fn ', 1, true) ~= nil, painted:find('<d>2 ', 1, true) ~= nil,
-  painted:find('<s>━━━━', 1, true) ~= nil, painted:find('<p>t.py', 1, true) ~= nil,
+  painted:find('<k>fn ', 1, true) ~= nil, painted:find('<d>━</d>', 1, true) ~= nil,
+  painted:find('<s>━━━━', 1, true) ~= nil, painted:find('<p>t.py:2', 1, true) ~= nil,
   painted:find('<v>server', 1, true) ~= nil,
 }, { true, true, true, true, true })
 check('a line with no place is no row', row('No results for x'), nil)
@@ -617,16 +697,102 @@ ish._internal.new_list('/tree')
 local entry_path, entry_line, entry_column = ish._internal.parse_result('C:\\a b.py:3:2:x').path, ish._internal.parse_result('C:\\a b.py:3:2:x').line, ish._internal.parse_result('C:\\a b.py:3:2:x').column
 check('the place of a drive-letter result', { entry_path, entry_line, entry_column }, { 'C:\\a b.py', 3, 2 })
 check('a note has no place', ish._internal.parse_result('No results'), nil)
-check('the header names this machine and the keys', ish._internal.header_of({ use_local = true }),
-  'ish: this machine | ctrl-y copy place | alt-enter ask')
-check('the header names the server', ish._internal.header_of({ use_remote = true }),
-  'ish: server | ctrl-y copy place | alt-enter ask')
-check('the header names both', ish._internal.header_of({ use_local = true, use_remote = true }),
-  'ish: this machine + server | ctrl-y copy place | alt-enter ask')
-check('the header colors the side', ish._internal.header_of({ use_remote = true }, { server = function(t) return '<' .. t .. '>' end }),
-  'ish: <server> | ctrl-y copy place | alt-enter ask')
+do
+  local header_of = ish._internal.header_of
+  local bar = '↵ open  ^y copy  ^l ask  tab complete  f1 keys'
+  local near, far, both = { use_local = true }, { use_remote = true }, { use_local = true, use_remote = true }
+  check('the header names this machine and the keys', header_of(near), 'this machine\n' .. bar)
+  check('the header names the server', header_of(far), 'server\n' .. bar)
+  check('the header names both', header_of(both), 'this machine + server\n' .. bar)
+  check('the header colors the side', header_of(far, { server = function(t) return '<' .. t .. '>' end }), '<server>\n' .. bar)
+  local paint = {}
+  for _, part in ipairs({ 'local_', 'server', 'quiet', 'key', 'good', 'warn' }) do
+    paint[part] = function(text) return '<' .. part:sub(1, 1) .. '>' .. text .. '</>' end
+  end
+  check('each part of the header has its color', header_of(near, paint, { current = true, chunks = 7 }),
+    '<g>up to date</><q> · </><q>7 chunks</><q> · </><l>this machine</>\n'
+    .. '<k>↵</><q> open</>  <k>^y</><q> copy</>  <k>^l</><q> ask</>  <k>tab</><q> complete</>  <k>f1</><q> keys</>')
+  check('both sides have a color each', vim.split(header_of(both, paint), '\n')[1], '<l>this machine</><q> + </><s>server</>')
+  check('a refresh is a warning', vim.split(header_of(near, paint, { refreshing = 'x' }), '\n')[1], '<w>refreshing</><q> · </><l>this machine</>')
+  local function state_line(choice, state, width) return vim.split(header_of(choice, nil, state, width), '\n')[1] end
+  check('the header says the state and the count', {
+    state_line(near, { current = true, chunks = 1234 }), state_line(near, { refreshing = 'Reading 3 of 9 files', chunks = 1234567 }),
+    state_line(near, { chunks = 1 }), state_line(near, { missing = true, chunks = 0 }), state_line(far, { current = true, chunks = 999 }),
+  }, {
+    'up to date · 1,234 chunks · this machine', 'refreshing · 1,234,567 chunks · this machine',
+    '1 chunk · this machine', 'no index · this machine', 'up to date · 999 chunks · server',
+  })
+  check('the header leaves out what nobody knows', { state_line(near, {}), state_line(far, {}) }, { 'this machine', 'server' })
+  check('a list of both sides gives no count of one side', state_line(both, { current = true, chunks = 5 }), 'this machine + server')
+  check('a narrow header drops the count, then the state', {
+    state_line(near, { current = true, chunks = 1234 }, 40), state_line(near, { current = true, chunks = 1234 }, 39),
+    state_line(near, { current = true, chunks = 1234 }, 25), state_line(near, { current = true, chunks = 1234 }, 24),
+  }, { 'up to date · 1,234 chunks · this machine', 'up to date · this machine', 'up to date · this machine', 'this machine' })
+  local function bar_of(width, taken) return vim.split(header_of(near, nil, nil, width, taken), '\n')[2] end
+  check('a narrow bar drops whole entries, and never the key of the keys', { bar_of(46), bar_of(45), bar_of(32), bar_of(31), bar_of(24), bar_of(15), bar_of(3) }, {
+    bar, '↵ open  ^y copy  ^l ask  f1 keys', '↵ open  ^y copy  ^l ask  f1 keys', '↵ open  ^y copy  f1 keys', '↵ open  ^y copy  f1 keys', '↵ open  f1 keys', 'f1 keys',
+  })
+  check('the bar names only the keys that ish has', {
+    bar_of(nil, { ['ctrl-l'] = true }), bar_of(nil, { ['ctrl-l'] = true, ['alt-enter'] = true, tab = true, f1 = true, ['ctrl-y'] = true }),
+  }, { '↵ open  ^y copy  alt+↵ ask  tab complete  f1 keys', '↵ open' })
+
+  -- The words are those of the vocabulary that every front end reads.
+  local states = python.block('vocabulary.py', 'class Index(StrEnum):', 'class ')
+  local function word(name) return states:match('\n    ' .. name .. ' = "([^"]+)"') end
+  check('the states are those of the vocabulary', { state_line(near, { current = true }), state_line(near, { refreshing = 'x' }), state_line(near, { missing = true }) },
+    { word('UP_TO_DATE') .. ' · this machine', word('REFRESHING') .. ' · this machine', word('NO_INDEX') .. ' · this machine' })
+  check('the sides are those of the vocabulary', { state_line(near), state_line(far) },
+    { python.block('vocabulary.py', 'THIS_MACHINE = "', ''):match('^(.-)"'), python.block('vocabulary.py', 'A_SERVER = "', ''):match('^(.-)"') })
+  local labels, helps, order = {}, {}, {}
+  for name in python.block('vocabulary.py', 'class Shared(StrEnum):', '#'):gmatch('\n    (%u+) = "') do table.insert(order, name) end
+  for name, text in python.block('vocabulary.py', 'BAR_LABELS = {', '}'):gmatch('Shared%.(%u+): "([^"]+)"') do labels[name] = text end
+  for name, text in python.block('vocabulary.py', 'HELP_LABELS = {', '}'):gmatch('Shared%.(%u+): "([^"]+)"') do helps[name] = text end
+  check('the test reads the shared actions', order, { 'OPEN', 'COPY', 'ASK', 'COMPLETE', 'KEYS' })
+  check('the bar has the labels of the vocabulary, in its order',
+    vim.tbl_map(function(entry) return entry:match(' (%l+)$') end, vim.split(bar_of(), '  ', { plain = true })),
+    vim.tbl_map(function(name) return labels[name] end, order))
+  local said = {}
+  for _, group in ipairs(require('utils.ish_look').groups({}, {})) do
+    for _, keys in ipairs(group[2]) do said[keys[2]] = keys[1] end
+  end
+  check('the list of keys has the sentences of the vocabulary', vim.tbl_map(function(name) return said[helps[name]] end, order),
+    { 'enter', 'ctrl+y', 'ctrl+l, alt+enter', 'tab', 'f1' })
+end
+-- What `server.status` reads from the reply of index_status.
+do
+  local function status_of(...)
+    local made, reply, restore = fake_server()
+    local got
+    made.status('/tree', function(state) got = state end)
+    reply({ content = { { type = 'text', text = table.concat({ 'Index for /tree', ... }, '\n  ') } } })
+    restore()
+    return got
+  end
+  check('a check of some seconds ago is up to date', status_of('refreshing: no', 'checked  : 40 s ago', 'chunks   : 12'), { chunks = 12, current = true })
+  check('an older check says nothing of the state', {
+    status_of('refreshing: no', 'checked  : 3 min ago', 'chunks   : 12'), status_of('refreshing: no', 'checked  : 2 h ago', 'chunks   : 12'),
+    status_of('refreshing: no', 'checked  : not on record', 'chunks   : 12'), status_of('refreshing: no', 'chunks   : 12'),
+  }, { { chunks = 12 }, { chunks = 12 }, { chunks = 12 }, { chunks = 12 } })
+  check('a refresh is no index that is up to date', status_of('refreshing: Reading 3 of 9 files', 'checked  : 40 s ago', 'chunks   : 12'),
+    { refreshing = 'Reading 3 of 9 files', chunks = 12 })
+  check('a problem, or a tree that is left out, is not up to date', {
+    status_of('refreshing: no', 'checked  : 4 s ago', 'chunks   : 12', 'problem  : the model does not answer'),
+    status_of('refreshing: no', 'left out : /tree/sub', 'checked  : 4 s ago', 'chunks   : 12'),
+  }, { { chunks = 12 }, { chunks = 12 } })
+  check('a tree with no index says so', status_of('refreshing: no', 'chunks   : 0', 'index    : /tree has no index.'), { chunks = 0, missing = true })
+  check('an index that nobody can read gives no count', status_of('refreshing: no', 'left out : too old', 'chunks   : 0'), {})
+end
 local colors = ish._internal.painters()
 check('a painter that fzf-lua cannot supply keeps the text', colors.server('x'), 'x')
+do
+  local saved_fzf = package.loaded['fzf-lua']
+  package.loaded['fzf-lua'] = { utils = { ansi_from_hl = function(group, text) return group .. ':' .. text end } }
+  local painted_with = ish._internal.painters()
+  check('the kind, the place, and the score are quiet, and a side has its accent', vim.tbl_map(function(part) return painted_with[part]('x') end,
+    { 'kind', 'path', 'score', 'dim', 'server', 'local_' }),
+    { 'IshQuiet:x', 'IshQuiet:x', 'IshQuiet:x', 'IshTrack:x', 'IshServer:x', 'IshLocal:x' })
+  package.loaded['fzf-lua'] = saved_fzf
+end
 
 -- The shell fallback runs ish with an argument list.
 check('the fallback is an argument list with no shell', ish._internal.argv('how it works', {
@@ -739,6 +905,10 @@ do
   mark.place(buffer, 3, 5, { '4' })
   check('a line that holds a word has the color of a hit', drawn_as(buffer),
     { { 'IshMatchNumber', false }, { 'IshHitNumber', false }, { 'IshMatchNumber', false } })
+  mark.clear()
+  mark.place(buffer, 3, 5, { '4' }, true)
+  check('a hit in a result of a server has the accent of the server', drawn_as(buffer),
+    { { 'IshMatchNumber', false }, { 'IshServerHitNumber', false }, { 'IshMatchNumber', false } })
 end
 mark.clear()
 check('a hit starts a word, in any case', {
@@ -811,22 +981,52 @@ end
 check('no file was made by a name', vim.uv.fs_stat(scratch .. '/x'), nil)
 mark.clear()
 
--- The groups take their color from the color scheme, and a user keeps a group.
-check('the groups of a side are default links', {
-  vim.api.nvim_get_hl(0, { name = 'IshLocal', link = true }).link,
-  vim.api.nvim_get_hl(0, { name = 'IshServer', link = true }).link,
-}, { 'DiagnosticOk', 'DiagnosticInfo' })
+-- The accents are those of `palettes.py`, and a user keeps a group.
 local function color_of(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
-check('both numbers are bold, and the color alone tells a hit', {
+do
+  local function accents()
+    return { ('#%06x'):format(color_of('IshLocal').fg), ('#%06x'):format(color_of('IshServer').fg) }
+  end
+  local mode = vim.o.background
+  local paper, ink = python.palette('PAPER'), python.palette('INK')
+  check('the palette of the test reads both accents', { paper.primary, paper.secondary, ink.primary, ink.secondary },
+    { '#b4460a', '#0b6e7f', '#f0894a', '#4fb8c9' })
+  vim.o.background = 'light'
+  check('a light background gives the accents of Paper', accents(), { paper.primary, paper.secondary })
+  vim.o.background = 'dark'
+  check('a later dark background gives the accents of Ink', accents(), { ink.primary, ink.secondary })
+  check('the groups of a side are default groups', {
+    vim.api.nvim_get_hl(0, { name = 'IshLocal' }).default, vim.api.nvim_get_hl(0, { name = 'IshServer' }).default,
+  }, { true, true })
+  vim.cmd.colorscheme('desert')
+  vim.cmd.colorscheme('default')
+  check('the accents are back after a color scheme', accents(), { ink.primary, ink.secondary })
+  vim.o.background = mode
+end
+check('each number is bold, and the color alone tells a hit', {
   color_of('IshMatchNumber').bold, color_of('IshMatchNumber').fg == color_of('Normal').fg,
-  color_of('IshHitNumber').bold, color_of('IshHitNumber').fg == color_of('DiagnosticSignWarn').fg,
+  color_of('IshHitNumber').bold, color_of('IshHitNumber').fg == color_of('IshLocal').fg,
+  color_of('IshServerHitNumber').bold, color_of('IshServerHitNumber').fg == color_of('IshServer').fg,
   color_of('IshMatchNumber').fg ~= color_of('IshHitNumber').fg,
-}, { true, true, true, true, true })
-check('no number has a background', { color_of('IshMatchNumber').bg, color_of('IshHitNumber').bg }, {})
+}, { true, true, true, true, true, true, true })
+check('no number has a background', { color_of('IshMatchNumber').bg, color_of('IshHitNumber').bg, color_of('IshServerHitNumber').bg }, {})
+check('the quiet parts take the color of a comment, and no slant', {
+  color_of('IshQuiet').fg == color_of('Comment').fg, color_of('IshQuiet').italic, color_of('IshTrack').fg == color_of('NonText').fg,
+}, { true, nil, true })
 vim.api.nvim_set_hl(0, 'IshLocal', { fg = '#ff0000' })
 mark.highlights()
 check('a group of the user stays', vim.api.nvim_get_hl(0, { name = 'IshLocal' }).fg, 0xff0000)
-vim.api.nvim_set_hl(0, 'IshLocal', { link = 'DiagnosticOk' })
+check('a hit takes the accent that the user set', color_of('IshHitNumber').fg, 0xff0000)
+do
+  local mode = vim.o.background
+  -- A new background loads a named color scheme again, which clears each group.
+  vim.g.colors_name = nil
+  vim.o.background = mode == 'dark' and 'light' or 'dark'
+  check('a group of the user stays when the background changes', color_of('IshLocal').fg, 0xff0000)
+  vim.o.background = mode
+end
+vim.api.nvim_set_hl(0, 'IshLocal', {})
+mark.highlights()
 
 -- ---------------------------------------------------------------------
 -- The list: the client owns the preview and the open.
@@ -849,6 +1049,7 @@ local function pick(opts, choice, search)
   local given, written_rows = nil, {}
   package.loaded['fzf-lua'].fzf_live = function(fn, o)
     given = o
+    o.live = fn
     local content = fn('q')
     if type(content) == 'function' then
       content(function(line) table.insert(written_rows, line) end, function() end)
@@ -1148,6 +1349,438 @@ vim.bo.modified = false
 vim.notify = saved_notify
 
 -- ---------------------------------------------------------------------
+-- The look of the list, and the options that the user set for fzf-lua.
+do
+  local near, far, both = { use_local = true }, { use_remote = true }, { use_local = true, use_remote = true }
+  local function quiet_search(_, _, cb) cb({}, 'a note') end
+  -- Return the options of a list of *choice* for a user with *setup*.
+  local function options_of(choice, setup, opts)
+    package.loaded['fzf-lua.config'] = { setup_opts = setup }
+    local got = pick(vim.tbl_extend('force', { cwd = tree }, opts or {}), choice,
+      choice == near and quiet_search or { here = quiet_search, there = quiet_search })
+    package.loaded['fzf-lua.config'] = nil
+    return got
+  end
+
+  -- Return the prompt of the list that *open* opens.
+  local function prompt_of(open)
+    local keep, got = { server.choose_aloud, ish._pick, package.loaded['fzf-lua'].fzf_live }, nil
+    server.choose_aloud = function(_, _, cb) cb(near) end
+    package.loaded['fzf-lua'].fzf_live = function(_, o) got = o.prompt end
+    open()
+    server.choose_aloud, ish._pick, package.loaded['fzf-lua'].fzf_live = unpack(keep)
+    return got
+  end
+  check('the prompt names ish, and the scope when there is one', {
+    prompt_of(function() ish.search() end), prompt_of(function() ish.search_here() end), prompt_of(function() ish.search_lang({ 'cpp' }) end),
+    prompt_of(function() ish.search_lang({ 'cpp', 'python' }) end), prompt_of(function() ish.search_type({ 'doc' }) end),
+    prompt_of(function() ish.search({ prompt = 'Mine> ' }) end),
+  }, { 'ish❯ ', 'ish here❯ ', 'ish cpp❯ ', 'ish cpp,python❯ ', 'ish doc❯ ', 'Mine> ' })
+  check('a prompt that the user set for every list wins', options_of(near, { defaults = { prompt = '> ' } }).prompt, nil)
+
+  local keep_line = vim.api.nvim_get_hl(0, { name = 'CursorLine' })
+  vim.api.nvim_set_hl(0, 'CursorLine', { bg = '#eeeeee' })
+  local colors = options_of(near).fzf_colors
+  check('the prompt and the bar of the marked row have the accent of the side', { colors.prompt, colors.pointer }, { { 'fg', 'IshLocal' }, { 'fg', 'IshLocal' } })
+  check('a list of a server has the accent of the server', { options_of(far).fzf_colors.prompt, options_of(far).fzf_colors.pointer }, { { 'fg', 'IshServer' }, { 'fg', 'IshServer' } })
+  check('a list of both sides has the accent of this machine', options_of(both).fzf_colors.prompt, { 'fg', 'IshLocal' })
+  check('the marked row has the background of CursorLine', { colors['bg+'], options_of(near).fzf_opts['--pointer'] }, { { 'bg', { 'CursorLine' } }, '▌' })
+  check('the gutter has the background of the window', { colors.gutter, colors.bg }, { '-1', '-1' })
+  vim.api.nvim_set_hl(0, 'CursorLine', { underline = true })
+  check('a color that no group has is that of the terminal, never a default of fzf', options_of(near).fzf_colors['bg+'], '-1')
+  vim.api.nvim_set_hl(0, 'CursorLine', keep_line)
+  local unset = {}
+  for _, part in ipairs({ 'fg', 'bg', 'fg+', 'bg+', 'gutter', 'prompt', 'pointer', 'marker', 'spinner', 'header', 'info', 'separator', 'scrollbar' }) do
+    if colors[part] == nil then table.insert(unset, part) end
+  end
+  check('no part of the list keeps a color of fzf', unset, {})
+
+  -- fzf-lua lets the options of a call win, so ours leave out what the user set.
+  local theirs = options_of(near, {
+    fzf_colors = { pointer = { 'fg', 'Error' } }, fzf_opts = { ['--pointer'] = '>' }, hls = { live_prompt = 'Error' },
+    winopts = { preview = { horizontal = 'right:70%' } }, defaults = { fzf_colors = { gutter = 'red' } },
+  })
+  check('each option that the user set wins', {
+    theirs.fzf_colors.pointer, theirs.fzf_colors.gutter, theirs.fzf_opts['--pointer'], theirs.hls.live_prompt, theirs.winopts.preview.horizontal,
+  }, {})
+  check('the other options stay', { theirs.fzf_colors.prompt, theirs.fzf_opts['--with-nth'] }, { { 'fg', 'IshLocal' }, '1' })
+  check('our own options without a user', { options_of(near).hls, options_of(near).winopts.preview }, { { live_prompt = 'Normal' }, { horizontal = 'right:50%' } })
+  check('the colors that fzf-lua makes from the color scheme win', { options_of(near, { fzf_colors = true }).fzf_colors, options_of(near, { fzf_colors = { true } }).fzf_colors }, {})
+  vim.g.fzf_colors = { pointer = { 'fg', 'Error' } }
+  check('vim.g.fzf_colors wins', { options_of(near).fzf_colors.pointer, options_of(near).fzf_colors.prompt }, { nil, { 'fg', 'IshLocal' } })
+  vim.g.fzf_colors = nil
+  check('a setup that is a function counts', options_of(near, { winopts = function() return { preview = { horizontal = 'right:70%' } } end }).winopts.preview, {})
+  vim.api.nvim_set_hl(0, 'FzfLuaLivePrompt', { fg = '#ff0000' })
+  check('a color of the query that the user set wins', options_of(near).hls, {})
+  vim.api.nvim_set_hl(0, 'FzfLuaLivePrompt', {})
+
+  -- A key of the user stays a key of the user.
+  local mine = options_of(near)
+  check('the list has its own keys', { mine.keymap.fzf.tab ~= nil, mine.actions['ctrl-l'] ~= nil, mine.actions['alt-enter'] ~= nil, mine.keymap.builtin['<F1>'] }, { true, true, true, false })
+  local bound = options_of(near, {
+    keymap = { fzf = { ['tab'] = 'down', ['ctrl-^'] = 'up', ['CTRL-L'] = 'clear-query' }, builtin = { true, ['<F1>'] = 'toggle-help', ['<M-Q>'] = 'hide', ['<C-y>'] = 'preview-up' } },
+    defaults = { actions = { ['ctrl-t'] = false, ['enter'] = false } },
+  })
+  check('a key that the user bound is not ours', {
+    bound.keymap.fzf.tab, bound.keymap.fzf['ctrl-^'], bound.actions['ctrl-l'], bound.actions['ctrl-y'], bound.actions['alt-Q'], bound.actions['ctrl-t'], bound.keymap.builtin,
+  }, {})
+  check('Enter opens, and the other keys stay', { bound.actions.enter ~= nil, bound.actions['alt-q'] ~= nil, bound.actions['alt-enter'] ~= nil, bound.keymap.fzf['shift-tab'] }, { true, true, true, 'toggle+down' })
+  check('the header names only our keys', vim.split(bound.header, '\n')[2], '↵ open  alt+↵ ask')
+  check('a copy keeps the list open', { mine.actions['ctrl-y'].exec_silent, mine.actions.enter.exec_silent }, { true, nil })
+  local keep_ask, asked = ask_module.ask, nil
+  ask_module.ask = function(question, options) asked = { question, options } end
+  mine.actions['ctrl-l'].fn({}, { last_query = 'how does it work' })
+  check('ctrl-l takes the query to the question', asked, { 'how does it work', { cwd = tree } })
+  ask_module.ask = keep_ask
+
+  -- The functions of the user run beside ours.
+  local ran = {}
+  package.loaded['fzf-lua.config'] = { setup_opts = { winopts = {
+    on_create = function(event) table.insert(ran, { 'create', event }) end, on_close = function() table.insert(ran, { 'close' }) end,
+  } } }
+  local hooked = pick({ cwd = tree }, nil, quiet_search)
+  hooked.winopts.on_create()
+  hooked.winopts.on_close()
+  package.loaded['fzf-lua.config'] = nil
+  check('the functions that the user gave the window run', ran, { { 'create' }, { 'close' } })
+
+  -- A window opens: the header fits it, and follows the state of the index.
+  -- The watch of each list above ends first.
+  vim.wait(50)
+  local keep_status, keep_loaded = server.status, package.loaded['fzf-lua']
+  local answers, sent, keep_send, keep_bo = {}, {}, vim.api.nvim_chan_send, vim.bo
+  vim.api.nvim_chan_send = function(channel, data) table.insert(sent, { channel, data }) end
+  server.status = function(path, cb) table.insert(answers, { path, cb }) end
+  local function window_of(width)
+    vim.cmd('botright vsplit')
+    vim.cmd('vertical resize ' .. width)
+    vim.cmd.enew()
+    local list = { fzf_winid = vim.api.nvim_get_current_win(), _o = {}, keymap = { builtin = { ['<S-down>'] = 'preview-page-down', ['<F4>'] = 'toggle-preview', ['<M-S-down>'] = 'preview-down' }, fzf = { ['alt-a'] = 'toggle-all' } } }
+    return list, { winid = list.fzf_winid, bufnr = vim.api.nvim_get_current_buf() }
+  end
+  local list, event = window_of(50)
+  package.loaded['fzf-lua'] = vim.tbl_extend('force', keep_loaded, { utils = { fzf_winobj = function() return list end } })
+  -- fzf runs in the terminal of the window, on channel 77.
+  vim.bo = setmetatable({}, {
+    __index = function(_, key) return type(key) == 'number' and { channel = 77, buftype = 'terminal' } or keep_bo[key] end,
+    __newindex = function(_, key, value) keep_bo[key] = value end,
+  })
+  local opened = pick({ cwd = tree }, nil, quiet_search)
+  check('the list asks for the state of the index', vim.wait(1000, function() return #answers == 1 end, 5), true)
+  opened.winopts.on_create(event)
+  check('a new list asks once', #answers, 1)
+  check('the header fits the window when it opens', { list._o.header, vim.env.NVIM_ISH_HEADER == list._o.header }, { 'this machine\n↵ open  ^y copy  ^l ask  tab complete  f1 keys', true })
+  local file = vim.env.NVIM_ISH_HEADER_FILE
+  check('fzf reads a later header from a file, on a key of the client', opened.keymap.fzf['ctrl-^'], 'transform-header(cat "$NVIM_ISH_HEADER_FILE")')
+  check('the first header needs no key', sent, {})
+  answers[1][2]({ current = true, chunks = 1234 })
+  check('the header follows the state of the index', { vim.fn.readfile(file), sent }, {
+    { 'up to date · 1,234 chunks · this machine', '↵ open  ^y copy  ^l ask  tab complete  f1 keys' }, { { 77, '\30' } },
+  })
+  answers[1][2]({ current = true, chunks = 1234 })
+  check('a state that changes nothing sends no key', #sent, 1)
+  -- fzf 0.66 draws a bar in the gutter of each row.
+  list._o = { __FZF_VERSION = { 0, 65, 2 }, fzf_opts = {} }
+  opened.winopts.on_create(event)
+  check('fzf 0.65 gets no option that it does not know', list._o.fzf_opts, {})
+  for _, version in ipairs({ { 0, 66, 0 }, { 1, 0, 0 } }) do
+    list._o = { __FZF_VERSION = version, fzf_opts = {} }
+    opened.winopts.on_create(event)
+    check('a later fzf gets an empty gutter', list._o.fzf_opts, { ['--gutter'] = ' ' })
+  end
+  list._o = { __FZF_VERSION = { 0, 66, 0 }, fzf_opts = { ['--gutter'] = '|' } }
+  opened.winopts.on_create(event)
+  check('a gutter that the user set wins', list._o.fzf_opts, { ['--gutter'] = '|' })
+  answers, sent = { answers[1] }, { sent[1] }
+  -- A copy keeps the list open, so the header says it for a moment.
+  do
+    local rows_of_copy = { row('src/a.py:5:1:[0.5] function  f'), row(('deep/'):rep(20) .. 'b.py:6:1:[0.5] function  g') }
+    local keep_defer, later, keep_note = vim.defer_fn, nil, vim.notify
+    vim.defer_fn, vim.notify = function(fn) later = fn end, function() end
+    local function first() return vim.fn.readfile(file)[1] end
+    opened.actions['ctrl-y'].fn({ rows_of_copy[1] }, {})
+    check('the header names the place that ctrl-y copied', { first(), vim.fn.getreg('"'), #sent }, { 'copied src/a.py:5', 'src/a.py:5', 2 })
+    local early = later
+    opened.actions['ctrl-y'].fn({ rows_of_copy[2] }, {})
+    check('a long place fits the header', first(), 'copied …' .. ('/deep'):rep(6) .. '/b.py:6')
+    early()
+    check('the end of an earlier notice takes no later one away', first():sub(1, 6), 'copied')
+    opened.actions['ctrl-y'].fn(rows_of_copy, {})
+    check('several places are counted', first(), 'copied 2 places')
+    opened.actions['ctrl-y'].fn({ 'a note' }, {})
+    check('a copy of nothing says nothing', first(), 'copied 2 places')
+    later()
+    check('the state comes back after the notice', first(), 'up to date · 1,234 chunks · this machine')
+    vim.defer_fn, vim.notify = keep_defer, keep_note
+    sent = { sent[1] }
+  end
+  vim.cmd('vertical resize 30')
+  vim.api.nvim_exec_autocmds('VimResized', {})
+  vim.wait(1000, function() return #sent == 2 end, 5)
+  check('the header fits a window of a new size', vim.fn.readfile(file), { 'up to date · this machine', '↵ open  ^y copy  f1 keys' })
+  opened.winopts.on_close()
+  check('the header goes with the window', { vim.uv.fs_stat(file), vim.env.NVIM_ISH_HEADER, vim.env.NVIM_ISH_HEADER_FILE }, {})
+  opened.winopts.on_create(event)
+  check('a list that opens again asks again', { #answers, answers[2][1] }, { 2, tree })
+  opened.winopts.on_close()
+  answers[2][2]({ current = true })
+  check('an answer for a list that is closed writes nothing', { vim.uv.fs_stat(file), vim.env.NVIM_ISH_HEADER }, {})
+
+  -- The status of the server is a question to the server alone.
+  local keep_far, far_asked = server.remote.status, {}
+  server.remote.status = function(path, cb) table.insert(far_asked, path or 'no path'); cb({ chunks = 5 }) end
+  local remote_list = pick({ cwd = tree }, far, { here = quiet_search, there = quiet_search })
+  remote_list.winopts.on_create(event)
+  check('a list of a server shows what its status gives', { far_asked, vim.split(vim.env.NVIM_ISH_HEADER, '\n')[1], #answers }, { { 'no path' }, '5 chunks · server', 2 })
+  remote_list.winopts.on_close()
+  server.remote.status = keep_far
+
+  -- The choices that Tab names stay below the header while it is drawn again.
+  do
+    local keep_path, keep_defer, keep_note = vim.env.PATH, vim.defer_fn, vim.notify
+    local bin = scratch .. '/tab-bin'
+    vim.fn.mkdir(bin, 'p')
+    vim.fn.writefile({ '#!/bin/sh', 'if [ "$2" != zz ]; then printf "choices of $2"; fi' }, bin .. '/ish-complete')
+    vim.fn.setfperm(bin .. '/ish-complete', 'rwx------')
+    -- A folder of its own tells the questions of this list from those of the
+    -- watches of the lists before it.
+    local function asked_of(folder)
+      return vim.tbl_filter(function(answer) return answer[1] == folder end, answers)
+    end
+    -- The window holds each state with its count.
+    vim.api.nvim_win_set_width(event.winid, 60)
+    local folder = tree .. '/tabbed'
+    local tabbed = pick({ cwd = folder }, nil, quiet_search)
+    check('the list of Tab asks for the state', vim.wait(1000, function() return #asked_of(folder) > 0 end, 5), true)
+    tabbed.winopts.on_create(event)
+    local function live(query)
+      local content = tabbed.live(query)
+      if type(content) == 'function' then
+        content(function() end, function() end)
+      end
+    end
+    -- Run the header command of *bind* as the shell of fzf does.
+    local function header_after(bind, query)
+      local command = bind:match('transform%-header%((.*)%)$'):gsub('{q}', function() return "'" .. query .. "'" end)
+      local done = vim.system({ 'sh', '-c', command }, { env = { PATH = bin .. ':' .. keep_path }, text = true }):wait()
+      return vim.split(vim.trim(done.stdout), '\n', { plain = true })
+    end
+    local function tab(query) return header_after(tabbed.keymap.fzf.tab, query) end
+    local function drawn() return header_after(tabbed.keymap.fzf['ctrl-^'], '') end
+    local function choices(lines) return vim.tbl_filter(function(line) return line:find('choices', 1, true) ~= nil end, lines) end
+    local function state(chunks) asked_of(folder)[1][2]({ refreshing = 'x', chunks = chunks }) end
+    live('type:')
+    state(1)
+    check('Tab names the choices below the header', choices(tab('type:')), { 'choices of type:' })
+    local before = #sent
+    state(2)
+    check('the choices stay when the count changes', { #sent - before, drawn()[1], choices(drawn()) },
+      { 1, 'refreshing · 2 chunks · this machine', { 'choices of type:' } })
+    local later
+    vim.defer_fn, vim.notify = function(fn) later = fn end, function() end
+    tabbed.actions['ctrl-y'].fn({ row('src/a.py:5:1:[0.5] function  f') }, {})
+    check('the choices stay with a notice', choices(drawn()), { 'choices of type:' })
+    later()
+    check('the choices stay when the notice ends', choices(drawn()), { 'choices of type:' })
+    vim.defer_fn, vim.notify = keep_defer, keep_note
+    live('type:')
+    check('the choices stay with their query', choices(drawn()), { 'choices of type:' })
+    before = #sent
+    live('type:c')
+    check('the choices go when the query changes', { #sent - before, choices(drawn()) }, { 1, {} })
+    live('type:')
+    state(3)
+    check('choices that went do not come back', choices(drawn()), {})
+    tab('type:')
+    check('the next Tab names its own choices alone', choices(tab('under:')), { 'choices of under:' })
+    check('a Tab with no choice takes the earlier ones away', choices(tab('zz')), {})
+    -- Tab finishes the word first, and the list hears of the new query after.
+    tab('type:doc ')
+    live('type:doc ')
+    state(4)
+    check('the choices stay after Tab changed the query', choices(drawn()), { 'choices of type:doc' })
+    local held = vim.env.NVIM_ISH_TAB_FILE
+    tabbed.winopts.on_close()
+    check('the choices go with the list', { held ~= nil and vim.uv.fs_stat(held) == nil, vim.env.NVIM_ISH_TAB_FILE }, { true })
+  end
+
+  -- A header that says `refreshing` asks again until the refresh ends.
+  do
+    local function first() return vim.split(vim.env.NVIM_ISH_HEADER or '', '\n')[1] end
+    local function ends_after_refresh(name, list_options, asked, folder, side)
+      -- Return the questions of this list.
+      local function mine()
+        return vim.tbl_filter(function(answer) return answer[1] == folder end, asked)
+      end
+      list_options.winopts.on_create(event)
+      local count = #mine()
+      mine()[count][2]({ refreshing = 'x', chunks = 7 })
+      check(name .. ' says that the index refreshes', first(), 'refreshing · 7 chunks · ' .. side)
+      check(name .. ' asks again', vim.wait(2000, function() return #mine() == count + 1 end, 10), true)
+      if #mine() == count + 1 then
+        mine()[count + 1][2]({ current = true, chunks = 8 })
+      end
+      check(name .. ' says that the refresh ended', first(), 'up to date · 8 chunks · ' .. side)
+      vim.wait(900)
+      check(name .. ' stops asking then', #mine(), count + 1)
+      list_options.winopts.on_close()
+    end
+    -- The first opening of a list of this machine has the watch. A resume asks.
+    local folder = tree .. '/resumed'
+    local function watched() return vim.tbl_filter(function(answer) return answer[1] == folder end, answers) end
+    local resumed_list = pick({ cwd = folder }, nil, quiet_search)
+    vim.wait(1000, function() return #watched() > 0 end, 5)
+    resumed_list.winopts.on_create(event)
+    watched()[1][2]({ current = true })
+    resumed_list.winopts.on_close()
+    ends_after_refresh('a resumed list', resumed_list, answers, folder, 'this machine')
+    local keep_remote, remote_asked = server.remote.status, {}
+    server.remote.status = function(path, cb) table.insert(remote_asked, { path or '', cb }) end
+    local served = pick({ cwd = tree }, far, { here = quiet_search, there = quiet_search })
+    ends_after_refresh('a list of a server', served, remote_asked, '', 'server')
+
+    served.winopts.on_create(event)
+    local count = #remote_asked
+    remote_asked[count][2]({ refreshing = 'x' })
+    served.winopts.on_close()
+    vim.wait(900)
+    check('a closed list asks no more', #remote_asked, count)
+
+    -- After ten minutes the list gives up, and says no state.
+    local waiting
+    local keep_defer = vim.defer_fn
+    vim.defer_fn = function(fn) waiting = fn end
+    served.winopts.on_create(event)
+    local rounds = 0
+    repeat
+      waiting = nil
+      remote_asked[#remote_asked][2]({ refreshing = 'x', chunks = 9 })
+      rounds = rounds + 1
+      if waiting then waiting() end
+    until not waiting or rounds > 2000
+    vim.defer_fn = keep_defer
+    check('a list that gave up says no state', { rounds > 800 and rounds < 900, first() }, { true, '9 chunks · server' })
+    served.winopts.on_close()
+    server.remote.status = keep_remote
+
+    local keep_timer, tick, closed, said = vim.uv.new_timer, nil, false, {}
+    vim.uv.new_timer = function()
+      return {
+        start = function(_, _, _, fn) tick = fn end, stop = function() end,
+        close = function() closed = true end, is_closing = function() return closed end,
+      }
+    end
+    ish._internal.watch({ status = function(_, cb) cb({ refreshing = 'x', chunks = 3 }) end }, tree, function(given) table.insert(said, given) end)
+    vim.uv.new_timer = keep_timer
+    for _ = 1, 900 do tick() end
+    vim.wait(2000, function() return closed end, 5)
+    check('a watch that gives up takes the state word away', { closed, said[#said] }, { true, { chunks = 3 } })
+  end
+
+  -- F1 shows the keys above the list, and gives the list back.
+  opened.winopts.on_create(event)
+  local f1 = vim.fn.maparg('<F1>', 't', false, true)
+  check('F1 belongs to the list', { type(f1.callback), f1.buffer }, { 'function', 1 })
+  for _, key in ipairs({ '<F1>', 'q', '<Esc>' }) do
+    f1.callback()
+    local float = vim.api.nvim_get_current_win()
+    local config = vim.api.nvim_win_get_config(float)
+    check('F1 opens the list of keys above the list', { float ~= event.winid, config.title[1][1], config.zindex > 60 }, { true, ' Keys ', true })
+    local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+    local wrong = {}
+    for _, line in ipairs({
+      ' Results\n   enter              open the highlighted result or source',
+      '   ctrl+s             open it in a split', '   ctrl+v             open it in a vertical split', '   ctrl+t             open it in a tab',
+      '   ctrl+y             copy the place of the result, as path:line',
+      ' Marks\n   shift+tab          mark the result, and go to the next one', '   alt+a              mark each result, or none', '   alt+q ', '   alt+Q ',
+      ' Query\n   tab                finish a filter word', '   ctrl+l, alt+enter  ask the question or the query, and read the answer in the chat',
+      ' Preview\n   shift+down         show the next page of the preview', '   alt+shift+down     show the next line of the preview', '   f4                 show or hide the preview',
+      ' List\n   f1                 show these keys',
+    }) do
+      if not text:find(line, 1, true) then table.insert(wrong, line) end
+    end
+    check('the list of keys has each key in its group', wrong, {})
+    -- The list reads the keyboard in the terminal mode alone. Neovim enters
+    -- that mode after a script ends, so the check counts the call.
+    local started = {}
+    rawset(vim.cmd, 'startinsert', function() table.insert(started, vim.api.nvim_get_current_win()) end)
+    vim.fn.maparg(key, 'n', false, true).callback()
+    rawset(vim.cmd, 'startinsert', nil)
+    check(key .. ' gives the list back', { vim.api.nvim_win_is_valid(float), vim.api.nvim_get_current_win() }, { false, event.winid })
+    check(key .. ' gives the keyboard back to the list', started, { event.winid })
+  end
+  do
+    local keep_columns, keep_lines = vim.o.columns, vim.o.lines
+    -- Return what a list of keys on a screen of this size shows.
+    local function keys_at(columns, lines)
+      vim.o.columns, vim.o.lines = columns, lines
+      f1.callback()
+      local float = vim.api.nvim_get_current_win()
+      local config = vim.api.nvim_win_get_config(float)
+      local found = {
+        wrap = { vim.wo.wrap, vim.wo.linebreak, vim.wo.breakindent },
+        rows = vim.api.nvim_win_text_height(float, {}).all, height = config.height, lines = vim.api.nvim_buf_line_count(0),
+        footer = config.footer and config.footer[1][1] or nil,
+      }
+      vim.fn.maparg('q', 'n', false, true).callback()
+      return found
+    end
+    local small, large = keys_at(80, 24), keys_at(140, 60)
+    check('a long sentence breaks between words, below its own start', small.wrap, { true, true, true })
+    check('a list of keys that is too long says that it scrolls', { small.rows > small.height, small.height, small.footer }, { true, 21, ' j, k: scroll ' })
+    check('a list of keys that fits has no footer', { large.height == large.rows, large.footer }, { true })
+    local tall = keys_at(80, 60)
+    check('the height counts each wrapped line', { tall.height == tall.rows, tall.rows > tall.lines, tall.footer }, { true, true })
+    vim.o.columns, vim.o.lines = keep_columns, keep_lines
+  end
+  f1.callback()
+  local left = vim.api.nvim_get_current_win()
+  vim.cmd.wincmd('p')
+  check('the list of keys closes when it loses the focus', vim.wait(1000, function() return not vim.api.nvim_win_is_valid(left) end, 5), true)
+  opened.winopts.on_close()
+  local groups = require('utils.ish_look').groups({ ['ctrl-s'] = true, ['alt-Q'] = true, ['shift-tab'] = true, tab = true, ['ctrl-l'] = true, ['alt-enter'] = true }, nil)
+  check('the list of keys leaves out the keys of the user', vim.tbl_map(function(group)
+    return group[1] .. ': ' .. table.concat(vim.tbl_map(function(keys) return keys[1] end, group[2]), ' ')
+  end, groups), { 'Results: enter ctrl+v ctrl+t ctrl+y', 'Marks: enter alt+q', 'Query: ', 'Preview: ', 'List: f1 esc' })
+
+  vim.api.nvim_win_close(event.winid, true)
+  package.loaded['fzf-lua'], vim.bo, vim.api.nvim_chan_send = keep_loaded, keep_bo, keep_send
+  server.status = keep_status
+  check('a list whose window fzf-lua does not name opens', pcall(pick({ cwd = tree }, nil, quiet_search).winopts.on_create, { winid = vim.api.nvim_get_current_win(), bufnr = 0 }), true)
+  vim.env.NVIM_ISH_COMPLETE_DIR, vim.env.NVIM_ISH_HEADER, vim.env.NVIM_ISH_HEADER_FILE = nil, nil, nil
+
+  -- The last list opens again.
+  local resumed, told = 0, {}
+  local last_list = pick({ cwd = tree, scope = 'here' }, nil, quiet_search)
+  package.loaded['fzf-lua'].resume = function() resumed = resumed + 1 end
+  package.loaded['fzf-lua.config'] = { __resume_data = { opts = last_list } }
+  ish.resume()
+  check('a list that fzf-lua still holds opens through its resume', resumed, 1)
+  package.loaded['fzf-lua.config'] = { __resume_data = { opts = {} } }
+  local again
+  local keep_live = package.loaded['fzf-lua'].fzf_live
+  package.loaded['fzf-lua'].fzf_live = function(_, o) again = o end
+  ish.resume()
+  check('after another list of fzf-lua, the client searches again', { resumed, again.query, again.prompt, again.ish_list ~= last_list.ish_list }, { 1, 'q', 'ish here❯ ', true })
+  package.loaded['fzf-lua'].fzf_live, package.loaded['fzf-lua'].resume, package.loaded['fzf-lua.config'] = keep_live, nil, nil
+  local script = vim.fn.tempname() .. '.lua'
+  vim.fn.writefile(vim.split(([[
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_look', 'ish_commands' }) do
+  package.preload['utils.' .. name] = function() return dofile('%s/' .. name .. '.lua') end
+end
+local said = {}
+vim.notify = function(message, level) table.insert(said, message .. ' ' .. level) end
+require('utils.ish').resume()
+package.loaded['fzf-lua'] = {}
+require('utils.ish').resume()
+io.stdout:write(table.concat(said, '|'))
+]]):format(here), '\n'), script)
+  local fresh = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script }, { text = true }):wait()
+  check('a resume with no list says so, and names what is missing', vim.trim(fresh.stdout or ''),
+    'ish: the list needs the plugin fzf-lua, which is not on the runtime path 4|ish: no list to open again. ":Ish search" opens one. 3')
+end
+
+-- ---------------------------------------------------------------------
 -- Text of a tree, a server, or a person never runs.
 local hostile_dir = scratch .. '/a)+execute-silent(touch ' .. scratch .. '/INJECTED)+execute-silent(echo'
 local given_options = pick({ cwd = hostile_dir }, nil, function(_, _, cb) cb({}, 'a note') end)
@@ -1262,6 +1895,10 @@ do
   view:preview_buf_post(entry)
   details = vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4]
   check('a line of the match that holds a word of the query is a hit', details.number_hl_group, 'IshHitNumber')
+  entry.ish_server = true
+  view:preview_buf_post(entry)
+  details = vim.api.nvim_buf_get_extmarks(buffer, ish._internal.preview_namespace, 0, -1, { details = true })[1][4]
+  check('a hit of a server has the accent of the server in the preview', details.number_hl_group, 'IshServerHitNumber')
   local pane = vim.api.nvim_get_current_win()
   vim.wo[pane].number = false
   view.win = { preview_winid = pane }
@@ -1884,7 +2521,7 @@ local script = vim.fn.tempname() .. '.lua'
 local file = assert(io.open(script, 'w'))
 file:write(([[
 package.loaded['fzf-lua'] = { utils = {}, make_entry = {}, defaults = { actions = {} } }
-for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_commands' }) do
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_ask', 'ish_link', 'ish_mark', 'ish_look', 'ish_commands' }) do
   package.preload['utils.' .. name] = function() return dofile('%s/' .. name .. '.lua') end
 end
 require('utils.ish')
@@ -1900,7 +2537,7 @@ vim.fn.chdir(section_cwd)
 local package_dir = vim.fn.tempname()
 vim.fn.mkdir(package_dir .. '/pack/ish/start/ish/lua/utils', 'p')
 vim.fn.mkdir(package_dir .. '/pack/ish/start/ish/plugin', 'p')
-for _, name in ipairs({ 'ish', 'ish_server', 'ish_link', 'ish_ask', 'ish_mark', 'ish_commands' }) do
+for _, name in ipairs({ 'ish', 'ish_server', 'ish_link', 'ish_ask', 'ish_mark', 'ish_look', 'ish_commands' }) do
   assert(vim.uv.fs_copyfile(here .. '/' .. name .. '.lua', package_dir .. '/pack/ish/start/ish/lua/utils/' .. name .. '.lua'))
 end
 assert(vim.uv.fs_copyfile(here .. '/plugin/ish.lua', package_dir .. '/pack/ish/start/ish/plugin/ish.lua'))
@@ -1923,10 +2560,11 @@ local function record(name)
 end
 local keep = {
   search = ish.search, here = ish.search_here, lang = ish.search_lang, type = ish.search_type,
-  index = ish.index, clear = ish.clear, ask = ask_module.ask,
+  index = ish.index, clear = ish.clear, ask = ask_module.ask, resume = ish.resume,
 }
 ish.search, ish.search_here, ish.search_lang, ish.search_type = record('search'), record('here'), record('lang'), record('type')
 ish.index, ish.clear, ask_module.ask = record('index'), record('clear'), record('ask')
+ish.resume = record('resume')
 local warnings, levels = {}, {}
 vim.notify = function(message, level) table.insert(warnings, message); table.insert(levels, level) end
 local function run(args, extra)
@@ -1948,8 +2586,9 @@ check('ask takes the question', run('ask why is it slow'), { { 'ask', 'why is it
 check('ask with no words asks for them', run('ask'), { { 'ask', nil } })
 check('index runs', run('index'), { { 'index' } })
 check('clear runs', run('clear'), { { 'clear' } })
+check('resume runs, and takes no word', { run('resume'), run('resume all') }, { { { 'resume' } }, {} })
 check('an unknown word is an error that names the subcommands', { run('serach words'), warnings }, {
-  {}, { 'ish: "serach" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]' },
+  {}, { 'ish: "serach" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear|resume]' },
 })
 check('a query with no subcommand is never a search', run('how does it work'), {})
 check('a control character of the word is shown as a space', { run('a\27b c'), warnings[1]:find('\27')}, { {}, nil })
@@ -2082,10 +2721,10 @@ check('a call with no command line and other lines gives whole lines', ran_after
 local keep_executable, keep_system = vim.fn.executable, vim.system
 vim.fn.executable = function() return 0 end
 check('the first word completes to the subcommands', commands.complete('', 'Ish ', 4),
-  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear', 'resume' })
 check('the first word completes by its start', commands.complete('s', 'Ish s', 5), { 'search', 'side' })
 check('a range before the command does not matter', commands.complete('', "'<,'>Ish ", 9),
-  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear', 'resume' })
 check('the cursor decides', commands.complete('se', 'Ish se more', 6), { 'search' })
 check('side completes its words', commands.complete('', 'Ish side ', 9), { 'local', 'server', 'auto' })
 check('side completes by the start of a word', commands.complete('s', 'Ish side s', 10), { 'server' })
@@ -2105,7 +2744,7 @@ vim.system = function(command)
 end
 check('completion after a command modifier', commands.complete('d', 'vertical Ish type d', 19), { 'doc' })
 check('completion after a range and a modifier', commands.complete('', "silent '<,'>Ish ", 16),
-  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear' })
+  { 'search', 'here', 'lang', 'type', 'ask', 'index', 'side', 'clear', 'resume' })
 check('lang completes from ish-complete', commands.complete('c', 'Ish lang c', 10), { 'cpp', 'c', 'c++', 'code', 'config' })
 check('lang completes a word with exactly one finish', commands.complete('cp', 'Ish lang cp', 11), { 'cpp' })
 check('type completes a word with exactly one finish', commands.complete('d', 'Ish type d', 10), { 'doc' })
@@ -2153,7 +2792,7 @@ check('there is no separate command for a subcommand', {
   vim.api.nvim_get_commands({}).IshHere, vim.api.nvim_get_commands({}).IshAsk,
   vim.api.nvim_get_commands({}).IshIndex, vim.api.nvim_get_commands({}).IshSide, vim.api.nvim_get_commands({}).IshClear,
 }, {})
-for _, plug in ipairs({ 'ish-search', 'ish-here', 'ish-ask', 'ish-index', 'ish-clear' }) do
+for _, plug in ipairs({ 'ish-search', 'ish-here', 'ish-ask', 'ish-index', 'ish-clear', 'ish-resume' }) do
   check('a mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'n', false, true).rhs ~= nil, true)
   check('a visual mapping for ' .. plug, vim.fn.maparg('<Plug>(' .. plug .. ')', 'x', false, true).rhs ~= nil, true)
 end
@@ -2177,7 +2816,7 @@ vim.g.ish_source = nil
 check('setup of the module defines the command', pcall(ish.setup), true)
 
 ish.search, ish.search_here, ish.search_lang, ish.search_type = keep.search, keep.here, keep.lang, keep.type
-ish.index, ish.clear, ask_module.ask = keep.index, keep.clear, keep.ask
+ish.index, ish.clear, ask_module.ask, ish.resume = keep.index, keep.clear, keep.ask, keep.resume
 vim.notify = saved_notify
 check('clear of the module takes the mark away', (function()
   local own = make_buffer('final.lua', 3)
@@ -2529,7 +3168,7 @@ check('a bang that means nothing is refused', refused, {
   'ish: "search" takes no !. Use it with: ask.',
   'ish: "index" takes no !. Use it with: ask.',
   'ish: "side" takes no !. Use it with: ask.',
-  'ish: "serach!" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear]',
+  'ish: "serach!" is no subcommand. Use: Ish [search|here|lang|type|ask|index|side|clear|resume]',
 })
 check('a started word also completes to its form with !', {
   commands.complete('a', 'Ish a', 5), commands.complete('ask', 'Ish ask', 7), commands.complete('ask!', 'Ish ask!', 8),

@@ -386,7 +386,10 @@ local function new(argv, paths)
   end
 
   --- Report what the index holds, and whether a refresh is running.
-  --- Calls back with { refreshing = string|nil, chunks = number|nil }.
+  --- Calls back with { refreshing = string|nil, chunks = number|nil,
+  --- current = true|nil, missing = true|nil }. `current` says that the index is
+  --- up to date, and `missing` that the tree has none. Each is nil when the
+  --- reply does not say it for certain.
   function server.status(path, callback)
     server.call('index_status', located({}, path), function(text)
       if not text then
@@ -396,7 +399,23 @@ local function new(argv, paths)
       if doing == 'no' then
         doing = nil
       end
-      callback({ refreshing = doing, chunks = tonumber(text:match('chunks%s*:%s*(%d+)')) })
+      -- One line of the reply holds one field, as `  checked  : 40 s ago`.
+      local function field(name)
+        return ('\n' .. text):match('\n%s*' .. name .. '%s*:%s*([^\n]+)')
+      end
+      local chunks = tonumber(text:match('chunks%s*:%s*(%d+)'))
+      local left_out, missing = field('left out'), field('index') ~= nil or nil
+      -- A server writes a span in seconds only for a check that ended less
+      -- than 90 seconds ago. Every front end calls an index up to date for
+      -- at least `BEHIND_SECONDS` of `application/freshness.py`, 120 seconds.
+      local checked = (field('checked') or ''):find('^%d+ s ago') ~= nil
+      callback({
+        refreshing = doing,
+        -- An index that this server cannot read counts no chunk.
+        chunks = not (left_out and chunks == 0) and chunks or nil,
+        current = checked and not (doing or missing or left_out or field('problem')) or nil,
+        missing = missing,
+      })
     end)
   end
 

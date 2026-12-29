@@ -11,7 +11,7 @@ the setup, and the settings. See [open the window](usage.md#open-the-window).
 `ish install nvim` copies the Neovim client into a package that Neovim
 loads at its start, with no plugin manager. `ish uninstall nvim` removes
 it. The modules load as `utils.ish`, `utils.ish_server`, `utils.ish_link`,
-`utils.ish_ask`, `utils.ish_mark`, and `utils.ish_commands`. A copy of your own in the config of Neovim, such as
+`utils.ish_ask`, `utils.ish_mark`, `utils.ish_look`, and `utils.ish_commands`. A copy of your own in the config of Neovim, such as
 `lua/utils/ish.lua`, loads first, so remove an older copy. An update of
 ish leaves the package as it was: `ish doctor` says when it is older than
 ish, and `ish install nvim` writes it again.
@@ -35,6 +35,7 @@ list with an empty query.
 | `:Ish index` | build or refresh the index of this tree |
 | `:Ish side [local\|server\|auto]` | say the side, or set it |
 | `:Ish clear` | take the mark of the last result away |
+| `:Ish resume` | open the last list again, with its query |
 
 A first word that is no subcommand is an error that names the subcommands.
 `:Ish search words` is the way to search for words. The command line
@@ -49,7 +50,7 @@ of a line gives that part, and a block selection gives the block. A selection
 of whole lines gives the lines as one text. This holds when the range is the
 marks of the last selection, however the command ran: typed, from a `<Cmd>`
 mapping, or from `vim.cmd`. A range that you type, such as `:2,3Ish ask`, gives
-those whole lines. `index` and `clear` take no word. Only `ask` takes `!`, and
+those whole lines. `index`, `clear`, and `resume` take no word. Only `ask` takes `!`, and
 an `!` after another subcommand is an error.
 An error of the command is a Neovim error, so `pcall(vim.cmd, 'Ish ...')`
 catches it. The command line completes the languages and types from
@@ -64,20 +65,33 @@ vim.keymap.set({ 'n', 'x' }, '<leader>fa', '<Plug>(ish-ask)', { desc = 'Ask (ish
 vim.keymap.set('n', '<leader>fx', '<Plug>(ish-index)', { desc = 'Index (ish)' })
 vim.keymap.set('n', '<leader>fs', '<Plug>(ish-side)', { desc = 'Next side (ish)' })
 vim.keymap.set('n', '<leader>fc', '<Plug>(ish-clear)', { desc = 'Clear the mark (ish)' })
+vim.keymap.set('n', '<leader>fr', '<Plug>(ish-resume)', { desc = 'Last list (ish)' })
 ```
 
 `<Plug>(ish-side)` goes to the next side: `local`, `server`, `auto`. The
 functions still work, for example `require('utils.ish').search()`,
 `search_lang({'cpp'})`, `search_type({'doc'})`, and `search_here()`.
 
-The client needs Neovim 0.10 or later.
+The client needs Neovim 0.10 or later, and fzf 0.40 or later.
 
 The list is an fzf-lua picker, and fzf-lua only draws it. The client reads
-each result, previews it, and opens it. A row shows the kind, the path, the
-name, the lines, and a score bar. The name tells two rows of one file apart,
-so it gets its space first. A narrow list drops the score, then the lines. A
-long path loses its start, so the name of the file stays. The header names
-the side and the keys.
+each result, previews it, and opens it. A row shows what a row of the picker
+of the terminal shows: the kind, the name, `path:line`, and a score bar. The
+name tells two rows of one file apart, so a narrow list drops the score first.
+A list with a row of a server first cuts a long name a little, to keep the score
+and the line numbers.
+A long path loses folders from the left, so the name of the file stays.
+
+The prompt is `ish❯`, with the scope of the list when it has one: `ish here❯`,
+`ish cpp❯`. The first line of the header names the state of the index, the
+number of its chunks, and the side. It leaves out what the client does not
+know: a list of both sides names the sides alone. While the state is
+`refreshing`, the client asks again. The second line names the keys. A narrow
+list drops some of them, and `F1` shows them all.
+
+`:Ish resume` opens the last list again. While that list is the last one of
+fzf-lua, fzf-lua opens it. After another list, the client searches again for
+the same query.
 
 fzf-lua gets no path and no folder of a tree or a server, because it would
 read the path again: it expands a backtick or `$` in a name, and it takes a
@@ -108,9 +122,15 @@ why.
 | `Enter`, `ctrl-s`, `ctrl-v`, `ctrl-t` | open, split, vertical split, and tab. `Enter` with several rows selected fills the quickfix list |
 | `shift-Tab`, `alt-a` | mark the row and go to the next one, and mark each row |
 | `alt-q`, `alt-Q` | the quickfix list and the location list |
-| `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard |
-| `alt-enter` | take the query to `:Ish ask` |
-| `Tab` | finish a filter word |
+| `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard. The list stays open, and its header names the place |
+| `ctrl-l`, `alt-enter` | take the query to `:Ish ask` |
+| `Tab` | finish a filter word. The choices stay below the header until the query changes |
+| `F1` | show the keys in a window above the list. `F1`, `q`, and `Esc` close it and give the list back. In a small terminal, `j` and `k` scroll it |
+
+What you set for fzf-lua wins, in its `setup` or in `vim.g.fzf_colors`. A key
+that you bind there stays yours, and the header and `F1` leave it out. The same
+holds for a color, the pointer, the width of the preview, and a prompt in
+`defaults`.
 
 After a result opens, each of its lines has a bold number, from the first
 line to the last. The number has the color of a hit when the line holds a
@@ -125,15 +145,22 @@ words of the query from `_meta.words`. A server of an older release can
 send neither. With no entries, the mark covers the first line alone. With
 no words, no line is a hit.
 
-Each highlight group takes its color from a group of your color scheme and
-is a default, so a color scheme or your own `nvim_set_hl` wins.
+Each highlight group is a default, so a color scheme or your own
+`nvim_set_hl` wins. The two sides have the accents of ish, one pair for a light
+`background` and one for a dark one. The other groups take the text color of
+another group. All of them follow a change of `background` or of the color
+scheme.
 
 | group | color of | where it shows |
 |---|---|---|
 | `IshMatchNumber` | `Normal`, in bold | the number of a line of the result |
-| `IshHitNumber` | `DiagnosticSignWarn`, in bold | the number of a line of the result that holds a word of the query |
-| `IshLocal` | `DiagnosticOk` | the header, when the list reads this machine |
-| `IshServer` | `DiagnosticInfo` | the header and the `server` word of a row of the server |
+| `IshHitNumber` | `IshLocal`, in bold | the number of a line of the result that holds a word of the query |
+| `IshServerHitNumber` | `IshServer`, in bold | the same number in a result of a server |
+| `IshLocal` | orange: `#b4460a` on light, `#f0894a` on dark | the prompt, the pointer, and the side, when the list reads this machine |
+| `IshServer` | teal: `#0b6e7f` on light, `#4fb8c9` on dark | the same for a list of a server, and the `server` word of a row |
+| `IshKey` | `IshLocal`, in bold | a key in the header and in the list of keys |
+| `IshQuiet` | `Comment` | the kind, the path, and the score of a row |
+| `IshTrack` | `NonText` | the rest of the score bar |
 
 While the index refreshes, `require('utils.ish').statusline()` renders a bar
 for a statusline — `ish ███░░░░░ 38%` — and an empty string when idle. It reads `vim.g.ish_index_status`, which the picker keeps up to date, and
@@ -316,7 +343,7 @@ Both editor clients choose where a search and a question go. Set it with
 | `remote` | the server only, through `ish remote mcp` |
 
 With both, the picker lists this tree first and the server after, and marks
-each line of the server: `[server]` in Neovim, and `· server` at the end of
+each line of the server: the word `server` in Neovim, and `· server` at the end of
 the separator of each file in VS Code. Two indexes score on two scales, so the lists stay apart. In
 both, a line of the server opens the source that the server holds, from a private
 copy, whole or as the text of its result, as
