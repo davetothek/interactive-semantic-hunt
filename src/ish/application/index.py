@@ -23,7 +23,6 @@ from ish.application.division import (
     reason_to_leave,
 )
 from ish.application.ports.embedder import Embedder
-from ish.application.ports.indexer import Attempt
 from ish.application.ports.vector_store import VectorStore
 from ish.application.progress import (
     DISCOVER,
@@ -539,6 +538,8 @@ class Index:
         parse ended the process before, and a file whose path the store
         cannot hold.
         """
+        from ish.application.ports.indexer import Attempt
+
         parsed: dict[Path, int] = {}
         batch = _Batch(self._windowed)
         self._embedded = self._to_embed = self._reused = 0

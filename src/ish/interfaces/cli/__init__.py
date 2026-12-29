@@ -45,6 +45,7 @@ def run(argv: list[str] | None = None) -> int:
     ``ish daemon``. ``install`` and ``uninstall`` set up what works beside ish.
     ``update`` installs a newer ish. ``remote`` is the program that reads the
     tree of a server.
+    ``--version`` alone prints the version, with no search behind it.
     Every other line goes to the search program. The name is not
     ``main``, because that is the module of the search program in this
     package.
@@ -115,6 +116,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.cli import remote
 
         return remote.main(words[1:])
+    if words in (["--version"], ["-V"]):
+        from ish.interfaces.cli import version
+
+        return version.main()
     from ish.interfaces.cli import main
 
     return main.main(words)

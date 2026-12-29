@@ -34,12 +34,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from ish import bootstrap
-from ish.application import asking, following, stored
-from ish.application.answer import (
-    Answer,
-    AnswerBlock,
-    AnswerCallback,
-)
+from ish.application import following, stored
 from ish.application.division import IndexLeft
 from ish.application.files import (
     Files,
@@ -68,7 +63,6 @@ from ish.application.freshness import (
 from ish.application.glossary import Glossary
 from ish.application.grepable import parse_grepable
 from ish.application.named_sources import parse_texts
-from ish.application.ports.chunk_source import Sources
 from ish.application.ports.daemon import (
     Absence,
     Daemon,
@@ -80,7 +74,6 @@ from ish.application.ports.daemon import (
     TreeState,
 )
 from ish.application.ports.index_catalog import IndexEntry
-from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.vector_store import (
     StoreBusy,
@@ -97,7 +90,6 @@ from ish.application.refresh import (
     note_left_out,
 )
 from ish.application.search import Search
-from ish.application.sources import read_sources
 from ish.domain.address import shown_url
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -117,8 +109,12 @@ from ish.settings import (
 )
 
 if TYPE_CHECKING:
-    # For the type checker alone. A search loads no chat code.
+    # For the type checker alone. A search loads no code of an answer or a chat.
+    from ish.application.answer import Answer, AnswerBlock, AnswerCallback
+    from ish.application.asking import Fetched
     from ish.application.chat import Reading, Turn
+    from ish.application.ports.chunk_source import Sources
+    from ish.application.ports.language_model import LanguageModel
     from ish.interfaces.copies import Opening
 
 log = logging.getLogger(__name__)
@@ -156,8 +152,8 @@ def sizes(settings: Settings) -> dict[str, object]:
 
 def answer_parts(
     settings: Settings,
-    model: LanguageModel,
-    reranker: LanguageModel | None,
+    model: "LanguageModel",
+    reranker: "LanguageModel | None",
     brief: bool,
     **given: Any,
 ) -> dict[str, Any]:
@@ -181,7 +177,7 @@ def answer_parts(
 
 
 def model_names(
-    model: LanguageModel, reranker: LanguageModel | None
+    model: "LanguageModel", reranker: "LanguageModel | None"
 ) -> tuple[str, ...]:
     """Return the models that an answer may use: *model* first, then the rerank model.
 
@@ -232,7 +228,7 @@ class Titles:
         self._lock = threading.Lock()
 
     def write(
-        self, settings: Settings, reranker: LanguageModel | None, turn: "Turn"
+        self, settings: Settings, reranker: "LanguageModel | None", turn: "Turn"
     ) -> str:
         """Return the title of a chat whose first turn is *turn*, or empty.
 
@@ -251,14 +247,14 @@ class Titles:
 
 
 def chosen_model(
-    built: dict[bool, LanguageModel],
-    others: dict[tuple[bool, str], LanguageModel],
-    reranker: LanguageModel | None,
+    built: "dict[bool, LanguageModel]",
+    others: "dict[tuple[bool, str], LanguageModel]",
+    reranker: "LanguageModel | None",
     settings: Settings,
     brief: bool,
     name: str,
     tree: Path | None = None,
-) -> LanguageModel:
+) -> "LanguageModel":
     """Return the model that writes an answer: the one *built* holds, or *name*.
 
     Build the model *name* once into *others*, on the backend of the
@@ -273,6 +269,7 @@ def chosen_model(
     if name not in names:
         # Only a chat names a model, so a search does not load the chat.
         from ish.application.chat import no_such_model
+        from ish.application.ports.language_model import LanguageModelError
 
         raise LanguageModelError(no_such_model(name, names))
     if (brief, name) not in others:
@@ -284,8 +281,8 @@ def chosen_model(
 
 def checks(
     settings: Settings,
-    model: LanguageModel,
-    reranker: LanguageModel | None,
+    model: "LanguageModel",
+    reranker: "LanguageModel | None",
     brief: bool,
 ) -> dict[str, object]:
     """Return how an answer checks its claims, as keywords of ``AnswerQuestion``.
@@ -1813,12 +1810,12 @@ class Ish:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-        on_step: AnswerCallback | None = None,
+        on_step: "AnswerCallback | None" = None,
         brief: bool = False,
         turns: int | None = None,
         reading: "Reading | None" = None,
-        on_block: Callable[[AnswerBlock], None] | None = None,
-    ) -> Answer:
+        on_block: "Callable[[AnswerBlock], None] | None" = None,
+    ) -> "Answer":
         """Answer *question* from the chunks a search of this tree returns.
 
         Search the way ``search`` does, filters included, then let the
@@ -1840,6 +1837,8 @@ class Ish:
         Give *on_block* each block of the answer as the model writes it,
         when the backend streams, so a terminal can show it at once.
         """
+        from ish.application.asking import Fetched, ask
+
         self.prepare(brief)
         model = chosen_model(
             self._models,
@@ -1852,13 +1851,13 @@ class Ish:
         )
         read = self._reader_for_answers()
 
-        def fetch(text: str, kinds: Sequence[str], count: int) -> asking.Fetched:
+        def fetch(text: str, kinds: Sequence[str], count: int) -> "Fetched":
             matches = self.search(
                 text, count, lang=lang, under=under, type=kinds, label=label
             )
-            return asking.Fetched(matches, self.left_out([c for c, _ in matches]))
+            return Fetched(matches, self.left_out([c for c, _ in matches]))
 
-        return asking.ask(
+        return ask(
             question,
             fetch=fetch,
             type=type,
@@ -1995,7 +1994,7 @@ class Ish:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-    ) -> Sources:
+    ) -> "Sources":
         """Return what a search of *query* finds, with the text of each chunk.
 
         Search the way ``search`` does, filters included. Read each chunk
@@ -2004,6 +2003,8 @@ class Ish:
         model of its own writes an answer from the result, so no model is
         built here.
         """
+        from ish.application.sources import read_sources
+
         matches = self.search(
             query, limit, lang=lang, under=under, type=type, label=label
         )
