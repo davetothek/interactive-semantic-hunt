@@ -195,6 +195,13 @@ class TestTheDriverOfAWindow:
 class TestATextualThatMovedItsParser:
     """The parser is a private part of Textual, so a release can move it."""
 
+    def test_the_driver_stays_as_it_is(self, monkeypatch, caplog) -> None:
+        monkeypatch.setitem(sys.modules, "ish.interfaces.tui.reply_parser", None)
+        with caplog.at_level("INFO", logger="ish"):
+            assert hearing(HeadlessDriver) is HeadlessDriver
+        (said,) = caplog.messages
+        assert said.startswith("Cannot keep a late reply of the terminal out of")
+
     @pytest.mark.parametrize("gone", ["textual._parser", "textual._xterm_parser"])
     def test_both_windows_open_without_the_filter(self, gone: str) -> None:
         """A fresh interpreter, because Textual loads its parser once."""

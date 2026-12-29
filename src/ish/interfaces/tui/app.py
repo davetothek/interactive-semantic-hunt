@@ -655,7 +655,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """Return each key for F1, with the way back to a chat that the person left."""
         shown = super().key_help()
         if self._left_a_chat():
-            shown[HelpGroup.QUERY].append((ASK_KEYS_TERMINAL, BACK_TO_CHAT_HELP))
+            # Right below the first row, which says what these keys do with words.
+            shown[HelpGroup.QUERY].insert(1, (ASK_KEYS_TERMINAL, BACK_TO_CHAT_HELP))
         return shown
 
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:

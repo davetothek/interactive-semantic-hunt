@@ -237,6 +237,9 @@ class TestTheWayBackToTheChat:
                 look(app)
             shown = [does for part in app.key_help().values() for _key, does in part]
             assert (BACK in shown) is machine.places.kept.left
+            if BACK in shown:
+                # It stands right below what the same keys do with words.
+                assert shown.index(BACK) == 1
             app.exit()
 
         picker_of(machine, act)

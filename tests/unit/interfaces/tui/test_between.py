@@ -1,9 +1,11 @@
 """Test that text typed while one window follows another comes into the next field."""
 
+import asyncio
 import os
 import select
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from textual.drivers.headless_driver import HeadlessDriver
 from ish.interfaces import refresher, terminal_replies
 from ish.interfaces.places import NOTHING, Carried, Switch, ToSearch
 from ish.interfaces.tui import app as picker_module
+from ish.interfaces.tui import late
 from ish.interfaces.tui.app import AskThis, IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.late import EarlyKeys
@@ -178,6 +181,39 @@ class TestTheTextGoesToTheNextWindow:
 
         driven(app, act, (100, 30))
         assert terminal_replies.take_typed() == "a"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has another driver")
+@pytest.mark.parametrize("follows", [True, False])
+def test_the_terminal_keeps_its_keys_for_a_window_that_follows(
+    monkeypatch, follows: bool
+) -> None:
+    """Textual flushes the terminal as a window ends, and does so two times."""
+    import termios
+
+    from textual.drivers import linux_driver
+
+    monkeypatch.setattr(linux_driver, "XTermParser", linux_driver.XTermParser)
+    flushed: list[int] = []
+    monkeypatch.setattr(termios, "tcflush", lambda _file, what: flushed.append(what))
+
+    async def built() -> Any:
+        """Return the driver, which looks for the loop that runs."""
+        return late.hearing(linux_driver.LinuxDriver)(App())
+
+    driver = asyncio.run(built())
+    written: list[str] = []
+    driver.write = written.append
+    driver._key_thread = threading.Thread(target=driver.exit_event.wait)
+    driver._key_thread.start()
+    if follows:
+        driver.ends_for_another()
+    for _ in range(2):
+        driver.disable_input()
+        assert not driver._key_thread.is_alive()
+    assert flushed == ([] if follows else [termios.TCIFLUSH] * 2)
+    # The terminal sends no more mouse, in case no window follows after all.
+    assert "\x1b[?1000l" in written
 
 
 CHILD = """
