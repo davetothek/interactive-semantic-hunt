@@ -466,6 +466,19 @@ test("a click previews and keeps the focus in the query, a double click opens", 
   assert.equal(page.sent.at(-1)?.index, 1);
 });
 
+test("a double click opens the row it points at, whatever the query says since", () => {
+  const page = started();
+  page.state();
+  page.type("watchdog type:c");
+  const row = element();
+  row.dataset = { index: "1" };
+  const target = { closest: () => row };
+  page.get("list").listeners.get("click")?.({ target, detail: 1 });
+  page.get("list").listeners.get("click")?.({ target, detail: 2 });
+  page.get("list").listeners.get("dblclick")?.({ target, detail: 2 });
+  assert.deepEqual(page.sent.at(-1), { type: "open", how: "here", index: 1, version: 4 });
+});
+
 test("with the preview off, a click opens the result, and a double click opens it once", () => {
   const page = started();
   page.state({ clickOpens: true });

@@ -597,6 +597,64 @@ test("a half-typed filter word keeps the results, and Enter searches with it", a
   assert.equal(page.state().list, "");
 });
 
+async function withKeptRows() {
+  const page = await withResults();
+  await page.type("watchdog type:c");
+  page.local.waiting[1](TYPING);
+  await settle();
+  vscode.documents.length = 0;
+  return page;
+}
+
+test("a double click on a row that a half-typed word keeps opens it", async () => {
+  const page = await withKeptRows();
+  const { version, list } = page.state();
+  await page.send({ type: "open", how: "here", index: 1, version });
+  assert.deepEqual(opened(), ["/tree/docs/b.md"]);
+  assert.equal(page.local.waiting.length, 2);
+  assert.equal(page.state().list, list);
+});
+
+test("Enter opens a kept row that the person moved to, and a letter after the move searches", async () => {
+  const page = await withKeptRows();
+  const { version } = page.state();
+  const enter = (text: string) => page.send({ type: "open", how: "here", index: 1, version, text });
+  await page.send({ type: "preview", index: 1, version });
+  vscode.documents.length = 0;
+  await enter("watchdog type:c");
+  assert.deepEqual(opened(), ["/tree/docs/b.md"]);
+  assert.equal(page.local.waiting.length, 2);
+  await page.type("watchdog type:co");
+  page.local.waiting[2](TYPING);
+  await settle();
+  vscode.documents.length = 0;
+  await enter("watchdog type:co");
+  assert.deepEqual(opened(), []);
+  assert.equal(page.local.waiting.length, 4);
+});
+
+test("a type pressed after a move leaves Enter to search the text", async () => {
+  const page = await withKeptRows();
+  await page.send({ type: "preview", index: 1, version: page.state().version });
+  await page.send({ type: "facet", name: "code" });
+  vscode.documents.length = 0;
+  await page.send({ type: "open", how: "here", index: 0, version: page.state().version, text: "watchdog type:c" });
+  assert.deepEqual(opened(), []);
+  assert.equal(page.local.waiting.length, 3);
+});
+
+test("Enter while the search of a half-typed word runs asks for its answer", async () => {
+  const page = await withResults();
+  await page.type("watchdog type:c");
+  await page.send({ type: "open", how: "here", index: 0, version: page.state().version, text: "watchdog type:c" });
+  page.local.waiting[1](TYPING);
+  await settle();
+  assert.equal(page.local.waiting.length, 2);
+  assert.deepEqual(opened(), []);
+  assert.match(page.state().notices, /No type has the name c\./);
+  assert.equal(page.state().list, "");
+});
+
 test("a half-typed word as the first thing in the field keeps the prompt", async () => {
   const local = manual();
   const page = started(() => ({ local: local.searcher }));

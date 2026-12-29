@@ -126,6 +126,10 @@ export class SearchView implements vscode.WebviewViewProvider {
   private version = 0;
   private took: number | undefined;
   private busy = false;
+  /** Whether the search that runs follows the typing. Enter makes it one that the person asked for. */
+  private following = false;
+  /** Whether the person moved the highlight since the last letter, so Enter means that row. */
+  private moved = false;
   private refreshing: string | undefined;
   private reads = { local: false, remote: false };
   private serverSet = false;
@@ -256,6 +260,7 @@ export class SearchView implements vscode.WebviewViewProvider {
         return;
       case "query":
         this.typed = message.text ?? "";
+        this.moved = false;
         this.pause.then(() => void this.run(this.typed, false, true));
         return;
       case "preview":
@@ -300,6 +305,7 @@ export class SearchView implements vscode.WebviewViewProvider {
         // A second press on a facet shows every type again.
         this.facet = message.name === this.facet ? "" : message.name ?? "";
         this.selected = orderOf(this.listing, this.facet)[0] ?? -1;
+        this.moved = false;
         this.version++;
         this.post();
         return;
@@ -413,6 +419,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     const current = this.latest.next();
     const query = text.trim();
     this.asked = text;
+    this.following = typing;
     this.unchosen = false;
     this.root = this.host.root(this.root);
     const root = this.root;
@@ -451,7 +458,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (!current()) {
       return;
     }
-    if (typing && halfTyped(sides)) {
+    if (this.following && halfTyped(sides)) {
       this.busy = false;
       this.post();
       return;
@@ -506,6 +513,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       this.facet = "";
     }
     this.selected = orderOf(listing, this.facet)[0] ?? -1;
+    this.moved = false;
     this.version++;
     this.previews.drop();
     this.post();
@@ -560,6 +568,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       return;
     }
     this.selected = index;
+    this.moved = true;
     this.remember();
     if (!this.host.preview()) {
       return;
@@ -572,19 +581,25 @@ export class SearchView implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Open a result. A text that no search has read yet starts its search
-   * at once, so Enter never opens a result of an older query. A text whose
-   * search kept the older list, for a filter word half typed, searches too.
+   * Open a result. Enter sends the *text* of the field, and searches it
+   * when the list is of an older query: no search read it yet, or its
+   * search kept the list for a filter word half typed. After the person
+   * moved the highlight in that list, Enter opens the row. A call with no
+   * text names its row.
    */
   private open(index: number, version: number | undefined, beside: boolean, text?: string): void {
-    const unread = text !== this.asked || this.unchosen || (text !== this.shown && !this.busy);
-    if (text !== undefined && unread) {
+    if (text !== undefined && !this.moved && (text !== this.shown || text !== this.asked || this.unchosen)) {
+      if (this.busy && text === this.asked) {
+        // The search of this text runs. Show its answer, whatever the last word is.
+        this.following = false;
+        return;
+      }
       this.typed = text;
       void this.run(text);
       return;
     }
     const entry = this.at(index, version);
-    if (entry === undefined || this.listed === undefined || (text !== undefined && text !== this.shown)) {
+    if (entry === undefined || this.listed === undefined) {
       return;
     }
     this.selected = index;

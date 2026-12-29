@@ -77,6 +77,8 @@ workspace on this machine.
 An empty list says why it is empty, and what helps: a filter that nothing
 passes, or a name that no language, type, or label has. The results stay
 while a filter word is half typed. `Enter` searches with the word as it is.
+After you move the highlight in those results, `Enter` opens the row, and so
+does a double click.
 A server of an older ish gives no reason, so the view then says that the
 query has no results.
 

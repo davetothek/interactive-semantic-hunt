@@ -845,7 +845,10 @@ ${PARTS_SCRIPT}
   });
   list.addEventListener("dblclick", (event) => {
     const row = event.target.closest("[data-index]");
-    if (!clickOpens && row !== null && row.dataset.action === undefined) { open("here"); }
+    if (!clickOpens && row !== null && row.dataset.action === undefined) {
+      // No text goes along: the row that the person points at opens, whatever the field says.
+      vscode.postMessage({ type: "open", how: "here", index: selected, version });
+    }
   });
   options.addEventListener("mousedown", (event) => {
     const row = event.target.closest("[data-candidate]");
