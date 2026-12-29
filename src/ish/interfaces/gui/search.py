@@ -458,7 +458,7 @@ class SearchView:
                         ).mark("meta")
                 with ui.row().classes("no-wrap gap-2 shrink-0"):
                     for text, run, look, key, does in (
-                        ("Copy path", self.copy_path, "outline", "y", COPY_TIP),
+                        ("Copy path", self.copy_path, "outline", COPY_KEY, COPY_TIP),
                         ("Read file", self.read_selected, "outline", "v", READ_TIP),
                         (
                             OPEN_IN_EDITOR,

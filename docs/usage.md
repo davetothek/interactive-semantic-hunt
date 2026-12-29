@@ -1821,8 +1821,8 @@ result of the file has one row: its kind, its name, its lines, and a
 short bar of its score. The preview names the path of the marked result,
 its name, its kind, and its lines. Each line of the result has a bold
 number. The number has the accent color when the line holds a word of
-the query. Open in editor (`o`) opens the result, and Copy path (`y`, or
-`ctrl+y` from the query too) copies it as `path:line`.
+the query. Open in editor (`o`) opens the result, and Copy path
+(`ctrl+y`, or `y` outside a text field) copies it as `path:line`.
 
 One click marks a result and shows it in the preview. A double click opens
 it, as Enter does. The arrow keys move the mark after a click too.

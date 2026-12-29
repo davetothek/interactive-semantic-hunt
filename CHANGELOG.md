@@ -44,6 +44,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   list away from it.
 - In the window, a notice shows above the status line and covers no key. A click on it
   goes to what lies under it, unless it says an error or a warning.
+- In the window, Copy path of the preview shows `ctrl+y`, as the bar of the keys does. `y`
+  still works outside a text field.
 - In Neovim, the list of results looks like the picker of the terminal. A row shows the
   kind, the name, `path:line`, and a score bar. The header names the state of the index,
   its chunks, the side, and the keys. The prompt is `ish❯`.

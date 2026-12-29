@@ -1129,6 +1129,8 @@ class TestEachIconButtonSaysWhatItDoes:
             assert tip_of(window.gear) == "Settings"
             [copy] = user.find(marker="copy-path").elements
             assert copy.props["aria-label"] == "Copy path"
+            # The button shows the key of the bar, one key on every surface.
+            assert texts(copy) == [keys.COPY_KEY]
             assert tip_of(copy) == (
                 "Copy the place of the result, as path:line · ctrl+y, y"
             )
