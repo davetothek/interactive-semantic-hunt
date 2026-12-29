@@ -39,8 +39,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   to the top, and the answer shows from its first line. A short answer shows whole. A
   person who scrolled up keeps the place, and one at the end follows the answer.
 - ctrl+c in the chat of the terminal ends the chat only when no answer runs.
-- The window keeps a question that you send while an answer runs in the field, and
-  says why. Before, the question waited for its turn.
+- The window keeps a question, `/retry`, or `/edit` that you send while an answer runs
+  in the field, and says why. Before, it waited for its turn. The other commands work
+  during an answer. A filter, a model, or a pin that you set then counts from the next
+  answer.
 
 ### Fixed
 

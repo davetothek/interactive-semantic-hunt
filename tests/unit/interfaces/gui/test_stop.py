@@ -14,6 +14,7 @@ import pytest
 from nicegui import app as served
 from nicegui.testing.user import User
 
+from ish.adapters.chat_store import ChatFolder
 from ish.application.answer import Answer, AnswerBlock, AnswerPart
 from ish.interfaces.conversation import STOPPED, STOPPED_STAYS, WAIT
 from ish.interfaces.gui import app, chat
@@ -34,12 +35,18 @@ NODE = shutil.which("node")
 class Slow:
     """Answers that work until a stop ends them, *slow* of them.
 
-    An answer gives each of *blocks* first. With *lingers*, its thread ends
-    only after ``release``, as a call that no stop can end does.
+    An answer gives each of *blocks* first, and *then* after ``more``. With
+    *lingers*, its thread ends only after ``release``, as a call that no stop
+    can end does.
     """
 
-    def __init__(self, *blocks: str, slow: int = 1, lingers: bool = False) -> None:
+    def __init__(
+        self, *blocks: str, slow: int = 1, lingers: bool = False, then: str = ""
+    ) -> None:
         self.blocks = blocks
+        self.then = then
+        self.more = threading.Event()
+        self.wrote = threading.Event()
         self.slow = slow
         self.lingers = lingers
         self.works = threading.Event()
@@ -58,6 +65,10 @@ class Slow:
         ended = threading.Event()
         with reading.stop.ends(ended.set):
             self.works.set()
+            if self.then:
+                assert self.more.wait(PATIENCE)
+                kw["on_block"](self._block(self.then))
+                self.wrote.set()
             assert ended.wait(PATIENCE)
             try:
                 kw["on_block"](self._block("It is late."))
@@ -148,6 +159,51 @@ class TestStop:
             assert "resets the chip" in replies(window)[-1]
             assert turns(window) == ["and then?"]
             assert button(window) == chat.SEND
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_double_click_on_send_stops_nothing(self, tmp_path: Path) -> None:
+        """The second click came as a click on Stop."""
+        answer = Slow()
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            window.chat_view.question.set_value("why?")
+            send = user.find(marker="send")
+            send.trigger("click", {"detail": 1})
+            await until(answer.works.is_set)
+            assert button(window) == chat.STOP
+            for count in (2, 3):
+                send.trigger("click", {"detail": count})
+                assert button(window) == chat.STOP
+            # The browser counts from one again after a pause.
+            window.chat_view.question.set_value("a draft")
+            send.trigger("click", {"detail": 1})
+            assert button(window) == chat.SEND
+            # A double click on Stop does not send the draft either.
+            send.trigger("click", {"detail": 2})
+            await until(lambda: STOPPED in replies(window)[-1])
+            assert window.chat_view.question.value == "a draft"
+            assert answer.asked == ["why?"]
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_block_that_waits_on_the_loop_stays_off_the_screen(
+        self, tmp_path: Path
+    ) -> None:
+        """The thread wrote it before the stop, and the loop runs it after."""
+        answer = Slow("The first block.", then="The block that waits.")
+
+        async def test(user: User, window: app.Window) -> None:
+            await working(user, window, answer, "why?")
+            await until(lambda: "The first block." in replies(window)[-1])
+            # Hold the loop, so the block waits on it until after the stop.
+            answer.more.set()
+            assert answer.wrote.wait(PATIENCE)
+            window.chat_view.stop_answer()
+            await until(lambda: STOPPED in replies(window)[-1])
+            assert "The first block." in replies(window)[-1]
+            assert "The block that waits." not in replies(window)[-1]
 
         simulate(session_of(answer), test, tmp_path)
 
@@ -272,6 +328,91 @@ class TestTheNextQuestion:
 
         simulate(session_of(answer), test, tmp_path)
 
+    @pytest.mark.parametrize("line", ["/retry", "/edit"])
+    def test_a_command_that_answers_stays_in_the_field(
+        self, tmp_path: Path, line: str
+    ) -> None:
+        answer = Slow(slow=0)
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "first?")
+            answer.slow = 1
+            await working(user, window, answer, "second?")
+            with user:
+                await sent(window, line)
+            assert user.notify.messages == [WAIT]
+            assert window.chat_view.question.value == line
+            assert not window.chat_view.editing
+            window.chat_view.stop_answer()
+            await until(lambda: bool(answer.late))
+            assert len(answer.asked) == 2
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_command_that_starts_no_answer_works_during_one(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Each waited for the answer, which can take a minute."""
+        monkeypatch.chdir(tmp_path)
+        answer = Slow(slow=0)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            answer.slow = 1
+            await working(user, window, answer, "second?")
+            assert view.conversation is not None
+            chat_now = view.conversation.chat
+            with user:
+                await sent(window, "/pin 1")
+                assert chat_now.pins == (chunk("alpha"),)
+                await sent(window, "/unpin")
+                assert chat_now.pins == ()
+                await sent(window, "/why")
+                await user.should_see("The last answer read no source.", marker="why")
+                await sent(window, "/type code")
+                assert chat_now.filters.type == ("code",)
+                await sent(window, "/label api")
+                assert chat_now.filters.label == ("api",)
+                await sent(window, "/under src")
+                assert chat_now.filters.under == "src"
+                await sent(window, "/model haiku")
+                assert chat_now.model == "haiku"
+                await sent(window, "/export chat.md")
+                assert (tmp_path / "chat.md").read_text().startswith("# first?\n")
+                await sent(window, "/nothing")
+            assert WAIT not in user.notify.messages
+            assert view.question.value == ""
+            # The answer runs on, and Stop still ends it.
+            assert button(window) == chat.STOP
+            view.stop_answer()
+            await until(lambda: STOPPED in replies(window)[-1])
+            assert len(answer.asked) == 2
+            assert turns(window) == ["first?"]
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_fork_leaves_the_answer_to_its_own_chat(self, tmp_path: Path) -> None:
+        answer = Slow(slow=0)
+        session = session_of(answer)
+        store = ChatFolder(tmp_path / "chats")
+        session.chat_store = lambda: store  # type: ignore[method-assign]
+
+        async def test(user: User, window: app.Window) -> None:
+            await sent(window, "first?")
+            answer.slow = 1
+            await working(user, window, answer, "second?")
+            left = window.chat_view.conversation
+            with user:
+                await sent(window, "/fork 1")
+            assert window.chat_view.conversation is not left
+            assert [turn.question for turn in window.chat_view.turns] == ["first?"]
+            assert not answer.late
+            window.chat_view.close()
+            await until(lambda: not window.chat_view._stops)
+
+        simulate(session, test, tmp_path)
+
     def test_a_new_chat_waits_for_no_answer(self, tmp_path: Path) -> None:
         answer = Slow()
 
@@ -297,6 +438,21 @@ class TestTheNextQuestion:
             await until(lambda: not window.chat_view._stops)
             assert not list(window.chat_view.messages)
             assert window.chat_view._failed_shown == []
+
+        simulate(session_of(answer), test, tmp_path)
+
+    def test_a_stop_in_a_chat_that_the_view_left_is_no_failure(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        answer = Slow()
+
+        async def test(user: User, window: app.Window) -> None:
+            await working(user, window, answer, "why?")
+            window.chat_view.new_chat()
+            window.chat_view.close()
+            await until(lambda: not window.chat_view._stops)
+            assert answer.late
+            assert not [r for r in caplog.records if "that you left" in r.message]
 
         simulate(session_of(answer), test, tmp_path)
 

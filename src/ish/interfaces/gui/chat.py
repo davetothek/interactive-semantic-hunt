@@ -85,6 +85,7 @@ from ish.interfaces.conversation import (
     KeptText,
     Reply,
     Suggestion,
+    asks,
     chat_commands,
     command_of,
     copy_text,
@@ -1267,11 +1268,13 @@ class ChatView:
                         "mousedown", js_handler="(e) => e.preventDefault()"
                     )
                     self.send_button = (
-                        ui.button(on_click=self._send_clicked)
+                        ui.button()
                         .props("unelevated round dense")
                         .classes("ish-send shrink-0")
                         .mark("send")
                     )
+                    # The browser counts the clicks that come in a row.
+                    self.send_button.on("click", self._send_clicked, args=["detail"])
                     # The keyboard element ignores the keys of a button, and a
                     # click on Send leaves the focus there.
                     self.send_button.on("keydown.esc", self.stop_answer)
@@ -1281,12 +1284,17 @@ class ChatView:
                     for key, does in keys:
                         ui.html(f"<b>{html.escape(key)}</b> {html.escape(does)}")
 
-    def _send_clicked(self) -> Coroutine[Any, Any, None] | None:
+    def _send_clicked(
+        self, event: GenericEventArguments
+    ) -> Coroutine[Any, Any, None] | None:
         """Send the question, or stop the answer that runs.
 
-        Return the question to send, which NiceGUI awaits in the slot of the
-        button.
+        A double click is one click. Its first half changes what the button
+        does, so its second half would stop the question that it sent. Return
+        the question to send, which NiceGUI awaits in the slot of the button.
         """
+        if (event.args or {}).get("detail", 1) > 1:
+            return None
         if self._running is None:
             return self.ask()
         self.stop_answer()
@@ -1849,8 +1857,8 @@ class ChatView:
         if not line:
             self.cancel_edit()
             return
-        # A new chat waits for no answer. Any other line stays in the field.
-        if command_of(line)[0] != "/new" and self._waits():
+        # A question stays in the field while an answer runs.
+        if asks(line) and self._waits():
             return
         self.question.set_value("")
         if self.vim:

@@ -561,7 +561,7 @@ The part of the answer that shows stays on the screen, above the text
 `Stopped. /retry asks it again.`. The stopped answer is no part of the chat:
 no later question reads it, and the kept chat does not hold it. When
 `/retry`, `/edit`, or `/more` is stopped, the last answer stays. A question
-sent while an answer runs stays in the field.
+or a command sent while an answer runs stays in the field.
 
 When an answer comes, its question goes to the top of the chat, so you read
 the answer from its first line. A short answer shows whole. The chat keeps
@@ -1882,9 +1882,11 @@ on a kept chat does.
 While an answer runs, the Send button is a Stop button. The button or Esc
 stops the answer, and the model ends at once. The part that shows stays,
 above the text `Stopped. /retry asks it again.`, and the chat does not hold
-it. A question sent while an answer runs stays in the field, but `/new`
-starts a new chat at once. When an answer comes, its question goes to the
-top, as in the chat of the terminal.
+it. A double click on Send sends the question once and stops nothing. A
+question, `/retry`, and `/edit` wait while an answer runs, and stay in the
+field. Each other command works at once. A filter, a model, or a pin that you
+set then counts from the next answer. When an answer comes, its question goes
+to the top, as in the chat of the terminal.
 
 `ctrl+g`, or the button beside Send, makes the question field large, and
 small again. The large field takes about 40 % of the height of the window,
