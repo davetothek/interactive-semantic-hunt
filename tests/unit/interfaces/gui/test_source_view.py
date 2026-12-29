@@ -71,6 +71,22 @@ class TestPartOfAFile:
         assert (part.text, part.first, part.last, part.total) == (SMALL, 1, 6, 6)
         assert source_view.part_note(part) == ""
 
+    def test_a_file_that_fits_shows_whole_for_a_result_far_down(self) -> None:
+        """The view began 200 lines above the result, whatever the file held."""
+        text = "".join(f"line {n}\n" for n in range(1, source_view.MAX_LINES + 1))
+        part = source_view.part_of(text, 1500, 1510)
+        assert (part.text, part.first, part.last) == (text, 1, source_view.MAX_LINES)
+        assert source_view.part_note(part) == ""
+
+    def test_a_file_of_few_wide_lines_keeps_the_result_and_the_bound(self) -> None:
+        wide = "y" * 200 + "\n"
+        part = source_view.part_of(wide * 1500, 1200, 1210)
+        assert len(part.text) <= source_view.MAX_CHARS
+        # The lines far above the result leave first, so its end stays.
+        assert part.first <= 1200 - source_view.CONTEXT_LINES
+        assert part.last == 1500
+        assert source_view.part_note(part).startswith(f"Showing lines {part.first}-")
+
     def test_an_empty_file_has_no_part_and_no_note(self) -> None:
         part = source_view.part_of("", 1, 1)
         assert (part.text, part.total) == ("", 0)

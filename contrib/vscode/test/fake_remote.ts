@@ -52,6 +52,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     said(id, "", { results: ["a", "b"], entries });
   } else if (name === "open_source") {
     open(id, String(args.file));
+  } else if (name === "chat") {
+    said(id, JSON.stringify({ chat: "c1", text: "It resets.", cited: [], searched: [] }));
   } else if (name === "complete_filter") {
     said(id, JSON.stringify({ text: args.text, candidates: [] }));
   } else {

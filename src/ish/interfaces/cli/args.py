@@ -374,12 +374,9 @@ class _VersionAction(argparse.Action):
         values: str | Sequence[Any] | None,
         option_string: str | None = None,
     ) -> None:
-        print(f"ish {installed_version()}")
-        found = _kept_update()
-        if found is not None:
-            from ish.interfaces.updates import notice
+        from ish.interfaces.cli.version import show_version
 
-            print(notice(found))
+        show_version()
         parser.exit()
 
 
@@ -388,22 +385,6 @@ def installed_version() -> str:
     from ish.interfaces.installed import version
 
     return version()
-
-
-def _kept_update() -> Any:
-    """Return the update the last question to PyPI found, with no new question.
-
-    Read ``check_updates`` from the config files. A config that cannot be
-    read gives no notice, because the version is what was asked for.
-    """
-    from ish.interfaces.updates import available
-    from ish.settings import ConfigError, load_settings
-
-    try:
-        enabled = load_settings().check_updates
-    except ConfigError:
-        return None
-    return available(enabled, fresh=False)
 
 
 @dataclass(frozen=True, slots=True)

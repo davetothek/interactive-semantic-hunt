@@ -136,6 +136,21 @@ check('a later search reads this tree, unasked', { choose('auto'), asked_to_buil
   1,
 })
 
+-- An answer about the index can arrive after the watch of a refresh ended.
+do
+  local asked_status = {}
+  local timer = ish._internal.watch({ status = function(_, cb) table.insert(asked_status, cb) end }, '/tree')
+  vim.wait(3000, function() return #asked_status == 2 end, 5)
+  asked_status[1]({ refreshing = 'Reading 33 of 100 files' })
+  local during = ish.statusline()
+  asked_status[1]({})
+  local ended = { timer:is_closing(), ish.statusline() }
+  asked_status[2]({ refreshing = 'Reading 34 of 100 files' })
+  check('a late answer leaves no bar in the statusline', { during, ended, ish.statusline() }, { 'ish ███░░░░░ 33%', { true, '' }, '' })
+  asked_status[2]({ chunks = 5 })
+  check('a late answer sets no mark in the statusline', ish.statusline(), '')
+end
+
 -- The reply of search_code, through a stand-in for the process of ish-mcp.
 local function fake_server()
   local sent, stdout = {}, nil
@@ -2533,9 +2548,10 @@ end)()
 
 -- ---------------------------------------------------------------------
 -- What only the main loop and a screen show. A second Neovim, with a screen,
--- gets the keys that a person types.
+-- gets the keys that a person types. It keeps no swap file, because two runs
+-- of these checks at the same time would use the same one.
 ;(function()
-local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '--headless', '--embed' }, { rpc = true })
+local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '-n', '--headless', '--embed' }, { rpc = true })
 vim.rpcrequest(child, 'nvim_ui_attach', 80, 24, vim.empty_dict())
 local function in_child(code, ...)
   return vim.rpcrequest(child, 'nvim_exec_lua', code, { ... })
@@ -2695,6 +2711,400 @@ check('the offer of the server leaves the answer on the screen', {
 }, { true, true })
 press('<Esc>')
 vim.fn.jobstop(child)
+end)()
+
+-- ---------------------------------------------------------------------
+-- A result shows from its first line, a few lines below the top. A second
+-- Neovim with a screen measures it, because one with no screen can put the
+-- cursor on the first line of each view. It keeps no swap file, because two
+-- runs of these checks at the same time open a buffer of the same name.
+;(function()
+local child = vim.fn.jobstart({ vim.v.progpath, '--clean', '-n', '--headless', '--embed' }, { rpc = true })
+vim.rpcrequest(child, 'nvim_ui_attach', 100, 30, vim.empty_dict())
+local function in_child(code, ...)
+  return vim.rpcrequest(child, 'nvim_exec_lua', code, { ... })
+end
+local folder = vim.fn.tempname()
+vim.fn.mkdir(folder, 'p')
+local function file_of(name, count, text)
+  local lines = {}
+  for number = 1, count do table.insert(lines, (text or 'line') .. ' ' .. number) end
+  vim.fn.writefile(lines, folder .. '/' .. name)
+  return folder .. '/' .. name
+end
+local long, short = file_of('long.txt', 200), file_of('short.txt', 5)
+local wide = file_of('wide.txt', 60, string.rep('word ', 50))
+in_child([[
+  links = dofile(... .. '/ish_link.lua')
+  -- The first line in view, the line of the cursor, and the last line in view.
+  function seen()
+    vim.cmd.redraw()
+    return { vim.fn.line('w0'), vim.fn.line('.'), vim.fn.line('w$') }
+  end
+]], here)
+-- Show the top of *path*, and open it at *line*.
+local function view(path, line, how)
+  return in_child([[
+    local path, line, how = ...
+    vim.cmd('silent! only')
+    vim.api.nvim_win_set_buf(0, vim.fn.bufadd(path))
+    vim.cmd('normal! gg')
+    vim.cmd.redraw()
+    links.open_local(path, { line = line, how = how })
+    return seen()
+  ]], path, line, how)
+end
+local height = vim.rpcrequest(child, 'nvim_win_get_height', 0)
+check('a result below the view shows from its first line', view(long, height + 1), { height - 2, height + 1, 2 * height - 3 })
+check('a result that is in view shows from its first line too', view(long, 10), { 7, 10, height + 6 })
+check('a result at the top keeps the top of the file', view(long, 2), { 1, 2, height })
+check('a result at the end shows no empty rows', view(long, 199), { 201 - height, 199, 200 })
+check('a short file shows whole', view(short, 4), { 1, 4, 5 })
+check('a split shows the result from its first line', view(long, 100, 'split')[1], 97)
+local wrapped = view(wide, 58)
+check('lines that wrap keep the end of the file in view', { wrapped[2], wrapped[3], wrapped[1] <= 58 }, { 58, 60, true })
+-- Each line takes three rows, so one line fills the space above.
+check('the first line of a result in a file that wraps is near the top', view(wide, 30)[1], 29)
+check('the window keeps the scrolloff of the session',
+  in_child("return vim.api.nvim_get_option_value('scrolloff', { scope = 'local', win = 0 })"), -1)
+view(long, 1)
+check('a link of an answer shows its source the same way', in_child('links.open_file(..., 100) return seen()', long)[1], 97)
+in_child([[
+  local path = ...
+  vim.schedule = function(fn) fn() end
+  vim.system = function(_, _, done) done({ code = 0, stdout = table.concat(vim.fn.readfile(path), '\n') }) end
+  links.open('http://docs.example.com/long.txt#L100')
+]], long)
+local there = in_child('return seen()')
+check('a file of a web server shows its source the same way', { there[1], there[2] }, { 97, 100 })
+vim.fn.jobstop(child)
+end)()
+
+-- ---------------------------------------------------------------------
+-- What a search and a question say when they show nothing.
+;(function()
+local kept = { search = server.search, ensure = server.ensure, exists = server.local_server.exists, executable = vim.fn.executable,
+  system = vim.system, fzf = package.loaded['fzf-lua'].fzf_live }
+local told
+vim.notify = function(message) table.insert(told, message) end
+vim.fn.executable = function() return 1 end
+local no_index = { 'ish: this tree has no index. :Ish index builds one.' }
+-- The person gives one no, and then runs *command*.
+local function after_no(command)
+  setup(false, false, false)
+  told = {}
+  command()
+  local first = told
+  told = {}
+  command()
+  return { first, told, asked_to_build }
+end
+check('a search after a kept no says why it does nothing', after_no(function() ish.search({ cwd = '/tree' }) end), { {}, no_index, 1 })
+check('a question after a kept no says why it does nothing',
+  after_no(function() ask_module.ask('why', { cwd = '/tree' }) end), { {}, no_index, 1 })
+check('a large question after a kept no says it once',
+  after_no(function() ask_module.ask('why', { cwd = '/tree', large = true }) end), { {}, no_index, 1 })
+
+-- Run *command* twice while the choice waits, and return how often *count* ran.
+local function twice(command, count)
+  local held = {}
+  local choose_now = server.choose
+  server.choose = function(_, _, cb) table.insert(held, cb) end
+  command()
+  command()
+  server.choose = choose_now
+  for _, cb in ipairs(held) do cb({ use_local = true, use_remote = false }) end
+  return count()
+end
+do
+  local pick, picks, asks = ish._pick, 0, 0
+  ish._pick = function() picks = picks + 1 end
+  check('a second search adds no list while the first one waits',
+    twice(function() ish.search({ cwd = '/tree' }) end, function() return picks end), 1)
+  ish._pick = pick
+  vim.system = function() asks = asks + 1; return {} end
+  check('a second question adds no run while the first one waits',
+    twice(function() ask_module.ask('why', { cwd = '/tree' }) end, function() return asks end), 1)
+  vim.system = kept.system
+  vim.cmd('silent! only')
+end
+
+-- The rows of one search for *text*.
+local rows, options
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  rows, options = {}, o
+  fn('red walrus')(function(line) table.insert(rows, line) end, function() table.insert(rows, 'END') end)
+end
+local function rows_with(...)
+  local reply = { ... }
+  server.ensure = function() return true end
+  server.search = function(_, _, cb) cb(unpack(reply)) end
+  ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+  return rows
+end
+check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus\tnote', 'END' })
+check('a note wins over the word of no result', rows_with({}, 'a reason'), { 'a reason\tnote', 'END' })
+check('a search with a result has no such row', #rows_with({ 'w.py:1:1:[0.50] function walrus' }), 2)
+check('several rows can be marked', { options.fzf_opts['--multi'], options.keymap.fzf['shift-tab'] }, { true, 'toggle+down' })
+rows_with({ 'w.py:3:1:[0.50] function walrus', 'v.py:4:1:[0.40] function seal' })
+local folder = vim.fn.tempname()
+vim.fn.mkdir(folder, 'p')
+vim.fn.writefile({ 'one', 'two', 'three', 'four' }, folder .. '/w.py')
+vim.fn.writefile({ 'one', 'two', 'three', 'four' }, folder .. '/v.py')
+server.search = function(_, _, cb) cb({ 'w.py:3:1:[0.50] function walrus', 'v.py:4:1:[0.40] function seal' }) end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = folder })
+options.actions.enter.fn({ rows[1], rows[2] }, {})
+check('Enter sends the marked rows to the quickfix list', vim.tbl_map(function(item)
+  return { vim.fs.basename(vim.api.nvim_buf_get_name(item.bufnr)), item.lnum }
+end, vim.fn.getqflist()), { { 'w.py', 3 }, { 'v.py', 4 } })
+vim.cmd('cclose')
+
+-- Without the server, ish itself finds nothing.
+server.ensure = function() return false end
+vim.system = function(_, _, done) done({ code = 0, stdout = '', stderr = '' }); return {} end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
+vim.wait(500, function() return rows[#rows] == 'END' end, 5)
+check('a run of ish with no result says so too', rows, { 'No results for red walrus\tnote', 'END' })
+server.search, server.ensure, server.local_server.exists = kept.search, kept.ensure, kept.exists
+vim.system, vim.fn.executable = kept.system, kept.executable
+package.loaded['fzf-lua'].fzf_live = kept.fzf
+vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
+-- A process that hangs, or that ends before it answers.
+;(function()
+local kept = { jobstart = vim.fn.jobstart, jobwait = vim.fn.jobwait, jobstop = vim.fn.jobstop,
+  chansend = vim.fn.chansend, executable = vim.fn.executable }
+local fresh = dofile(here .. '/ish_server.lua')
+local runs, told
+-- What each process does with a call: `hang`, `end`, a text that answers it,
+-- or `{ says = LINE }`, which writes the line on stderr and ends.
+local acts
+vim.fn.executable = function() return 1 end
+vim.fn.jobwait = function(jobs) return { runs[jobs[1]].live and -1 or 0 } end
+vim.fn.jobstop = function(job)
+  runs[job].live, runs[job].stopped = false, true
+end
+vim.fn.jobstart = function(argv, options)
+  table.insert(runs, { argv = argv, options = options, live = true, act = table.remove(acts, 1) or 'hang' })
+  return #runs
+end
+vim.fn.chansend = function(job, data)
+  local message, run = vim.json.decode(data), runs[job]
+  if not message.id or run.act == 'hang' then
+    return 1
+  end
+  vim.schedule(function()
+    if not run.live then
+      return
+    end
+    if type(run.act) == 'table' then
+      run.options.on_stderr(nil, { run.act.says, '' })
+    end
+    if message.method == 'tools/call' and run.act == 'end' or type(run.act) == 'table' then
+      run.live = false
+      run.options.on_exit()
+      return
+    end
+    run.options.on_stdout(nil, { vim.json.encode({ jsonrpc = '2.0', id = message.id,
+      result = { content = { { type = 'text', text = run.act } } } }), '' })
+  end)
+  return 1
+end
+vim.notify = function(message) table.insert(told, message) end
+local HAS = '{"exists": true}'
+-- Choose with processes that do *acts*, each in turn.
+local function chosen(mode, ...)
+  runs, told, acts = {}, {}, { ... }
+  fresh.local_server.job, fresh.remote.job, fresh.server_up, fresh.build_answers = nil, nil, nil, {}
+  fresh.local_server.patience, fresh.remote.patience = 40, 40
+  fresh._agree_to_build = function(_, after) table.insert(told, 'asked to build'); after(false) end
+  local got = 'not called'
+  fresh.choose_aloud('/tree', mode, function(choice) got = choice end)
+  vim.wait(2000, function() return got ~= 'not called' end, 5)
+  return { got, told, #runs }
+end
+local HERE = { use_local = true, use_remote = false }
+check('a process that hangs is started again', chosen('local', 'hang', HAS), { HERE, {}, 2 })
+check('the process that hung is stopped', { runs[1].stopped, runs[2].stopped }, { true })
+check('a process that ends before it answers is started again', chosen('local', 'end', HAS), { HERE, {}, 2 })
+check('two processes that hang end the choice, with why, and offer no index', chosen('local', 'hang', 'hang'),
+  { nil, { 'ish: ish-mcp gave no answer in 1 s. The next command starts it again.' }, 2 })
+check('two processes that end give their own reason', chosen('local', 'end', 'end')[2],
+  { 'ish: ish-mcp stopped before it answered. The next command starts it again.' })
+local FAULT = { says = ' 02:15:57 [ERR] Cannot parse /tree/.ish/config.toml: Invalid value' }
+check('two processes that end for a fault name it, and promise nothing', chosen('local', FAULT, FAULT),
+  { nil, { 'ish: ish-mcp stopped before it answered: Cannot parse /tree/.ish/config.toml: Invalid value' }, 2 })
+check('the fault of an earlier process is not named', chosen('local', FAULT, 'end')[2],
+  { 'ish: ish-mcp stopped before it answered. The next command starts it again.' })
+check('a new process starts with no last error', { chosen('local', FAULT, HAS), fresh.local_server.last_error }, { { HERE, {}, 2 }, '' })
+-- A process that the client stopped ended for no fault of its own.
+do
+  chosen('local', 'hang')
+  runs, acts, fresh.local_server.job = {}, {}, nil
+  fresh.local_server.patience = 2000
+  local why
+  fresh.local_server.exists('/tree', function(_, lost) why = lost end)
+  for number = 1, 2 do
+    vim.wait(2000, function() return #runs == number end, 5)
+    runs[number].options.on_stderr(nil, { 'A warning.', '' })
+    fresh.local_server.stop()
+    runs[number].options.on_exit()
+  end
+  vim.wait(2000, function() return why ~= nil end, 5)
+  check('a process that the client stopped names no fault', why, 'ish-mcp stopped before it answered. The next command starts it again.')
+end
+check('a process that answers no index still leads to the question', chosen('local', '{"exists": false}')[2], { 'asked to build' })
+check('a process of the server that hangs leaves this tree, with why', chosen('auto', HAS, 'hang'),
+  { HERE, { 'ish: ish remote mcp gave no answer in 1 s. The next command starts it again.' }, 2 })
+check('the next command asks the server again', fresh.server_up, nil)
+
+-- What a command says while it waits for the choice, and a second command.
+do
+  local LOOKING = 'ish: looking for an index of this tree.'
+  local echoed, echo = {}, vim.api.nvim_echo
+  vim.api.nvim_echo = function(chunks) table.insert(echoed, chunks[1][1]) end
+  chosen('local', HAS)
+  vim.wait(350)
+  check('a choice that is quick shows no line', echoed, {})
+
+  runs, told, acts, echoed = {}, {}, {}, {}
+  fresh.local_server.job, fresh.local_server.patience = nil, 250
+  local first, second, other = 0, 0, 0
+  fresh.choose_aloud('/tree', 'local', function() first = first + 1 end)
+  check('the first command shows no line at once', echoed, {})
+  fresh.choose_aloud('/tree', 'local', function() second = second + 1 end)
+  check('a second command says at once that the first one waits', echoed, { LOOKING })
+  vim.wait(2000, function() return first > 0 end, 5)
+  check('a second command adds no run', { first, second, #runs }, { 1, 0, 2 })
+  check('the end of the wait takes the line away', echoed, { LOOKING, '' })
+
+  echoed, acts, fresh.local_server.job = {}, {}, nil
+  fresh.choose_aloud('/tree', 'local', function() first = first + 1 end)
+  fresh.choose_aloud('/other', 'local', function() other = other + 1 end)
+  vim.wait(2000, function() return #echoed > 0 end, 5)
+  check('a command that waits says so after a moment', echoed[1], LOOKING)
+  vim.wait(2000, function() return first > 1 and other > 0 end, 5)
+  check('the next command, and one for another tree, run', { first, other }, { 2, 1 })
+
+  -- The question to the person takes the place of the wait.
+  local answer
+  local asked, chose = 0, 0
+  acts, echoed = { '{"exists": false}' }, {}
+  fresh.local_server.job, fresh.local_server.patience, fresh.build_answers = nil, 2000, {}
+  fresh._agree_to_build = function(_, after) asked = asked + 1; answer = after end
+  fresh.choose_aloud('/tree', 'local', function() chose = chose + 1 end)
+  vim.wait(2000, function() return answer ~= nil end, 5)
+  vim.wait(350)
+  check('no line covers the question about an index', echoed, {})
+  fresh.choose_aloud('/tree', 'local', function() chose = chose + 1 end)
+  check('a second command points at the question', { echoed, asked }, { { 'ish: answer the question about the index of this tree first.' }, 1 })
+  answer(true)
+  check('the answer runs the first command alone', chose, 1)
+  vim.api.nvim_echo = echo
+end
+
+-- A search whose process ends has no result, and that is no "no results".
+runs, acts = {}, { 'end' }
+fresh.local_server.job = nil
+local why
+fresh.search('q', { cwd = '/tree' }, function(lines, note) why = { lines, note } end)
+vim.wait(2000, function() return why ~= nil end, 5)
+check('a search that got no answer says so', why, { {}, 'the search got no answer: the server stopped' })
+for name, fn in pairs(kept) do vim.fn[name] = fn end
+vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
+-- The command of an answer ends with its window.
+;(function()
+local kept = { system = vim.system, choose = server.choose, executable = vim.fn.executable }
+vim.fn.executable = function() return 1 end
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = true }) end
+local process, ended, asked_server
+vim.system = function(_, options, done)
+  process, ended = nil, nil
+  process = kept.system({ 'sleep', '60' }, options, function(result)
+    ended = result.signal
+    done(result)
+  end)
+  return process
+end
+local confirm = server.confirm
+server.confirm = function() asked_server = true end
+local function wait_for(keys)
+  vim.cmd('silent! only | enew!')
+  vim.cmd('split')
+  local origin = vim.api.nvim_get_current_win()
+  ask_module.ask('why', { cwd = '/tree' })
+  local buffer = vim.api.nvim_get_current_buf()
+  local waiting = vim.api.nvim_buf_get_lines(buffer, 2, 3, false)[1]
+  if keys then
+    vim.api.nvim_feedkeys(vim.keycode(keys), 'xt', false)
+  else
+    vim.cmd('close')
+  end
+  vim.wait(2000, function() return ended ~= nil end, 5)
+  -- Let the client read the end of the process.
+  vim.wait(20)
+  if not ended then
+    process:kill(9)
+  end
+  return { ended = ended, buffer = buffer, origin = origin, waiting = waiting }
+end
+local closed = wait_for(nil)
+check('a closed answer ends its command as ctrl+c does', { closed.ended, vim.api.nvim_buf_is_valid(closed.buffer) }, { 2, false })
+check('the waiting line names the key that stops it', closed.waiting, 'Waiting for the answer, 0 s. ctrl+c stops it.')
+local quit = wait_for('q')
+check('q closes the answer, ends its command, and goes back', {
+  quit.ended, vim.api.nvim_buf_is_valid(quit.buffer), vim.api.nvim_get_current_win() == quit.origin,
+}, { 2, false, true })
+local stopped = wait_for('<C-c>')
+check('ctrl+c ends the command and keeps the window', {
+  stopped.ended, vim.api.nvim_get_current_buf() == stopped.buffer, vim.api.nvim_buf_get_lines(stopped.buffer, 0, -1, false),
+}, { 2, true, { '# why', '', 'Stopped.' } })
+check('a stopped answer offers no server', asked_server, nil)
+check('after the end, ctrl+c has its own meaning again', vim.fn.maparg('<C-c>', 'n'), '')
+
+-- The answer can be the last window.
+vim.cmd('silent! only')
+local last = vim.api.nvim_get_current_buf()
+vim.api.nvim_feedkeys('q', 'xt', false)
+check('q in the last window leaves an empty buffer', {
+  vim.api.nvim_buf_is_valid(last), #vim.api.nvim_list_wins(), vim.api.nvim_buf_get_name(0),
+}, { false, 1, '' })
+
+-- An answer that came keeps q, and nothing is left to stop.
+vim.system = function(_, _, done) done({ code = 0, stdout = 'An answer.', stderr = '' }); return { kill = function() error('ended') end } end
+ask_module.ask('why', { cwd = '/tree' })
+vim.wait(500, function() return vim.api.nvim_buf_get_lines(0, 0, -1, false)[1] == 'An answer.' end, 5)
+local answered = vim.api.nvim_get_current_buf()
+vim.api.nvim_feedkeys('q', 'xt', false)
+check('q closes an answer that came', vim.api.nvim_buf_is_valid(answered), false)
+vim.system, server.choose, vim.fn.executable, server.confirm = kept.system, kept.choose, kept.executable, confirm
+
+-- A Neovim that ends takes the command with it.
+local script, pid_file = vim.fn.tempname() .. '.lua', vim.fn.tempname()
+vim.fn.writefile(vim.split(([[
+for _, name in ipairs({ 'ish_server', 'ish_ask' }) do
+  package.preload['utils.' .. name] = function() return dofile('%s/' .. name .. '.lua') end
+end
+require('utils.ish_server').choose = function(_, _, cb) cb({ use_local = true, use_remote = false }) end
+vim.fn.executable = function() return 1 end
+local system = vim.system
+vim.system = function(_, options, done)
+  local process = system({ 'sleep', '60' }, options, done)
+  vim.fn.writefile({ tostring(process.pid) }, '%s')
+  return process
+end
+require('utils.ish_ask').ask('why', { cwd = '/tree' })
+vim.cmd('qa!')
+]]):format(here, pid_file), '\n'), script)
+kept.system({ vim.v.progpath, '--headless', '--clean', '-S', script }, { text = true }):wait(5000)
+local pid = tonumber(vim.fn.readfile(pid_file)[1])
+check('the end of Neovim ends the command', vim.wait(2000, function() return vim.uv.kill(pid, 0) ~= 0 end, 10), true)
+vim.uv.kill(pid, 9)
 end)()
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))

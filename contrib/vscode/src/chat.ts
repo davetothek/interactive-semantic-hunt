@@ -143,6 +143,8 @@ export interface Conversation {
   root: string;
   /** Whether it reads the tree on this machine, and not a server. */
   local: boolean;
+  /** The setting of the side when the view started the chat or opened it. */
+  mode?: Mode;
   turns: Turn[];
   /** The id of the chat on the server, once the first reply gave it. */
   chat?: string;
@@ -772,9 +774,15 @@ const LARGE_HELP = "make the question field large, or small again";
 /** The title of the button of the size. The page takes the key itself. */
 const LARGE_TITLE = `${LARGE_HELP.charAt(0).toUpperCase()}${LARGE_HELP.slice(1)} (ctrl+g)`;
 
+/** What the view says to a question that a person sends while an answer runs. */
+export const WAIT = "Wait for the reply to finish.";
+
+/** How long a short message shows over the turns, in milliseconds. */
+export const TOAST_MS = 2000;
+
 /** Every key of the view, as F1 lists them. */
 export const CHAT_KEYS: ReadonlyArray<[string, string]> = [
-  ["Enter", "ask the question, or stop the answer"],
+  ["Enter", "ask the question. In an empty field, stop the answer"],
   ["Shift+Enter", "start a new line"],
   ["ctrl+g", LARGE_HELP],
   ["/", "list the commands"],
@@ -1295,6 +1303,14 @@ export function page(nonce: string): string {
   .slash-row.selected .slash-what { color: inherit; }
   #notice { font-size: 12px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
   #notice:empty { display: none; }
+  /* The message lies over the turns, so it moves nothing. */
+  #toast { position: absolute; right: 12px; bottom: 100%; margin-bottom: 8px; padding: 3px 10px; z-index: 2;
+    border-radius: 6px; font-size: 12px; pointer-events: none;
+    background: var(--vscode-editorHoverWidget-background);
+    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-editorHoverWidget-border);
+    box-shadow: 0 6px 18px var(--vscode-widget-shadow); }
+  #toast:empty { visibility: hidden; }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 11px; }
   .fchip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 6px;
     font-family: var(--vscode-editor-font-family); background: var(--ish-chip);
@@ -1351,6 +1367,7 @@ export function page(nonce: string): string {
   ).join("")}${CHAT_VIM_KEYS.map(
     ([key, label]) => `<dt class="vim">${escapeHtml(key)}</dt><dd class="vim">${escapeHtml(label)}</dd>`,
   ).join("")}</dl>
+  <div id="toast" role="status"></div>
   <div id="notice" role="status"></div>
   <div id="chips"></div>
   ${MODE_HTML}
@@ -1378,6 +1395,7 @@ ${PAGE_KEYS_SCRIPT}
   ${takeCandidate.toString()}
   const SEND = ${JSON.stringify(ICON_SEND)};
   const STOP = ${JSON.stringify(ICON_STOP)};
+  const WAIT = ${JSON.stringify(WAIT)};
   const vscode = acquireVsCodeApi();
   const turns = document.getElementById("turns");
   const list = document.getElementById("list");
@@ -1387,6 +1405,11 @@ ${PAGE_KEYS_SCRIPT}
   const large = document.getElementById("large");
   const slash = document.getElementById("slash");
   const help = document.getElementById("help");
+  const notice = document.getElementById("notice");
+  const toast = document.getElementById("toast");
+  // Whether the notice tells the person to wait, until the reply is there.
+  let held = false;
+  let toastTimer;
   let helping = false;
   function showHelp(on) {
     helping = on;
@@ -1461,12 +1484,22 @@ ${PAGE_KEYS_SCRIPT}
     question.focus();
     redraw();
   }
+  // Show *line* over the field. The line takes height from the turns.
+  function say(line) {
+    const follow = atEnd();
+    notice.textContent = line;
+    if (follow) { turns.scrollTop = turns.scrollHeight; }
+  }
+  function stop() {
+    vscode.postMessage({ type: "stop" });
+  }
   function submit() {
+    const text = question.value.trim();
     if (busy) {
-      vscode.postMessage({ type: "stop" });
+      // An answer costs time and money, so a follow-up never ends one.
+      if (text === "") { stop(); } else { held = true; say(WAIT); }
       return;
     }
-    const text = question.value.trim();
     if (text === "") { return; }
     vscode.postMessage({ type: "ask", text, editing });
     editing = false;
@@ -1481,7 +1514,8 @@ ${PAGE_KEYS_SCRIPT}
   }
   document.getElementById("ask").addEventListener("submit", (event) => {
     event.preventDefault();
-    submit();
+    // Only a press of the button gets here. While an answer runs, it is Stop.
+    if (busy) { stop(); } else { submit(); }
   });
   // The extension holds the size, and answers with a message of type large.
   large.addEventListener("click", () => {
@@ -1704,7 +1738,7 @@ ${PAGE_KEYS_SCRIPT}
   function copyLast() {
     const last = Array.from(list.querySelectorAll('[data-action="copy"]')).at(-1);
     if (last === undefined) {
-      document.getElementById("notice").textContent = "There is no answer yet. Ask a question first.";
+      say("There is no answer yet. Ask a question first.");
       return;
     }
     vscode.postMessage({ type: "copy", turn: Number(last.dataset.turn) });
@@ -1788,14 +1822,33 @@ ${PAGE_KEYS_SCRIPT}
       vscode.postMessage({ type: target.dataset.action });
     }
   });
+  // Where the turns stand while they show a long reply from its question.
+  let placed = null;
   // Whether the turns show their end, so that they keep to it as they change.
   function atEnd() {
-    return turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+    return turns.scrollTop !== placed && turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
+  }
+  // Put the last question at the top. Of a question taller than a third of
+  // the pane, show the end in that third, so the start of the answer shows.
+  // The scroll stops at the end of the turns, so a short reply shows whole.
+  function showReply() {
+    const asked = Array.from(list.querySelectorAll(":scope > .question")).at(-1);
+    if (asked === undefined) { return; }
+    const end = asked.offsetTop + asked.offsetHeight;
+    turns.scrollTop = Math.max(asked.offsetTop - 8, end - turns.clientHeight / 3);
+    const below = turns.scrollHeight - turns.scrollTop - turns.clientHeight;
+    placed = below > 1 ? turns.scrollTop : null;
   }
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (data.type === "focus") {
       question.focus();
+      return;
+    }
+    if (data.type === "toast") {
+      toast.textContent = data.text;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.textContent = ""; }, ${TOAST_MS});
       return;
     }
     if (data.type === "large") {
@@ -1868,13 +1921,19 @@ ${PAGE_KEYS_SCRIPT}
     document.getElementById("head").hidden = !data.title;
     if (document.body) { document.body.classList.toggle("remote", data.server === true); }
     document.getElementById("chips").innerHTML = data.chips ?? "";
-    document.getElementById("notice").textContent = data.notice ?? "";
     commands = data.commands ?? [];
     busy = data.busy === true;
+    held = held && busy;
+    notice.textContent = held ? WAIT : data.notice ?? "";
     send.innerHTML = busy ? STOP : SEND;
     send.title = busy ? "Stop" : "Ask";
     send.setAttribute("aria-label", send.title);
-    if (follow || data.scroll === true) { turns.scrollTop = turns.scrollHeight; }
+    // A person who scrolled away from the end stays there when a reply arrives.
+    if (data.scroll === "reply") {
+      if (follow) { showReply(); }
+    } else if (follow || data.scroll === "end") {
+      turns.scrollTop = turns.scrollHeight;
+    }
   });
   vscode.postMessage({ type: "ready" });
 </script>

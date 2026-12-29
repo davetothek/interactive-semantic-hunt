@@ -829,8 +829,10 @@ class Settings:
         metadata=_opt(
             PICKER,
             "Theme for the TUI: ish-paper, ish-ink, or a theme of Textual. "
-            "Ctrl+T in the TUI sets it. Empty takes ansi-light on a light "
-            "terminal and ansi-dark on a dark one, which paint with its colors.",
+            "Ctrl+T in the TUI sets it. Empty takes ish-paper on a light "
+            "terminal and ish-ink on a dark one. It takes ansi-light or "
+            "ansi-dark, which paint with the colors of the terminal, when the "
+            "terminal does not name its background or has few colors.",
             tree=True,
             metavar="NAME",
         ),

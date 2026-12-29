@@ -103,6 +103,7 @@ class DaemonCard:
             self.login = (
                 ui.switch("Start at login", on_change=lambda e: self.at_login(e.value))
                 .props("dense")
+                .classes("ish-wrap-switch")
                 .mark("daemon-login")
             )
             with ui.row().classes("gap-2"):
