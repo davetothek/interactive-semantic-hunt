@@ -4,14 +4,19 @@ from pathlib import Path
 
 import pytest
 
+from ish.application.filters import parse_query
 from ish.application.freshness import Freshness, State
 from ish.application.ports.daemon import Phase, Problem, ProblemKind, TreeState
 from ish.interfaces.python.session import Reach
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
     ASK_KEYS_WINDOW,
+    CHAT_HELP,
+    SEARCH_PLACEHOLDER,
+    ChatAction,
     Index,
     Shared,
+    copied,
     host_of,
     index_words,
     nothing_to_ask,
@@ -174,3 +179,19 @@ class TestTheNameOfAnIpv6Server:
     ) -> None:
         assert server_name("http://[::1") == "http://[::1"
         assert server_name("http://me:secret@[::1/mcp") == "http://[::1/mcp"
+
+
+class TestTheWordsOfAChat:
+    def test_each_action_has_a_help_text(self) -> None:
+        assert set(CHAT_HELP) == set(ChatAction)
+
+    def test_a_copy_names_what_it_copied(self) -> None:
+        assert copied("rows.py:68") == "Copied rows.py:68"
+
+
+class TestTheEmptyQueryField:
+    def test_the_placeholder_narrows_with_words_that_a_query_reads(self) -> None:
+        text, filters = parse_query(SEARCH_PLACEHOLDER)
+        assert text == "Search, or narrow with"
+        assert (filters.lang, filters.type) == (("cpp",), ("doc",))
+        assert filters.under == "/src/"

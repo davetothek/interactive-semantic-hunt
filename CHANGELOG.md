@@ -24,9 +24,37 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keep the stopped answer. Under the keymap `vim`, Esc goes to the normal mode first.
 - In the chat of the terminal, PageUp and PageDown scroll the chat while the small
   question field has the focus.
+- In the window, the status line of Chat shows its keys, as the one of Search does. Each
+  entry of both bars is a button that does what the key does. `open`, `copy`, and `stop`
+  show only while they can act. A narrow window drops whole entries and keeps `f1`.
+- In the window, `F1` shows the keys of the view on a card in Search, Chat, Trees, and
+  Settings, and so does `?` outside a text field. The keys stand in groups, and the
+  same keys, Esc, and a click outside close the card.
+- In the window, `ctrl+y` copies the place of the marked result, of the file in the
+  source view, or of the open source of Chat, as `path:line`. It works in the query and
+  in the question too. A text field with a selection keeps its `ctrl+y`.
+- In the window, a double click on a result opens it, as Enter does.
+- In the window, each icon has a tooltip with what it does, and a name for a screen
+  reader. The tooltip names the key too when the icon has one. Send and Stop beside the
+  question show their name alone.
+- In the picker and the chat of the terminal, a click on a key runs it: in the key bar,
+  on the border of a box, and on the border of a screen such as F1 or F2. The field
+  keeps the focus.
+- `/copy` copies the last answer in the chat of the terminal and in the line chat. In
+  the chat of the terminal, `copy answer` below each reply copies that reply.
+- Enter on the list of sources in the chat of the terminal opens the marked source. The
+  key bar says `↵ open` while the list has the focus.
 
 ### Changed
 
+- In the window, each copy says what it copied, such as `Copied chat.py:303`, for 2
+  seconds. An arrow key in the list of results moves the mark and no longer scrolls the
+  list away from it.
+- In the window, a notice shows above the status line and covers no key. In Chat it
+  shows below the title, so Send and Stop stay in view. A click on it goes to what lies
+  under it, unless it says an error or a warning.
+- In the window, Copy path of the preview shows `ctrl+y`, as the bar of the keys does. `y`
+  still works outside a text field.
 - In Neovim, the list of results looks like the picker of the terminal. A row shows the
   kind, the name, `path:line`, and a score bar. The header names the state of the index,
   its chunks, the side, and the keys. The prompt is `ish❯`.
@@ -63,6 +91,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   in the field, and says why. Before, it waited for its turn. The other commands work
   during an answer. A filter, a model, or a pin that you set then counts from the next
   answer.
+- The key bar of the chat of the terminal names the commands, the filters, and the key
+  that quits. A narrow bar leaves out the least important keys first, so `^l chats` and
+  `^n new` show in 80 columns. In the normal mode of `vim` they need more columns.
+- F1 in the terminal lists the keys under headings, each action once. A click outside
+  the list closes it.
+- In the picker, one click marks a result and shows its preview. A double click opens
+  the result.
+- In the terminal, the box that has the focus has the border in the color of the side. A
+  letter typed on the replies, the sources, or the filters goes to the question.
 
 ### Fixed
 

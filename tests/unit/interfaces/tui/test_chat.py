@@ -1265,7 +1265,7 @@ class TestTheLayout:
                 assert app.query_one("#ask-box").border_subtitle == "↵ send"
                 bar = str(app.query_one("#keys", Static).content)
                 assert bar.startswith(
-                    "^o open  ^y copy  enter ask  f1 ^/ keys  ^s more sources"
+                    "^o open  ^y copy  ↵ ask  f1 keys  ^l chats  ^n new"
                 )
                 assert lines(app, ".who") == ["you", "ish"]
 
@@ -3081,12 +3081,13 @@ class TestTheListOfKeptChats:
             CHAT_STANDARD_KEYS,
             CHAT_VIM_KEYS,
         )
+        from ish.interfaces.vocabulary import HelpGroup
 
-        keys = dict(CHAT_KEYS)
+        keys = dict(CHAT_KEYS[HelpGroup.CHATS])
         assert "pin" in keys["ctrl+l then p"]
         assert "y confirms" in keys["ctrl+l then d"]
-        assert "ctrl+l then up, down" in dict(CHAT_STANDARD_KEYS)
-        assert "ctrl+l then j, k" in dict(CHAT_VIM_KEYS)
+        assert "ctrl+l then up, down" in dict(CHAT_STANDARD_KEYS[HelpGroup.CHATS])
+        assert "ctrl+l then j, k" in dict(CHAT_VIM_KEYS[HelpGroup.CHATS])
 
     def test_the_vim_keymap_names_j_and_k_on_the_list(self, tmp_path) -> None:
         session = Session()

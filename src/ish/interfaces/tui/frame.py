@@ -11,7 +11,7 @@ import asyncio
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -60,11 +60,14 @@ from ish.interfaces.signals import (
     terminated_as_interrupt,
 )
 from ish.interfaces.tui.cursor import with_beam
+from ish.interfaces.tui.hints import Found, Hint, HintLine, drawn, hint_at
 from ish.interfaces.tui.keymap import Modes, name_alt_enter
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import (
     ENDS,
+    KEY_CELLS,
     Choice,
+    Help,
     KeysScreen,
     PlacesScreen,
     SettingsScreen,
@@ -78,7 +81,15 @@ from ish.interfaces.tui.theme import (
     register_themes,
     syntax_theme,
 )
-from ish.interfaces.vocabulary import Shared, shared_help, side_words
+from ish.interfaces.vocabulary import (
+    SHARED,
+    HelpGroup,
+    Shared,
+    copied,
+    shared_bar,
+    shared_help,
+    side_words,
+)
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.settings import Settings, keymap_of, set_above_the_user
 
@@ -120,6 +131,11 @@ Screen:ansi > .screen--selection {
     background-tint: $background 0%;
     scrollbar-size-vertical: 1;
 }
+/* The box that has the focus takes the color of the side. */
+.box:focus, .box:focus-within {
+    border: round $accent;
+    border-title-color: $accent;
+}
 .field {
     height: 3;
     border: round $accent;
@@ -133,13 +149,22 @@ Screen:ansi > .screen--selection {
     color: $accent;
     text-style: bold;
 }
-/* The box of the field on a server takes the color of that side. */
-.field.server {
+/* The box of the field on a server takes the color of that side, and so
+   does the box that has the focus. */
+.field.server, .server .box:focus, .server .box:focus-within {
     border: round $secondary;
     border-title-color: $secondary;
 }
 .field.server #prompt {
     color: $secondary;
+}
+/* The field is quiet while another box has the focus. */
+.field.quiet, .field.server.quiet {
+    border: round $border-blurred;
+    border-title-color: $foreground;
+}
+.field.quiet #prompt, .field.server.quiet #prompt {
+    color: $text-muted;
 }
 .field Input, .field Input:focus, .field TextArea, .field TextArea:focus {
     width: 1fr;
@@ -217,7 +242,7 @@ def in_normal_mode(app: App) -> "Framed | None":
 
 
 class NormalKeys:
-    """Make a widget of a window read the normal mode of Vim, as the field does.
+    """Make a widget of a window read each key as the window does.
 
     A click or Tab gives the focus to a list or to the replies, and the
     normal mode stays on. The widget then runs the action of each key of
@@ -225,12 +250,17 @@ class NormalKeys:
     key goes on to the widget, and Esc goes on to the window, which
     gives the focus back to the field.
 
+    Outside the normal mode, a key that prints goes to the field, and types
+    there. *keeps* names the keys that the widget itself reads.
+
     A plain class, because a subclass of Widget takes ``can_focus`` of
     Widget and would make the widget unable to take the focus.
     """
 
     # The window of the widget, which Widget gives.
     app: App
+
+    keeps: ClassVar[frozenset[str]] = frozenset()
 
     async def _on_key(self, event: events.Key) -> None:
         app = in_normal_mode(self.app)
@@ -244,6 +274,8 @@ class ResultList(NormalKeys, ReadableList):
     Each row starts with one blank cell for the bar. The bar marks the
     row in a theme whose highlight is a faint tint. The highlighted row
     reads on the highlight, as ``ReadableList`` draws it.
+
+    A click marks its row. A double click chooses the row, as Enter does.
     """
 
     COMPONENT_CLASSES: ClassVar[set[str]] = {
@@ -263,25 +295,33 @@ class ResultList(NormalKeys, ReadableList):
         bar = Segment("▌", self.get_component_rich_style("result-list--bar"))
         return [bar, *line.crop(1)]
 
+    async def _on_click(self, event: events.Click) -> None:
+        # The list of Textual chooses the row of each click.
+        event.prevent_default()
+        row = event.style.meta.get("option")
+        if row is None or self.get_option_at_index(row).disabled:
+            return
+        self.highlighted = row
+        if event.chain == 2:
+            self.action_select()
 
-def key_bar(keys: Sequence[tuple[str, str]]) -> Content:
+
+def key_bar(keys: Sequence[Sequence[Any]]) -> Content:
     """Return the key bar: each key in the accent, and what it does."""
-    parts: list[tuple[str, str] | str] = []
-    for key, does in keys:
-        parts += [(key, "bold $accent"), (f" {does}  ", "$text-muted")]
-    return Content.assemble(*parts).rstrip()
+    return Content("  ").join([drawn(Hint(*key)) for key in keys])
 
 
-def fitting(
-    keys: Sequence[tuple[str, str]], width: int, *, front: int = 0, back: int = 0
-) -> list[tuple[str, str]]:
+def fitting[K: Sequence[Any]](
+    keys: Sequence[K], width: int, *, front: int = 0, back: int = 0
+) -> list[K]:
     """Return *keys* cut to fit a key bar of *width* cells.
 
-    The first *front* keys are the shared ones, and the last *back* keys
-    are the way out. The keys of the screen stand between them, the most
-    useful first, so the cut drops them from the last one up. When the
-    shared keys and the way out still do not fit, the cut drops the shared
-    keys from the last one, and then the way out from its first key, so
+    Each key is a ``Hint``, or its first parts. The first *front* keys are
+    the shared ones, and the last *back* keys are the way out. The cut takes
+    the key of the least weight from the keys between them, and the last one
+    of the same weight. When the shared keys and the way out still do not
+    fit, the cut drops the shared keys from the last one, but keeps the key
+    that lists the keys. Then it drops the way out from its first key, so
     the last key of the way out goes last. A key is never cut inside a
     word. A *width* of 0 means that the bar has no size yet, and nothing
     is cut.
@@ -289,17 +329,57 @@ def fitting(
     kept = list(keys)
 
     def cells() -> int:
-        return sum(len(key) + 1 + len(does) for key, does in kept) + 2 * (len(kept) - 1)
+        return sum(len(Hint(*key).text) for key in kept) + 2 * (len(kept) - 1)
+
+    def least() -> int:
+        between = range(len(kept) - back - 1, front - 1, -1)
+        if between:
+            return min(between, key=lambda at: Hint(*kept[at]).weight)
+        shared = [at for at in range(front) if Hint(*kept[at]).action != KEYS_ACTION]
+        if shared:
+            return shared[-1]
+        return front if back > 1 else 0
 
     while width > 0 and cells() > width and len(kept) > 1:
-        if len(kept) > front + back:
-            del kept[len(kept) - back - 1]
-        elif front > 0:
+        at = least()
+        if at < front:
             front -= 1
-            del kept[front]
-        else:
-            del kept[0]
+        elif at >= len(kept) - back:
+            back -= 1
+        del kept[at]
     return kept
+
+
+def shared_hints(
+    keys: Mapping[Shared, str], actions: Mapping[Shared, str]
+) -> list[Hint]:
+    """Return each shared action that *keys* binds, for a key bar."""
+    bound = [action for action in SHARED if action in keys]
+    return [
+        Hint(key, does, actions[action])
+        for action, (key, does) in zip(bound, shared_bar(keys), strict=True)
+    ]
+
+
+# What a key does that ends a window from the normal mode alone.
+QUIT_NORMAL = "quit, in the normal mode"
+
+
+def one_line_each(rows: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Return *rows* with one row for each action, which names all of its keys.
+
+    The keys stand one below the other when one line of the list is too short.
+    """
+    keys: dict[str, str] = {}
+    for key, does in rows:
+        before = keys.get(does)
+        if before is None:
+            keys[does] = key
+        else:
+            last = before.rpartition("\n")[2]
+            fits = len(last) + 2 + len(key) <= KEY_CELLS
+            keys[does] = f"{before}, {key}" if fits else f"{before}\n{key}"
+    return [(key, does) for does, key in keys.items()]
 
 
 def mode_part(modes: Modes) -> list[tuple[str, str] | str]:
@@ -333,6 +413,10 @@ PASSING = frozenset(
         "ctrl+slash",
     }
 )
+
+# The modifiers whose keys type no text. A terminal sends alt+j as Escape and
+# j, so Textual gives that key the character j.
+MODIFIERS = frozenset({"alt", "ctrl", "super", "hyper", "meta"})
 
 # The keys with alt that a field binds to an edit.
 ALT_EDITS = frozenset({"alt+backspace", "alt+delete"})
@@ -473,6 +557,16 @@ def bottom_of(region: Region) -> Region:
     return Region(region.x, region.bottom - 1, region.width, min(1, region.height))
 
 
+# The action that lists the keys, whose key stays in the narrowest key bar.
+KEYS_ACTION = "keys"
+
+# The key that sizes the panes. A click gives the second pane more room.
+RESIZE = Hint("alt+arrows", "resize", "side(5)", -1)
+
+# How long a notice that names a copy shows, in seconds.
+COPIED_SECONDS = 2.0
+
+
 class Framed[R](App[R]):
     """A window of the TUI: its keymap, its theme, its keys, and its settings.
 
@@ -519,9 +613,14 @@ class Framed[R](App[R]):
 
     # The keys of the window under every keymap, the keys of standard
     # alone, and the keys of the normal mode of vim, for F1.
-    KEY_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
-    STANDARD_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
-    VIM_HELP: ClassVar[tuple[tuple[str, str], ...]] = ()
+    KEY_HELP: ClassVar[Help] = {}
+    STANDARD_HELP: ClassVar[Help] = {}
+    VIM_HELP: ClassVar[Help] = {}
+    # The heading of each shared action in that list.
+    SHARED_HELP: ClassVar[Mapping[Shared, HelpGroup]] = {}
+
+    # What a click on each shared key of the bar runs.
+    SHARED_ACTIONS: ClassVar[Mapping[Shared, str]] = {}
 
     # The field of the window, whether it holds one line, and the pane of
     # its preview.
@@ -606,6 +705,9 @@ class Framed[R](App[R]):
         # The border that a drag moves now, and where the drag began.
         self._edge: Edge | None = None
         self._grabbed = 0
+        # The hint that the mouse is over, and the one that a button is down on.
+        self._hovered: Found | None = None
+        self._pressed: Found | None = None
         # True for a window that a switch of the place started.
         self.arrived = carried != NOTHING
         # The place that the window shows.
@@ -813,8 +915,9 @@ class Framed[R](App[R]):
         return "" if self.opening is None else f"{self.opening.opening} · esc stops"
 
     def show_side(self) -> None:
-        """Draw the box of the field in the color of the side."""
-        self.query_one(".field").set_class(self.place.host is not None, "server")
+        """Draw the box that has the focus in the color of the side."""
+        for box in (".field", "#main"):
+            self.query_one(box).set_class(self.place.host is not None, "server")
 
     def stays(self) -> str:
         """Return why the window cannot leave its place now, or empty."""
@@ -893,16 +996,72 @@ class Framed[R](App[R]):
         return []
 
     async def on_event(self, event: events.Event) -> None:
-        """Keep the drag of a border from the widgets, and pass on all else.
+        """Keep a click on a hint and the drag of a border from the widgets.
 
         The screen starts a selection of text when a button goes down, and
-        gives the focus to the pane under it. A drag of a border does
-        neither, so its events end here.
+        gives the focus to the pane under it. A click on a hint and a drag of
+        a border do neither, so their events end here. A key that prints
+        gives the focus to the field first, so the field types it.
         """
         if isinstance(event, events.MouseEvent) and not event.is_forwarded:
-            if self._drags(event):
+            held = self._presses(event)
+            if self._drags(event) or held:
                 return
+        if isinstance(event, events.Key) and not event.is_forwarded:
+            if self._types(event):
+                # ``focus()`` waits for the next message, after this key.
+                self.screen.set_focus(self.field)
         await super().on_event(event)
+
+    def _types(self, event: events.Key) -> bool:
+        """Return True for a key that a list or the replies give to the field."""
+        at = None if isinstance(self.screen, ModalScreen) else self.focused
+        return (
+            isinstance(at, NormalKeys)
+            and not self.modes.normal
+            and event.is_printable
+            and MODIFIERS.isdisjoint(event.key.split("+"))
+            and event.key not in at.keeps
+        )
+
+    def _presses(self, event: events.MouseEvent) -> bool:
+        """Run the hint that *event* clicks. Return True when a hint takes the event.
+
+        The press of a button takes the hint, and its release over the same
+        hint runs it. A border that holds a hint still drags, and a drag that
+        leaves the hint runs nothing.
+        """
+        found = hint_at(self.screen, *event.screen_offset)
+        if isinstance(event, events.MouseMove):
+            self._hover(found)
+        pressed = self._pressed
+        if isinstance(event, events.MouseDown):
+            self._pressed = found if event.button == 1 else None
+            return self._pressed is not None
+        if pressed is None:
+            return False
+        if isinstance(event, events.MouseUp):
+            self._pressed = None
+            if found == pressed:
+                self.run_hint(found.action)
+        elif found != pressed:
+            self._pressed = None
+        return True
+
+    def _hover(self, found: Found | None) -> None:
+        """Draw the hint under the mouse as such, and the one before it as before."""
+        if found == self._hovered:
+            return
+        for hint, on in ((self._hovered, False), (found, True)):
+            if hint is not None:
+                hint.light(on)
+        self._hovered = found
+
+    def run_hint(self, action: str) -> None:
+        """Run *action* of the screen over the window, or of the window with none."""
+        over = self.screen
+        owner = over if isinstance(over, ModalScreen) else self
+        owner.call_later(self.run_action, action, owner)
 
     def _drags(self, event: events.MouseEvent) -> bool:
         """Move the border that *event* drags. Return False when it drags none."""
@@ -1257,17 +1416,27 @@ class Framed[R](App[R]):
         line.focus()
         self.show_mode()
 
-    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        """Quiet the box of the field while a list or the replies have the focus."""
+        if not isinstance(self.screen, ModalScreen):
+            away = self.away_from_the_field()
+            self.query_one(".field").set_class(away, "quiet")
+
+    def follow_focus(self) -> None:
+        """Call ``focus_moved()`` each time the focus of the window moves."""
+        self.watch(self.screen, "focused", self.focus_moved, init=False)
+
+    def focus_moved(self, before: Widget | None, now: Widget | None) -> None:
         """Start the normal mode of vim when the field gives the focus away.
 
         Vim leaves the insert mode when the person leaves the text. A
         list or the replies take no text, so Tab or a click there starts
-        the normal mode, and each letter is a command. Decide after the
-        focus moved, so a screen of F1 or F2 keeps the mode of the window.
+        the normal mode, and each letter is a command. Textual calls this
+        as the focus moves, so the next key already finds the new mode.
         """
-        if self.modes.vim and isinstance(event.widget, ModalField):
+        if self.modes.vim and isinstance(before, ModalField):
             self.modes.pending = ""
-            self.call_after_refresh(self._left_the_field)
+            self._left_the_field()
 
     def _left_the_field(self) -> None:
         """Start the normal mode when a widget of the window took the focus.
@@ -1324,21 +1493,19 @@ class Framed[R](App[R]):
     def copy(self, text: str, what: str) -> None:
         """Copy *text* to the clipboard of the terminal, and say what it was."""
         self.copy_to_clipboard(text)
-        self.notify(f"Copied {what}", markup=False)
+        self.notify(copied(what), markup=False, timeout=COPIED_SECONDS)
 
-    def key_bar(
-        self, keys: Sequence[tuple[str, str]], *, front: int = 0, back: int = 0
-    ) -> None:
+    def key_bar(self, keys: Sequence[Hint], *, front: int = 0, back: int = 0) -> None:
         """Write *keys* in the key bar, cut to the width of the window.
 
         The first *front* keys and the last *back* keys stay, as
         ``fitting()`` says. The bar has a cell of padding on each side.
         """
         try:
-            bar = self.query_one("#keys", Static)
+            bar = self.query_one("#keys", HintLine)
         except NoMatches:
             return
-        bar.update(key_bar(fitting(keys, self.size.width - 2, front=front, back=back)))
+        bar.show(key_bar(fitting(keys, self.size.width - 2, front=front, back=back)))
 
     def show_status(self) -> None:
         """Write the status line."""
@@ -1375,15 +1542,27 @@ class Framed[R](App[R]):
             for action, key in insert.items()
         }
 
-    def key_help(self) -> list[tuple[str, str]]:
+    def key_help(self) -> dict[HelpGroup, list[tuple[str, str]]]:
         """Return each key of the window under its keymap, and what it does, for F1.
 
-        The shared keys come first, in the order of ``vocabulary``.
+        The keys stand under the headings of ``HelpGroup``, in their order. The
+        shared keys come first under each. An action with several keys has one
+        line, which names them all.
         """
-        keys = [*shared_help(self.help_keys()), *self.KEY_HELP, *SHARED_KEYS]
-        if self.modes.vim:
-            return [*keys, *VIM_KEYS, *self.VIM_HELP]
-        return [*keys, *self.STANDARD_HELP]
+        keys = self.help_keys()
+        shared: Help = {
+            group: shared_help(
+                {a: key for a, key in keys.items() if self.SHARED_HELP[a] is group}
+            )
+            for group in HelpGroup
+        }
+        parts = [shared, self.KEY_HELP, SHARED_KEYS]
+        parts += [self.VIM_HELP, VIM_KEYS] if self.modes.vim else [self.STANDARD_HELP]
+        grouped = {
+            group: one_line_each(row for part in parts for row in part.get(group, ()))
+            for group in HelpGroup
+        }
+        return {group: rows for group, rows in grouped.items() if rows}
 
     def redraw_preview(self) -> None:
         """Draw the preview again, in the colors of the theme."""
@@ -1446,33 +1625,38 @@ def show_source(
 
 
 # The keys both windows share, under each keymap.
-SHARED_KEYS = (
-    ("alt+j, alt+k, wheel", "move the view of the preview"),
-    ("drag a border", "resize the panes on each side of it"),
-    ("drag, ctrl+c", "select text in the preview, and copy it"),
-    ("ctrl+t", "the next theme"),
-    ("ctrl+r", "open another tree, or read the server"),
-    ("f1, ctrl+/", "these keys"),
-    ("f2", "settings"),
-)
-VIM_KEYS = (
-    ("esc", "the normal mode, from the field"),
-    ("i a /", "back to the field, at the cursor or after it"),
-    ("I A", "back to the field, at an end of the line"),
-    ("h l 0 ^ $", "move by character, or to an end of the line"),
-    ("w b e ge, W B E gE", "move by word, or by word between blanks"),
-    ("f F t T, ; ,", "to a character of the line, and to the next"),
-    ("d c y", "delete, change, or yank up to a motion"),
-    ("iw aw iW aW", "after d, c, or y: the word at the cursor"),
-    ("i( i[ i{ i<, ib iB", "after d, c, or y: the text in brackets"),
-    ("i\" i' i`", "after d, c, or y: the text in quotes"),
-    ('a( a"', "the same, with the brackets or the quotes"),
-    ("dd cc S Y", "delete, change, or yank the line"),
-    ("D C, x X s", "delete or change the rest, or a character"),
-    ("r ~", "write over a character, or swap its case"),
-    ("p P", "put the text of the last d, c, or y"),
-    (". u", "repeat the last change, or undo it"),
-    ("3w 2dd d2w 3.", "a count does it that many times"),
-    ("q", "quit, in the normal mode"),
-    ("?", "these keys, in the normal mode"),
-)
+SHARED_KEYS: Help = {
+    HelpGroup.PREVIEW: (
+        ("alt+j, alt+k, wheel", "move the view of the preview"),
+        ("drag, ctrl+c", "select text in the preview, and copy it"),
+    ),
+    HelpGroup.VIEW: (
+        ("click a key", "run it, in the key bar or on a border"),
+        ("drag a border", "resize the panes on each side of it"),
+        ("ctrl+t", "the next theme"),
+        ("ctrl+r", "open another tree, or read the server"),
+        ("f2", "settings"),
+    ),
+}
+VIM_KEYS: Help = {
+    HelpGroup.NORMAL: (
+        ("esc", "the normal mode, from the field"),
+        ("i a /", "back to the field, at the cursor or after it"),
+        ("I A", "back to the field, at an end of the line"),
+        ("h l 0 ^ $", "move by character, or to an end of the line"),
+        ("w b e ge, W B E gE", "move by word, or by word between blanks"),
+        ("f F t T, ; ,", "to a character of the line, and to the next"),
+        ("d c y", "delete, change, or yank up to a motion"),
+        ("iw aw iW aW", "after d, c, or y: the word at the cursor"),
+        ("i( i[ i{ i<, ib iB", "after d, c, or y: the text in brackets"),
+        ("i\" i' i`", "after d, c, or y: the text in quotes"),
+        ('a( a"', "the same, with the brackets or the quotes"),
+        ("dd cc S Y", "delete, change, or yank the line"),
+        ("D C, x X s", "delete or change the rest, or a character"),
+        ("r ~", "write over a character, or swap its case"),
+        ("p P", "put the text of the last d, c, or y"),
+        (". u", "repeat the last change, or undo it"),
+        ("3w 2dd d2w 3.", "a count does it that many times"),
+        ("q", QUIT_NORMAL),
+    ),
+}

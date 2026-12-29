@@ -262,8 +262,12 @@ LARGE_KEY = "ctrl+g"
 LARGE_BAR = "large"
 LARGE_HELP = "make the question field large, or small again"
 
+# What the empty query field of a search says. It names each filter word by
+# an example, so a person learns them with no list of keys.
+SEARCH_PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
+
 # The actions whose key bar shows the first of their keys alone.
-FIRST_KEY_ONLY = frozenset({Shared.ASK})
+FIRST_KEY_ONLY = frozenset({Shared.ASK, Shared.KEYS})
 
 
 def nothing_to_ask(keys: str) -> str:
@@ -293,13 +297,58 @@ HELP_LABELS = {
 }
 
 
+class ChatAction(StrEnum):
+    """An action of a chat, in the order of its key bar, after the shared ones.
+
+    The value is its label in the bar and on a button.
+    """
+
+    STOP = "stop"
+    COMMANDS = "commands"
+    CHATS = "chats"
+    NEW = "new"
+    FILTERS = "filters"
+    COPY_ANSWER = "copy answer"
+    LARGE = LARGE_BAR
+
+
+# What the list of keys says of each action of a chat.
+CHAT_HELP = {
+    ChatAction.STOP: "stop the answer that runs",
+    ChatAction.COMMANDS: "list the commands of the chat",
+    ChatAction.CHATS: "list the kept chats, to open, pin, or delete one",
+    ChatAction.NEW: "start a new chat",
+    ChatAction.FILTERS: "filter the next questions by type and label",
+    ChatAction.COPY_ANSWER: "copy the last answer",
+    ChatAction.LARGE: LARGE_HELP,
+}
+
+
+class HelpGroup(StrEnum):
+    """The heading of a part of the list of keys, in the order of the list."""
+
+    QUERY = "Query"
+    QUESTION = "Question"
+    RESULTS = "Results"
+    SOURCES = "Sources"
+    PREVIEW = "Preview"
+    CHATS = "Chats"
+    VIEW = "View"
+    NORMAL = "Normal mode"
+
+
+def copied(what: str) -> str:
+    """Return what a front end says once *what*, such as ``rows.py:68``, is copied."""
+    return f"Copied {what}"
+
+
 def bar_key(key: str) -> str:
     """Return *key*, as the list of keys writes it, in the short form of a key bar.
 
-    ``ctrl+y`` becomes ``^y``, and a list of keys such as ``f1, ctrl+/``
-    becomes ``f1 ^/``.
+    ``ctrl+y`` becomes ``^y``, ``enter`` becomes ``↵``, and a list of keys
+    such as ``f1, ctrl+/`` becomes ``f1 ^/``.
     """
-    return key.replace("ctrl+", "^").replace(", ", " ")
+    return key.replace("ctrl+", "^").replace("enter", "↵").replace(", ", " ")
 
 
 def shared_bar(keys: Mapping[Shared, str]) -> list[tuple[str, str]]:

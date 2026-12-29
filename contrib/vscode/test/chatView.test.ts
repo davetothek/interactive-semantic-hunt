@@ -10,7 +10,7 @@ import { test } from "node:test";
 import type { Conversation, Filters, Turn } from "../src/chat";
 import type { Mode } from "../src/source";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
-import { clipboard, documents, FakeQuickPick, quickPicks, shown, warningAnswers } from "./fake_vscode";
+import { clipboard, documents, FakeQuickPick, quickPicks, shown, ViewColumn, warningAnswers } from "./fake_vscode";
 import type { ChatCommand, ToolReply } from "../src/server";
 import { LISTED } from "./fake_commands";
 
@@ -851,6 +851,38 @@ test("a source of the chat opens through the one mark of the window", async () =
   await settle();
   assert.deepEqual(host.marked, [{ start: 12, end: 30, local: true }]);
   assert.deepEqual(host.wanted, []);
+});
+
+test("a source opens to the side, and a copy says its place on the page", async () => {
+  const host = new Host();
+  const { view, send, ask, posted } = open(host);
+  const source = (n: number, path: string, cited: boolean) => ({
+    n, cited, path, symbol: "f", type: "code", url: "", location: { kind: "lines", start: 12, end: 30 },
+  });
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "c1", text: "It resets [^1].", cited: [], searched: [] }),
+    meta: { chat: "c1", standing: "new", steps: [], sources: [source(1, "src/a.py", true), source(2, "src/b.py", false)] },
+  }));
+  await ask("why?");
+  documents.length = 0;
+  send({ type: "openSide", turn: 0, source: 1 });
+  await settle();
+  view.runRow("open", { turn: 0, source: 0 });
+  await settle();
+  const columns = documents.map((shown) => (shown.options as { viewColumn: number }).viewColumn);
+  assert.deepEqual(columns, [ViewColumn.Beside, ViewColumn.One]);
+  shown.length = 0;
+  send({ type: "copyPlace", turn: 0, source: 1 });
+  await settle();
+  assert.equal(clipboard.at(-1), "src/b.py:12");
+  assert.deepEqual(posted.at(-1), { type: "toast", text: "Copied src/b.py:12" });
+  assert.deepEqual(shown, []);
+  // A menu of a turn that is gone copies nothing.
+  const before = clipboard.length;
+  view.runRow("copyPlace", { turn: 7, source: 0 });
+  view.runRow("copyPlace", {});
+  await settle();
+  assert.equal(clipboard.length, before);
 });
 
 test("a source of the server opens as a result of a search does, and never its page", async () => {

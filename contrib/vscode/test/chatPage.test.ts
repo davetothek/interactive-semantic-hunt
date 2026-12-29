@@ -5,7 +5,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as vm from "node:vm";
 
-import { candidateHtml, page } from "../src/chat";
+import { page } from "../src/chat";
+import { candidateHtml } from "../src/html";
 import { pageScript } from "./page_script";
 
 interface Element {
@@ -54,18 +55,21 @@ function started() {
   const script = pageScript(page("n"), "n");
   const elements = new Map<string, Element>();
   const window = new Map<string, (event: unknown) => void>();
+  /** The listeners of the document. */
+  const listeners = new Map<string, (event: unknown) => void>();
   const sent: Array<Record<string, unknown>> = [];
   const bodyClasses = new Set<string>();
   const timers: Array<{ run: () => void; after: number }> = [];
   const doc = {
     activeElement: null as unknown,
+    hasFocus: () => true,
     getElementById: (id: string) => {
       if (!elements.has(id)) {
         elements.set(id, element());
       }
       return elements.get(id);
     },
-    addEventListener: () => undefined,
+    addEventListener: (name: string, listener: (event: unknown) => void) => void listeners.set(name, listener),
     body: {
       ...element(),
       classList: {
@@ -103,7 +107,12 @@ function started() {
     }
     return elements.get(id) as Element;
   };
-  return { element: byId, doc, bodyClasses, question, slash, sent, type, press, reply, slashMouse, window, timers };
+  /** Click the button of the key bar that presses *keys*, as the page draws it. */
+  const bar = (keys: string) => {
+    assert.ok(page("n").includes(`data-press="${keys}"`), keys);
+    byId("bars").listeners.get("click")?.({ target: { closest: () => ({ dataset: { press: keys } }) } });
+  };
+  return { listeners, bar, element: byId, doc, bodyClasses, question, slash, sent, type, press, reply, slashMouse, window, timers };
 }
 
 test("Tab on a filter word asks the server to finish it, and keeps the focus in the box", () => {
@@ -346,7 +355,10 @@ test("the large field and the answer share only the height that the small field 
 test("F1, the key bar, and the button name ctrl+g", () => {
   const html = page("n");
   assert.ok(html.includes("<dt>ctrl+g</dt><dd>make the question field large, or small again</dd>"));
-  assert.ok(html.includes("<span><b>ctrl+g</b>large</span>"));
+  assert.ok(html.includes(
+    '<button type="button" class="key" data-press="ctrl+g" title="Make the question field large, or small again" ' +
+      'aria-label="large (^g)"><b>^g</b>large</button>',
+  ));
   assert.match(html, /<button id="large" type="button" title="Make the question field large, or small again \(ctrl\+g\)"/);
 });
 
@@ -523,4 +535,204 @@ test("a short message shows over the turns for two seconds, and leaves the notic
   assert.equal(view.element("toast").textContent, "");
   // The message takes no place in the layout.
   assert.match(page("n"), /#toast \{ position: absolute;/);
+});
+
+test("a click on an entry of the key bar does what its key does", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", commands: [{ cmd: "/new", what: "Start a new chat" }] });
+  view.type("why?");
+  view.bar("Enter");
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "why?", editing: false });
+  view.bar("ctrl+g");
+  assert.deepEqual(view.sent.at(-1), { type: "large" });
+  view.type("type:");
+  view.bar("Tab");
+  assert.deepEqual(view.sent.at(-1), { type: "complete", text: "type:" });
+  view.type("why");
+  view.bar("Tab");
+  assert.equal(view.question.value, "why");
+  assert.match(view.slash.innerHTML, /data-candidate="type:"/);
+});
+
+test("complete in the key bar cuts no word of a question, and leaves it as it is until a choice", () => {
+  const view = started();
+  const complete = (at: number) => {
+    view.type("why does\nit stop");
+    view.question.selectionStart = at;
+    view.bar("Tab");
+    assert.equal(view.slash.hidden, false);
+    assert.equal(view.question.value, "why does\nit stop");
+    assert.equal(view.question.selectionStart, at);
+  };
+  complete(5);
+  view.press("Escape");
+  assert.equal(view.question.value, "why does\nit stop");
+  complete(5);
+  view.press("Enter");
+  assert.equal(view.question.value, "why does lang:\nit stop");
+  complete(9);
+  view.press("Enter");
+  assert.equal(view.question.value, "why does\nit lang: stop");
+});
+
+test("ask in the key bar asks while a list shows", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", commands: [{ cmd: "/new", what: "Start a new chat" }] });
+  view.type("what is it");
+  view.bar("Tab");
+  view.bar("Enter");
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "what is it", editing: false });
+  assert.equal(view.question.value, "");
+  view.type("/ne");
+  assert.equal(view.slash.hidden, false);
+  view.bar("Enter");
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "/ne", editing: false });
+  // The entry with the name of the list still takes the entry of the list.
+  view.type("/ne");
+  view.bar("Tab");
+  assert.equal(view.question.value, "/new ");
+});
+
+test("commands in the key bar lists the commands, and keeps a text that is no command", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", commands: [{ cmd: "/new", what: "Start a new chat" }] });
+  view.type("");
+  view.bar("commands");
+  assert.equal(view.question.value, "/");
+  assert.equal(view.slash.hidden, false);
+  assert.match(view.slash.innerHTML, /data-cmd="\/new"/);
+  view.type("why?");
+  view.bar("commands");
+  assert.equal(view.question.value, "why?");
+  assert.equal(view.element("notice").textContent, "A command starts the text. Clear the field first.");
+});
+
+test("stop shows in the key bar while an answer runs, and keeps the text of the field", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", busy: true });
+  assert.ok(view.bodyClasses.has("ish-busy"));
+  view.type("the next question");
+  view.bar("stop");
+  assert.deepEqual(view.sent.at(-1), { type: "stop" });
+  assert.equal(view.question.value, "the next question");
+  view.reply({ type: "turns", html: "", busy: false });
+  assert.ok(!view.bodyClasses.has("ish-busy"));
+  assert.ok(page("n").includes(
+    'body:not(.ish-busy) .key[data-press="stop"], body.ish-busy .key[data-press="Enter"] { display: none; }',
+  ));
+});
+
+test("stop in the key bar names its key only while the field is empty", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", busy: true });
+  const shows = () => (view.bodyClasses.has("ish-text") ? "stop alone" : "stop with its key");
+  view.type("later");
+  assert.equal(shows(), "stop alone");
+  // Enter does not stop the answer, so a text of blanks counts as empty, as Enter reads it.
+  view.type("  ");
+  assert.equal(shows(), "stop with its key");
+  view.reply({ type: "fill", text: "why?", editing: true });
+  assert.equal(shows(), "stop alone");
+  view.press("Escape");
+  assert.equal(view.question.value, "");
+  assert.equal(shows(), "stop with its key");
+  view.reply({ type: "turns", html: "", busy: false });
+  view.type("why?");
+  view.press("Enter");
+  assert.equal(shows(), "stop with its key");
+  const html = page("n");
+  const stops = [...html.matchAll(/<button [^>]*data-press="stop"[^>]*>.*?<\/button>/g)].map(([button]) => button);
+  const about = 'data-press="stop" title="Stop the answer that runs"';
+  const pair = [
+    `<button type="button" class="key" ${about} aria-label="stop (↵)"><b>↵</b>stop</button>`,
+    `<button type="button" class="key bare" ${about} aria-label="stop">stop</button>`,
+  ];
+  // One pair for the bar of each keymap and mode.
+  assert.deepEqual(stops, [...pair, ...pair, ...pair]);
+  assert.ok(html.includes(
+    'body.ish-text .key[data-press="stop"]:not(.bare), body:not(.ish-text) .key.bare { display: none; }',
+  ));
+});
+
+test("the key card of the chat opens and closes from the box, the bar, and any place of the page", () => {
+  const view = started();
+  const card = () => view.element("help").hidden === false;
+  const beside = { closest: () => null };
+  const key = (name: string) => {
+    const event = { key: name, target: beside, stopped: false, preventDefault() {}, stopPropagation() { this.stopped = true; } };
+    view.listeners.get("keydown")?.(event);
+    return event.stopped;
+  };
+  view.bar("F1");
+  assert.ok(card());
+  view.listeners.get("mousedown")?.({ target: beside });
+  assert.ok(!card());
+  assert.ok(key("F1"), "F1 on a source stops before the command palette of VS Code");
+  assert.ok(card());
+  assert.ok(key("Escape"));
+  assert.ok(!card());
+  view.press("F1", { stopPropagation() {} });
+  view.press("Escape");
+  assert.ok(!card());
+  assert.ok(!key("Escape"), "with no card, Esc stays with the page");
+});
+
+test("the buttons and the keys of a source open it to the side, and copy its place", () => {
+  const view = started();
+  view.element("list").querySelector = () => null;
+  Object.assign(view.element("list"), { querySelectorAll: () => [] });
+  const dataset = { turn: "0", source: "2" };
+  const click = (action: string) => {
+    const button = { dataset: { ...dataset, action }, closest: () => null };
+    view.element("turns").listeners.get("click")?.({ target: { closest: () => button }, preventDefault() {} });
+    return view.sent.at(-1);
+  };
+  assert.deepEqual(click("openSide"), { type: "openSide", turn: 0, source: 2 });
+  assert.deepEqual(click("copyPlace"), { type: "copyPlace", turn: 0, source: 2 });
+  const target = { closest: (selector: string) => (selector === ".source" ? { querySelector: () => ({ dataset }) } : null) };
+  const key = (name: string, extra: Record<string, unknown>) => {
+    view.listeners.get("keydown")?.({ key: name, target, preventDefault() {}, stopPropagation() {}, ...extra });
+    return view.sent.at(-1);
+  };
+  view.type("why?");
+  view.press("Enter", { ctrlKey: true });
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "why?", editing: false }, "in the field, the key asks");
+  view.sent.length = 0;
+  assert.deepEqual(key("Enter", { ctrlKey: true }), { type: "openSide", turn: 0, source: 2 });
+  assert.deepEqual(key("y", { ctrlKey: true }), { type: "copyPlace", turn: 0, source: 2 });
+  assert.equal(view.sent.length, 2);
+  key("Enter", {});
+  key("y", { ctrlKey: true, shiftKey: true });
+  assert.equal(view.sent.length, 2, "Enter alone stays with the link");
+});
+
+test("a list of sources that a person opened stays open when the page is drawn again", () => {
+  const view = started();
+  const fold = (turn: string) => ({ open: false, dataset: { turn } });
+  let folds = [fold("0"), fold("1")];
+  Object.assign(view.element("list"), { querySelectorAll: (selector: string) => (selector === ".read-list" ? folds : []) });
+  const toggle = (target: unknown) => view.element("list").listeners.get("toggle")?.({ target });
+  const draw = (title: string) => {
+    folds = [fold("0"), fold("1")];
+    view.reply({ type: "turns", html: "", title });
+    return folds.map(({ open }) => open);
+  };
+  draw("why?");
+  folds[1].open = true;
+  toggle(folds[1]);
+  assert.deepEqual(draw("why?"), [false, true]);
+  folds[1].open = false;
+  toggle(folds[1]);
+  assert.deepEqual(draw("why?"), [false, false]);
+  folds[0].open = true;
+  toggle(folds[0]);
+  assert.deepEqual(draw("another chat"), [false, false]);
+});
+
+test("the buttons of a source stay in the layout, so Tab reaches them from the source", () => {
+  assert.match(page("n"), /\.source \.row-actions \{ [^}]*display: flex; opacity: 0; pointer-events: none; \}/);
+  assert.match(
+    page("n"),
+    /\.source:is\(:hover, :has\(:focus-visible\)\) \.row-actions \{ opacity: 1; pointer-events: auto; \}/,
+  );
 });

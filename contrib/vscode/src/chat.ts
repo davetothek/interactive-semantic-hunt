@@ -5,12 +5,17 @@
 // builds the page. It knows nothing of the editor, so it needs no
 // window to test.
 
+import { candidateHtml, escapeHtml, slashHtml } from "./html";
+import {
+  ASK_KEY, type BarKey, CHAT_ACTIONS, CHAT_HELP, HELP_GROUPS, HELP_LABELS, keyBar, LARGE_KEY, sentence,
+} from "./keys";
+import {
+  barsHtml, contextAttribute, type KeyGroup, keyCard, PARTS_CSS, PARTS_SCRIPT, rowActions, TOAST_HTML,
+} from "./parts";
 import { creditLine, lineSpan, whereOf } from "./results";
 import { ACCENT_CSS } from "./style";
-import {
-  EDIT_KEYS, editingScript, type Hints, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS, vimBars,
-} from "./vim";
-import { KEYS, isFilterWord, lastWord, takeCandidate } from "./completion";
+import { EDIT_KEYS, editingScript, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS } from "./vim";
+import { KEYS, isFilterWord, lastWord, offerPlace, takeCandidate } from "./completion";
 import type { ChatCommand } from "./server";
 import { nextSideName, THE_SERVER, THIS_MACHINE } from "./side";
 import type { Mode } from "./source";
@@ -768,52 +773,102 @@ export function slashCommands(
   );
 }
 
-/** What the key and the button of the size of the question field do. */
-const LARGE_HELP = "make the question field large, or small again";
-
 /** The title of the button of the size. The page takes the key itself. */
-const LARGE_TITLE = `${LARGE_HELP.charAt(0).toUpperCase()}${LARGE_HELP.slice(1)} (ctrl+g)`;
+const LARGE_TITLE = `${sentence(CHAT_HELP.LARGE)} (${LARGE_KEY})`;
 
 /** What the view says to a question that a person sends while an answer runs. */
 export const WAIT = "Wait for the reply to finish.";
 
-/** How long a short message shows over the turns, in milliseconds. */
-export const TOAST_MS = 2000;
+/** What the view says to a click on `commands` with a text in the field. */
+export const NOT_EMPTY = "A command starts the text. Clear the field first.";
 
-/** Every key of the view, as F1 lists them. */
-export const CHAT_KEYS: ReadonlyArray<[string, string]> = [
-  ["Enter", "ask the question. In an empty field, stop the answer"],
-  ["Shift+Enter", "start a new line"],
-  ["ctrl+g", LARGE_HELP],
-  ["/", "list the commands"],
-  ["Tab", "finish a command or a filter word"],
-  ["↑ ↓", "choose in a list"],
-  ["Esc", "close a list, or cancel an edit"],
-  ["F1", "show these keys"],
-];
+/**
+ * The key bar, in the order of every chat of ish. The page shows `stop`
+ * while an answer runs, and `ask` at each other time.
+ */
+export const CHAT_BAR: readonly BarKey[] = keyBar(
+  { ASK: "Enter", COMPLETE: "Tab", KEYS: "F1" },
+  { STOP: "Enter", COMMANDS: "/", LARGE: LARGE_KEY },
+);
 
-/** The keys of each mode of the keymap `vim`, for the key bar. */
-export const CHAT_VIM_BAR: { insert: Hints; normal: Hints } = {
-  insert: [["esc", "normal"], ["↵", "ask"], ["/", "commands"], ["ctrl+g", "large"]],
-  normal: [["i a", "insert"], ["w b", "word"], ["cw", "change"], ["dd", "clear"], ["↵", "ask"]],
+/**
+ * *bar* with a second `stop` that names no key. The page shows it in place
+ * of the first while the field holds a text, because Enter then stops nothing.
+ */
+function withBareStop(bar: readonly BarKey[]): BarKey[] {
+  return bar.flatMap((entry): BarKey[] => {
+    const [, label, press, help] = entry;
+    return label === CHAT_ACTIONS.STOP ? [entry, ["", label, press, help]] : [entry];
+  });
+}
+
+/** The key bar of each mode of the keymap `vim`. */
+export const CHAT_VIM_BAR: { insert: readonly BarKey[]; normal: readonly BarKey[] } = {
+  insert: [["esc", "normal", "Escape", "go to the normal mode"], ...CHAT_BAR],
+  normal: [
+    ["i a", "insert", "i", "type at the cursor, or after it"],
+    ["w b", "word", "w", "move by word"],
+    ["cw", "change", "c w", "change the word at the cursor"],
+    ["dd", "clear", "d d", "delete the line"],
+    ...CHAT_BAR.filter(([, label]) => label === "ask" || label === CHAT_ACTIONS.STOP),
+    ["?", "keys", "?", HELP_LABELS.KEYS],
+  ],
 };
 
-/** The keys that F1 adds under the keymap `vim`. */
-export const CHAT_VIM_KEYS: Hints = [
-  ...EDIT_KEYS,
-  ["j k", "move a line, and scroll the chat from the first or last line"],
-  ["gg G", "the start or the end of the chat"],
-  ["ctrl+d ctrl+u", "scroll the chat half a page"],
-  ["J K", "select the next or the previous source"],
-  ["]f [f", "the sources of the next or the previous answer"],
-  ["o", "open the selected source"],
-  ["yy", "copy the last answer"],
-  ["?", "show these keys"],
+/** Every key of the view, as the key card lists them. */
+export const CHAT_KEYS: readonly KeyGroup[] = [
+  {
+    title: HELP_GROUPS.QUESTION,
+    keys: [
+      [`Enter, ${ASK_KEY}`, HELP_LABELS.ASK],
+      ["Shift+Enter", "start a new line"],
+      ["Tab", HELP_LABELS.COMPLETE],
+      ["Enter", `${CHAT_HELP.STOP}, from an empty field`],
+      ["/", CHAT_HELP.COMMANDS],
+      [LARGE_KEY, CHAT_HELP.LARGE],
+      ["↑ ↓", "choose in a list. Tab takes the entry"],
+      ["Esc", "close a list, or cancel an edit"],
+    ],
+    vim: EDIT_KEYS,
+  },
+  {
+    title: HELP_GROUPS.SOURCES,
+    keys: [
+      ["click, Enter", HELP_LABELS.OPEN],
+      ["ctrl+Enter, cmd+Enter", "open the source with the focus to the side"],
+      ["ctrl+y", "copy the place of the source with the focus, as path:line"],
+      ["right click", "show the menu of the source"],
+    ],
+    vim: [
+      ["J K", "select the next or the previous source"],
+      ["]f [f", "the sources of the next or the previous answer"],
+      ["o", "open the selected source"],
+      ["ctrl+Enter ctrl+y", "open the selected source to the side, or copy its place"],
+    ],
+  },
+  {
+    title: HELP_GROUPS.CHATS,
+    keys: [
+      ["/new", CHAT_HELP.NEW],
+      ["/type /label", CHAT_HELP.FILTERS],
+    ],
+    vim: [["yy", CHAT_HELP.COPY_ANSWER]],
+  },
+  {
+    title: HELP_GROUPS.VIEW,
+    keys: [["F1", HELP_LABELS.KEYS]],
+    vim: [
+      ["j k", "move a line, and scroll the chat from the first or last line"],
+      ["gg G", "the start or the end of the chat"],
+      ["ctrl+d ctrl+u", "scroll the chat half a page"],
+      ["?", HELP_LABELS.KEYS],
+    ],
+  },
 ];
 
 // The page runs the functions below as they are, through their text, so
-// each one uses nothing but its arguments and `escapeHtml`. The three
-// of `completion.ts` that it runs use `WORDS`, which the page defines.
+// each one uses nothing but its arguments and `escapeHtml`. The ones
+// of `completion.ts` can use `WORDS`, which the page defines, and each other.
 
 /** The commands that complete *typed*: a word that starts with a slash, and no space. */
 export function slashMatches(typed: string, commands: readonly SlashCommand[]): SlashCommand[] {
@@ -822,40 +877,6 @@ export function slashMatches(typed: string, commands: readonly SlashCommand[]): 
   }
   const word = typed.toLowerCase();
   return commands.filter((entry) => entry.cmd.startsWith(word));
-}
-
-/**
- * The list of the completion, with the entry *selected* marked. A row
- * shows the name with what it takes, such as `/model NAME`, and a pick
- * puts the name alone in the text box.
- */
-export function slashHtml(matches: readonly SlashCommand[], selected: number): string {
-  return matches
-    .map((entry, index) => {
-      const chosen = index === selected ? " selected" : "";
-      return (
-        `<div class="slash-row${chosen}" role="option" data-cmd="${escapeHtml(entry.cmd)}">` +
-        `<span class="slash-cmd">${escapeHtml(entry.argument ? `${entry.cmd} ${entry.argument}` : entry.cmd)}</span>` +
-        `<span class="slash-what">${escapeHtml(entry.what)}</span></div>`
-      );
-    })
-    .join("");
-}
-
-/**
- * The list of the candidates of a filter word, with the entry
- * *selected* marked. A label comes from a tree, so each one is escaped.
- */
-export function candidateHtml(candidates: readonly string[], selected: number): string {
-  return candidates
-    .map((candidate, index) => {
-      const chosen = index === selected ? " selected" : "";
-      return (
-        `<div class="slash-row${chosen}" role="option" data-candidate="${escapeHtml(candidate)}">` +
-        `<span class="slash-cmd">${escapeHtml(candidate)}</span></div>`
-      );
-    })
-    .join("");
 }
 
 /**
@@ -881,14 +902,6 @@ export function sourceLabel(cited: Cited): string {
 /** Whether a search ran for other words than the question itself. */
 export function searchedElse(turn: Pick<Turn, "question" | "searched">): boolean {
   return turn.searched.some((query) => query.trim() !== turn.question.trim());
-}
-
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 /**
@@ -1050,12 +1063,15 @@ function sourcesHtml(turn: Turn, index: number): string {
     const chip = source.cited
       ? `<span class="chip">${source.n}</span>`
       : '<span class="chip blank"></span>';
+    const data = ` data-turn="${index}" data-source="${at}"`;
+    const menu = contextAttribute({ ishView: "chat", turn: index, source: at });
     return (
-      `<a class="row${source.cited ? "" : " read"}" href="#" data-turn="${index}" ` +
+      `<div class="source"${menu}><a class="row${source.cited ? "" : " read"}" href="#" data-turn="${index}" ` +
       `data-source="${at}">${chip}<span class="row-name${source.type === "doc" ? " prose" : ""}">` +
       `${escapeHtml(nameOf(source))}</span>` +
       `<span class="dim row-where">${escapeHtml(sourceLabel(source))}</span>` +
-      `<span class="spacer"></span><span class="dim row-type">${escapeHtml(source.type)}</span></a>`
+      `<span class="spacer"></span><span class="dim row-type">${escapeHtml(source.type)}</span></a>` +
+      `${rowActions(["openSide", "copyPlace"], data, "source")}</div>`
     );
   };
   const cited = all.flatMap((source, at) => (source.cited ? [row(source, at)] : []));
@@ -1063,7 +1079,7 @@ function sourcesHtml(turn: Turn, index: number): string {
   const counts = [`${cited.length} cited`, ...(read.length > 0 ? [`${read.length} read`] : [])];
   const others = read.length === 0
     ? ""
-    : `<details class="read-list"><summary>${read.length} read, not cited</summary>${read.join("")}</details>`;
+    : `<details class="read-list" data-turn="${index}"><summary>${read.length} read, not cited</summary>${read.join("")}</details>`;
   return (
     `<div class="sources"><div class="sources-head">Sources · ${counts.join(" · ")}</div>` +
     `${cited.join("")}${others}` +
@@ -1267,9 +1283,16 @@ export function page(nonce: string): string {
   .read-list summary { cursor: pointer; margin: 6px 0 4px; }
   .row { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px 0 6px;
     border: 1px solid transparent; border-radius: 7px; color: inherit; text-decoration: none; font-size: 12px; }
-  .row:hover { background: var(--vscode-list-hoverBackground); }
+  .source { position: relative; }
+  .source:hover .row { background: var(--vscode-list-hoverBackground); }
+  /* The buttons stay in the layout, because Tab gives no focus to a button with no display. */
+  .source .row-actions { position: absolute; right: 7px; top: 5px; display: flex; opacity: 0; pointer-events: none; }
+  .source:is(:hover, :has(:focus-visible)) .row-actions { opacity: 1; pointer-events: auto; }
+  /* The buttons take the place of the type, so the name keeps its width. */
+  .source:is(:hover, :has(:focus-visible)) .row { padding-right: 58px; }
+  .source:is(:hover, :has(:focus-visible)) .row-type { display: none; }
   .row:focus-visible { outline: 1px solid var(--ish-accent); }
-  .row.on { background: var(--ish-tint); border-color: color-mix(in srgb, var(--ish-accent) 50%, transparent); }
+  .source .row.on { background: var(--ish-tint); border-color: color-mix(in srgb, var(--ish-accent) 50%, transparent); }
   body.vscode-high-contrast .row.on, body.vscode-high-contrast-light .row.on {
     background: transparent; border: 2px solid var(--vscode-contrastActiveBorder); }
   .row .chip { flex: none; min-width: 26px; }
@@ -1285,13 +1308,10 @@ export function page(nonce: string): string {
   .row .spacer { display: none; }
   .row-type { flex: none; font-size: 11px; }
   #bottom { flex: none; position: relative; padding: 10px 12px 8px; border-top: 1px solid var(--ish-line); }
-  #slash, #help { position: absolute; left: 12px; right: 12px; bottom: 100%; margin: 0 0 -6px; padding: 4px;
+  #slash { position: absolute; left: 12px; right: 12px; bottom: 100%; margin: 0 0 -6px; padding: 4px;
     border-radius: 6px; z-index: 3; background: var(--vscode-editorSuggestWidget-background);
     border: 1px solid var(--vscode-editorSuggestWidget-border);
     box-shadow: 0 6px 18px var(--vscode-widget-shadow); }
-  #help { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; padding: 10px 12px; }
-  #help dt { font-family: var(--vscode-editor-font-family); font-weight: 700; color: var(--ish-accent); }
-  #help dd { margin: 0; color: var(--vscode-descriptionForeground); }
   .slash-row { display: flex; gap: 10px; padding: 4px 8px; border-radius: 4px; cursor: pointer;
     color: var(--vscode-editorSuggestWidget-foreground); }
   .slash-row.selected { background: var(--vscode-editorSuggestWidget-selectedBackground);
@@ -1303,14 +1323,6 @@ export function page(nonce: string): string {
   .slash-row.selected .slash-what { color: inherit; }
   #notice { font-size: 12px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
   #notice:empty { display: none; }
-  /* The message lies over the turns, so it moves nothing. */
-  #toast { position: absolute; right: 12px; bottom: 100%; margin-bottom: 8px; padding: 3px 10px; z-index: 2;
-    border-radius: 6px; font-size: 12px; pointer-events: none;
-    background: var(--vscode-editorHoverWidget-background);
-    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
-    border: 1px solid var(--vscode-editorHoverWidget-border);
-    box-shadow: 0 6px 18px var(--vscode-widget-shadow); }
-  #toast:empty { visibility: hidden; }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 11px; }
   .fchip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 6px;
     font-family: var(--vscode-editor-font-family); background: var(--ish-chip);
@@ -1339,13 +1351,12 @@ export function page(nonce: string): string {
   #large:hover { background: var(--vscode-toolbar-hoverBackground); }
   #large:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   #large[aria-pressed="true"] { color: var(--ish-accent); border-color: var(--ish-accent); }
-  #keys { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 4px 0; font-size: 12px;
-    color: var(--vscode-descriptionForeground); }
-  #keys b { font-family: var(--vscode-editor-font-family); color: var(--ish-accent); margin-right: 5px; }
+  /* While an answer runs, Enter in an empty field stops it, and asks nothing. */
+  body:not(.ish-busy) .key[data-press="stop"], body.ish-busy .key[data-press="Enter"] { display: none; }
+  body.ish-text .key[data-press="stop"]:not(.bare), body:not(.ish-text) .key.bare { display: none; }
+  ${PARTS_CSS}
   ${VIM_CSS}
   body.ish-vim #mode { padding: 0 4px 4px; }
-  body.ish-vim .vim-bar { padding: 8px 4px 0; }
-  body.ish-vim #help { max-height: 70vh; overflow-y: auto; }
   /* The large field and the turns share the height that the small field leaves.
      Each starts at its small size and only grows, so the large field never
      overflows a view that holds the small one. The field gets about 40 % of a
@@ -1358,16 +1369,12 @@ export function page(nonce: string): string {
 </style>
 </head>
 <body>
+<div id="stage">
 <div id="head" hidden><span id="title"></span><span id="pill"></span></div>
 <div id="turns"><div id="list"></div><div id="hover" hidden></div></div>
 <div id="bottom">
   <div id="slash" role="listbox" aria-label="Commands" hidden></div>
-  <dl id="help" aria-label="Keys" hidden>${CHAT_KEYS.map(
-    ([key, label]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(label)}</dd>`,
-  ).join("")}${CHAT_VIM_KEYS.map(
-    ([key, label]) => `<dt class="vim">${escapeHtml(key)}</dt><dd class="vim">${escapeHtml(label)}</dd>`,
-  ).join("")}</dl>
-  <div id="toast" role="status"></div>
+  ${TOAST_HTML}
   <div id="notice" role="status"></div>
   <div id="chips"></div>
   ${MODE_HTML}
@@ -1377,12 +1384,16 @@ export function page(nonce: string): string {
     <button id="large" type="button" title="${LARGE_TITLE}" aria-label="${LARGE_TITLE}" aria-pressed="false">${ICON_LARGE}</button>
     <button id="send" type="submit" title="Ask" aria-label="Ask">${ICON_SEND}</button>
   </form>
-  <div id="keys"><span><b>↵</b>ask</span><span><b>/</b>commands</span><span><b>tab</b>complete</span><span><b>ctrl+g</b>large</span><span><b>f1</b>keys</span></div>
-  ${vimBars(CHAT_VIM_BAR.insert, CHAT_VIM_BAR.normal)}
 </div>
+${keyCard(CHAT_KEYS)}
+</div>
+${barsHtml(withBareStop(CHAT_BAR), {
+    insert: withBareStop(CHAT_VIM_BAR.insert), normal: withBareStop(CHAT_VIM_BAR.normal),
+  })}
 <script nonce="${nonce}">
 ${editingScript()}
 ${PAGE_KEYS_SCRIPT}
+${PARTS_SCRIPT}
 </script>
 <script nonce="${nonce}">
   ${escapeHtml.toString()}
@@ -1393,9 +1404,11 @@ ${PAGE_KEYS_SCRIPT}
   ${lastWord.toString()}
   ${isFilterWord.toString()}
   ${takeCandidate.toString()}
+  ${offerPlace.toString()}
   const SEND = ${JSON.stringify(ICON_SEND)};
   const STOP = ${JSON.stringify(ICON_STOP)};
   const WAIT = ${JSON.stringify(WAIT)};
+  const NOT_EMPTY = ${JSON.stringify(NOT_EMPTY)};
   const vscode = acquireVsCodeApi();
   const turns = document.getElementById("turns");
   const list = document.getElementById("list");
@@ -1406,16 +1419,11 @@ ${PAGE_KEYS_SCRIPT}
   const slash = document.getElementById("slash");
   const help = document.getElementById("help");
   const notice = document.getElementById("notice");
-  const toast = document.getElementById("toast");
   // Whether the notice tells the person to wait, until the reply is there.
   let held = false;
-  let toastTimer;
-  let helping = false;
-  function showHelp(on) {
-    helping = on;
-    help.hidden = !on;
-    if (on) { help.scrollTop = 0; }
-  }
+  const card = cardOf(help, question);
+  // The answers whose list of the sources they only read is open, by turn.
+  const unfolded = new Set();
   // The source opened last, as its turn and its number or its place in the sources.
   let opened = null;
   let busy = false;
@@ -1424,7 +1432,8 @@ ${PAGE_KEYS_SCRIPT}
   let matches = [];
   let selected = 0;
   let hideTimer;
-  // The candidates of the filter word before the cursor, and the text they are for.
+  // The candidates of the filter word before the cursor, the text they are
+  // for, and the space that goes between the two.
   let offered = null;
   // Whether the box has the keys of Vim.
   let vim = false;
@@ -1447,7 +1456,9 @@ ${PAGE_KEYS_SCRIPT}
     const at = inNormal() ? question.selectionEnd : question.selectionStart;
     return typeof at === "number" ? question.value.slice(0, at) : question.value;
   }
+  // Show what follows the text of the field: the list over it, and the stop of the key bar.
   function showSlash() {
+    document.body.classList.toggle("ish-text", question.value.trim() !== "");
     // The normal mode types no command, so it lists none.
     matches = inNormal() ? [] : slashMatches(question.value, commands);
     if (matches.length > 0) {
@@ -1468,7 +1479,7 @@ ${PAGE_KEYS_SCRIPT}
   function take(index) {
     const text = offered.text;
     const rest = question.value.slice(text.length);
-    const next = takeCandidate(text, offered.candidates[index]);
+    const next = takeCandidate(text + (offered.gap ?? ""), offered.candidates[index]);
     question.value = next + rest;
     offered = null;
     selected = 0;
@@ -1528,7 +1539,7 @@ ${PAGE_KEYS_SCRIPT}
     if (event.key === "F1") {
       event.preventDefault();
       event.stopPropagation();
-      showHelp(!helping);
+      card.show(!card.open);
       return;
     }
     // ctrl+g stops here too, so VS Code does not open Go to Line. The context
@@ -1545,14 +1556,17 @@ ${PAGE_KEYS_SCRIPT}
     }
     // The rules get a composed key too, because a dead key can be a motion.
     if (vim && vimKey(event)) { return; }
-    if (event.key === "Escape" && helping) {
+    // In the normal mode, the source that J marked has the two keys of a source.
+    if (inNormal() && sourceKey(event, markedRow())) { return; }
+    if (card.open && helpKey(event, false, help)) { return; }
+    if (event.key === "Escape" && card.open) {
       event.preventDefault();
-      showHelp(false);
+      card.show(false);
       return;
     }
-    // Under \`vim\`, a shortcut and its modifiers leave the list of keys open.
+    // A shortcut and its modifiers leave the card open.
     const beside = MODIFIERS.includes(event.key) || event.ctrlKey || event.altKey || event.metaKey;
-    if (helping && !(vim && beside)) { showHelp(false); }
+    if (card.open && !beside) { card.show(false); }
     if (offered !== null && !slash.hidden) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -1610,6 +1624,7 @@ ${PAGE_KEYS_SCRIPT}
       if (vim) { event.preventDefault(); }
       editing = false;
       question.value = "";
+      showSlash();
       redraw();
       vscode.postMessage({ type: "cancelEdit" });
       return;
@@ -1625,10 +1640,40 @@ ${PAGE_KEYS_SCRIPT}
     // In the normal mode, a key the view takes runs no command of VS Code.
     if (normal && event.defaultPrevented) { event.stopPropagation(); }
   });
+  // Run the key of *event* on the source of *row*, if both are there.
+  // Return true for a key that this used.
+  function sourceKey(event, row) {
+    if (!row || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) { return false; }
+    if (event.key === "Enter") {
+      runSource("openSide", row);
+    } else if (event.key === "y" && event.ctrlKey) {
+      runSource("copyPlace", row);
+    } else {
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+  // The keys of the card, and of a source with the focus, from a place
+  // beside the box. Return true for a key that this used.
+  function besideKey(event) {
+    if (event.key === "F1" || (event.key === "Escape" && card.open)) {
+      card.show(!card.open);
+    } else if (card.open && helpKey(event, false, help)) {
+      return true;
+    } else {
+      return sourceKey(event, event.target.closest(".source")?.querySelector(".row"));
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
   // A click on an empty place leaves the focus on the page. The keys of
   // the normal mode still act there, and go to the box.
   document.addEventListener("keydown", (event) => {
-    if (event.target === question || !inNormal() || !isFree(event)) { return; }
+    if (event.target === question || besideKey(event)) { return; }
+    if (!inNormal() || !isFree(event)) { return; }
     const passed = fieldEvent(event, question);
     onKey(passed);
     if (passed.defaultPrevented) {
@@ -1705,6 +1750,15 @@ ${PAGE_KEYS_SCRIPT}
   function markedRow() {
     return Array.from(list.querySelectorAll(".row")).find((row) => row.classList.contains("on"));
   }
+  // Run the button *action* of the source of *row*, which can be the button itself.
+  function runSource(action, row) {
+    const { turn, source } = row.dataset;
+    vscode.postMessage({ type: action, turn: Number(turn), source: Number(source) });
+    if (action === "openSide") {
+      opened = { turn, source };
+      markOpened();
+    }
+  }
   function selectSource(row) {
     opened = { turn: row.dataset.turn, source: row.dataset.source };
     markOpened();
@@ -1767,22 +1821,26 @@ ${PAGE_KEYS_SCRIPT}
     } else if (action === "copy") {
       copyLast();
     } else if (action === "keys") {
-      showHelp(!helping);
+      card.show(!card.open);
     }
   }
   // Give a key to the normal mode first. Return true when it used the key,
   // or changed the mode with it.
   function vimKey(event) {
-    if (helping && helpKey(event, inNormal(), help)) { return true; }
+    if (card.open && helpKey(event, inNormal(), help)) { return true; }
     const was = inNormal();
-    const used = ishField.key(event, helping || !slash.hidden, act);
+    const used = ishField.key(event, card.open || !slash.hidden, act);
     if (!used && was === inNormal()) { return false; }
     event.preventDefault();
     event.stopPropagation();
-    if (used && helping && event.key !== "?") { showHelp(false); }
+    if (used && card.open && event.key !== "?") { card.show(false); }
     showSlash();
     return true;
   }
+  // A press on a button of a source keeps the focus in the box.
+  turns.addEventListener("mousedown", (event) => {
+    if (event.target.closest(".row-action") !== null) { event.preventDefault(); }
+  });
   turns.addEventListener("click", (event) => {
     const target = event.target.closest("[data-cite], [data-source], [data-action]");
     if (target === null) { return; }
@@ -1800,7 +1858,9 @@ ${PAGE_KEYS_SCRIPT}
     }
     const at = target.dataset.turn ?? target.closest("[data-turn]")?.dataset.turn;
     const turn = Number(at || 0);
-    if (target.dataset.action !== undefined) {
+    if (target.dataset.action !== undefined && target.dataset.source !== undefined) {
+      runSource(target.dataset.action, target);
+    } else if (target.dataset.action !== undefined) {
       vscode.postMessage({ type: target.dataset.action, turn });
     } else if (target.dataset.source !== undefined) {
       vscode.postMessage({ type: "open", turn, source: Number(target.dataset.source) });
@@ -1810,6 +1870,49 @@ ${PAGE_KEYS_SCRIPT}
       vscode.postMessage({ type: "open", turn, n: Number(target.dataset.cite) });
       opened = { turn: String(turn), n: target.dataset.cite };
       markOpened();
+    }
+  });
+  // A fold sends its event to no element above it, so listen on the way down.
+  list.addEventListener("toggle", (event) => {
+    const { turn } = event.target.dataset;
+    if (event.target.open) { unfolded.add(turn); } else { unfolded.delete(turn); }
+  }, true);
+  function unfold() {
+    if (unfolded.size === 0) { return; }
+    for (const fold of list.querySelectorAll(".read-list")) { fold.open = unfolded.has(fold.dataset.turn); }
+  }
+  // List the commands, for an empty field or a command that a person types.
+  function listCommands() {
+    const text = question.value;
+    if (text.trim() !== "" && !text.startsWith("/")) {
+      say(NOT_EMPTY);
+      return;
+    }
+    if (inNormal() || text.trim() === "") { question.value = "/"; }
+    question.setSelectionRange(question.value.length, question.value.length);
+    offered = null;
+    selected = 0;
+    showSlash();
+  }
+  // List the filter words, for a cursor that ends no filter word. The text changes only with a choice.
+  function offerWords() {
+    offered = { ...offerPlace(question.value, before().length), candidates: WORDS };
+    selected = 0;
+    showSlash();
+  }
+  function closeList() {
+    offered = null;
+    slash.hidden = true;
+  }
+  listenToBars(question, card, closeList, (keys) => {
+    if (keys === "stop") {
+      stop();
+    } else if (keys === "commands") {
+      listCommands();
+    } else if (keys === "Tab" && slash.hidden && !isFilterWord(before())) {
+      offerWords();
+    } else {
+      pressKeys(keys, question, onKey);
     }
   });
   document.getElementById("chips").addEventListener("click", (event) => {
@@ -1846,9 +1949,7 @@ ${PAGE_KEYS_SCRIPT}
       return;
     }
     if (data.type === "toast") {
-      toast.textContent = data.text;
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { toast.textContent = ""; }, ${TOAST_MS});
+      showToast(data.text);
       return;
     }
     if (data.type === "large") {
@@ -1867,7 +1968,7 @@ ${PAGE_KEYS_SCRIPT}
       vim = data.keymap === "vim";
       document.body.classList.toggle("ish-vim", vim);
       if (vim) { ishField.refresh(question); } else { ishField.reset(question); }
-      showHelp(false);
+      card.show(false);
       showSlash();
       return;
     }
@@ -1911,15 +2012,22 @@ ${PAGE_KEYS_SCRIPT}
     }
     if (data.type !== "turns") { return; }
     const follow = atEnd();
+    // Another chat starts with no source opened, and with each list folded.
+    if ((data.title ?? "") !== document.getElementById("title").textContent) {
+      opened = null;
+      unfolded.clear();
+    }
     list.innerHTML = data.html;
+    unfold();
     markOpened();
     hover.hidden = true;
-    // Another chat starts with no source opened.
-    if (data.title !== document.getElementById("title").textContent) { opened = null; }
     document.getElementById("title").textContent = data.title ?? "";
     document.getElementById("pill").textContent = data.side ?? "";
     document.getElementById("head").hidden = !data.title;
-    if (document.body) { document.body.classList.toggle("remote", data.server === true); }
+    if (document.body) {
+      document.body.classList.toggle("remote", data.server === true);
+      document.body.classList.toggle("ish-busy", data.busy === true);
+    }
     document.getElementById("chips").innerHTML = data.chips ?? "";
     commands = data.commands ?? [];
     busy = data.busy === true;

@@ -52,6 +52,7 @@ from tests.unit.interfaces.gui.test_app import (
     answered_once,
     chunk,
     every_chunk,
+    help_key,
     opened_all,
     replies,
     sent,
@@ -1968,12 +1969,12 @@ class TestTheSidePanels:
     def test_question_mark_shows_the_keys_of_chat(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             window.tabs.set_value("chat")
-            press(user, "?")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
             await user.should_see(chat.CHATS_KEY, marker="key-overlay")
             await user.should_see(chat.SOURCES_KEY, marker="key-overlay")
             # A second ? opens no second dialog.
-            press(user, "?")
+            help_key(user, window)
             assert len(user.find(marker="key-overlay").elements) == 1
 
         simulate(FakeSession(), test, tmp_path)
@@ -1981,11 +1982,12 @@ class TestTheSidePanels:
     def test_f1_shows_the_keys_of_chat(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             window.tabs.set_value("chat")
-            press(user, "F1")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
             for dialog in list(user.find(ui.dialog).elements):
                 dialog.close()
-            user.find(marker="question").trigger("keydown.f1")
+            window.chat_view.question.run_method("focus")
+            help_key(user, window)
             await user.should_see(marker="key-overlay")
 
         simulate(FakeSession(), test, tmp_path)
@@ -2546,7 +2548,7 @@ class TestTheLargeQuestion:
     def test_the_keys_of_chat_name_it(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             window.tabs.set_value("chat")
-            press(user, "?")
+            help_key(user, window)
             await user.should_see(chat.LARGE_KEY, marker="key-overlay")
             await user.should_see(LARGE_HELP, marker="key-overlay")
 

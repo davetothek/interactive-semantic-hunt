@@ -213,13 +213,24 @@ function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Copy the place of *result*, or of none, and say so in the status bar. */
-export function copyResult(result: Result | undefined): void {
-  if (result === undefined) {
+/** Say in the status bar that *place* is copied. */
+function sayInStatusBar(place: string): void {
+  vscode.window.setStatusBarMessage(`ish: copied ${place}`, 2000);
+}
+
+/**
+ * Copy the place of *source*, a result or a source of an answer, or of
+ * none. Tell *say* the place. The picker has no page, so its message is
+ * in the status bar.
+ */
+export function copyResult(
+  source: Pick<Result, "path" | "startLine"> | undefined,
+  say: (place: string) => void = sayInStatusBar,
+): void {
+  if (source === undefined) {
     vscode.window.setStatusBarMessage("ish: no result to copy", 2000);
     return;
   }
-  void vscode.env.clipboard.writeText(locator(result)).then(() => {
-    vscode.window.setStatusBarMessage(`ish: copied ${locator(result)}`, 2000);
-  });
+  const place = locator(source);
+  void vscode.env.clipboard.writeText(place).then(() => say(place));
 }

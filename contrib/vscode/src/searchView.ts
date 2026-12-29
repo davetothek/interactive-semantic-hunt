@@ -13,7 +13,9 @@ import * as vscode from "vscode";
 import { asksAbout } from "./completion";
 import { Latest, Pause, type Searcher, type Sides, searchSides } from "./find";
 import { copyResult, type Listed, type OpenHost, openSource, previewSource } from "./opening";
-import { counted } from "./pick";
+import { copied } from "./keys";
+import type { RowAct } from "./parts";
+import { chatDraft, counted } from "./pick";
 import {
   type Entry,
   facetsHtml,
@@ -61,6 +63,8 @@ export interface SearchHost extends OpenHost {
   setSide(mode: Mode): PromiseLike<void>;
   /** Take *query* to the Chat view as a question. */
   ask(query: string): void;
+  /** Put *draft*, a question about a result, in the field of the Chat view. */
+  askAbout(draft: string): void;
   /** Refresh the index of *root*, as the command of a refresh does. */
   refresh(root: string): void;
   /** Open the dialog that installs ish. */
@@ -243,7 +247,10 @@ export class SearchView implements vscode.WebviewViewProvider {
         this.open(index, message.version, message.how === "side", message.text);
         return;
       case "copy":
-        copyResult(this.at(index, message.version)?.result);
+        this.runRow("copyPlace", message);
+        return;
+      case "askAbout":
+        this.runRow("askAbout", message);
         return;
       case "ask":
         this.ask(message.text ?? "");
@@ -268,6 +275,26 @@ export class SearchView implements vscode.WebviewViewProvider {
           void this.host.setSide(message.mode);
         }
         return;
+    }
+  }
+
+  /**
+   * Run *act* for the row that a button, a key, or the menu of a right
+   * click names, by its *index* in the list *version*.
+   */
+  runRow(act: RowAct, { index = -1, version }: { index?: number; version?: number }): void {
+    if (act === "open" || act === "openSide") {
+      this.open(index, version, act === "openSide");
+      return;
+    }
+    const result = this.at(index, version)?.result;
+    if (act === "copyPlace") {
+      copyResult(result, (place) => {
+        void this.view?.webview.postMessage({ type: "toast", text: copied(place) });
+      });
+    } else if (result !== undefined && asksAbout(this.shown)) {
+      // The query is the question, and the place says what it is about.
+      this.host.askAbout(chatDraft(result) + this.shown.trim());
     }
   }
 
@@ -415,7 +442,10 @@ export class SearchView implements vscode.WebviewViewProvider {
       switch: switchHtml(this.reads, this.serverSet),
       facets: facetsHtml(this.listing, this.facet, time),
       notices: noticesHtml(notices),
-      list: listHtml(this.listing, this.facet, this.selected),
+      list: listHtml(this.listing, this.facet, this.selected, {
+        version: this.version,
+        asks: asksAbout(this.shown),
+      }),
       order: orderOf(this.listing, this.facet),
       // The first row of each file, for the keys `]f` and `[f`.
       files: groupsOf(this.listing, this.facet).map((group) => group.members[0]),

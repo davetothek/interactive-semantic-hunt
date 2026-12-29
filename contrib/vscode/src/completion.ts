@@ -57,6 +57,16 @@ export function takeCandidate(text: string, candidate: string): string {
 }
 
 /**
+ * The place where a page offers the filter words in *value*, for a cursor
+ * at *at*: `text` ends with the word that the cursor is in or stands
+ * before, so no word is cut. `gap` is the space that a chosen word needs.
+ */
+export function offerPlace(value: string, at: number): { text: string; gap: string } {
+  const text = value.slice(0, at) + value.slice(at).split(/\s/)[0];
+  return { text, gap: lastWord(text) === "" ? "" : " " };
+}
+
+/**
  * Whether *query* holds a word to ask about. A query of filters alone,
  * such as `type:code`, or with a key still to finish, such as `type:`,
  * has none, and neither has an empty query. This is the rule of

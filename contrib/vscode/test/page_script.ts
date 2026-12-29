@@ -8,3 +8,19 @@ export function pageScript(html: string, nonce: string): string {
   assert.ok(found.length > 0);
   return found.map((match) => match[1]).join("\n");
 }
+
+/** A canvas that measures one for each character of a text. */
+export const canvas = () => ({ getContext: () => ({ font: "", measureText: (text: string) => ({ width: text.length }) }) });
+
+/** What a page needs to watch the width of a field. *watch* gets the function that a new width runs. */
+export function measuring(watch: (run: () => void) => void) {
+  return {
+    getComputedStyle: () => ({ font: "" }),
+    ResizeObserver: class {
+      constructor(run: () => void) {
+        watch(run);
+      }
+      observe(): void {}
+    },
+  };
+}

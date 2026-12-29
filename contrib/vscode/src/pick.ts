@@ -165,7 +165,7 @@ export function selectionSeed(text: string): string {
  * `path:line`, the way an editor and a terminal open a place. A result
  * with no lines has its path alone.
  */
-export function locator(result: Result): string {
+export function locator(result: Pick<Result, "path" | "startLine">): string {
   return result.startLine === undefined ? result.path : `${result.path}:${result.startLine}`;
 }
 

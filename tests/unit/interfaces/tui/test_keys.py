@@ -24,7 +24,6 @@ from ish.domain.chunk import Chunk
 from ish.interfaces.python.session import Reach
 from ish.interfaces.tui.app import AskThis, IshApp, ResultList
 from ish.interfaces.tui.chat import QUIT_KEY_SECONDS, ChatApp
-from ish.interfaces.tui.frame import VIM_KEYS
 from ish.interfaces.tui.question import QuestionField
 from ish.interfaces.tui.source import Source
 from ish.interfaces.tui.theme import number_colors
@@ -61,6 +60,16 @@ def numbered(count: int) -> list[Chunk]:
 
 def keys_text(app: IshApp | ChatApp) -> str:
     return str(app.query_one("#keys", Static).content)
+
+
+def key_groups(app: IshApp | ChatApp) -> dict[str, list[str]]:
+    """Return the keys of the open list of F1 under each heading."""
+    text = str(app.screen.query_one("#key-list", Static).content)
+    groups: dict[str, list[str]] = {}
+    for block in text.split("\n\n"):
+        heading, *rows = block.splitlines()
+        groups[heading] = [row.split("  ")[0] for row in rows if row[0] != " "]
+    return groups
 
 
 def prompt_of(app: IshApp | ChatApp) -> str:
@@ -492,7 +501,7 @@ class TestTheVimKeysOfTheChat:
                 assert prompt_of(app) == "❮"
                 assert "-- NORMAL --" in app.query_one("#status").render().plain
                 assert keys_text(app).startswith(
-                    "o open  ^y copy  enter ask  ? keys  ^s more sources"
+                    "o open  ^y copy  ↵ ask  ? keys  ^l chats  ^s more sources"
                 )
                 await pilot.press("x", "w")
                 assert app.query_one("#question", QuestionField).value == ""
@@ -1401,8 +1410,7 @@ class TestALongListOfKeysScrolls:
                 assert end == box.max_scroll_y
                 # No line of the keys of Vim is wider than the box.
                 lines = str(app.screen.query_one("#key-list", Static).content)
-                vim = lines.splitlines()[-len(VIM_KEYS) - len(app.VIM_HELP) :]
-                assert max(map(len, vim)) <= box.content_size.width
+                assert max(map(len, lines.splitlines())) <= box.content_size.width
                 await pilot.press("x")
                 await pilot.pause()
                 return seen, type(app.screen).__name__
@@ -1555,38 +1563,30 @@ class TestTheSharedKeys:
 
         standard, _ = run(body(IshApp(FakeSession(), Path("."))))
         assert standard.startswith(
-            "enter open  ^y copy  ^l ask  tab complete  f1 ^/ keys  ^g "
+            "↵ open  ^y copy  ^l ask  tab complete  f1 keys  ^g "
         )
         insert, normal = run(body(vim_picker()))
-        assert insert.startswith(
-            "enter open  ^y copy  ^l ask  tab complete  f1 ^/ keys"
-        )
+        assert insert.startswith("↵ open  ^y copy  ^l ask  tab complete  f1 keys")
         assert normal.startswith("o open  yy copy  ^l ask  ? keys  j/k move")
 
-    def test_f1_of_the_picker_lists_the_shared_keys_first(self) -> None:
+    def test_f1_of_the_picker_lists_the_shared_keys_first_in_each_group(self) -> None:
         async def body(app: IshApp):
             async with app.run_test(size=(100, 24)) as pilot:
                 await _ready(app, pilot)
                 await pilot.press("f1")
                 await pilot.pause()
-                text = str(app.screen.query_one("#key-list", Static).content)
-                return [line.split("  ")[0].strip() for line in text.splitlines()]
+                return key_groups(app)
 
-        assert run(body(IshApp(FakeSession(), Path("."))))[:5] == [
-            "enter",
-            "ctrl+y",
-            "ctrl+l, alt+enter",
-            "tab",
-            "f1, ctrl+/",
-        ]
+        groups = run(body(IshApp(FakeSession(), Path("."))))
+        assert list(groups) == ["Query", "Results", "Preview", "View"]
+        assert groups["Query"] == ["ctrl+l, alt+enter", "tab"]
+        assert groups["Results"][:2] == ["enter", "ctrl+y"]
+        assert groups["View"][0] == "f1, ctrl+/"
         vim = run(body(vim_picker()))
-        assert vim[:5] == [
-            "enter, o",
-            "ctrl+y, yy",
-            "ctrl+l, alt+enter",
-            "tab",
-            "f1, ctrl+/, ?",
-        ]
+        assert list(vim) == ["Query", "Results", "Preview", "View", "Normal mode"]
+        assert vim["Query"] == ["ctrl+l, alt+enter", "tab"]
+        assert vim["Results"][:2] == ["enter, o", "ctrl+y, yy"]
+        assert vim["View"][0] == "f1, ctrl+/, ?"
 
     def test_ctrl_y_copies_the_place_of_the_marked_source_in_the_chat(self) -> None:
         async def body(app: ChatApp, *, normal_mode: bool):
@@ -1631,11 +1631,16 @@ class TestTheSharedKeys:
                 return insert, keys_text(app)
 
         insert, _ = run(body(ChatApp(Session())))
-        size = "^s fewer sources  alt+arrows resize"
-        assert insert.startswith(f"^o open  ^y copy  enter ask  f1 ^/ keys  {size}")
+        assert insert == (
+            "^o open  ^y copy  ↵ ask  f1 keys  / commands  ^l chats  ^n new"
+            "  ^f filters  ^g large  ^s fewer sources  ^t theme  ^q quit"
+        )
         _, normal = run(body(ChatApp(vim_session())))
-        shared = "o open  ^y copy  enter ask  ? keys"
-        assert normal.startswith(f"{shared}  {size}  j/k scroll  J/K sources")
+        assert normal == (
+            "o open  ^y copy  ↵ ask  ? keys  ^l chats  ^n new  ^f filters"
+            "  yy copy answer  ^s fewer sources  j/k scroll  J/K sources"
+            "  i insert  q quit"
+        )
 
 
 class TestAskFromTheSearch:
@@ -2159,7 +2164,7 @@ class TestTheKeyBarFitsItsWidth:
                 assert len(bar) <= width - 2
                 assert "…" not in bar
                 assert "^l ask" in bar
-            assert standard.startswith("enter open  ^y copy  ^l ask")
+            assert standard.startswith("↵ open  ^y copy  ^l ask")
             assert standard.endswith("esc quit")
             assert vim.endswith("esc normal")
             assert normal.endswith("i insert  q quit")
@@ -2186,8 +2191,9 @@ class TestTheKeyBarFitsItsWidth:
             for bar in (insert, normal):
                 assert len(bar) <= width - 2
                 assert "…" not in bar
-            assert insert.startswith("^o open  ^y copy  enter ask  f1 ^/ keys")
-            assert normal.startswith("o open  ^y copy  enter ask  ? keys")
+            assert insert.startswith("^o open  ^y copy  ↵ ask  f1 keys")
+            assert insert.endswith("^q quit")
+            assert normal.startswith("o open  ^y copy  ↵ ask  ? keys")
             assert normal.endswith("i insert  q quit")
 
     def test_a_resize_cuts_the_bar_again(self) -> None:

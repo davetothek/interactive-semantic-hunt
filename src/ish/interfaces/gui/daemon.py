@@ -25,7 +25,8 @@ from ish.interfaces import daemon_control as control
 from ish.interfaces import doctor
 from ish.interfaces import install as installs
 from ish.interfaces.format import cut_left
-from ish.interfaces.gui.home import Home, labelled, tilde
+from ish.interfaces.gui.home import Home, tilde
+from ish.interfaces.gui.keys import tip
 from ish.interfaces.installed import version
 from ish.interfaces.places import short_path
 from ish.interfaces.vocabulary import starter_words
@@ -274,15 +275,13 @@ class DaemonCard:
             refresh = ui.button(
                 icon="refresh", on_click=lambda: self._build_index(tree)
             ).props("flat dense round")
-            labelled(refresh, f"Refresh {tree.name}").tooltip("Refresh now").mark(
-                "watched-refresh"
-            )
+            refresh.mark("watched-refresh")
+            tip(refresh, "Refresh now", name=f"Refresh {tree.name}")
             remove = ui.button(
                 icon="delete", on_click=lambda: self.change_watched(remove=[str(tree)])
             ).props("flat dense round")
-            labelled(remove, f"Stop watching {tree.name}").tooltip(
-                "Stop watching it"
-            ).mark("watched-remove")
+            remove.mark("watched-remove")
+            tip(remove, "Stop watching it", name=f"Stop watching {tree.name}")
 
     # ------------------------------------------------------------------
     # What a person changes

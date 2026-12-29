@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { asksAbout, isFilterWord, lastWord, takeCandidate } from "../src/completion";
+import { asksAbout, isFilterWord, lastWord, offerPlace, takeCandidate } from "../src/completion";
 
 test("a query asks about something when it holds a word that is no filter", () => {
   assert.equal(asksAbout("how does the gate work"), true);
@@ -59,4 +59,13 @@ test("label: is a filter word, as the server reads it", () => {
   assert.equal(isFilterWord("label:hw"), true);
   assert.equal(takeCandidate("watchdog label:hw", "hwe"), "watchdog label:hwe ");
   assert.equal(takeCandidate("watchdog la", "label:"), "watchdog label:");
+});
+
+test("the filter words go after the word at the cursor, with a space where one is missing", () => {
+  assert.deepEqual(offerPlace("", 0), { text: "", gap: "" });
+  assert.deepEqual(offerPlace("refresh start", 3), { text: "refresh", gap: " " });
+  assert.deepEqual(offerPlace("refresh start", 7), { text: "refresh", gap: " " });
+  assert.deepEqual(offerPlace("refresh start", 8), { text: "refresh start", gap: " " });
+  assert.deepEqual(offerPlace("refresh ", 8), { text: "refresh ", gap: "" });
+  assert.deepEqual(offerPlace("why\nnot", 2), { text: "why", gap: " " });
 });
