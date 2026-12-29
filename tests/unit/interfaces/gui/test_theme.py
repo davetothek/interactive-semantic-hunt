@@ -348,6 +348,25 @@ def rules(sheet: str) -> list[tuple[str, str]]:
     ]
 
 
+def test_a_notice_shows_above_the_status_line_and_takes_no_click() -> None:
+    """It lay over the keys, so a click on a key did nothing and took the focus."""
+    of = dict(rules(theme.css()))
+    height = re.search(r"height: (\d+px)", of[".q-footer"])
+    assert height is not None
+    assert f"bottom: {height[1]};" in of[".q-notifications__list--bottom"]
+    # A person can mark the text of an error, to copy it.
+    [passes] = [name for name in of if name.startswith(".q-notification:not(")]
+    assert passes == (
+        ".q-notification:not(.bg-ish-negative-tint, .bg-ish-warning-tint)"
+    )
+    assert "pointer-events: none;" in of[passes]
+
+
+def test_an_entry_that_waits_keeps_its_room() -> None:
+    of = dict(rules(theme.css()))
+    assert "visibility: hidden;" in of[".ish-key-held"]
+
+
 def accent_rules(sheet: str) -> dict[str, tuple[str, str | None]]:
     """Return each rule of *sheet* that colors in an accent, with its role.
 

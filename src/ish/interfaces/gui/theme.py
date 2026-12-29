@@ -585,13 +585,23 @@ def _mode(selector: str, palette: Palette, *, dark: bool) -> str:
     return f"{selector} {{ {' '.join(roles + quasar)} }}\n{code}\n{pane}"
 
 
+# The height of the status line, in pixels.
+FOOTER_PX = 40
+
 # The page never scrolls. Each pane scrolls inside itself, so a small
 # window shows no scroll bar around the whole window.
 _LAYOUT = f"""
 html, body {{ height: 100%; overflow: hidden; }}
 body {{ background: var(--ish-background); color: var(--ish-text); }}
-.q-footer {{ height: 40px; }}
-.ish-main {{ height: calc(100dvh - 40px); }}
+.q-footer {{ height: {FOOTER_PX}px; }}
+.ish-main {{ height: calc(100dvh - {FOOTER_PX}px); }}
+/* A notice shows above the status line, so each key stays in view. */
+.q-notifications__list--bottom {{ bottom: {FOOTER_PX}px; }}
+/* A notice holds no control, so a click goes to what lies under it. A person
+   can mark the text of an error or of a warning, to copy it. */
+.q-notification:not(.bg-ish-negative-tint, .bg-ish-warning-tint) {{
+  pointer-events: none;
+}}
 .ish-main .q-tab-panels, .ish-main .q-tab-panel {{ height: 100%; }}
 .ish-view {{
   display: flex; flex-direction: column; overflow: hidden; min-height: 0;
