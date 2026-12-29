@@ -10,8 +10,11 @@ from ish.interfaces.python.session import Reach
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
     ASK_KEYS_WINDOW,
+    CHAT_HELP,
+    ChatAction,
     Index,
     Shared,
+    copied,
     host_of,
     index_words,
     nothing_to_ask,
@@ -174,3 +177,11 @@ class TestTheNameOfAnIpv6Server:
     ) -> None:
         assert server_name("http://[::1") == "http://[::1"
         assert server_name("http://me:secret@[::1/mcp") == "http://[::1/mcp"
+
+
+class TestTheWordsOfAChat:
+    def test_each_action_has_a_help_text(self) -> None:
+        assert set(CHAT_HELP) == set(ChatAction)
+
+    def test_a_copy_names_what_it_copied(self) -> None:
+        assert copied("rows.py:68") == "Copied rows.py:68"

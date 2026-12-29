@@ -293,6 +293,50 @@ HELP_LABELS = {
 }
 
 
+class ChatAction(StrEnum):
+    """An action of a chat, in the order of its key bar, after the shared ones.
+
+    The value is its label in the bar and on a button.
+    """
+
+    STOP = "stop"
+    COMMANDS = "commands"
+    CHATS = "chats"
+    NEW = "new"
+    FILTERS = "filters"
+    COPY_ANSWER = "copy answer"
+    LARGE = LARGE_BAR
+
+
+# What the list of keys says of each action of a chat.
+CHAT_HELP = {
+    ChatAction.STOP: "stop the answer that runs",
+    ChatAction.COMMANDS: "list the commands of the chat",
+    ChatAction.CHATS: "list the kept chats, to open, pin, or delete one",
+    ChatAction.NEW: "start a new chat",
+    ChatAction.FILTERS: "filter the next questions by type and label",
+    ChatAction.COPY_ANSWER: "copy the last answer",
+    ChatAction.LARGE: LARGE_HELP,
+}
+
+
+class HelpGroup(StrEnum):
+    """The heading of a part of the list of keys, in the order of the list."""
+
+    QUERY = "Query"
+    QUESTION = "Question"
+    RESULTS = "Results"
+    SOURCES = "Sources"
+    PREVIEW = "Preview"
+    CHATS = "Chats"
+    VIEW = "View"
+
+
+def copied(what: str) -> str:
+    """Return what a front end says once *what*, such as ``rows.py:68``, is copied."""
+    return f"Copied {what}"
+
+
 def bar_key(key: str) -> str:
     """Return *key*, as the list of keys writes it, in the short form of a key bar.
 
