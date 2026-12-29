@@ -54,7 +54,7 @@ From top to bottom, the view shows:
   and `Both`. It writes `ish.source`, so the chat, the picker, and the
   status bar follow. `Both` writes `auto`. The pressed part names the side
   that a search reads. With `auto` and a tree that has one side alone, that
-  side is pressed.
+  side is pressed, and a click on `Both` says so.
 - The query field. It takes the filter words that every ish interface
   takes.
 - A facet for each type of the results, with its count, and the time of

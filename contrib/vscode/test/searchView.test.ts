@@ -739,21 +739,43 @@ test("the pressed facet goes back to All", async () => {
 
 test("Both sets the automatic side, and says so when a tree has one side alone", async () => {
   let changes = true;
+  let reads = { local: true, remote: false };
   const page = started(() => ({}), {
     serverSet: async () => true,
+    reads: async () => reads,
     setSide: async (mode) => {
       page.calls.push(`side ${mode}`);
       return changes;
     },
   });
   await settle();
+  const toasts = () => page.posted.filter((message) => message.type === "toast").map((message) => message.text);
+  const alone = (side: string) => `Both is set, and only ${side} answers for this tree`;
+  // The view still holds the side that it read before the click.
+  reads = { local: false, remote: true };
   await page.send({ type: "switch", mode: "auto" });
   assert.deepEqual(page.calls, ["side auto"]);
-  const toasts = () => page.posted.filter((message) => message.type === "toast").map((message) => message.text);
-  assert.deepEqual(toasts(), []);
+  assert.deepEqual(toasts(), [alone("the server")]);
   changes = false;
   await page.send({ type: "switch", mode: "auto" });
-  assert.deepEqual(toasts(), ["Both is set, and only this machine answers for this tree"]);
+  assert.deepEqual(toasts(), [alone("the server"), alone("the server")]);
+  reads = { local: true, remote: true };
+  await page.send({ type: "switch", mode: "auto" });
+  await page.send({ type: "switch", mode: "local" });
+  assert.equal(toasts().length, 2);
   await page.send({ type: "switch", mode: "elsewhere" });
-  assert.equal(page.calls.length, 2);
+  assert.equal(page.calls.length, 4);
+});
+
+test("a click on another side drops the message of the click on Both", async () => {
+  const reads = [held<{ local: boolean; remote: boolean }>(), held<{ local: boolean; remote: boolean }>()];
+  let asked = 0;
+  const page = started(() => ({}), { serverSet: async () => true, reads: () => reads[asked++].promise });
+  reads[0].give({ local: true, remote: false });
+  await settle();
+  await page.send({ type: "switch", mode: "auto" });
+  await page.send({ type: "switch", mode: "remote" });
+  reads[1].give({ local: true, remote: false });
+  await settle();
+  assert.deepEqual(page.posted.filter((message) => message.type === "toast"), []);
 });

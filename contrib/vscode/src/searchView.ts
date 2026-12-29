@@ -65,8 +65,8 @@ export interface SearchHost extends OpenHost {
   serverSet(root: string): Promise<boolean>;
   /** Whether a stored index reaches *root* on this machine. Asking starts none. */
   hasIndex(root: string): Promise<boolean>;
-  /** Change the side, as the command of the side does. Give false for the side now set. */
-  setSide(mode: Mode): PromiseLike<boolean>;
+  /** Change the side, as the command of the side does. */
+  setSide(mode: Mode): PromiseLike<unknown>;
   /** The last searches of this workspace, the newest first. */
   recent(): readonly string[];
   /** Keep *queries* as the last searches, on this machine alone. */
@@ -132,6 +132,7 @@ export class SearchView implements vscode.WebviewViewProvider {
   private readonly latest = new Latest();
   private readonly previews = new Latest();
   private readonly looks = new Latest();
+  private readonly switches = new Latest();
   /** A count of the searches that set the sides, which an older look must not replace. */
   private searches = 0;
   private readonly pause: Pause;
@@ -309,16 +310,24 @@ export class SearchView implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Change the side to *mode*. With both sides set already, the switch can
-   * show one side alone, because the tree has no other. Say so then.
+   * Change the side to *mode*. With both sides set, the switch can show
+   * one side alone, because the tree has no other. Say so then, or the
+   * click on "Both" looks like one that did nothing.
    */
   private async switchTo(mode: string | undefined): Promise<void> {
     if (mode !== "auto" && mode !== "local" && mode !== "remote") {
       return;
     }
-    const changed = await this.host.setSide(mode);
-    if (!changed && mode === "auto" && this.reads.local !== this.reads.remote) {
-      const side = this.reads.local ? THIS_MACHINE : THE_SERVER;
+    const current = this.switches.next();
+    await this.host.setSide(mode);
+    const root = this.host.root(this.root);
+    if (mode !== "auto" || root === undefined) {
+      return;
+    }
+    // The setting is new, so the sides that the view holds can be of the old one.
+    const reads = await this.host.reads(root).catch(() => ({ local: false, remote: false }));
+    if (current() && reads.local !== reads.remote) {
+      const side = reads.local ? THIS_MACHINE : THE_SERVER;
       this.toast(`Both is set, and only ${side} answers for this tree`);
     }
   }
