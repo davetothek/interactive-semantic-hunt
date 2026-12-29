@@ -9,6 +9,7 @@ module, so a search of a local tree does not import it.
 """
 
 import argparse
+import contextlib
 import logging
 import sys
 from collections.abc import Mapping, Sequence
@@ -21,6 +22,7 @@ from ish.interfaces.cli import actions
 from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
 from ish.interfaces.cli.main import (
     PARTIAL,
+    Turns,
     after_answer,
     answered,
     continue_line,
@@ -688,7 +690,6 @@ def chat(
     go_on: bool = False,
     follow_up: str = "",
     overrides: Mapping[str, Any] | None = None,
-    question: str = "",
 ) -> int:
     """Chat about the tree of the server, until the person ends it.
 
@@ -696,14 +697,12 @@ def chat(
     reply. The history of the chat stays on this machine. *narrowing*
     holds the filters of the line, which every question sends. With
     *go_on*, go on with the last chat kept of the server. *follow_up* is
-    the line that goes on with the chat later. The window asks *question*
-    when it opens.
+    the line that goes on with the chat later.
 
-    The person can go on in a tree of this machine, under the *overrides*
-    of the line. A filter of the line is for the server, so it does not
-    go along.
+    The person can go on in the search of the server, and in a tree of this
+    machine, under the *overrides* of the line. A filter of the line is for
+    the server, so it does not go along.
     """
-    from ish.interfaces.cli import chat as loop
     from ish.interfaces.cli import opening
 
     try:
@@ -713,25 +712,10 @@ def chat(
     options = {
         name: value for name, value in (overrides or {}).items() if name not in _FILTERS
     }
-    places = opening.places(
-        Opened(remote, narrowing or {}), settings, options, chat=True
-    )
-    try:
-        return loop.run(
-            remote,
-            settings,
-            full=full,
-            terminal=loop.on_a_terminal(),
-            narrowing=narrowing,
-            go_on=go_on,
-            follow_up=follow_up,
-            where="server",
-            config=options.get(CONFIG_OPTION),
-            question=question,
-            places=places,
-        )
-    finally:
-        places.close()
+    first = Opened(remote, narrowing or {})
+    turns = Turns(first, settings, options, full=full, follow_up=follow_up)
+    with contextlib.closing(turns.places):
+        return turns.from_chat(go_on=go_on)
 
 
 def _moment(seconds: float) -> str:

@@ -262,6 +262,17 @@ LARGE_KEY = "ctrl+g"
 LARGE_BAR = "large"
 LARGE_HELP = "make the question field large, or small again"
 
+# The key that goes from the chat of the terminal back to the search. ctrl+p is one
+# byte in every terminal and in tmux, edits no question, and Neovim passes it on.
+SEARCH_KEY = "ctrl+p"
+SEARCH_COMMAND = "/search"
+SEARCH_BAR = "search"
+SEARCH_HELP = "go back to the search"
+
+# What the key that asks does in a search with no words, once the person left a chat.
+CHAT_BAR = "chat"
+BACK_TO_CHAT_HELP = "go back to the chat that you left, from a query with no words"
+
 # What the empty query field of a search says. It names each filter word by
 # an example, so a person learns them with no list of keys.
 SEARCH_PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"

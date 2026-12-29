@@ -15,12 +15,12 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
-from textual import events
+from textual import events, on
 from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
 from textual.content import Content
@@ -49,6 +49,7 @@ from ish.interfaces.places import (
     Place,
     Places,
     Switch,
+    ToSearch,
     folder_at,
     why_not,
 )
@@ -62,6 +63,7 @@ from ish.interfaces.signals import (
 from ish.interfaces.tui.cursor import with_beam
 from ish.interfaces.tui.hints import Found, Hint, HintLine, drawn, hint_at
 from ish.interfaces.tui.keymap import Modes, name_alt_enter
+from ish.interfaces.tui.late import EarlyKeys, NextKeys, hearing
 from ish.interfaces.tui.rows import spread
 from ish.interfaces.tui.screens import (
     ENDS,
@@ -239,6 +241,19 @@ class StatusLine(Widget):
 def in_normal_mode(app: App) -> "Framed | None":
     """Return *app* while it is a window in the normal mode, or None."""
     return app if isinstance(app, Framed) and app.modes.normal else None
+
+
+def keeps_for_the_next(app: App, event: events.Event) -> bool:
+    """Keep *event* once *app* ended for another window, and stop it here.
+
+    Return False while the window goes on.
+    """
+    driver = app._driver
+    if not isinstance(driver, EarlyKeys) or not driver.keeps(event):
+        return False
+    event.stop()
+    event.prevent_default()
+    return True
 
 
 class NormalKeys:
@@ -463,6 +478,8 @@ class ModalField(_FIELD):
         return in_normal_mode(self.app)
 
     async def _on_key(self, event: events.Key) -> None:
+        if keeps_for_the_next(self.app, event):
+            return
         app = self._normal()
         if app is not None:
             await app.read_normal(event, field=True)
@@ -474,6 +491,8 @@ class ModalField(_FIELD):
     def on_paste(self, event: events.Paste) -> None:
         # Textual calls the handler of the widget after this one, unless the
         # normal mode prevents it.
+        if keeps_for_the_next(self.app, event):
+            return
         event.stop()
         if self._normal() is not None:
             event.prevent_default()
@@ -578,6 +597,9 @@ class Framed[R](App[R]):
     # fzf-style "previous result" key and adds nothing here.
     ENABLE_COMMAND_PALETTE = False
 
+    # The values of a window that another window of the program follows.
+    FOLLOWED: ClassVar[tuple[type, ...]] = (Switch, ToSearch)
+
     # The class that Textual styles a window behind a box by. Under an ANSI
     # theme it draws the text of the window dim, because a veil cannot mix a
     # color of the terminal.
@@ -661,6 +683,9 @@ class Framed[R](App[R]):
         super().__init__()
         name_alt_enter()
         register_themes(self)
+        # The options that F2 changed, in this window or in one before it.
+        self._options = dict(carried.options)
+        settings = replace(settings, **cast(dict[str, Any], self._options))
         self._settings = settings
         # The settings that hold the keymap options, which F2 changes.
         self._keymaps = settings
@@ -737,6 +762,8 @@ class Framed[R](App[R]):
         """
         with terminated_as_interrupt(self._quit_on_signal), hangup_terminates():
             ended = super().run(**options)
+        if isinstance(self._driver, EarlyKeys):
+            self._driver.hand_over()
         if self._terminated:
             raise KeyboardInterrupt
         return ended
@@ -770,7 +797,26 @@ class Framed[R](App[R]):
 
     def get_driver_class(self) -> type[Driver]:
         """Return the driver of the platform, which shows the beam of the window."""
-        return with_beam(super().get_driver_class(), self.shows_beam)
+        return with_beam(hearing(super().get_driver_class()), self.shows_beam)
+
+    @on(events.Mount)
+    def take_early_keys(self) -> None:
+        """Take the keys that came before the window had its field.
+
+        Textual calls this after ``on_mount()`` of the picker or the chat,
+        which writes the text of the field and gives it the focus.
+        """
+        if isinstance(self._driver, EarlyKeys):
+            self.call_after_refresh(self._driver.give_early_keys)
+
+    @on(NextKeys)
+    def take_next_keys(self, message: NextKeys) -> None:
+        """Send *message* to the field and back, then take the next early keys."""
+        field = self.focused
+        if field is not None and not message.returned:
+            field.post_message(NextKeys(returned=True))
+        elif isinstance(self._driver, EarlyKeys):
+            self._driver.give_early_keys()
 
     def shows_beam(self) -> bool:
         """Return True when the cursor of the terminal shows as a beam.
@@ -928,17 +974,25 @@ class Framed[R](App[R]):
         go()
 
     def kept(self) -> Kept:
-        """Return what the program keeps for this place while another one shows."""
-        return Kept()
+        """Return what the program keeps for this place while another one shows.
+
+        A window with no chat keeps the chat that ran here before.
+        """
+        return Kept() if self.places is None else self.places.kept
 
     def carry(self, opened: Opened) -> Carried:
         """Return what the next window gets from this one. *opened* is its place."""
+        return self.state()
+
+    def state(self) -> Carried:
+        """Return what a window of the same kind needs to look as this one does."""
         return Carried(
             text=self.field.value,
             theme=self.theme,
             normal=self.modes.normal,
             side_percent=self.side_percent,
             stack_percent=self.stack_percent,
+            options=tuple(self._options.items()),
         )
 
     def readers(self) -> tuple[Joinable, ...]:
@@ -1007,6 +1061,8 @@ class Framed[R](App[R]):
             held = self._presses(event)
             if self._drags(event) or held:
                 return
+        if not event.is_forwarded and keeps_for_the_next(self, event):
+            return
         if isinstance(event, events.Key) and not event.is_forwarded:
             if self._types(event):
                 # ``focus()`` waits for the next message, after this key.
@@ -1052,9 +1108,9 @@ class Framed[R](App[R]):
         """Draw the hint under the mouse as such, and the one before it as before."""
         if found == self._hovered:
             return
-        for hint, on in ((self._hovered, False), (found, True)):
+        for hint, lit in ((self._hovered, False), (found, True)):
             if hint is not None:
-                hint.light(on)
+                hint.light(lit)
         self._hovered = found
 
     def run_hint(self, action: str) -> None:
@@ -1254,8 +1310,11 @@ class Framed[R](App[R]):
     ) -> None:
         """Keep the theme the person chose, then end the window.
 
-        ``theme_failure`` then holds why the theme could not be kept.
+        ``theme_failure`` then holds why the theme could not be kept. The text
+        that the person types from now on goes to a window that follows.
         """
+        if isinstance(result, self.FOLLOWED) and isinstance(self._driver, EarlyKeys):
+            self._driver.ends_for_another()
         self.theme_failure = self._themes.keep()
         # A place that still opens is not wanted any more.
         self._choice += 1
@@ -1318,7 +1377,12 @@ class Framed[R](App[R]):
         return ""
 
     def take_option(self, name: str, value: Any) -> None:
-        """Use *value* of option *name* now, as far as it acts while the window runs."""
+        """Use *value* of option *name* now, as far as it acts while the window runs.
+
+        The next window of the program takes it too. The theme goes along alone.
+        """
+        if name != THEME_OPTION:
+            self._options[name] = value
         if name == THEME_OPTION:
             self.theme = value
             # The file holds it now, so the end of the window writes nothing.

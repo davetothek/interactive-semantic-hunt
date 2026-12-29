@@ -26,6 +26,7 @@ import shutil
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -83,6 +84,7 @@ from ish.interfaces.places import (
     Place,
     Places,
     Switch,
+    ToSearch,
     arrival,
     in_turn,
     tree_at,
@@ -91,6 +93,7 @@ from ish.interfaces.places import (
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.python.session import Session, joined
 from ish.interfaces.stream import StreamedAnswer
+from ish.interfaces.vocabulary import SEARCH_COMMAND
 from ish.settings import Settings
 
 if TYPE_CHECKING:
@@ -104,6 +107,9 @@ PROMPT = "ish> "
 
 # The prompt of the line that changes the last question.
 EDIT_PROMPT = "edit> "
+
+# What the line chat says of the search, which is a window.
+NO_WINDOW = "The search needs a terminal. Run ish -i there."
 
 # The line chat runs every command of a chat.
 COMMANDS = tuple(command.name for command in CHAT_COMMANDS)
@@ -457,6 +463,37 @@ def on_a_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+@dataclass
+class Later:
+    """The chats that a program kept, and the line that goes on with them later.
+
+    *lines* holds the line that the program gave for a place, by its key. The
+    ids are those of this program alone. Another process can keep a chat of the
+    same place meanwhile, and that is no turn of this program.
+    """
+
+    lines: dict[str, str] = field(default_factory=dict)
+    ids: dict[str, set[str]] = field(default_factory=dict)
+
+    def tell(self, settings: Settings, config: str | None = None) -> None:
+        """Name the line of each place that kept a turn."""
+        from ish.interfaces.cli.main import hint
+
+        for key in (key for key, ids in self.ids.items() if ids):
+            line = self.lines.get(key, line_of(Place(key), config))
+            if line:
+                hint(settings, f"Continue later: {line}")
+
+
+def line_of(place: Place, config: str | None) -> str:
+    """Return the line that goes on with the last chat kept of *place*."""
+    from ish.interfaces.cli.main import continue_line
+
+    if place.host is not None:
+        return continue_line(server=True, config=config)
+    return continue_line(path=place.path, config=config)
+
+
 def run(
     session: Session,
     settings: Settings,
@@ -472,7 +509,9 @@ def run(
     refresher: "Refresher | Refresh | None" = None,
     question: str = "",
     places: Places | None = None,
-) -> int:
+    carried: Carried = NOTHING,
+    later: Later | None = None,
+) -> int | ToSearch:
     """Run the chat on *session*: the window on a *terminal*, else the line loop.
 
     ``ish chat`` and ``ish remote chat`` both start here. The window lists
@@ -488,43 +527,48 @@ def run(
     With *places*, whose place that shows is *session*, the person can go
     on in another tree or on the server. The chat of each place runs in
     turn. The lines that go on later come after the last one, one for each
-    place that kept a turn.
+    place that kept a turn. *carried* is for the first window.
+
+    Return ``ToSearch`` when the person goes back to the search. The caller
+    then goes on, and names the lines of *later* at the end of the program.
     """
-    from ish.interfaces.cli.main import continue_line, hint, report_step
+    from ish.interfaces.cli.main import report_step
+    from ish.interfaces.cli.opening import turn_to_chat
 
     resumed = chat_log.last(session) if go_on else None
     notice = ""
     if go_on and resumed is None:
         notice = nothing_kept(session, where)
         sys.stderr.write(f"{notice}\n")
-    # The ids of the chats that this program kept, for each place. Another
-    # process can keep a chat of the same place meanwhile, and that is no
-    # turn of this program.
-    saved: dict[str, set[str]] = {}
     start = places.place.key if places is not None else ""
+    kept = later or Later()
+    kept.lines.setdefault(start, follow_up)
+    # What the line asked for holds in the first chat alone.
+    first = True
 
-    def one(carried: Carried) -> int | Switch:
+    def one(carried: Carried) -> int | Switch | ToSearch:
+        nonlocal first
+        now_first, first = first, False
         shown, sent, refresh, root = session, narrowing, refresher, tree
-        # What the line asked for holds in the first chat alone.
-        first = not saved
-        if places is not None and not first:
+        if places is not None and not now_first:
             opened = places.shown
+            turn_to_chat(opened)
             shown, sent, refresh = opened.session, opened.narrowing, opened.refresh
             root = places.place.path if places.place.host is None else None
         key = places.place.key if places is not None else ""
-        ids = saved.setdefault(key, set())
+        ids = kept.ids.setdefault(key, set())
         if terminal:
             return in_a_window(
                 shown,
                 brief=False,
                 narrowing=sent,
-                resumed=resumed if first else None,
-                notice=notice if first else "",
+                resumed=resumed if now_first else None,
+                notice=notice if now_first else "",
                 saved=ids,
                 tree=root,
                 config=config,
                 refresher=refresh,
-                question=question if first else "",
+                question=question if now_first else "",
                 places=places,
                 carried=carried,
             )
@@ -535,7 +579,7 @@ def run(
             report=report_step,
             color=resolve_color(settings.color, sys.stdout),
             render=sys.stdout.isatty(),
-            resumed=resumed if first else None,
+            resumed=resumed if now_first else None,
             saved=ids,
             refresher=refresh,
             places=places,
@@ -543,18 +587,9 @@ def run(
         )
 
     # With one place alone, no command gives a Switch.
-    ended: Any = one(NOTHING) if places is None else in_turn(places, one)
-    for key, ids in saved.items():
-        if not ids:
-            continue
-        if key == start:
-            line = follow_up
-        elif Place(key).host is not None:
-            line = continue_line(server=True, config=config)
-        else:
-            line = continue_line(path=Path(key), config=config)
-        if line:
-            hint(settings, f"Continue later: {line}")
+    ended: Any = one(carried) if places is None else in_turn(places, one, carried)
+    if not isinstance(ended, ToSearch):
+        kept.tell(settings, config)
     return ended
 
 
@@ -579,12 +614,13 @@ def in_a_window(
     question: str = "",
     places: Places | None = None,
     carried: Carried = NOTHING,
-) -> int | Switch:
+) -> int | Switch | ToSearch:
     """Run the chat of the TUI on *session* until the person quits it.
 
     Return 130 when Ctrl-C ended it, and 0 for /quit or Ctrl-Q. Return a
-    ``Switch`` when the person goes on in another of *places*, and start
-    with what the window before *carried* along. A type
+    ``Switch`` when the person goes on in another of *places*, and
+    ``ToSearch`` for the search. Start with what the window before *carried*
+    along. A theme among that saves the terminal a second question. A type
     or a label of *narrowing* starts ticked. With *resumed*, the window
     goes on with that kept chat. The window shows
     *notice* when it opens, because it hides what stderr shows. Add the
@@ -600,7 +636,7 @@ def in_a_window(
         session,
         brief=brief,
         narrowing=narrowing,
-        theme=tui_theme(session.settings.tui_theme),
+        theme=carried.theme or tui_theme(session.settings.tui_theme),
         resumed=resumed,
         notice=notice,
         saved=saved,
@@ -616,7 +652,8 @@ def in_a_window(
         from ish.interfaces.cli.main import hint
 
         hint(session.settings, app.theme_failure)
-    return ended if isinstance(ended, Switch) else app.return_code or 0
+    goes_on = isinstance(ended, Switch | ToSearch)
+    return ended if goes_on else app.return_code or 0
 
 
 def converse(
@@ -835,6 +872,8 @@ def _talk(
             switch = _change_place(loop, read, word, value, places)
             if switch is not None:
                 return switch
+        elif word == SEARCH_COMMAND:
+            _say(NO_WINDOW)
         else:
             _say(f"{word} is no command of the chat. /help names them.")
 

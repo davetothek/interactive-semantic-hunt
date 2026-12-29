@@ -15,9 +15,11 @@ import io
 import logging
 import os
 import re
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from ish.domain.text import fenced_lines
+from ish.interfaces import terminal_replies
 from ish.interfaces.format import (
     CREDIT,
     WIDTH,
@@ -767,7 +769,10 @@ def background_reply(tty: str = "/dev/tty", seconds: float = ASK_SECONDS) -> str
     """Ask the terminal at *tty* for its background, and return what it said.
 
     Return None where no terminal answers in *seconds*, and on a system
-    with no termios.
+    with no termios. A reply that started gets more time for its rest.
+
+    The keys of a person arrive where the reply does. Keep them for the
+    window that opens next, which takes them with ``take_typed()``.
     """
     try:
         import select
@@ -784,16 +789,28 @@ def background_reply(tty: str = "/dev/tty", seconds: float = ASK_SECONDS) -> str
     except termios.error:
         os.close(handle)
         return None
-    reply = b""
+    read = b""
     try:
-        ttys.setcbreak(handle)
-        os.write(handle, b"\x1b]11;?\x1b\\")
-        while not reply.endswith((b"\x07", b"\x1b\\")):
-            readable, _, _ = select.select([handle], [], [], seconds)
-            if not readable:
+        # TCSANOW keeps the keys that wait. TCSAFLUSH, the default, drops them.
+        ttys.setcbreak(handle, termios.TCSANOW)
+        os.write(handle, terminal_replies.ASK_BACKGROUND)
+        until = time.monotonic() + seconds
+        while terminal_replies.split(_text(read))[0] is None:
+            left = max(until - time.monotonic(), 0)
+            if not select.select([handle], [], [], left)[0]:
                 break
-            reply += os.read(handle, 64)
+            read += os.read(handle, 1024)
+            if terminal_replies.is_unfinished(_text(read)):
+                until = time.monotonic() + terminal_replies.REST_SECONDS
     finally:
         termios.tcsetattr(handle, termios.TCSADRAIN, before)
         os.close(handle)
-    return reply.decode("ascii", "replace") or None
+    reply, typed = terminal_replies.split(_text(read))
+    # This mode reads the Enter key as a line feed, and a window reads a return.
+    terminal_replies.keep_typed(typed.replace("\n", "\r"))
+    return reply
+
+
+def _text(read: bytes) -> str:
+    """Return the text of what a terminal sent."""
+    return read.decode("utf-8", "replace")

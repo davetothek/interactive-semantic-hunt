@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -39,12 +39,12 @@ from ish.interfaces.format import (
     lexer_of,
     symbol_of,
 )
-from ish.interfaces.nothing import EMPTY_INDEX, to_search, why_empty
+from ish.interfaces.nothing import EMPTY_INDEX, Nothing, to_search, why_empty
 from ish.interfaces.places import (
     NOTHING,
     Carried,
     Joinable,
-    Opened,
+    Listed,
     Places,
     Refresh,
     Switch,
@@ -98,6 +98,8 @@ from ish.interfaces.tui.rows import (
 from ish.interfaces.tui.source import SourcePane
 from ish.interfaces.vocabulary import (
     ASK_KEYS_TERMINAL,
+    BACK_TO_CHAT_HELP,
+    CHAT_BAR,
     SEARCH_PLACEHOLDER,
     HelpGroup,
     Index,
@@ -177,9 +179,17 @@ class PickList(ResultList):
 
 @dataclass(frozen=True, slots=True)
 class AskThis:
-    """The result of a picker that ends to ask: the query of the search."""
+    """The result of a picker that ends to ask: the query of the search.
+
+    An empty query goes back to the chat that the person left.
+
+    *carried* is for the picker that the person comes back to, and *workers*
+    are the workers of the one that ends.
+    """
 
     query: str
+    carried: Carried = field(default=NOTHING, compare=False)
+    workers: tuple[Joinable, ...] = field(default=(), compare=False)
 
 
 class IshApp(Framed[Match | AskThis | Switch | None]):
@@ -225,6 +235,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     )
 
     FIELD = "#search-input"
+    FOLLOWED = (Switch, AskThis)
     PREVIEW = "#preview-pane"
     SECOND = "#preview-pane"
     SIDE_PERCENT = 60
@@ -376,6 +387,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._missing = ""
         # Whether the results show a score: a search does, a listing not.
         self._scored = False
+        # The filters that show beside the query.
+        self._described = ""
+        # Why the last search with no result found nothing.
+        self._why = Nothing("")
+        # True until the field tells of the text that this window wrote in it.
+        self._shown_again = False
         # The result each row of the list shows, or None for the heading
         # of a file and the space between two files.
         self._rows: list[int | None] = []
@@ -444,7 +461,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self.show_side()
         if self._server:
             self._say(self._type_to_search())
-        else:
+        if self.carried.found is not None:
+            self._show_again(self.carried.found)
+        if not self._server:
             # Load numpy on the search thread, so the first frame never waits
             # for it, and its first search finds it loaded.
             self._searcher.submit(asyncio.get_running_loop(), cap_blas_threads)
@@ -625,6 +644,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         shared = shared_hints(
             self.shared_keys(normal=self.modes.normal), self.SHARED_ACTIONS
         )
+        if self._goes_back():
+            asks = self.SHARED_ACTIONS[Shared.ASK]
+            shared = [
+                hint._replace(does=CHAT_BAR) if hint.action == asks else hint
+                for hint in shared
+            ]
         if self.places is not None:
             shared.append(Hint("^r", "tree", "places"))
         # The shared keys come first, then the keys of the screen, the most
@@ -657,6 +682,25 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             # The text names the key that copies, which follows the mode.
             self._show_missing()
 
+    def _left_a_chat(self) -> bool:
+        """Return True once the person left a chat of the place that shows."""
+        return self.places is not None and self.places.kept.left
+
+    def _goes_back(self) -> bool:
+        """Return True while the key that asks goes back to the chat the person left.
+
+        A query with no words asks nothing, so the key costs no answer then.
+        """
+        return self._left_a_chat() and not asks_about(self.query_one(Input).value)
+
+    def key_help(self) -> dict[HelpGroup, list[tuple[str, str]]]:
+        """Return each key for F1, with the way back to a chat that the person left."""
+        shown = super().key_help()
+        if self._left_a_chat():
+            # Right below the first row, which says what these keys do with words.
+            shown[HelpGroup.QUERY].insert(1, (ASK_KEYS_TERMINAL, BACK_TO_CHAT_HELP))
+        return shown
+
     def shared_keys(self, *, normal: bool) -> dict[Shared, str]:
         """Return the key of each shared action the picker answers."""
         if normal:
@@ -688,6 +732,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     def _show_filters(self, described: str) -> None:
         """Show the filters the query sets beside it, or nothing for none."""
+        self._described = described
         chip = self.query_one("#filters", Static)
         chip.update(Content(plain_line(described)))
         chip.display = bool(described)
@@ -798,10 +843,60 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         )
         self._show_filters(described)
 
+    def _show_again(self, found: Listed) -> None:
+        """Show the results of the picker before, with the same one marked.
+
+        The list then shows in the first frame, and asks no server again.
+        """
+        self._shown_again = True
+        self._current_results = list(found.matches)
+        self._scored = True
+        self._why = found.why
+        if not found.matches:
+            self.query_one(PickList).say(reason(found.why.text, found.why.step))
+            self._say("")
+        self._show_rows(found.marked)
+        self._answers(self.carried.text, found.count)
+        self._show_filters(found.filters)
+
+    def _listed(self) -> Listed | None:
+        """Return the results that show, or None while they answer another query.
+
+        A listing of filters alone is no answer to a question, so return None.
+        """
+        if not self._scored or self._answered != self.field.value:
+            return None
+        return Listed(
+            tuple(self._current_results),
+            self._highlighted_result() or 0,
+            self._count,
+            self._described,
+            self._why,
+        )
+
+    def _place_in(self, results: list[Match], query: str | None) -> int:
+        """Return the index in *results* of the marked result, for the same *query*.
+
+        A refresh that lands searches again, and moves no mark. Return 0
+        for another query, and for a result that is gone.
+        """
+        at = self._highlighted_result()
+        if at is None or query is None or query != self._answered:
+            return 0
+        marked = self._current_results[at].chunk
+        return next((i for i, m in enumerate(results) if m.chunk == marked), 0)
+
     def _populate_results(
-        self, results: list[Match], *, show_scores: bool, empty: Content = NO_TEXT
+        self,
+        results: list[Match],
+        *,
+        show_scores: bool,
+        empty: Content = NO_TEXT,
+        query: str | None = None,
     ) -> None:
-        """Show *results* in the list, and the first in the preview.
+        """Show *results* in the list, and the marked one in the preview.
+
+        Mark the first, or for the *query* that shows already, the same as before.
 
         With no result, show *empty* in the box of the list, and no preview.
 
@@ -816,10 +911,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             box = self.query_one(PickList)
         except NoMatches:
             return
+        marked = self._place_in(results, query)
         self._current_results = results
         self._scored = show_scores
+        self._answered = query
         box.say(NO_TEXT if results else empty)
-        self._show_rows(0)
+        self._show_rows(marked)
         if not results:
             self._say("")
 
@@ -1043,7 +1140,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             return
         took = round((time.perf_counter() - started) * 1000)
         empty = NO_TEXT if results else await self._why_empty(query)
-        self._populate_results(results, show_scores=True, empty=empty)
+        self._populate_results(results, show_scores=True, empty=empty, query=query)
         self._answers(query, f"{counted(len(results), 'result')} · {took} ms")
 
     def _show_failure(self, failed: str) -> None:
@@ -1065,9 +1162,12 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         configured = self._filters_of("")
         if self._index_ready and not (self._server or self._all_chunks or configured):
             # No word and no filter of the query is the reason.
-            return reason(EMPTY_INDEX)
-        why = await self._off_loop(why_empty, query, configured, self._offered)
-        return reason(why.text, why.step)
+            self._why = Nothing(EMPTY_INDEX)
+        else:
+            self._why = await self._off_loop(
+                why_empty, query, configured, self._offered
+            )
+        return reason(self._why.text, self._why.step)
 
     def _offered(self, key: str) -> Sequence[str]:
         """Return each value of the filter *key*, read once.
@@ -1119,6 +1219,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     async def on_input_changed(self, event: Input.Changed) -> None:
         """Triggered when the user types in the search bar."""
+        if self._left_a_chat():
+            self.show_keys()
+        again, self._shown_again = self._shown_again, False
+        if again and event.value == self._answered:
+            return
         self.do_search(event.value)
 
     def on_option_list_option_highlighted(
@@ -1220,10 +1325,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if not self.settle():
             super().action_cancel()
 
-    def carry(self, opened: Opened) -> Carried:
+    def state(self) -> Carried:
         """Return what the next picker gets: the query, the group, the preview."""
         return replace(
-            super().carry(opened),
+            super().state(),
             grouped=self._grouped,
             preview=self._preview_shown,
         )
@@ -1303,12 +1408,15 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     def action_ask(self) -> None:
         """End the picker to ask about the query, when a chat can answer it.
 
-
-        Say why instead, and stay, for an empty query, an output that is
-        no terminal, or a language model that is not set.
+        With no words in the query, go back to the chat that the person left. The
+        question is then empty. Say why instead, and stay, for a query with no
+        words and no such chat, an output that is no terminal, or a language model
+        that is not set.
         """
         query = self.query_one(Input).value.strip()
-        if not asks_about(query):
+        if self._goes_back():
+            query = ""
+        elif not asks_about(query):
             self.notify(nothing_to_ask(ASK_KEYS_TERMINAL))
             return
         if not self._asks:
@@ -1325,7 +1433,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             why = no_model(exc, self.session.settings)
             self.notify(why, severity="warning", markup=False)
             return
-        self.exit(AskThis(query))
+        carried = replace(self.state(), found=self._listed())
+        self.exit(AskThis(query, carried, self.readers()))
 
     def action_copy_place(self) -> None:
         """Copy what ``action_copy()`` does."""

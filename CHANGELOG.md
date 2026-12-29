@@ -53,6 +53,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keeps the focus.
 - `/copy` copies the last answer in the chat of the terminal and in the line chat. In
   the chat of the terminal, `copy answer` below each reply copies that reply.
+- `ctrl+p` or `/search` in the chat of the terminal goes back to the search. The picker
+  shows its query, its list, and the marked result again at once, and refreshes nothing
+  twice. A chat of `ish chat` or `ish remote chat` opens the search of its tree or its
+  server. While an answer runs, the first press says so, and a second one stops it.
+  A held key or a double click stops nothing. `ctrl+l` in the search goes back to that
+  chat while the query has no words, with its replies and its draft.
 - Enter on the list of sources in the chat of the terminal opens the marked source. The
   key bar says `↵ open` while the list has the focus.
 - In the window, Search and an empty Chat of a tree with no index have the button Index
@@ -75,8 +81,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - An empty chat of the terminal names what it reads, and how to find the commands and
   the keys. In a tree with no index, it says so there.
 - In the chat of the terminal, an answer that failed has the color of an error, and
-  `/retry asks it again.` stands below it, or the line that names `/more`. The hint that names `language_model` shows
-  only when no model is set.
+  `/retry asks it again.` stands below it, or the line that names `/more`. The hint that
+  names `language_model` shows only when no model is set.
 - When the documents do not answer a question, the chat of the terminal lists what the
   model read under `Closest sources`, with no number.
 - In the window, the list of an empty search says why it is empty and what helps, and the
@@ -90,6 +96,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   shows the reason, and the next key searches again.
 - The command that a tree with no index names quotes a path with a space, so a shell
   reads it as one path.
+- A question from the picker always starts a new chat, also after you come back from one.
+  The chat before it is in the kept chats, and the new one keeps its model and its
+  filters. In 80 columns, the key bar of the chat leaves out `↵ ask`, which the box of
+  the question shows too.
 - In the window, each copy says what it copied, such as `Copied chat.py:303`, for 2
   seconds. An arrow key in the list of results moves the mark and no longer scrolls the
   list away from it.
@@ -148,6 +158,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - When the answer to a question that you changed with `/edit` fails, `/retry` asks the
   changed question. It asked the question before the change, and replaced its answer.
+- In the picker and the chat of the terminal, no text such as `]11;rgb:1d1d/2020/2121`
+  comes into the field over a slow connection. It is the answer of the terminal to the
+  question about its background, and it could come after the window opened.
+- A key that you press while the picker or the chat of the terminal starts comes into
+  the field. Before, the window dropped it. Text that you type while one of the two
+  follows the other comes into the field of the next one.
 - In the window, the steps of a question no longer show over its answer.
   An answer that came in one piece could stay hidden behind them.
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and

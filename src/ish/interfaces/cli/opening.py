@@ -8,12 +8,14 @@ A client of a server loads only once a person goes to the server. A tree
 loads its session only once a person goes to a tree.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from ish.application.filters import parse_query
+from ish.interfaces.conversation import taken
 from ish.interfaces.places import Opened, Places, Refresh, servers_of
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, load_settings
@@ -47,6 +49,51 @@ def for_chat_of_a_tree(settings: Settings) -> tuple[Settings, dict[str, object]]
         "under": settings.under,
     }
     return replace(for_chat(settings), type=(), label=(), under=""), narrowing
+
+
+def turn_to_chat(opened: Opened) -> None:
+    """Make the filters that the settings of a tree hold filters of its next chat."""
+    session = opened.session
+    if opened.place.host is not None or not _filters(session.settings):
+        return
+    session.settings, opened.narrowing = for_chat_of_a_tree(session.settings)
+
+
+def turn_to_search(opened: Opened) -> None:
+    """Give the filters that a chat of a tree starts with back to the settings.
+
+    The picker takes them from there. It asks a server with those of the query alone.
+    """
+    given = {name: opened.narrowing.get(name) for name in ("type", "label", "under")}
+    if opened.place.host is not None or not any(given.values()):
+        return
+    held: dict[str, Any] = {
+        name: str(value or "")
+        if name == "under"
+        else tuple(cast(Sequence[str], value or ()))
+        for name, value in given.items()
+    }
+    opened.session.settings = replace(opened.session.settings, **held)
+
+
+def query_of(opened: Opened) -> str:
+    """Return the filters that the line gives a server, as the start of a query.
+
+    A picker sends a server the filters of its query alone. A tree has those of the
+    line in its settings, so return nothing for it, and for filters that a query
+    cannot hold, such as a folder with a space in its name.
+    """
+    if opened.place.host is None:
+        return ""
+    chosen, rest = taken(opened.narrowing)
+    given = replace(chosen, lang=tuple(cast(Sequence[str], rest.get("lang") or ())))
+    words = given.words()
+    return f"{words} " if words and parse_query(words) == ("", given) else ""
+
+
+def _filters(settings: Settings) -> bool:
+    """Return True when *settings* narrow each search by a type, a label, or a path."""
+    return bool(settings.type or settings.label or settings.under)
 
 
 def open_tree(overrides: Mapping[str, Any], chat: bool, path: Path) -> Opened:
