@@ -268,6 +268,15 @@ M.subcommands = {
       return ish().clear()
     end,
   },
+  {
+    name = 'resume',
+    help = 'open the last list again, with its query',
+    plug = 'ish-resume',
+    bare = true,
+    run = function()
+      return ish().resume()
+    end,
+  },
 }
 
 -- The subcommand named *name*, or nil.

@@ -12,6 +12,7 @@ local _internal = {}
 
 -- Loading it defines the highlight groups before the first list opens.
 local mark = require('utils.ish_mark')
+local look = require('utils.ish_look')
 
 local function root()
   local found = vim.fs.find('.git', { upward = true, path = vim.uv.cwd() })[1]
@@ -83,8 +84,8 @@ local function new_list(cwd)
   return current
 end
 
--- The tag of each kind, as the picker of the terminal writes it. Any
--- other kind keeps its first three letters.
+-- The tag of each kind, `TEXT_TAGS` of `interfaces/results.py`. A test
+-- compares the two. Any other kind keeps its first three letters.
 local TAGS = {
   ['function'] = 'fn', async_function = 'fn', method = 'mth', async_method = 'mth',
   class = 'cls', struct = 'cls', union = 'cls', interface = 'cls', enum = 'enm',
@@ -93,14 +94,16 @@ local TAGS = {
   table = 'tbl', sheet = 'tbl', slide = 'sld', document = 'doc', file = 'doc',
   program = 'prg', property = 'prp', declaration = 'dcl',
 }
-local KIND_CELLS, SERVER_CELLS, LINES_CELLS, BAR_CELLS = 3, 6, 9, 5
--- The name gets up to `NAME_CELLS` before any other part. It grows up to
--- `NAME_LIMIT` when the path keeps `PATH_CELLS`. The lines and the score
--- show when the path keeps `PATH_LEAST`, the end of the name of a file.
-local NAME_CELLS, NAME_LIMIT, PATH_CELLS, PATH_LEAST = 28, 48, 24, 8
--- The cells that fzf takes from a row for its pointer, its marker, and its
--- scrollbar, and the width of a list whose window is not known.
-local FZF_CELLS, LIST_CELLS = 4, 50
+_internal.tags = TAGS
+local KIND_CELLS, SERVER_CELLS, BAR_CELLS = 3, 6, 5
+-- The name gets at most `NAME_SHARE` of a row, and `NAME_CELLS` in a row
+-- where that is less. The place keeps `PLACE_LEAST`, the end of the name of a
+-- file. The score shows when the place keeps `PLACE_CELLS`. With the column of
+-- the server, the name keeps as few as `NAME_LEAST` to make room for the score
+-- and for the line of each file.
+local NAME_SHARE, NAME_CELLS, NAME_LEAST, PLACE_CELLS, PLACE_LEAST = 2 / 5, 20, 16, 14, 4
+-- The width of a list whose window is not known.
+local LIST_CELLS = 50
 
 local function identity(text)
   return text
@@ -121,53 +124,99 @@ local function shorten(text, cells)
   if vim.fn.strdisplaywidth(text) <= cells then
     return text
   end
-  return vim.fn.strcharpart(text, 0, cells - 1) .. '…'
+  local kept = vim.fn.strcharpart(text, 0, cells - 1)
+  while vim.fn.strdisplaywidth(kept) > cells - 1 do
+    kept = vim.fn.strcharpart(kept, 0, vim.fn.strchars(kept) - 1)
+  end
+  return kept .. '…'
 end
 
--- Cut a path from the left, so the name of the file stays. Cut it at a
--- folder where one falls inside the kept part, as the terminal picker does.
+-- The greatest line or column of a place. A number of a tree or a
+-- server is data, so a place keeps it between one and this.
+local MOST_LINE = 2147483647
+
+local function bounded(number)
+  number = tonumber(number)
+  if not number or number ~= number then
+    return 1
+  end
+  return math.max(1, math.min(math.floor(number), MOST_LINE))
+end
+
+-- Cut the name of a file from the left, so its end stays.
 local function tail(text, cells)
   if vim.fn.strdisplaywidth(text) <= cells then
     return text
   end
-  -- Start from the end, so a path of any length costs at most a few steps.
+  -- Start from the end, so a name of any length costs at most a few steps.
   local count = vim.fn.strchars(text)
   local start = math.max(count - (cells - 1), 0)
   while start < count and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, start)) > cells - 1 do
     start = start + 1
   end
-  local kept = vim.fn.strcharpart(text, start)
-  local slash = kept:find('/', 2, true)
-  if kept:sub(1, 1) ~= '/' and slash and slash < #kept then
-    kept = kept:sub(slash)
-  end
-  return '…' .. kept
+  return '…' .. vim.fn.strcharpart(text, start)
 end
+
+-- Return `path:line`, or the path with no line, in at most *cells* cells. A
+-- long path loses folders from the left. The name of the file stays whole
+-- while it fits, first with the line and then without it.
+local function placed(path, line, cells)
+  local width, suffix = vim.fn.strdisplaywidth, line and ':' .. line or ''
+  if width(path) + #suffix <= cells then
+    return path .. suffix
+  end
+  local turned, cut = path:reverse(), nil
+  local slash = turned:find('/', 1, true)
+  local file = slash and path:sub(#path - slash + 2) or path
+  while slash do
+    local kept = '…' .. path:sub(#path - slash + 1) .. suffix
+    if width(kept) > cells then
+      break
+    end
+    cut = kept
+    slash = turned:find('/', slash + 1, true)
+  end
+  if cut then
+    return cut
+  end
+  return width(file) + #suffix <= cells and file .. suffix or tail(file, cells)
+end
+_internal.placed = placed
 
 -- Return the cells of each part of a row in a list of *width* cells. fzf
 -- cuts a row on the right, and the name tells two rows of one file apart.
--- So a narrow list drops the score first, then the lines, and then cuts
--- the path. *results* are the results of the list, which share the columns.
+-- So a narrow list drops the score first, and then cuts the place. A list
+-- with a row of a server first cuts the name a little, to keep the score and
+-- the line of each file.
+-- *results* are the results of the list, which share the columns.
 local function columns_of(results, width)
-  local widest = { name = 0, path = 0 }
+  local widest = { name = 0, place = 0, file = 0 }
   local server = false
   for _, result in ipairs(results) do
-    for part, cells in pairs(widest) do
-      widest[part] = math.max(cells, vim.fn.strdisplaywidth(clean(result[part])))
-    end
+    widest.name = math.max(widest.name, vim.fn.strdisplaywidth(clean(result.name)))
+    local path, suffix = clean(result.path), ':' .. bounded(result.line)
+    widest.place = math.max(widest.place, vim.fn.strdisplaywidth(path) + #suffix)
+    widest.file = math.max(widest.file, vim.fn.strdisplaywidth(path:match('[^/]*$')) + #suffix)
     server = server or result.server == true
   end
-  -- One cell parts two columns.
+  -- One cell parts two columns, and a second one parts the name from the
+  -- place where there is room.
   local rest = width - KIND_CELLS - 1 - (server and SERVER_CELLS + 1 or 0)
-  local least = math.min(widest.name, NAME_CELLS) + 1 + math.min(widest.path, PATH_LEAST)
-  local lines = rest - LINES_CELLS - 1 >= least
-  rest = rest - (lines and LINES_CELLS + 1 or 0)
-  local bar = lines and rest - BAR_CELLS - 1 >= least
-  rest = math.max(rest - (bar and BAR_CELLS + 1 or 0) - 1, 2)
-  local name = math.min(widest.name, NAME_LIMIT, rest - 1, math.max(NAME_CELLS, rest - PATH_CELLS))
-  return {
-    server = server, lines = lines, bar = bar, name = name, path = math.min(widest.path, rest - name),
-  }
+  local name = math.min(widest.name, math.max(NAME_CELLS, math.floor(width * NAME_SHARE)))
+  -- The cells for the name and the place in a row with a score.
+  local room = rest - BAR_CELLS - 1 - 1
+  local least = math.min(widest.place, PLACE_CELLS)
+  local bar = name <= room - least
+  -- A list of a server keeps the cells of the longest file with its line.
+  local kept = server and math.max(widest.file, least) or least
+  if server and room - least >= NAME_LEAST then
+    bar = true
+    name = math.min(name, math.max(NAME_LEAST, room - kept))
+  end
+  rest = rest - (bar and BAR_CELLS + 1 or 0)
+  name = math.max(math.min(name, rest - 1 - PLACE_LEAST), 1)
+  local gap = rest - name - 2 >= kept and 2 or 1
+  return { server = server, bar = bar, name = name, gap = gap, place = math.max(rest - name - gap, 1) }
 end
 
 -- Whether *path* names an address, such as `term://ls` or `man://ls(1)`,
@@ -199,18 +248,6 @@ local function leaves(path)
     end
   end
   return false
-end
-
--- The greatest line or column of a place. A number of a tree or a
--- server is data, so a place keeps it between one and this.
-local MOST_LINE = 2147483647
-
-local function bounded(number)
-  number = tonumber(number)
-  if not number or number ~= number then
-    return 1
-  end
-  return math.max(1, math.min(math.floor(number), MOST_LINE))
 end
 
 -- Read a result in the grep shape, `path:line:column:[score] kind  symbol`,
@@ -279,9 +316,12 @@ local function parse_result(line, entry, exists, far)
 end
 
 --- Lay out one result as a row of the list, and keep its place in the
---- table of the list. *entry* is the result as data, which gives its first
---- and last line. *paint* holds the function of each part: `kind`, `dim`,
---- `score`, `server`, and `path`. A part with no function stays plain.
+--- table of the list. A row holds the kind, the name, `path:line`, and the
+--- score, as `result_line()` of `interfaces/tui/rows.py` lays them out. A
+--- result of a server has a word of its own before the score. *entry* is the
+--- result as data, which gives its first and last line. *paint* holds the
+--- function of each part: `kind`, `path`, `server`, `score`, and `dim`, the
+--- rest of the bar. A part with no function stays plain.
 --- *options* may hold `server`, whether the line is one of the server,
 --- `query`, the search that gave the line, `words`, the words of it that
 --- mark a hit, and `columns`, the columns that the rows of the list
@@ -335,7 +375,6 @@ local function row(line, entry, paint, options)
     -- The text after the place is what the quickfix list shows.
     text = clean(('%s  %s'):format(result.kind, result.name)),
   }
-  local lines = place.last > place.first and ('%d-%d'):format(place.first, place.last) or tostring(place.first)
   local filled = result.score and math.floor(math.max(0, math.min(1, result.score)) * BAR_CELLS + 0.5) or 0
   local bar = result.score
       and (colored('score', string.rep('━', filled)) .. colored('dim', string.rep('━', BAR_CELLS - filled)))
@@ -344,14 +383,11 @@ local function row(line, entry, paint, options)
   local columns = options.columns or columns_of({ result }, LIST_CELLS)
   local parts = {
     colored('kind', pad(clean(kind), KIND_CELLS)),
-    colored('path', pad(tail(clean(result.path), columns.path), columns.path)),
+    pad(shorten(clean(result.name), columns.name), columns.name) .. string.rep(' ', columns.gap - 1),
+    colored('path', pad(placed(clean(result.path), place_line, columns.place), columns.place)),
   }
   if columns.server then
     table.insert(parts, result.server and colored('server', pad('server', SERVER_CELLS)) or string.rep(' ', SERVER_CELLS))
-  end
-  table.insert(parts, pad(shorten(clean(result.name), columns.name), columns.name))
-  if columns.lines then
-    table.insert(parts, colored('dim', pad(lines, LINES_CELLS)))
   end
   if columns.bar then
     table.insert(parts, bar)
@@ -371,7 +407,7 @@ local function rows_of(lines, listed, far, paint, options)
   end
   local ok, window = pcall(function() return require('fzf-lua').utils.fzf_winobj().fzf_winid end)
   local known = ok and window and vim.api.nvim_win_is_valid(window)
-  local columns = columns_of(results, known and vim.api.nvim_win_get_width(window) - FZF_CELLS or LIST_CELLS)
+  local columns = columns_of(results, known and vim.api.nvim_win_get_width(window) - look.FZF_CELLS or LIST_CELLS)
   local rows = {}
   for index, line in ipairs(lines) do
     table.insert(rows, row(line, listed[index] or nil, paint,
@@ -383,7 +419,6 @@ end
 -- The functions that color the parts of a row, from fzf-lua.
 local function painters()
   local utils = require('fzf-lua').utils
-  local codes = utils.ansi_codes or {}
   local function hl(group)
     return function(text)
       if utils.ansi_from_hl then
@@ -393,12 +428,16 @@ local function painters()
     end
   end
   return {
-    kind = codes.blue or identity,
-    dim = codes.grey or identity,
-    score = codes.yellow or identity,
-    path = codes.grey or identity,
+    kind = hl('IshQuiet'),
+    path = hl('IshQuiet'),
+    score = hl('IshQuiet'),
+    dim = hl('IshTrack'),
     server = hl('IshServer'),
     local_ = hl('IshLocal'),
+    quiet = hl('IshQuiet'),
+    key = hl('IshKey'),
+    good = hl('DiagnosticOk'),
+    warn = hl('DiagnosticWarn'),
   }
 end
 
@@ -666,6 +705,7 @@ local function preview_of(place, failed)
     title = ' ' .. clean(place.path) .. ' ' .. note .. credit,
     -- The lines of the result. The previewer of the client marks them.
     ish_span = { first = source.first, last = source.last, words = place.words },
+    ish_server = place.server,
     do_not_cache = true,
   }
 end
@@ -692,7 +732,7 @@ local function open_one(place, how, failed)
     })
   end
   if why then
-    warn(reason_of(why) .. ': ' .. tail(clean(place.path), 60))
+    warn(reason_of(why) .. ': ' .. placed(clean(place.path), nil, 60))
     return buffer
   end
   if source.note and source.note ~= '' then
@@ -767,7 +807,7 @@ local function open_places(entries, how)
     local buffer = open_one(place, how, why)
     if buffer then
       local source = file_of(place)
-      mark.place(buffer, source.first, source.last, place.words)
+      mark.place(buffer, source.first, source.last, place.words, place.server)
     end
   end)
 end
@@ -855,6 +895,16 @@ end
 -- The keys of the list. They are the keys of the file actions of
 -- fzf-lua, and each reads the place from the table of the list.
 local function list_actions(opts)
+  -- The question needs no selection.
+  local function ask()
+    return {
+      fn = function(_, o)
+        local text = query_text(o and (o.last_query or o.query))
+        require('utils.ish_ask').ask(text ~= '' and text or nil, { cwd = opts.cwd })
+      end,
+      desc = 'ask',
+    }
+  end
   return {
     ['enter'] = only_results(function(kept)
       -- Several results go to the quickfix list, as in fzf-lua.
@@ -868,32 +918,11 @@ local function list_actions(opts)
     ['ctrl-t'] = only_results(function(kept) open_places(kept, 'tabedit') end, 'tab'),
     ['alt-q'] = only_results(function(kept) to_list(kept, false) end, 'quickfix'),
     ['alt-Q'] = only_results(function(kept) to_list(kept, true) end, 'location list'),
-    ['ctrl-y'] = only_results(copy_places, 'copy place'),
-    -- The question needs no selection.
-    ['alt-enter'] = {
-      fn = function(_, o)
-        local text = query_text(o and (o.last_query or o.query))
-        require('utils.ish_ask').ask(text ~= '' and text or nil, { cwd = opts.cwd })
-      end,
-      desc = 'ask',
-    },
+    -- A copy keeps the list open.
+    ['ctrl-y'] = vim.tbl_extend('force', only_results(copy_places, 'copy place'), { exec_silent = true }),
+    ['ctrl-l'] = ask(),
+    ['alt-enter'] = ask(),
   }
-end
-
--- The words that name the side a search reads.
-local function side_of(choice)
-  if choice.use_local and choice.use_remote then
-    return 'this machine + server'
-  end
-  return choice.use_remote and 'server' or 'this machine'
-end
-
--- The header of the list, in one line: the side, and the keys that
--- fzf-lua does not already show.
-local function header_of(choice, paint)
-  paint = paint or {}
-  local color = choice.use_remote and paint.server or paint.local_ or identity
-  return ('ish: %s | ctrl-y copy place | alt-enter ask'):format(color(side_of(choice)))
 end
 
 -- How often to ask what the index is doing, while it is doing it.
@@ -976,14 +1005,47 @@ function M.statusline()
   )
 end
 
+-- Return *state* with no word of a refresh, for a header that stops asking.
+local function unsaid(state)
+  return { chunks = state.chunks }
+end
+
+-- Tell *header* what *asked* says of the index of *path*. While the answer
+-- says that it refreshes and the window of the list is open, ask again.
+local function ask_state(header, asked, path)
+  local shown, waited = header.shown(), 0
+  local function ask()
+    asked.status(path, function(state)
+      if header.shown() ~= shown then
+        return
+      end
+      local again = shown and state.refreshing
+      if again and waited >= WATCH_LIMIT_MS then
+        again, state = false, unsaid(state)
+      end
+      header.know(state)
+      if again then
+        waited = waited + WATCH_MS
+        vim.defer_fn(function()
+          if header.shown() == shown then
+            ask()
+          end
+        end, WATCH_MS)
+      end
+    end)
+  end
+  ask()
+end
+
 -- Follow a refresh until it finishes, publishing what it is doing.
 --
 -- The index is brought up to date when the picker opens, not on every
 -- keystroke, and the results improve while it runs. Say so: a picker
 -- that quietly answers from yesterday's index is worse than a slow one.
-local function watch(server, path)
+-- *said* gets each answer of the server.
+local function watch(server, path, said)
   local timer = vim.uv.new_timer()
-  local waited, told = 0, false
+  local waited, told, heard = 0, false, {}
 
   local function show(text)
     if vim.g.ish_index_status ~= text then
@@ -1013,6 +1075,9 @@ local function watch(server, path)
   timer:start(0, WATCH_MS, vim.schedule_wrap(function()
     waited = waited + WATCH_MS
     if waited > WATCH_LIMIT_MS then
+      if said and heard.refreshing then
+        said(unsaid(heard))
+      end
       return finish(false)
     end
     server.status(path, function(state)
@@ -1020,6 +1085,10 @@ local function watch(server, path)
       -- would take away what it shows.
       if timer:is_closing() then
         return
+      end
+      heard = state
+      if said then
+        said(state)
       end
       if state.refreshing then
         told = true
@@ -1039,14 +1108,23 @@ end
 -- beside it when the word is still ambiguous. The text is a constant.
 -- The folder and the header reach the shell of fzf as the variables
 -- `NVIM_ISH_COMPLETE_DIR` and `NVIM_ISH_HEADER`, because a folder name that is
--- written into a bind can end the action and add another. The names do
--- not start with `ISH_`, which ish reads as the name of an option.
+-- written into a bind can end the action and add another. The file that
+-- `NVIM_ISH_HEADER_FILE` names holds the header as it is now, in two lines,
+-- and may hold choices below them. The file that `NVIM_ISH_TAB_FILE` names
+-- gets the query of the last Tab and its choices, so that the client can keep
+-- them in the header. The names do not start with `ISH_`, which ish reads as
+-- the name of an option.
 local COMPLETE_BIND = 'transform-query(ish-complete {q} "$NVIM_ISH_COMPLETE_DIR")'
-  .. '+transform-header(printf \'%s\\n\' "$NVIM_ISH_HEADER"; ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR")'
+  .. '+transform-header(printf \'%s\\n\' {q} > "$NVIM_ISH_TAB_FILE"; '
+  .. 'head -n 2 "$NVIM_ISH_HEADER_FILE" 2>/dev/null || printf \'%s\\n\' "$NVIM_ISH_HEADER"; '
+  .. 'ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR" | tee -a "$NVIM_ISH_TAB_FILE")'
 
 local function complete_bind()
   return COMPLETE_BIND
 end
+
+-- What a machine with no fzf-lua is told.
+local NO_FZF = 'ish: the list needs the plugin fzf-lua, which is not on the runtime path'
 
 --- Search the whole project by meaning.
 ---
@@ -1064,7 +1142,7 @@ function M.search(opts)
   opts = opts or {}
   opts.cwd = opts.cwd or root()
   if not pcall(require, 'fzf-lua') then
-    vim.notify('ish: the list needs the plugin fzf-lua, which is not on the runtime path', vim.log.levels.ERROR)
+    vim.notify(NO_FZF, vim.log.levels.ERROR)
     return
   end
   local server = require('utils.ish_server')
@@ -1087,10 +1165,10 @@ end
 -- The namespace of the match in the preview.
 local PREVIEW_NS = vim.api.nvim_create_namespace('ish.preview')
 
--- Mark the lines of *span*, `{ first, last, words }`, in the preview
--- *buffer* as an opened result marks them, and take any earlier mark away.
--- No line gets a background.
-local function draw_match(buffer, span)
+-- Mark the lines of *span*, `{ first, last, words }`, in the preview *buffer*
+-- as an opened result marks them, and take any earlier mark away. With
+-- *server* true, the result is one of a server. No line gets a background.
+local function draw_match(buffer, span, server)
   if not buffer or not vim.api.nvim_buf_is_valid(buffer) then
     return
   end
@@ -1100,7 +1178,7 @@ local function draw_match(buffer, span)
   end
   for index, line in ipairs(vim.api.nvim_buf_get_lines(buffer, span.first - 1, span.last, false)) do
     vim.api.nvim_buf_set_extmark(buffer, PREVIEW_NS, span.first + index - 2, 0, {
-      number_hl_group = mark.group(line, span.words),
+      number_hl_group = mark.group(line, span.words, server),
     })
   end
 end
@@ -1151,7 +1229,7 @@ local function list_previewer(builtin)
   -- result in its own namespace, which fzf-lua never clears.
   function Class:preview_buf_post(entry, min_winopts)
     Class.super.preview_buf_post(self, entry, min_winopts)
-    draw_match(self.preview_bufnr, entry.ish_span)
+    draw_match(self.preview_bufnr, entry.ish_span, entry.ish_server)
     -- The number column carries the mark, so the preview shows it.
     local window = self.win and self.win.preview_winid
     if window and vim.api.nvim_win_is_valid(window) then
@@ -1215,24 +1293,55 @@ local function run_ish(text, opts, paint, write_line, write)
 end
 _internal.run_ish = run_ish
 
+-- The list that opened last: `id`, `choice`, `opts`, and its `query`.
+local last = nil
+
 -- Open the picker on the servers that *choice* names.
 function M._pick(server, choice, opts)
+  local paint, taken = painters(), look.taken()
+  local header = look.follow(choice, paint, taken)
+  local follow = nil
   -- Look for changes now, once, rather than on every keystroke. The
   -- search runs against whatever is already stored and improves as the
   -- refresh lands. Only this tree is refreshed: a remote server has its
   -- own daemon.
   if choice.use_local and server.ensure() then
     server.refresh(opts.cwd)
-    watch(server, opts.cwd)
+    follow = watch(server, opts.cwd, header.know)
   end
 
   local tell = noter()
-  new_list(opts.cwd)
+  local list = new_list(opts.cwd)
+  last = { id = list.id, choice = choice, opts = opts, query = opts.query }
+  local this = last
+  local actions = {}
+  for key, action in pairs(list_actions(opts)) do
+    actions[key] = not taken[key] and action or nil
+  end
+  local copy = actions['ctrl-y'] and actions['ctrl-y'].fn
+  if copy then
+    actions['ctrl-y'].fn = only_results(function(kept, o)
+      copy(kept, o)
+      header.say(function(cells)
+        local place = place_of(kept[1])
+        return 'copied ' .. (#kept > 1 and #kept .. ' places' or placed(clean(place.path), place.line, cells - #'copied '))
+      end)
+    end).fn
+  end
+  local own = look.options(choice, ('ish%s❯ '):format(opts.scope and ' ' .. opts.scope or ''))
+  -- Tab finishes a filter word the way a shell does, and names the
+  -- choices when it cannot finish one. The values are not guessable:
+  -- `lang:` takes a parser name or an alias, `under:` takes a path.
+  -- With Tab taken, shift-Tab marks a row and goes to the next one.
+  local binds = {}
+  for key, bind in pairs({ ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down', [look.HEADER_KEY] = look.HEADER_BIND }) do
+    binds[key] = not taken[key] and bind or nil
+  end
   local fzf = require('fzf-lua')
-  local paint = painters()
-  local header = header_of(choice, paint)
   fzf.fzf_live(function(query)
     local text = query_text(query)
+    this.query = text
+    header.typed(text)
     if text == '' then
       return nil
     end
@@ -1257,36 +1366,73 @@ function M._pick(server, choice, opts)
       end)
     end
   end, {
-    prompt = opts.prompt or 'Semantic❯ ',
+    prompt = opts.prompt or own.prompt,
     query = opts.query,
-    header = header,
+    header = header.text,
+    -- `M.resume` finds the list by this number.
+    ish_list = list.id,
     previewer = {
       _ctor = function()
         return list_previewer(require('fzf-lua.previewer.builtin'))
       end,
     },
-    actions = list_actions(opts),
+    actions = actions,
+    fzf_colors = own.fzf_colors,
+    hls = own.hls,
     winopts = {
-      -- The shell of fzf reads these in the bind of Tab. Each time the
-      -- window opens sets them, and a list that fzf-lua resumes opens its
+      preview = own.preview,
+      -- The shell of fzf reads the folder in the bind of Tab. Each time the
+      -- window opens sets it, and a list that fzf-lua resumes opens its
       -- window again.
-      on_create = function()
+      on_create = function(event)
         vim.env.NVIM_ISH_COMPLETE_DIR = opts.cwd
-        vim.env.NVIM_ISH_HEADER = header
+        header.open(event)
+        if event and event.bufnr then
+          if not taken.f1 then
+            vim.keymap.set('t', '<F1>', function() look.show_keys(taken) end, { buffer = event.bufnr, nowait = true, desc = 'Show the keys' })
+          end
+          -- The watch of a refresh tells the state of a new list. Any other
+          -- list asks for itself.
+          local asked = choice.use_local and server or server.remote
+          if follow then
+            follow = nil
+          elseif not (choice.use_local and choice.use_remote) then
+            ask_state(header, asked, choice.use_local and opts.cwd or nil)
+          end
+        end
+        look.hook('on_create')(event)
       end,
       on_close = function()
         vim.env.NVIM_ISH_COMPLETE_DIR = nil
-        vim.env.NVIM_ISH_HEADER = nil
+        header.close()
+        look.hook('on_close')()
       end,
     },
     -- Several rows can be marked, and Enter sends them to the quickfix list.
-    fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1', ['--multi'] = true },
-    -- Tab finishes a filter word the way a shell does, and names the
-    -- choices when it cannot finish one. The values are not guessable:
-    -- `lang:` takes a parser name or an alias, `under:` takes a path.
-    -- With Tab taken, shift-Tab marks a row and goes to the next one.
-    keymap = { fzf = { ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down' } },
+    fzf_opts = vim.tbl_extend('force', own.fzf_opts, { ['--delimiter'] = '\\t', ['--with-nth'] = '1', ['--multi'] = true }),
+    -- fzf-lua shows a help of its own on F1.
+    keymap = { fzf = binds, builtin = not taken.f1 and { ['<F1>'] = false } or nil },
   })
+end
+
+--- Open the last list again, with its query. fzf-lua keeps the list until
+--- another list of fzf-lua opens. After that, the client searches again.
+function M.resume()
+  local ok, fzf = pcall(require, 'fzf-lua')
+  if not ok then
+    vim.notify(NO_FZF, vim.log.levels.ERROR)
+    return
+  end
+  if not last then
+    vim.notify('ish: no list to open again. ":Ish search" opens one.', vim.log.levels.WARN)
+    return
+  end
+  local found, config = pcall(require, 'fzf-lua.config')
+  local held = found and type(config) == 'table' and config.__resume_data
+  if held and held.opts and held.opts.ish_list == last.id and fzf.resume then
+    return fzf.resume()
+  end
+  return M._pick(require('utils.ish_server'), last.choice, vim.tbl_extend('force', last.opts, { query = last.query }))
 end
 
 --- Take the mark of the last result away.
@@ -1320,23 +1466,20 @@ end
 
 --- Search only the languages given, for example { 'cpp' }.
 function M.search_lang(languages, opts)
-  opts = vim.tbl_extend('force', opts or {}, { lang = languages })
-  opts.prompt = opts.prompt or ('Semantic[' .. table.concat(languages, ',') .. ']❯ ')
+  opts = vim.tbl_extend('force', opts or {}, { lang = languages, scope = table.concat(languages, ',') })
   return M.search(opts)
 end
 
 --- Search only the kinds given: code, doc, test, or config.
 function M.search_type(types, opts)
-  opts = vim.tbl_extend('force', opts or {}, { type = types })
-  opts.prompt = opts.prompt or ('Semantic[' .. table.concat(types, ',') .. ']❯ ')
+  opts = vim.tbl_extend('force', opts or {}, { type = types, scope = table.concat(types, ',') })
   return M.search(opts)
 end
 
 --- Search below the current file's directory.
 function M.search_here(opts)
   local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
-  opts = vim.tbl_extend('force', opts or {}, { cwd = dir ~= '' and dir or nil })
-  opts.prompt = opts.prompt or 'Semantic(here)❯ '
+  opts = vim.tbl_extend('force', opts or {}, { cwd = dir ~= '' and dir or nil, scope = 'here' })
   return M.search(opts)
 end
 
@@ -1387,7 +1530,7 @@ _internal.open_places = open_places
 _internal.to_list = to_list
 _internal.copy_places = copy_places
 _internal.list_actions = list_actions
-_internal.header_of = header_of
+_internal.header_of = look.header
 _internal.watch = watch
 _internal.complete_bind = complete_bind
 _internal.mark_remote = mark_remote
