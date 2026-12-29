@@ -19,7 +19,7 @@ from ish.application.filters import FILTER_KEYS, parse_query
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.text import split_lines
-from ish.domain.words import marks_in, nfc, words_in
+from ish.domain.words import FILLER, marks_in, nfc, words_in
 
 if TYPE_CHECKING:
     from ish.interfaces.python.session import Session
@@ -100,15 +100,6 @@ NERD_ICONS = {
 # The word a label names a kind with, where the name of the kind is not
 # the word: an async function is a function to a reader.
 KIND_WORDS = {"async_function": "function", "async_method": "method"}
-
-# The words of a query that hold no meaning of their own. A line that
-# holds one of them is no hit, because nearly every line holds one. A
-# short word that names a thing, such as ``id`` or ``db``, stays.
-_FILLER = frozenset(
-    "a an as at be by do if in is it me my no of on or so to up we "
-    "the and for with that this from into are was how what which where "
-    "does not its has have can".split()
-)
 
 # The fewest letters of a word that marks a hit.
 HIT_LETTERS = 2
@@ -201,7 +192,7 @@ def query_words(query: str) -> list[str]:
     text, _filters = parse_query(query)
     words = (word.lower() for word in words_in(text, underscores=True))
     return list(
-        dict.fromkeys(w for w in words if len(w) >= HIT_LETTERS and w not in _FILLER)
+        dict.fromkeys(w for w in words if len(w) >= HIT_LETTERS and w not in FILLER)
     )
 
 

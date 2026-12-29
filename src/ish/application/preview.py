@@ -126,24 +126,25 @@ class Reader:
 
 # The most bytes of files that one search reads for the order of its results,
 # and the most of one file. A larger file is one that a program wrote.
-RANKED_BYTES = 16 * 1024 * 1024
+RANKED_BYTES = 8 * 1024 * 1024
 RANKED_FILE_BYTES = 1024 * 1024
 
 
 def texts_for_ranking(
     chunks: Sequence[Chunk],
+    most: int,
     encodings: Sequence[str] = (),
     files: Files | None = None,
     documents: Collection[str] = (),
 ) -> dict[Chunk, str]:
-    """Return the text of each of *chunks* that a search can read at once.
+    """Return the first *most* characters of each of *chunks* that reads at once.
 
     Read each file once. Leave out a chunk of a tree on a server, of one of
     *documents*, of a large file, and of a file that does not read. A search
     judges such a chunk by its name alone, so it never waits for a server.
     """
     files = files or Files()
-    texts = {chunk: chunk.text for chunk in chunks if chunk.text}
+    texts = {chunk: chunk.text[:most] for chunk in chunks if chunk.text}
     by_file: dict[Path, list[Chunk]] = {}
     for chunk in chunks:
         if not chunk.text and not chunk.is_document(documents):
@@ -161,8 +162,18 @@ def texts_for_ranking(
             continue
         left -= len(data)
         for chunk in held:
-            texts[chunk] = "".join(lines[chunk.start_line - 1 : chunk.end_line])
+            texts[chunk] = _start_of(lines, chunk, most)
     return texts
+
+
+def _start_of(lines: Sequence[str], chunk: Chunk, most: int) -> str:
+    """Return the first *most* characters of *chunk*, a part of *lines*."""
+    text = ""
+    for at in range(chunk.start_line - 1, min(chunk.end_line, len(lines))):
+        text += lines[at][: most - len(text)]
+        if len(text) == most:
+            break
+    return text
 
 
 def read_lines(

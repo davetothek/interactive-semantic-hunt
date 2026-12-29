@@ -21,7 +21,9 @@ paths:
   accuracy.
 - `reorder()` gives the last order, in the application, over `CANDIDATES`
   of the store. It moves a candidate by its type, by the words of the query
-  in its text, and by an exact name. A store knows nothing of it.
+  in its text, and by a name. A store knows nothing of it.
+- The order of a search is not the order of its scores. A caller that joins
+  several searches joins them by place, as `merged()` and `candidates()` do.
 - `texts_for_ranking()` alone reads the texts of the candidates. It asks no
   server, and reads through the files that the session reads through, so
   a server over HTTP judges each path again.
@@ -31,5 +33,7 @@ paths:
   set stays a fair test. Put the tables in the commit body.
 - The reported score is the cosine similarity, whether or not the lexical
   half ran.
-- Over-fetch only when something will trim: a filter, or the lexical half.
+- A search asks a store for `CANDIDATES`, or for its limit when that is more.
+  Past `MAX_FUSION_WIDTH`, no half offers more than the limit. Each chunk of a
+  slice is built, once for each index.
 - The lexical index holds `symbol` and `terms` only, never the body.

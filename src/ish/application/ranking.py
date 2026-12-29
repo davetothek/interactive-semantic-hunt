@@ -23,7 +23,7 @@ from ish.application.categories import DOC, TEST, Categorizer
 from ish.application.ports.vector_store import Lexical, ResultFilter, Semantic
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.domain.words import camel_words, words_in
+from ish.domain.words import FILLER, camel_words, words_in
 
 # Rank constant from the Reciprocal Rank Fusion paper. Large enough that
 # no single list can dominate on its top hit alone.
@@ -40,6 +40,10 @@ LEXICAL_WEIGHT = 1.0
 # alone must still be able to surface, so both halves offer more than the
 # page the caller asked for.
 MIN_FUSION_WIDTH = 20
+
+# The slice past which a page adds nothing to its own size. Each chunk of a slice
+# is built, once for each index.
+MAX_FUSION_WIDTH = 400
 
 
 def is_code_like(query: str) -> bool:
@@ -93,8 +97,12 @@ def fuse_rankings(
 
 
 def fusion_width(limit: int) -> int:
-    """Return how many candidates each half offers to the fusion."""
-    return max(limit * 4, MIN_FUSION_WIDTH)
+    """Return how many candidates each half offers to the fusion.
+
+    A small page needs more than itself, so a chunk that one half ranks well
+    can surface. A page of ``MAX_FUSION_WIDTH`` is wide enough by itself.
+    """
+    return max(min(limit * 4, MAX_FUSION_WIDTH), limit, MIN_FUSION_WIDTH)
 
 
 def rank(
@@ -146,8 +154,9 @@ def rank(
 
 
 # How many candidates a search asks a store for. The type of a candidate
-# moves it, so the candidates below the page matter.
-CANDIDATES = 400
+# moves it, so the candidates below the page matter. On two trees, 400 gave the
+# same accuracy.
+CANDIDATES = 200
 
 # How many of the candidates are read for the words of the query. On two
 # trees, 50 and 200 gave the same accuracy.
@@ -155,6 +164,10 @@ READ = 100
 
 # The most characters of one candidate that are read for the words.
 READ_CHARS = 2000
+
+# The most words of a query that are looked for in the texts. Each one takes a
+# pass over every text, and a pasted log holds thousands.
+READ_WORDS = 64
 
 # What the type of a chunk moves its similarity. A test repeats the words of
 # the code that it tests, and a guide those of the code that it describes, so
@@ -167,22 +180,20 @@ TEST_GAIN = 0.05
 # What the words of the query add at most.
 WORDS_GAIN = 0.08
 
-# What a chunk with the exact name of the query gains. A query of one word
-# asks for that name. In a sentence, a name can be there on the way.
-NAME_GAIN = 0.3
+# What a chunk gains when its symbol is the name that the query gives. A query
+# that is one name asks for that symbol, so it stands above every other one. A
+# symbol that only holds the words of the name, as ``parse_config_file`` does
+# for ``parse_config``, stands below it. In a sentence, a name can be there on
+# the way.
+NAME_GAIN = 1.0
+PART_GAIN = 0.15
 NAMED_GAIN = 0.08
 
 _ASKS_FOR_A_TEST = re.compile(r"\b(?:tests?|tested|testing|benchmarks?)\b", re.I)
 
-# The words that say nothing about the subject of a question.
-_FILLER = frozenset(
-    "a about an and are as at be been but by can could did do does for from had has "
-    "have how i if in into is it its just me my no not of off on one only or our out "
-    "over should so than that the their them then there these they this those to up "
-    "was we were what when where which who why will with would you your".split()
-)
-
+# The endings that a stem leaves out, and the fewest letters that stay.
 _ENDINGS = ("ing", "ies", "es", "ed", "s")
+_STEM_LETTERS = 4
 
 # The constants of BM25: how soon a repeated word stops to count, and how
 # much a long text pays for its length.
@@ -196,41 +207,57 @@ def reorder(
     limit: int,
     *,
     kind_of: Categorizer,
-    texts_of: Callable[[Sequence[Chunk]], Mapping[Chunk, str]],
+    texts_of: Callable[[Sequence[Chunk], int], Mapping[Chunk, str]],
 ) -> list[Match]:
     """Return the best *limit* of the candidates *matches* for *query*.
 
     Move each similarity by the type of its chunk, add what the words of the
     query find in the text, and add a gain for a chunk whose name the query
     gives. Read the text of the best ``READ`` candidates alone, through
-    *texts_of*. The score of a match stays its similarity.
+    *texts_of*, which takes the chunks and the most characters of each. A
+    query that is one name reads no text. The score of a match stays its
+    similarity.
     """
     of_a_test = bool(_ASKS_FOR_A_TEST.search(query))
     costs = {TEST: TEST_GAIN if of_a_test else -TEST_COST, DOC: -DOC_COST}
-    moved = [match.score + costs.get(kind_of(match.chunk), 0.0) for match in matches]
+    kinds = [kind_of(match.chunk) for match in matches]
+    # A chunk that the names alone found has no similarity. It is at most as
+    # near as the last one that the vectors found.
+    least = min((match.score for match in matches if match.score > 0), default=0.0)
+    moved = [
+        max(match.score, least) + costs.get(kind, 0.0)
+        for match, kind in zip(matches, kinds, strict=True)
+    ]
     order = sorted(range(len(matches)), key=lambda at: -moved[at])
-    best = order[:READ]
-
-    single = len(query.split()) == 1
-    if not single:
-        chunks = [matches[at].chunk for at in best]
-        texts = texts_of(chunks)
-        gains = _shares(
-            _stems(query), [_head(c) + texts.get(c, "")[:READ_CHARS] for c in chunks]
-        )
-        for at, gain in zip(best, gains, strict=True):
-            moved[at] += WORDS_GAIN * gain
 
     names = _names_in(query)
-    read = set(best)
+    single = len(query.split()) == 1
+    # A plain word such as ``retry`` can be a name or a subject, so it reads too.
+    one_name = single and (is_code_like(query) or "." in _dotted(query).strip("."))
+    best = order if one_name else order[:READ]
+    stems = _stems(query)[:READ_WORDS]
+    if stems:
+        chunks = [matches[at].chunk for at in best]
+        texts = {} if one_name else texts_of(chunks, READ_CHARS)
+        held = [_head(chunk) + texts.get(chunk, "") for chunk in chunks]
+        for at, gain in zip(best, _shares(stems, held), strict=True):
+            moved[at] += WORDS_GAIN * gain
+
     for at in order if names else ():
-        if _is_named(matches[at].chunk, names) and kind_of(matches[at].chunk) != DOC:
+        if kinds[at] == DOC:
+            continue
+        symbol = _dotted(matches[at].chunk.symbol or "")
+        if any(symbol == name or symbol.endswith(f".{name}") for name in names):
             moved[at] += NAME_GAIN if single else NAMED_GAIN
-            read.add(at)
-    # A candidate that nobody read has no gain of its words, so it stays below
-    # each one that has.
-    order.sort(key=lambda at: (at not in read, -moved[at]))
+        elif one_name and _holds(symbol, query):
+            moved[at] += PART_GAIN
+    order.sort(key=lambda at: -moved[at])
     return [matches[at] for at in order[:limit]]
+
+
+def _dotted(name: str) -> str:
+    """Return *name* with a dot between its parts, in every language."""
+    return name.replace("::", ".").replace(" > ", ".")
 
 
 def _names_in(query: str) -> frozenset[str]:
@@ -241,13 +268,21 @@ def _names_in(query: str) -> frozenset[str]:
     names = {word.strip(".,:;?!()\"'`") for word in query.split()}
     if len(names) > 1:
         names = {name for name in names if is_code_like(name)}
-    return frozenset(name.replace("::", ".") for name in names if name)
+    return frozenset(_dotted(name) for name in names if name)
 
 
-def _is_named(chunk: Chunk, names: frozenset[str]) -> bool:
-    """Return True when the last parts of the symbol of *chunk* are one of *names*."""
-    symbol = (chunk.symbol or "").replace("::", ".").replace(" > ", ".")
-    return any(symbol == name or symbol.endswith(f".{name}") for name in names)
+def _parts(name: str) -> set[str]:
+    """Return each word that *name* joins, in lower case."""
+    return {part.lower() for word in words_in(name) for part in camel_words(word)}
+
+
+def _holds(symbol: str, name: str) -> bool:
+    """Return True when the last part of *symbol* holds every word of *name*.
+
+    Of a *name* with several parts, such as ``Box.load``, take the last one.
+    """
+    wanted = _parts(_dotted(name).rpartition(".")[2])
+    return bool(wanted) and wanted <= _parts(symbol.rpartition(".")[2])
 
 
 def _stems(query: str) -> list[str]:
@@ -258,14 +293,14 @@ def _stems(query: str) -> list[str]:
         for part in camel_words(word)
         if len(part) > 1
     )
-    return list(dict.fromkeys(_stem(word) for word in words if word not in _FILLER))
+    return list(dict.fromkeys(_stem(word) for word in words if word not in FILLER))
 
 
 def _stem(word: str) -> str:
-    """Return *word* with no English ending, when three letters or more stay."""
+    """Return *word* with no English ending, so the start fits its other forms."""
     for ending in _ENDINGS:
-        if word.endswith(ending) and len(word) - len(ending) >= 3:
-            return word.removesuffix(ending) + ("y" if ending == "ies" else "")
+        if word.endswith(ending) and len(word) - len(ending) >= _STEM_LETTERS:
+            return word.removesuffix(ending)
     return word
 
 
@@ -277,8 +312,9 @@ def _head(chunk: Chunk) -> str:
 def _shares(stems: Sequence[str], texts: Sequence[str]) -> list[float]:
     """Return how well each of *texts* holds *stems*, from 0 to 1 for the best.
 
-    Score by BM25 among *texts* alone. Count a stem where a word starts. A
-    script with no spaces has no such place, so count it anywhere there.
+    Score by BM25 among *texts* alone. Count a stem where a word starts, also
+    inside a name in camel case. A script with no spaces has no such place,
+    so count it anywhere there.
     """
     lowered = [text.lower() for text in texts]
     mean = sum(map(len, lowered)) / len(lowered) if lowered else 0.0
@@ -286,9 +322,13 @@ def _shares(stems: Sequence[str], texts: Sequence[str]) -> list[float]:
     for stem in stems:
         if stem.isascii():
             starts = re.compile(rf"(?<![^\W\d_]){re.escape(stem)}")
+            inside = re.compile(rf"(?<=[a-z0-9]){re.escape(stem.capitalize())}")
             # Most texts hold no such word, and a plain test finds that faster.
             counts = [
-                len(starts.findall(text)) if stem in text else 0 for text in lowered
+                len(starts.findall(low)) + len(inside.findall(text))
+                if stem in low
+                else 0
+                for low, text in zip(lowered, texts, strict=True)
             ]
         else:
             counts = [text.count(stem) for text in lowered]

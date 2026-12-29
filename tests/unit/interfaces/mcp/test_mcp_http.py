@@ -1466,11 +1466,11 @@ class TestALinkThatComesDuringACallStaysOutOfAReply:
         read = bootstrap.texts_for_ranking
         found = []
 
-        def swapped(chunks, **options):
-            found.append(read(chunks, **options))
+        def swapped(chunks, most, **options):
+            found.append(read(chunks, most, **options))
             (tree / part).rename(tree.parent / "kept")
             (tree / part).symlink_to(tree.parent / "outside" / part)
-            found.append(read(chunks, **options))
+            found.append(read(chunks, most, **options))
             return found[-1]
 
         monkeypatch.setattr(bootstrap, "texts_for_ranking", swapped)

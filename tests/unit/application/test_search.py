@@ -457,15 +457,26 @@ class TestTheOrderOfTheResults:
         search = self._search(
             tmp_path,
             kind_of=lambda c: "test" if c.symbol == "one" else "code",
-            texts_of=lambda chunks: {
+            texts_of=lambda chunks, _most: {
                 c: "a page" if c.symbol == "three" else "" for c in chunks
             },
         )
         found = search.search("find the page", limit=3)
         assert [m.chunk.symbol for m in found] == ["three", "two", "one"]
 
+    def test_a_page_of_one_still_judges_the_candidates_below_it(
+        self, tmp_path: Path
+    ) -> None:
+        search = self._search(
+            tmp_path,
+            kind_of=lambda c: "code" if c.symbol == "three" else "test",
+            texts_of=lambda _chunks, _most: {},
+        )
+        found = search.search("find the page", limit=1)
+        assert [m.chunk.symbol for m in found] == ["three"]
+
     def test_vectors_alone_read_no_text(self, tmp_path: Path) -> None:
-        def texts_of(chunks):
+        def texts_of(chunks, most):
             raise AssertionError("a search by vectors alone reads no file")
 
         search = self._search(tmp_path, texts_of=texts_of)

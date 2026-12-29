@@ -1779,7 +1779,10 @@ class Ish:
         label: Sequence[str] = (),
         hybrid: bool | None = None,
     ) -> list[Match]:
-        """Return the best matching chunks, most similar first.
+        """Return the best matching chunks, best first.
+
+        The score of a match is its similarity. The type, the words, and the
+        name of a chunk move its place too, so the scores can be out of order.
 
         Read `lang:`, `under:`, and `type:` out of *query* as well as
         from the arguments, so a line typed by a person works unchanged.

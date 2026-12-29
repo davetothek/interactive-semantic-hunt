@@ -14,11 +14,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   everywhere: the page, the chat, the preview, and each card. A line divides them. The
   open chat in the list, the fields, and a block of code in an answer are one step
   lighter.
-- A search finds the right code first more often: 59 % of 90 questions about ish against
+- A search finds the right code first more often: 60 % of 90 questions about ish against
   40 %, and 45 % of 40 about LevelDB against 30 %. A test no longer stands above the code
   that it tests, unless the query asks for a test. The words of the query count in the
-  text of a result, and the chunk with the exact name of the query comes first. A question
-  that a guide answers can find code first. Add `type:doc` to find the guide.
+  text of a result, and a query that is one name finds the chunk of that name first. A
+  question that a guide answers can find code first. Add `type:doc` to find the guide.
   `--no-hybrid` gives the order of the vectors alone.
 
 ### Fixed

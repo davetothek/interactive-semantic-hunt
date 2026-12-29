@@ -1377,15 +1377,28 @@ something broke. This is that record, so a rule is never argued from taste.
 - A test repeats the words of the code that it tests, so it ranked above
   that code. 170 questions, each written from the source with no search
   result in view, nomic-embed-text. The first result was right, before and
-  with `reorder()`: 40 % and 59 % of 90 over this repository, 45 % and 55 %
+  with `reorder()`: 40 % and 60 % of 90 over this repository, 45 % and 52 %
   of 40 over httpx, 30 % and 45 % of 40 over LevelDB, which chose no value.
-  MRR 0.485 to 0.661, 0.520 to 0.642, and 0.412 to 0.532. The 20 older
-  queries went from 55 % to 85 %. By kind, over all 170: behavior 14 % to
-  38 %, names 70 % to 100 %, tests 45 % to 55 %, and questions that a guide
+  MRR 0.485 to 0.668, 0.520 to 0.636, and 0.412 to 0.548. The 20 older
+  queries went from 55 % to 80 %. By kind, over all 170: behavior 14 % to
+  38 %, names 70 % to 100 %, tests 50 % to 55 %, and questions that a guide
   answers 64 % to 45 %. Of three parts, on 45 questions held back: the
   names alone 47 %, with the types 53 %, with the words in place of the
-  types 49 %, all three 64 %. 50 to 200 texts read gave the same, and so did
-  a gain of 0.05 to 0.1 for the words. Hence `reorder()`.
+  types 49 %, all three 64 %. 50 to 200 texts read, 100 to 400 candidates,
+  and a gain of 0.05 to 0.1 for the words gave the same within two
+  questions. Hence `reorder()`.
+- An exact name alone was not enough. A query of one name reads no text, so
+  `parse_config` lost the lift of the lexical half for `parse_config_file`.
+  165 names of the three trees, each cut by its last word: the symbol was
+  first for 143 with no `reorder()`, and for 155 with a gain for a symbol
+  that holds every word. Hence `PART_GAIN`.
+- With 400 candidates and four times as many for each half, a name over 7
+  indexes of 12,600 chunks built 11,222 chunks for one search. With 200 and
+  a slice of at most 400, a fake embedder, warm, median of 15, with no step
+  and with it: a name 5.0 and 24.9 ms, prose 2.2 and 25.9 ms, a name in a
+  sentence 4.8 and 41.6 ms. A query of 5,300 different words took 2.3 s in
+  the step, and takes 35 ms with the first 64 words alone. Hence
+  `MAX_FUSION_WIDTH` and `READ_WORDS`.
 
 ### Latency
 

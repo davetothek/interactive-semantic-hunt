@@ -222,6 +222,11 @@ class TestSearch:
         )
         assert found == [Match(RESET, 0.9), Match(WATCHDOG, 0.5), Match(OTHER, 0.0)]
 
+    def test_merged_keeps_the_order_of_a_search(self) -> None:
+        """A search puts code above a test that has the higher score."""
+        found = merged([[Match(WATCHDOG, 0.70), Match(RESET, 0.74)]], [], limit=1)
+        assert found == [Match(WATCHDOG, 0.70)]
+
     def test_merged_keeps_the_best_within_the_limit(self) -> None:
         found = merged([[Match(WATCHDOG, 0.5), Match(RESET, 0.3)]], [], limit=1)
         assert found == [Match(WATCHDOG, 0.5)]

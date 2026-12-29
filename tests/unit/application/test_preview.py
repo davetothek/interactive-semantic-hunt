@@ -854,13 +854,29 @@ class TestTextsForRanking:
                 read.append(path)
                 return super().read_bytes(path, most)
 
-        texts = texts_for_ranking([first, second], files=Counted())
+        texts = texts_for_ranking([first, second], 100, files=Counted())
         assert texts == {first: "one\n", second: "two\nthree\n"}
         assert read == [path]
 
+    def test_only_the_start_of_a_chunk_is_kept(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.py"
+        path.write_text("one\ntwo\nthree\n")
+        assert texts_for_ranking([chunk(path, 2, 3)], 6) == {
+            chunk(path, 2, 3): "two\nth"
+        }
+        held = chunk(path, 1, 1, text="a held text")
+        assert texts_for_ranking([held], 6) == {held: "a held"}
+
+    def test_the_lines_of_a_file_that_got_shorter_are_empty(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "a.py"
+        path.write_text("one\n")
+        assert texts_for_ranking([chunk(path, 5, 9)], 100) == {chunk(path, 5, 9): ""}
+
     def test_a_chunk_with_a_text_reads_no_file(self, tmp_path: Path) -> None:
         held = chunk(tmp_path / "gone.py", 1, 1, text="held")
-        assert texts_for_ranking([held]) == {held: "held"}
+        assert texts_for_ranking([held], 100) == {held: "held"}
 
     def test_a_file_that_does_not_read_is_left_out(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.py"
@@ -872,19 +888,19 @@ class TestTextsForRanking:
             chunk(bad, 1, 1),
             chunk(good, 1, 1),
         ]
-        assert list(texts_for_ranking(chunks)) == [chunks[2]]
+        assert list(texts_for_ranking(chunks, 100)) == [chunks[2]]
 
     def test_a_document_is_left_out(self, tmp_path: Path) -> None:
         path = tmp_path / "a.pdf"
         path.write_text("one\n")
         page = replace(chunk(path, 1, 1), language="pdf")
-        assert texts_for_ranking([page], documents={"pdf"}) == {}
+        assert texts_for_ranking([page], 100, documents={"pdf"}) == {}
 
     def test_a_large_file_is_left_out(self, tmp_path: Path, monkeypatch) -> None:
         path = tmp_path / "a.py"
         path.write_text("one\ntwo\n")
         monkeypatch.setattr(preview, "RANKED_FILE_BYTES", 4)
-        assert texts_for_ranking([chunk(path, 1, 1)]) == {}
+        assert texts_for_ranking([chunk(path, 1, 1)], 100) == {}
 
     def test_all_files_together_have_a_bound(self, tmp_path: Path, monkeypatch) -> None:
         chunks = []
@@ -892,7 +908,7 @@ class TestTextsForRanking:
             (tmp_path / name).write_text("one\n")
             chunks.append(chunk(tmp_path / name, 1, 1))
         monkeypatch.setattr(preview, "RANKED_BYTES", 8)
-        assert list(texts_for_ranking(chunks)) == chunks[:2]
+        assert list(texts_for_ranking(chunks, 100)) == chunks[:2]
 
     def test_a_tree_on_a_server_is_never_asked(self) -> None:
         root = Path("/mounted")
@@ -901,5 +917,5 @@ class TestTextsForRanking:
         files = Files({root: source})
         assert files.read_bytes(far.path) == b"one\n"
         source.reads.clear()
-        assert texts_for_ranking([far], files=files) == {}
+        assert texts_for_ranking([far], 100, files=files) == {}
         assert source.reads == []

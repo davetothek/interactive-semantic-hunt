@@ -195,7 +195,8 @@ The lexical half runs only when the query names something.
 
 ### Fusion
 
-When both halves run, each offers `max(4 × limit, 20)` candidates.
+When both halves run, each offers four times the limit, at least 20
+candidates and at most 400, or the limit when that is more.
 Reciprocal Rank Fusion merges the two lists:
 
 ```text
@@ -222,13 +223,14 @@ Query `parse_query`, limit 2:
 | `filters.Filters` | 1 | — | 3/61 = 0.0492 |
 | `completion.complete` | 2 | — | 3/62 = 0.0484 |
 
-The exact match moves from third place to first.
+The exact match moves from third place to first, so it is among the
+candidates of the next step however small the limit is.
 
 ### The order of the results
 
 A vector ranks a test above the code that it tests, because the test repeats
 the words of that code. A guide does the same with the code that it
-describes. So the search asks the store for 400 candidates in the order
+describes. So the search asks the store for 200 candidates in the order
 above, and then moves each one:
 
 | What | Moves the similarity by |
@@ -236,13 +238,15 @@ above, and then moves each one:
 | A test | −0.05, or +0.05 when the query asks for a test |
 | A document | −0.03 |
 | The words of the query in the text of the chunk | 0 to +0.08 |
-| The exact name, when the query is that one name | +0.3 |
+| The exact name, when the query is that one name | +1, so it comes first |
+| A name that holds every word of that one name | +0.15 |
 | The exact name, in a longer query | +0.08 |
 
 The index holds no text, so the search reads the 100 best candidates from
 their files, at most 2,000 characters each. BM25 scores the words among those
-candidates. Words such as `how` and `the` do not count. The search does not
-read a tree on a server, a PDF or an Office file, or a file over 1 MiB. Such
+candidates. Words such as `how` and `the` do not count, and only the first
+64 other words of a query do. A query that is one name reads no file. The search
+does not read a tree on a server, a PDF or an Office file, or a file over 1 MiB. Such
 a candidate keeps the words of its name alone.
 
 `Class.method` and `ns::name` count as exact names when they are the last
@@ -253,11 +257,12 @@ this step:
 
 | Questions | Before | After |
 |---|---|---|
-| 90 over ish | 40 % | 59 % |
-| 40 over httpx | 45 % | 55 % |
+| 90 over ish | 40 % | 60 % |
+| 40 over httpx | 45 % | 52 % |
 | 40 over LevelDB, never used to choose a value | 30 % | 45 % |
 
-Questions that a guide answers lose a little. `type:doc` finds the guide.
+The score that `ish` shows is still the similarity, so the scores of a list
+can be out of order. Questions that a guide answers lose a little. `type:doc` finds the guide.
 `--no-hybrid` gives the order of the vectors alone, and reads no file.
 
 ## Filters

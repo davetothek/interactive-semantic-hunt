@@ -60,7 +60,7 @@ class Search:
         keep: ResultFilter = None,
         scope: Callable[[Path], bool] | None = None,
         kind_of: Categorizer = category_of,
-        texts_of: Callable[[Sequence[Chunk]], Mapping[Chunk, str]] | None = None,
+        texts_of: Callable[[Sequence[Chunk], int], Mapping[Chunk, str]] | None = None,
     ) -> None:
         """Search what *reader* holds, refreshed by *index* when there is one.
 
