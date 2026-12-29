@@ -55,6 +55,9 @@ from ish.interfaces.worker import DaemonWorker
 
 log = logging.getLogger("ish.gui")
 
+# What stands in place of the results of a search that found nothing.
+NO_RESULTS = "No results."
+
 PLACEHOLDER = "Search, or narrow with lang:cpp type:doc under:/src/"
 
 # A filter word, as ``type:code``: a key of ``filters.py`` and a value.
@@ -278,6 +281,8 @@ class SearchView:
         self._shown_query = ""
         self.preview_shown = True
         self.empty_shown = False
+        # Why the last search failed, or nothing when it did not.
+        self._failed = ""
         # The chips the field shows, which a Backspace removes from the end.
         self._drawn: list[tuple[str, str]] = []
         # The time of the last search, and the total it found.
@@ -564,7 +569,11 @@ class SearchView:
             return
         except Exception as exc:
             log.debug("Traceback:", exc_info=True)
-            home.show_found(f"The search failed: {exc}")
+            if generation != self._generation:
+                return
+            failed = f"The search failed: {exc}"
+            self.show_results([], [], scored=False, failed=failed)
+            home.show_found(failed)
             if home.remote_on and needs_login(exc):
                 home.ask_sign_in()
             return
@@ -736,10 +745,19 @@ class SearchView:
             self.show_results([], [], scored=False)
 
     def show_results(
-        self, results: list[Match], kinds: list[str], *, scored: bool
+        self,
+        results: list[Match],
+        kinds: list[str],
+        *,
+        scored: bool,
+        failed: str = "",
     ) -> None:
-        """Fill the list with *results* by file, and preview the first one."""
+        """Fill the list with *results* by file, and preview the first one.
+
+        *failed* says why a search gave no result, and stands in place of them.
+        """
         self.empty_shown = False
+        self._failed = failed
         self.results = results
         self.kinds = kinds
         self._scored = scored
@@ -855,8 +873,11 @@ class SearchView:
         self.empty_box.clear()
         self.empty_box.set_visibility(not results)
         if not results:
+            look = "ish-level-fail" if self._failed else "ish-muted"
             with self.empty_box:
-                ui.label("No results.").classes("ish-muted p-4")
+                ui.label(self._failed or NO_RESULTS).classes(
+                    f"{look} ish-wrap p-4"
+                ).mark("no-results")
         self.query.props(
             f"aria-expanded={'true' if self.order else 'false'}",
             remove="aria-activedescendant",
