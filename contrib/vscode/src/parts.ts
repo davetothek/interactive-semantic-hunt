@@ -181,12 +181,14 @@ function cardOf(box, field) {
   const card = {
     get open() { return open; },
     show(on) {
+      const closes = open && !on;
       open = on;
       box.hidden = !on;
       if (on) {
         box.scrollTop = 0;
-      } else if (document.activeElement === document.body) {
-        // A press in the card took the focus from the field.
+      } else if (closes && document.hasFocus() && document.activeElement === document.body) {
+        // A press in the card took the focus from the field. A page with no
+        // focus takes none, because the person types in the editor.
         field.focus();
       }
     },
@@ -205,9 +207,12 @@ function listenToBars(field, card, run) {
     const button = event.target.closest("[data-press]");
     if (button === null) { return; }
     const keys = button.dataset.press;
-    // The button of the card keeps the focus, so a second Enter closes the card.
     if (keys !== "F1" && keys !== "?") {
       card.show(false);
+      field.focus();
+    } else if (!document.hasFocus() || document.activeElement !== button) {
+      // The keys that close the card need the focus in the page. A button that
+      // the keyboard pressed keeps it, so a second Enter closes the card.
       field.focus();
     }
     run(keys);

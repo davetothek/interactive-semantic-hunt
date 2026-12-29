@@ -62,6 +62,7 @@ function started() {
   const timers: Array<{ run: () => void; after: number }> = [];
   const doc = {
     activeElement: null as unknown,
+    hasFocus: () => true,
     getElementById: (id: string) => {
       if (!elements.has(id)) {
         elements.set(id, element());

@@ -105,6 +105,7 @@ function started(html: string, fieldId: string, tagName: string) {
     document: {
       getElementById: byId,
       createElement: canvas,
+      hasFocus: () => true,
       body,
       addEventListener: (name: string, listener: Listener) => listeners.set(name, listener),
     },

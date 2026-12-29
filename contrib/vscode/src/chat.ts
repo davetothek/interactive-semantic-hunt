@@ -1809,6 +1809,10 @@ ${PARTS_SCRIPT}
     showSlash();
     return true;
   }
+  // A press on a button of a source keeps the focus in the box.
+  turns.addEventListener("mousedown", (event) => {
+    if (event.target.closest(".row-action") !== null) { event.preventDefault(); }
+  });
   turns.addEventListener("click", (event) => {
     const target = event.target.closest("[data-cite], [data-source], [data-action]");
     if (target === null) { return; }

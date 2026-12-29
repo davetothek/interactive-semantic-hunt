@@ -236,6 +236,7 @@ function started() {
     document: {
       getElementById: get,
       createElement: canvas,
+      hasFocus: () => true,
       body: element(),
       addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
     },

@@ -879,7 +879,8 @@ ${PARTS_SCRIPT}
     query.setAttribute("aria-expanded", String(offered !== null || order.length > 0));
     query.setAttribute("aria-activedescendant", selected < 0 ? "" : "r" + selected);
   });
-  query.focus();
+  // Beside an editor that has the focus, the page waits for the event above.
+  if (document.hasFocus()) { query.focus(); }
   vscode.postMessage({ type: "ready" });
 </script>
 </body>

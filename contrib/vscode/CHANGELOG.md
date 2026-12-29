@@ -41,6 +41,7 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Fixed
 
+- The Search view takes no focus from the editor when its page loads beside it.
 - A list of sources that you opened in the Chat view stays open when the view draws the
   chat again.
 - `Enter` with a follow-up in the field no longer stops the answer that runs. The text
