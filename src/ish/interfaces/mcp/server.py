@@ -34,6 +34,7 @@ from ish.application.answer import Answer
 from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
 from ish.application.files import Files
+from ish.application.filters import Filters
 from ish.application.freshness import last_check, no_daemon
 from ish.application.grepable import listing, parse_grepable
 from ish.application.ports.channel import DaemonRecord, Unreachable
@@ -665,7 +666,10 @@ class IshTools:
         session = self._session_for(self._resolve(arguments.get("path")))
         query = str(arguments["query"])
         if not reply.meta["results"]:
-            reply.meta["nothing"] = asdict(nothing_found(query, session.filter_values))
+            beside = Filters(**narrowing_of(arguments))
+            reply.meta["nothing"] = asdict(
+                nothing_found(query, session.filter_values, beside)
+            )
         if typing_filter(query, session.filter_values):
             reply.meta["typing"] = True
         return reply

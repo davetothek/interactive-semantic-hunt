@@ -503,7 +503,8 @@ reply is the full answer of the last question of a brief chat.
 
 `search_code` also has `_meta`, for an editor client that searches while a
 person types. With no result, `nothing` holds the reason as `text` and what
-helps as `step`, which is empty when nothing does. `typing` is true while the
+helps as `step`, which is empty when nothing does. The reason names the filters
+of the query and those that the call sent apart. `typing` is true while the
 query ends in a filter word half typed, such as `type:c`. A client then keeps
 the list it shows. A space after the word says that the word is whole. An
 older server sends neither.

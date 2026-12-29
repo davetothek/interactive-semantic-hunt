@@ -2479,12 +2479,20 @@ class TestAnEditorHearsWhyAListIsEmpty:
             },
         }
 
-    def test_a_reason_with_no_step_gives_an_empty_one(self, found) -> None:
+    def test_a_reason_with_no_step_gives_an_empty_one(self, found, monkeypatch) -> None:
         nothing = found("walrus lang:cobol under:/lib/ ").meta["nothing"]
         assert nothing["text"] == "No language has the name cobol."
-        assert found("walrus", type=["doc"]).meta["nothing"] == {
+        monkeypatch.setattr(api.Ish, "search", lambda *_args, **_given: [])
+        assert found("walrus").meta["nothing"] == {
             "text": "No results for walrus.",
             "step": "",
+        }
+
+    def test_a_filter_of_the_call_is_in_the_reason(self, found) -> None:
+        """Neovim sends the type of its list as an argument, and not in the query."""
+        assert found("walrus", type=["doc"]).meta["nothing"] == {
+            "text": "No results for walrus with type:doc.",
+            "step": "Start a search without type:doc.",
         }
 
     def test_a_filter_word_half_typed_says_so(self, found) -> None:

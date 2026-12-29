@@ -9,7 +9,7 @@ of a tree with no index comes from ``Ish.no_index()``, and not from here.
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from ish.application.filters import FILTER_KEYS, parse_query
+from ish.application.filters import FILTER_KEYS, Filters, parse_query
 
 # What a person calls the value of a filter that takes a name of a list. The
 # list for ``under`` holds only the top folders, so it cannot refuse a value.
@@ -48,25 +48,56 @@ def typing_filter(query: str, offered: Offered) -> bool:
     return typed not in names and any(name.startswith(typed) for name in names)
 
 
-def nothing_found(query: str, offered: Offered) -> Nothing:
-    """Return why a search of *query* found nothing, and what helps."""
-    words, filters = parse_query(query)
+def nothing_found(
+    query: str, offered: Offered, beside: Filters | None = None
+) -> Nothing:
+    """Return why a search of *query* found nothing, and what helps.
+
+    *beside* holds the filters that a front end sent apart from the query, such
+    as the type of a list of tests. A filter of the query wins over one of them,
+    as in the search. A person removes a filter only where the query shows it, so
+    for another the step is a new search.
+    """
+    words, typed = parse_query(query)
+    beside = beside or Filters()
+    used = typed.or_else(beside)
     for key, given in (
-        ("lang", filters.lang),
-        ("type", filters.type),
-        ("label", [each for group in filters.label for each in group.split(",")]),
+        ("lang", used.lang),
+        ("type", used.type),
+        ("label", _names(used.label)),
     ):
         names = {name.casefold() for name in offered(f"{key}:")} if given else set()
         for value in given:
             if names and value.casefold() not in names:
+                shown = value in _names(getattr(typed, key))
                 return Nothing(
                     f"No {_NAMED[key]} has the name {value}.",
-                    f"Press Tab after {key}: to see the names.",
+                    f"Press Tab after {key}: to see the names."
+                    if shown
+                    else f"Start a search without {key}:{value}.",
                 )
-    if not filters:
+    if not used:
         return Nothing(f"No results for {words}." if words else "No results.")
-    narrowed = filters.words()
+    narrowed = used.words()
     said = f"No results for {words} with {narrowed}." if words else ""
-    return Nothing(
-        said or f"Nothing passes {narrowed}.", f"Remove {narrowed} to search all."
+    return Nothing(said or f"Nothing passes {narrowed}.", _way_out(typed, beside))
+
+
+def _names(values: Sequence[str]) -> list[str]:
+    """Return each name in *values*, where a label group holds several."""
+    return [each for value in values for each in value.split(",")]
+
+
+def _way_out(typed: Filters, beside: Filters) -> str:
+    """Return how to search with none of the filters of *typed* and *beside*."""
+    hidden = Filters(
+        lang=() if typed.lang else beside.lang,
+        under="" if typed.under else beside.under,
+        type=() if typed.type else beside.type,
+        label=tuple(each for each in beside.label if each not in typed.label),
     )
+    if not hidden:
+        return f"Remove {typed.words()} to search all."
+    if not typed:
+        return f"Start a search without {hidden.words()}."
+    return f"Remove {typed.words()}, or start a search without {hidden.words()}."

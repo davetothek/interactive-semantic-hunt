@@ -2,6 +2,7 @@
 
 import pytest
 
+from ish.application.filters import Filters
 from ish.interfaces.nothing import Nothing, nothing_found, typing_filter
 
 NAMES = {
@@ -104,6 +105,57 @@ class TestNothingFound:
     )
     def test_it_says_why_and_what_helps(self, query: str, nothing: Nothing) -> None:
         assert nothing_found(query, offered) == nothing
+
+    @pytest.mark.parametrize(
+        ("query", "beside", "nothing"),
+        [
+            (
+                "walrus",
+                Filters(type=("doc",)),
+                Nothing(
+                    "No results for walrus with type:doc.",
+                    "Start a search without type:doc.",
+                ),
+            ),
+            (
+                "walrus lang:python",
+                Filters(type=("doc",), under="lib"),
+                Nothing(
+                    "No results for walrus with lang:python type:doc under:lib.",
+                    "Remove lang:python, or start a search without type:doc under:lib.",
+                ),
+            ),
+            (
+                "walrus type:code",
+                Filters(type=("doc",)),
+                Nothing(
+                    "No results for walrus with type:code.",
+                    "Remove type:code to search all.",
+                ),
+            ),
+            (
+                "walrus label:guide",
+                Filters(label=("manual", "guide")),
+                Nothing(
+                    "No results for walrus with label:manual label:guide.",
+                    "Remove label:guide, or start a search without label:manual.",
+                ),
+            ),
+            (
+                "walrus lang:python",
+                Filters(type=("dco",)),
+                Nothing(
+                    "No type has the name dco.", "Start a search without type:dco."
+                ),
+            ),
+        ],
+        ids=["beside", "both", "query-wins", "labels-join", "wrong-name"],
+    )
+    def test_a_filter_beside_the_query_is_named_too(
+        self, query: str, beside: Filters, nothing: Nothing
+    ) -> None:
+        """A person cannot remove a filter that the query does not show."""
+        assert nothing_found(query, offered, beside) == nothing
 
     def test_a_name_that_nobody_can_check_is_not_refused(self) -> None:
         assert nothing_found("lang:cobol", unknown) == Nothing(
