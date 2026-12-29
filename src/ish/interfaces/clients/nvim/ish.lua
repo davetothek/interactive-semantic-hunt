@@ -98,10 +98,11 @@ _internal.tags = TAGS
 local KIND_CELLS, SERVER_CELLS, BAR_CELLS = 3, 6, 5
 -- The name gets at most `NAME_SHARE` of a row, and `NAME_CELLS` in a row
 -- where that is less. The place keeps `PLACE_LEAST`, the end of the name of a
--- file. The score shows when the place keeps `PLACE_CELLS`.
-local NAME_SHARE, NAME_CELLS, PLACE_CELLS, PLACE_LEAST = 2 / 5, 20, 14, 4
--- The cells that fzf takes from a row for its pointer, its marker, and its
--- scrollbar, and the width of a list whose window is not known.
+-- file. The score shows when the place keeps `PLACE_CELLS`. With the column of
+-- the server, the name keeps as few as `NAME_LEAST` to make room for the score
+-- and for the line of each file.
+local NAME_SHARE, NAME_CELLS, NAME_LEAST, PLACE_CELLS, PLACE_LEAST = 2 / 5, 20, 16, 14, 4
+-- The width of a list whose window is not known.
 local LIST_CELLS = 50
 
 local function identity(text)
@@ -184,24 +185,37 @@ _internal.placed = placed
 
 -- Return the cells of each part of a row in a list of *width* cells. fzf
 -- cuts a row on the right, and the name tells two rows of one file apart.
--- So a narrow list drops the score first, and then cuts the place.
+-- So a narrow list drops the score first, and then cuts the place. A list
+-- with a row of a server first cuts the name a little, to keep the score and
+-- the line of each file.
 -- *results* are the results of the list, which share the columns.
 local function columns_of(results, width)
-  local widest = { name = 0, place = 0 }
+  local widest = { name = 0, place = 0, file = 0 }
   local server = false
   for _, result in ipairs(results) do
     widest.name = math.max(widest.name, vim.fn.strdisplaywidth(clean(result.name)))
-    widest.place = math.max(widest.place, vim.fn.strdisplaywidth(clean(result.path)) + #(':' .. bounded(result.line)))
+    local path, suffix = clean(result.path), ':' .. bounded(result.line)
+    widest.place = math.max(widest.place, vim.fn.strdisplaywidth(path) + #suffix)
+    widest.file = math.max(widest.file, vim.fn.strdisplaywidth(path:match('[^/]*$')) + #suffix)
     server = server or result.server == true
   end
   -- One cell parts two columns, and a second one parts the name from the
   -- place where there is room.
   local rest = width - KIND_CELLS - 1 - (server and SERVER_CELLS + 1 or 0)
   local name = math.min(widest.name, math.max(NAME_CELLS, math.floor(width * NAME_SHARE)))
-  local bar = rest - BAR_CELLS - 1 - name - 1 >= math.min(widest.place, PLACE_CELLS)
+  -- The cells for the name and the place in a row with a score.
+  local room = rest - BAR_CELLS - 1 - 1
+  local least = math.min(widest.place, PLACE_CELLS)
+  local bar = name <= room - least
+  -- A list of a server keeps the cells of the longest file with its line.
+  local kept = server and math.max(widest.file, least) or least
+  if server and room - least >= NAME_LEAST then
+    bar = true
+    name = math.min(name, math.max(NAME_LEAST, room - kept))
+  end
   rest = rest - (bar and BAR_CELLS + 1 or 0)
   name = math.max(math.min(name, rest - 1 - PLACE_LEAST), 1)
-  local gap = rest - name - 2 >= math.min(widest.place, PLACE_CELLS) and 2 or 1
+  local gap = rest - name - 2 >= kept and 2 or 1
   return { server = server, bar = bar, name = name, gap = gap, place = math.max(rest - name - gap, 1) }
 end
 

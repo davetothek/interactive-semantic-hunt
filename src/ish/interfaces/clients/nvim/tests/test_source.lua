@@ -578,6 +578,25 @@ do
   end
   check('a narrow list drops the score', { rows_at(50, lines, far)[1]:find('━', 1, true) }, {})
   check('a wide list shows the score', rows_at(70, lines, far)[1]:find('━', 1, true) ~= nil, true)
+  do
+    -- The list of 140 columns has a window of 55 cells.
+    local rows = rows_at(55, {
+      'guide/ops.md:12:1:[0.52] [server] section  Operations > Restart the service',
+      'src/app.py:2:1:[0.90] function  refresh',
+    }, { true })
+    check('a list of 55 cells with a server row shows the score, and the name gives up the cells', {
+      rows[1]:find('━', 1, true) ~= nil, rows[2]:find('━', 1, true) ~= nil, rows[1]:find('server', 1, true) ~= nil,
+      rows[1]:find('Operations > Res', 1, true) ~= nil, rows[1]:find('…', 1, true) ~= nil,
+      vim.fn.strdisplaywidth(rows[1]) <= 51,
+    }, { true, true, true, true, true, true })
+    rows = rows_at(55, {
+      'guide/ops.md:12:1:[0.52] [server] section  Operations > Restart the service',
+      'src/interfaces/refresher.py:20:1:[0.66] class  Refresher',
+    }, { true })
+    check('the name gives up cells until each file keeps its line', {
+      rows[1]:find('ops.md:12', 1, true) ~= nil, rows[2]:find('refresher.py:20', 1, true) ~= nil, rows[2]:find('━', 1, true) ~= nil,
+    }, { true, true, true })
+  end
   check('a long path is cut from the left at a folder', rows_at(70, lines, far)[1]:find(' …/the/tree/file_name.py:1 ', 1, true) ~= nil, true)
   local long = { 'src/app.py:2:1:[0.90] function  ' .. string.rep('n', 200), 'b.py:2:1:[0.90] function  f' }
   local rows = rows_at(50, long, {})
