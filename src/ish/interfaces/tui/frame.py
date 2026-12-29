@@ -54,7 +54,11 @@ from ish.interfaces.places import (
 )
 from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.results import LongLines
-from ish.interfaces.signals import exit_on_signal, terminated_as_interrupt
+from ish.interfaces.signals import (
+    exit_on_signal,
+    hangup_terminates,
+    terminated_as_interrupt,
+)
 from ish.interfaces.tui.cursor import with_beam
 from ish.interfaces.tui.keymap import Modes, name_alt_enter
 from ish.interfaces.tui.rows import spread
@@ -610,7 +614,7 @@ class Framed[R](App[R]):
         # choice. A place that opened for an older choice is not wanted.
         self.opening: Place | None = None
         self._choice = 0
-        # Whether SIGTERM came while the window ran.
+        # Whether SIGTERM or the end of the terminal came while the window ran.
         self._terminated = False
 
     def get_css_variables(self) -> dict[str, str]:
@@ -625,8 +629,11 @@ class Framed[R](App[R]):
     # ------------------------------------------------------------------
 
     def run(self, **options: Any) -> R | None:
-        """Run the window. On SIGTERM, quit it, then leave as an interrupt does."""
-        with terminated_as_interrupt(self._quit_on_signal):
+        """Run the window. On SIGTERM, quit it, then leave as an interrupt does.
+
+        Do so as the terminal closes too. The chat stops its model as it quits.
+        """
+        with terminated_as_interrupt(self._quit_on_signal), hangup_terminates():
             ended = super().run(**options)
         if self._terminated:
             raise KeyboardInterrupt

@@ -8,6 +8,12 @@ the main thread. Each ``finally`` on the way out runs, so the code that
 started a child stops it. ``ish daemon``, its indexer, ``ish-mcp``,
 ``ish remote mcp``, and the windows of the terminal run under it.
 
+A model that a person can stop runs in a session of its own, so the SIGHUP of
+a closed terminal reaches ish and not the model. The windows of the terminal
+and ``ish gui`` start such a model, so they run under ``hangup_terminates()``.
+``ish ask`` and the line chat start each model in the session of the terminal,
+whose SIGHUP ends both.
+
 ``ish update`` runs under ``not_terminated()``, because an install that stops in the
 middle is broken.
 """
@@ -49,6 +55,35 @@ def terminated_as_interrupt(
     finally:
         if previous is not None:
             signal.signal(signal.SIGTERM, previous)
+
+
+@contextmanager
+def hangup_terminates() -> Iterator[None]:
+    """Take the end of the terminal as SIGTERM while the block runs.
+
+    So the block needs one order to end in, that of its SIGTERM. Take the first
+    SIGHUP alone. A shell and the system can each send one, and a second SIGTERM
+    would stop the end that the first one started. Under ``nohup``, SIGHUP is
+    ignored already, and it stays so. Windows has no SIGHUP.
+    """
+    hangup = getattr(signal, "SIGHUP", None)
+    if (
+        hangup is None
+        or threading.current_thread() is not threading.main_thread()
+        or signal.getsignal(hangup) is signal.SIG_IGN
+    ):
+        yield
+        return
+
+    def end(_signum: int, _frame: object) -> None:
+        signal.signal(hangup, lambda *_given: None)
+        signal.raise_signal(signal.SIGTERM)
+
+    previous = signal.signal(hangup, end)
+    try:
+        yield
+    finally:
+        signal.signal(hangup, previous)
 
 
 @contextmanager

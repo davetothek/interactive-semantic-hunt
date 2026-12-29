@@ -71,6 +71,7 @@ from ish.interfaces.places import (
 )
 from ish.interfaces.python.session import Session, joined
 from ish.interfaces.results import LongLines, whole_marks
+from ish.interfaces.signals import hangup_terminates
 from ish.interfaces.vocabulary import (
     LARGE_KEY,
     Index,
@@ -1926,18 +1927,20 @@ def run(
     errors = logging.getLogger("uvicorn.error")
     errors.addFilter(_still_serves)
     try:
-        ui.run(
-            window.build,
-            title=f"ish — {session.path.name}",
-            favicon=ICON,
-            dark=theme.dark_of(window.mode, window.desktop_dark),
-            native=native,
-            host=HOST,
-            port=port,
-            reload=False,
-            show_welcome_message=False,
-            window_size=(1280, 800) if native else None,
-        )
+        # The server ends in order on SIGTERM, and runs ``close()``.
+        with hangup_terminates():
+            ui.run(
+                window.build,
+                title=f"ish — {session.path.name}",
+                favicon=ICON,
+                dark=theme.dark_of(window.mode, window.desktop_dark),
+                native=native,
+                host=HOST,
+                port=port,
+                reload=False,
+                show_welcome_message=False,
+                window_size=(1280, 800) if native else None,
+            )
     finally:
         errors.removeFilter(_still_serves)
         end_guard()
