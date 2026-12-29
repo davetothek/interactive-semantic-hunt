@@ -360,6 +360,61 @@ def drawn(palette: theme.Palette, accent: str, highlight: str | None) -> str:
     return theme.on(palette, accent, theme.surface_role(accent, highlight))
 
 
+class TestAPageAndAPaneOfOneColor:
+    """What stands on the page or in a pane shows when the two share a color.
+
+    Gruvbox dark draws both in its hard background. The row of the open
+    chat takes the color of a pane and lies on the page. A block of code in
+    an answer takes the color of the page and lies in a pane. In one color,
+    neither has an edge.
+    """
+
+    def test_gruvbox_dark_draws_the_page_and_the_panes_in_the_hard_background(
+        self,
+    ) -> None:
+        assert theme.DARK.background == theme.DARK.panel == "#1d2021"
+
+    @pytest.mark.parametrize("palette", PALETTES)
+    def test_the_open_chat_stands_out_from_the_page(
+        self, palette: theme.Palette
+    ) -> None:
+        assert theme.raised_on_page(palette) != palette.background
+
+    @pytest.mark.parametrize("palette", PALETTES)
+    def test_a_block_of_code_stands_out_from_its_pane(
+        self, palette: theme.Palette
+    ) -> None:
+        assert theme.inset_in_pane(palette) != palette.panel
+
+    def test_a_scheme_with_two_colors_keeps_them(self) -> None:
+        assert theme.raised_on_page(theme.PAPER) == theme.PAPER.panel
+        assert theme.inset_in_pane(theme.PAPER) == theme.PAPER.background
+
+    @pytest.mark.parametrize("palette", PALETTES)
+    def test_the_accent_and_the_texts_read_on_both(
+        self, palette: theme.Palette
+    ) -> None:
+        for surface in (theme.raised_on_page(palette), theme.inset_in_pane(palette)):
+            assert contrast(palette.text, surface) >= TEXT
+            assert contrast(palette.muted, surface) >= TEXT
+            assert contrast(palette.primary, surface) >= ICON
+
+    def test_the_sheet_draws_both(self) -> None:
+        sheet = theme.css()
+        dark = sheet.split(".ish-scheme-gruvbox.body--dark {", 1)[1].split("}", 1)[0]
+        assert f"--ish-raised: {theme.DARK.field};" in dark
+        assert f"--ish-inset: {theme.DARK.field};" in dark
+        drawn_by = dict(rules(sheet))
+        row = drawn_by[".q-btn.ish-chat-row.ish-on"]
+        assert "background: var(--ish-raised);" in row
+        for block in (
+            ".ish-answer pre",
+            ".ish-answer th",
+            f".ish-answer .{theme.CODE_CLASS} pre",
+        ):
+            assert "background: var(--ish-inset);" in drawn_by[block]
+
+
 class TestEveryAccentReadsOnItsSurface:
     """Each text and icon in an accent reads on each surface behind it.
 

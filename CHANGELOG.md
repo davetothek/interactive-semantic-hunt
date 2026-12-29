@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The window draws the dark mode of the scheme `gruvbox` in its hard background
+  everywhere: the page, the chat, the preview, and each card. A line divides them. The
+  open chat in the list, the fields, and a block of code in an answer are one step
+  lighter.
+
 ### Fixed
 
 - In the terminal, alt+Enter works in every terminal that sends it as Escape and
