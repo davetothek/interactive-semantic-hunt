@@ -1005,6 +1005,38 @@ function M.statusline()
   )
 end
 
+-- Return *state* with no word of a refresh, for a header that stops asking.
+local function unsaid(state)
+  return { chunks = state.chunks }
+end
+
+-- Tell *header* what *asked* says of the index of *path*. While the answer
+-- says that it refreshes and the window of the list is open, ask again.
+local function ask_state(header, asked, path)
+  local shown, waited = header.shown(), 0
+  local function ask()
+    asked.status(path, function(state)
+      if header.shown() ~= shown then
+        return
+      end
+      local again = shown and state.refreshing
+      if again and waited >= WATCH_LIMIT_MS then
+        again, state = false, unsaid(state)
+      end
+      header.know(state)
+      if again then
+        waited = waited + WATCH_MS
+        vim.defer_fn(function()
+          if header.shown() == shown then
+            ask()
+          end
+        end, WATCH_MS)
+      end
+    end)
+  end
+  ask()
+end
+
 -- Follow a refresh until it finishes, publishing what it is doing.
 --
 -- The index is brought up to date when the picker opens, not on every
@@ -1013,7 +1045,7 @@ end
 -- *said* gets each answer of the server.
 local function watch(server, path, said)
   local timer = vim.uv.new_timer()
-  local waited, told = 0, false
+  local waited, told, heard = 0, false, {}
 
   local function show(text)
     if vim.g.ish_index_status ~= text then
@@ -1043,6 +1075,9 @@ local function watch(server, path, said)
   timer:start(0, WATCH_MS, vim.schedule_wrap(function()
     waited = waited + WATCH_MS
     if waited > WATCH_LIMIT_MS then
+      if said and heard.refreshing then
+        said(unsaid(heard))
+      end
       return finish(false)
     end
     server.status(path, function(state)
@@ -1051,6 +1086,7 @@ local function watch(server, path, said)
       if timer:is_closing() then
         return
       end
+      heard = state
       if said then
         said(state)
       end
@@ -1073,10 +1109,15 @@ end
 -- The folder and the header reach the shell of fzf as the variables
 -- `NVIM_ISH_COMPLETE_DIR` and `NVIM_ISH_HEADER`, because a folder name that is
 -- written into a bind can end the action and add another. The file that
--- `NVIM_ISH_HEADER_FILE` names holds the header as it is now. The names do
--- not start with `ISH_`, which ish reads as the name of an option.
+-- `NVIM_ISH_HEADER_FILE` names holds the header as it is now, in two lines,
+-- and may hold choices below them. The file that `NVIM_ISH_TAB_FILE` names
+-- gets the query of the last Tab and its choices, so that the client can keep
+-- them in the header. The names do not start with `ISH_`, which ish reads as
+-- the name of an option.
 local COMPLETE_BIND = 'transform-query(ish-complete {q} "$NVIM_ISH_COMPLETE_DIR")'
-  .. '+transform-header(cat "$NVIM_ISH_HEADER_FILE" 2>/dev/null || printf \'%s\\n\' "$NVIM_ISH_HEADER"; ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR")'
+  .. '+transform-header(printf \'%s\\n\' {q} > "$NVIM_ISH_TAB_FILE"; '
+  .. 'head -n 2 "$NVIM_ISH_HEADER_FILE" 2>/dev/null || printf \'%s\\n\' "$NVIM_ISH_HEADER"; '
+  .. 'ish-complete --candidates {q} "$NVIM_ISH_COMPLETE_DIR" | tee -a "$NVIM_ISH_TAB_FILE")'
 
 local function complete_bind()
   return COMPLETE_BIND
@@ -1300,6 +1341,7 @@ function M._pick(server, choice, opts)
   fzf.fzf_live(function(query)
     local text = query_text(query)
     this.query = text
+    header.typed(text)
     if text == '' then
       return nil
     end
@@ -1350,12 +1392,12 @@ function M._pick(server, choice, opts)
             vim.keymap.set('t', '<F1>', function() look.show_keys(taken) end, { buffer = event.bufnr, nowait = true, desc = 'Show the keys' })
           end
           -- The watch of a refresh tells the state of a new list. Any other
-          -- list asks once.
+          -- list asks for itself.
           local asked = choice.use_local and server or server.remote
           if follow then
             follow = nil
           elseif not (choice.use_local and choice.use_remote) then
-            asked.status(choice.use_local and opts.cwd or nil, header.know)
+            ask_state(header, asked, choice.use_local and opts.cwd or nil)
           end
         end
         look.hook('on_create')(event)

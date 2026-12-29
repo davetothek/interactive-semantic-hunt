@@ -205,11 +205,22 @@ local NOTICE_MS = 2000
 
 --- Return the header of one list, which follows the state of its index. The
 --- shell of fzf reads the text from the file `NVIM_ISH_HEADER_FILE`, so no text
---- enters a bind.
+--- enters a bind. The choices that Tab names stand below the header until the
+--- query changes. The bind of Tab writes them to the file `NVIM_ISH_TAB_FILE`.
 function M.follow(choice, paint, taken)
   local self = { text = M.header(choice, paint, nil, nil, taken) }
-  local file = vim.fn.tempname()
-  local window, buffer, state, notice
+  local file, tab = vim.fn.tempname(), vim.fn.tempname()
+  local window, buffer, state, notice, query, written
+  local openings = 0
+
+  -- Return the query of the last Tab and the lines of its choices, or nil.
+  local function tabbed()
+    if not vim.uv.fs_stat(tab) then
+      return nil
+    end
+    local lines = vim.fn.readfile(tab)
+    return lines[1], vim.list_slice(lines, 2)
+  end
 
   -- Lay the header out for the window, and write it where fzf reads it.
   local function lay()
@@ -222,7 +233,14 @@ function M.follow(choice, paint, taken)
     end
     vim.env.NVIM_ISH_HEADER = self.text
     vim.env.NVIM_ISH_HEADER_FILE = file
-    vim.fn.writefile(vim.split(self.text, '\n', { plain = true }), file)
+    vim.env.NVIM_ISH_TAB_FILE = tab
+    local lines = vim.split(self.text, '\n', { plain = true })
+    local asked, choices = tabbed()
+    if asked and asked == query then
+      vim.list_extend(lines, choices)
+    end
+    vim.fn.writefile(lines, file)
+    written = table.concat(lines, '\n')
     -- fzf-lua reads its options after it makes the window.
     local list = shown and open_list() or nil
     if list and list.fzf_winid == window and list._o then
@@ -230,17 +248,40 @@ function M.follow(choice, paint, taken)
     end
   end
 
-  -- Draw the header of an open list again when its text changed.
-  local function draw()
+  -- Draw the header of an open list again when its lines changed. With
+  -- *again*, draw it also when they did not, because fzf may show other ones.
+  local function draw(again)
     if not window or not vim.api.nvim_win_is_valid(window) then
       return
     end
-    local before = self.text
+    local before = written
     lay()
     local channel = vim.bo[buffer].channel
-    if self.text ~= before and channel > 0 and not taken[M.HEADER_KEY] then
+    if (again or written ~= before) and channel > 0 and not taken[M.HEADER_KEY] then
       pcall(vim.api.nvim_chan_send, channel, HEADER_BYTE)
     end
+  end
+
+  --- Take the query of the list. The choices of a Tab go with their query.
+  function self.typed(text)
+    local before = query
+    query = text
+    local asked = tabbed()
+    if not asked then
+      return
+    end
+    -- A query that the list did not reach yet is that of a Tab which finished
+    -- a word. Its choices stay.
+    if before == asked and text ~= asked then
+      vim.fn.delete(tab)
+    end
+    draw(true)
+  end
+
+  --- Return a number for the window of the list that is open, or false.
+  --- Each opening has a number of its own.
+  function self.shown()
+    return window and vim.api.nvim_win_is_valid(window) and openings or false
   end
 
   --- Take the state that `server.status` gave.
@@ -265,6 +306,7 @@ function M.follow(choice, paint, taken)
   --- The window of the list opens. *event* names it and its buffer.
   function self.open(event)
     window, buffer = event and event.winid or nil, event and event.bufnr or nil
+    openings = openings + 1
     lay()
     local list = window and open_list() or nil
     local version = list and list._o and list._o.__FZF_VERSION
@@ -288,7 +330,9 @@ function M.follow(choice, paint, taken)
     pcall(vim.api.nvim_del_augroup_by_name, 'IshHeader')
     vim.env.NVIM_ISH_HEADER = nil
     vim.env.NVIM_ISH_HEADER_FILE = nil
+    vim.env.NVIM_ISH_TAB_FILE = nil
     vim.fn.delete(file)
+    vim.fn.delete(tab)
   end
 
   return self

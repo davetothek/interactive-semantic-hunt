@@ -1049,6 +1049,7 @@ local function pick(opts, choice, search)
   local given, written_rows = nil, {}
   package.loaded['fzf-lua'].fzf_live = function(fn, o)
     given = o
+    o.live = fn
     local content = fn('q')
     if type(content) == 'function' then
       content(function(line) table.insert(written_rows, line) end, function() end)
@@ -1533,6 +1534,148 @@ do
   check('a list of a server shows what its status gives', { far_asked, vim.split(vim.env.NVIM_ISH_HEADER, '\n')[1], #answers }, { { 'no path' }, '5 chunks · server', 2 })
   remote_list.winopts.on_close()
   server.remote.status = keep_far
+
+  -- The choices that Tab names stay below the header while it is drawn again.
+  do
+    local keep_path, keep_defer, keep_note = vim.env.PATH, vim.defer_fn, vim.notify
+    local bin = scratch .. '/tab-bin'
+    vim.fn.mkdir(bin, 'p')
+    vim.fn.writefile({ '#!/bin/sh', 'if [ "$2" != zz ]; then printf "choices of $2"; fi' }, bin .. '/ish-complete')
+    vim.fn.setfperm(bin .. '/ish-complete', 'rwx------')
+    -- A folder of its own tells the questions of this list from those of the
+    -- watches of the lists before it.
+    local function asked_of(folder)
+      return vim.tbl_filter(function(answer) return answer[1] == folder end, answers)
+    end
+    -- The window holds each state with its count.
+    vim.api.nvim_win_set_width(event.winid, 60)
+    local folder = tree .. '/tabbed'
+    local tabbed = pick({ cwd = folder }, nil, quiet_search)
+    check('the list of Tab asks for the state', vim.wait(1000, function() return #asked_of(folder) > 0 end, 5), true)
+    tabbed.winopts.on_create(event)
+    local function live(query)
+      local content = tabbed.live(query)
+      if type(content) == 'function' then
+        content(function() end, function() end)
+      end
+    end
+    -- Run the header command of *bind* as the shell of fzf does.
+    local function header_after(bind, query)
+      local command = bind:match('transform%-header%((.*)%)$'):gsub('{q}', function() return "'" .. query .. "'" end)
+      local done = vim.system({ 'sh', '-c', command }, { env = { PATH = bin .. ':' .. keep_path }, text = true }):wait()
+      return vim.split(vim.trim(done.stdout), '\n', { plain = true })
+    end
+    local function tab(query) return header_after(tabbed.keymap.fzf.tab, query) end
+    local function drawn() return header_after(tabbed.keymap.fzf['ctrl-^'], '') end
+    local function choices(lines) return vim.tbl_filter(function(line) return line:find('choices', 1, true) ~= nil end, lines) end
+    local function state(chunks) asked_of(folder)[1][2]({ refreshing = 'x', chunks = chunks }) end
+    live('type:')
+    state(1)
+    check('Tab names the choices below the header', choices(tab('type:')), { 'choices of type:' })
+    local before = #sent
+    state(2)
+    check('the choices stay when the count changes', { #sent - before, drawn()[1], choices(drawn()) },
+      { 1, 'refreshing · 2 chunks · this machine', { 'choices of type:' } })
+    local later
+    vim.defer_fn, vim.notify = function(fn) later = fn end, function() end
+    tabbed.actions['ctrl-y'].fn({ row('src/a.py:5:1:[0.5] function  f') }, {})
+    check('the choices stay with a notice', choices(drawn()), { 'choices of type:' })
+    later()
+    check('the choices stay when the notice ends', choices(drawn()), { 'choices of type:' })
+    vim.defer_fn, vim.notify = keep_defer, keep_note
+    live('type:')
+    check('the choices stay with their query', choices(drawn()), { 'choices of type:' })
+    before = #sent
+    live('type:c')
+    check('the choices go when the query changes', { #sent - before, choices(drawn()) }, { 1, {} })
+    live('type:')
+    state(3)
+    check('choices that went do not come back', choices(drawn()), {})
+    tab('type:')
+    check('the next Tab names its own choices alone', choices(tab('under:')), { 'choices of under:' })
+    check('a Tab with no choice takes the earlier ones away', choices(tab('zz')), {})
+    -- Tab finishes the word first, and the list hears of the new query after.
+    tab('type:doc ')
+    live('type:doc ')
+    state(4)
+    check('the choices stay after Tab changed the query', choices(drawn()), { 'choices of type:doc' })
+    local held = vim.env.NVIM_ISH_TAB_FILE
+    tabbed.winopts.on_close()
+    check('the choices go with the list', { held ~= nil and vim.uv.fs_stat(held) == nil, vim.env.NVIM_ISH_TAB_FILE }, { true })
+  end
+
+  -- A header that says `refreshing` asks again until the refresh ends.
+  do
+    local function first() return vim.split(vim.env.NVIM_ISH_HEADER or '', '\n')[1] end
+    local function ends_after_refresh(name, list_options, asked, folder, side)
+      -- Return the questions of this list.
+      local function mine()
+        return vim.tbl_filter(function(answer) return answer[1] == folder end, asked)
+      end
+      list_options.winopts.on_create(event)
+      local count = #mine()
+      mine()[count][2]({ refreshing = 'x', chunks = 7 })
+      check(name .. ' says that the index refreshes', first(), 'refreshing · 7 chunks · ' .. side)
+      check(name .. ' asks again', vim.wait(2000, function() return #mine() == count + 1 end, 10), true)
+      if #mine() == count + 1 then
+        mine()[count + 1][2]({ current = true, chunks = 8 })
+      end
+      check(name .. ' says that the refresh ended', first(), 'up to date · 8 chunks · ' .. side)
+      vim.wait(900)
+      check(name .. ' stops asking then', #mine(), count + 1)
+      list_options.winopts.on_close()
+    end
+    -- The first opening of a list of this machine has the watch. A resume asks.
+    local folder = tree .. '/resumed'
+    local function watched() return vim.tbl_filter(function(answer) return answer[1] == folder end, answers) end
+    local resumed_list = pick({ cwd = folder }, nil, quiet_search)
+    vim.wait(1000, function() return #watched() > 0 end, 5)
+    resumed_list.winopts.on_create(event)
+    watched()[1][2]({ current = true })
+    resumed_list.winopts.on_close()
+    ends_after_refresh('a resumed list', resumed_list, answers, folder, 'this machine')
+    local keep_remote, remote_asked = server.remote.status, {}
+    server.remote.status = function(path, cb) table.insert(remote_asked, { path or '', cb }) end
+    local served = pick({ cwd = tree }, far, { here = quiet_search, there = quiet_search })
+    ends_after_refresh('a list of a server', served, remote_asked, '', 'server')
+
+    served.winopts.on_create(event)
+    local count = #remote_asked
+    remote_asked[count][2]({ refreshing = 'x' })
+    served.winopts.on_close()
+    vim.wait(900)
+    check('a closed list asks no more', #remote_asked, count)
+
+    -- After ten minutes the list gives up, and says no state.
+    local waiting
+    local keep_defer = vim.defer_fn
+    vim.defer_fn = function(fn) waiting = fn end
+    served.winopts.on_create(event)
+    local rounds = 0
+    repeat
+      waiting = nil
+      remote_asked[#remote_asked][2]({ refreshing = 'x', chunks = 9 })
+      rounds = rounds + 1
+      if waiting then waiting() end
+    until not waiting or rounds > 2000
+    vim.defer_fn = keep_defer
+    check('a list that gave up says no state', { rounds > 800 and rounds < 900, first() }, { true, '9 chunks · server' })
+    served.winopts.on_close()
+    server.remote.status = keep_remote
+
+    local keep_timer, tick, closed, said = vim.uv.new_timer, nil, false, {}
+    vim.uv.new_timer = function()
+      return {
+        start = function(_, _, _, fn) tick = fn end, stop = function() end,
+        close = function() closed = true end, is_closing = function() return closed end,
+      }
+    end
+    ish._internal.watch({ status = function(_, cb) cb({ refreshing = 'x', chunks = 3 }) end }, tree, function(given) table.insert(said, given) end)
+    vim.uv.new_timer = keep_timer
+    for _ = 1, 900 do tick() end
+    vim.wait(2000, function() return closed end, 5)
+    check('a watch that gives up takes the state word away', { closed, said[#said] }, { true, { chunks = 3 } })
+  end
 
   -- F1 shows the keys above the list, and gives the list back.
   opened.winopts.on_create(event)
