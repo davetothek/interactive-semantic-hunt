@@ -247,8 +247,9 @@ What the team knows of the board.
 | `firmware`  | The code that runs on the board. | 20,117 |
 | other files |                                  | 12     |
 
-**Short answer:** The wiki explains how the team works. [^1] The docs
-specify each block of the board. [^2]
+`ish-wiki` explains how the team works. [^1]
+
+`docs` specifies each block of the board. [^2]
 ```
 
 A part is a named source, or a folder at the top of the tree. The table
@@ -257,10 +258,18 @@ sentence above it is `about` in the config file of the tree, and the
 sentence of a source is `about` in its `[[sources]]` table. A server with
 no named source shows its types.
 
-Below the table, a model says what each part is for. It reads the front
-page of each part: a README, an index page, or the Home page of a wiki. It
-reads at most 12 parts, and it cites each page. When it finds nothing, the
-table is the answer.
+Below the table, a model says what a part is for, only from the front page
+of that part. A front page is at the top of the part, in Markdown or
+AsciiDoc: a README, an index page, or the Home page of a wiki. A part with no
+such page keeps its row, and the model says nothing about it. In the example,
+`firmware` has none. To say what such a part is for, give it a README or an
+`about`.
+
+The answer has a short answer only when the whole tree has a front page. A
+brief answer has one place for its text, so it names the parts there too.
+The model reads the pages of at most 12 parts and what you pinned, cites each
+one, and runs no follow-up search. When no part has a front page, the table
+is the answer, and ish asks no model.
 
 With a filter, such as `type:doc` or `under:docs/`, the table shows only
 the parts that hold a match, under the heading "Chunks that match". ish

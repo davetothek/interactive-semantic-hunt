@@ -147,8 +147,10 @@ class Reading:
     # The words that a person typed, with no history above them. A query can
     # be the words of a model. Empty for an answer to no new question.
     question: str = field(default="", compare=False)
-    # The table that opened the last answer, for a full answer in its place.
+    # The table that opened the last answer, and the front pages that it read,
+    # for a full answer in its place.
     table: AnswerBlock | None = field(default=None, compare=False)
+    pages: tuple[tuple[Chunk, str], ...] = field(default=(), compare=False)
 
     def narrowed(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the filters *given* with each filter of the chat in its place.
@@ -706,6 +708,7 @@ class Chat:
             model=(steering or self._steering).model,
             stop=stop,
             table=last.answer.own,
+            pages=last.answer.pages,
             **self._same(self._session),
         )
         with self._until_kept(stop):

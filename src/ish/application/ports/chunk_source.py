@@ -34,6 +34,15 @@ READ_TOOLS = (
 # search grows with the length of the query.
 MAX_QUERY_CHARS = 32_000
 
+# The longest filter ``under`` that a source takes, in characters. The
+# source compares the path of each file with each directory of the filter.
+MAX_UNDER_CHARS = 4_000
+
+# The most chunks that one request for texts gives. Each chunk travels
+# with its text, up to the cap a parser sets, so the bound keeps one reply
+# to a few megabytes.
+MAX_SOURCES = 200
+
 # What a message says after the name of a source whose reply is valid JSON
 # in the wrong shape.
 NOT_UNDERSTOOD = "sent a reply that ish does not understand."

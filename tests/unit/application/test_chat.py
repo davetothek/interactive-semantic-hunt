@@ -1151,13 +1151,15 @@ class TestAQuestionAboutTheWholeTree:
         assert chat.ask(OVERVIEW).searched == (OVERVIEW,)
 
     def test_more_carries_the_table_of_the_last_answer(self) -> None:
-        brief = replace(_answer("Short.", WATCHDOG), blocks=(TABLE,))
+        pages = ((WATCHDOG, "`docs`"),)
+        brief = replace(_answer("Short.", WATCHDOG), blocks=(TABLE,), pages=pages)
         asked = Asked(brief, _answer("Long.", WATCHDOG))
         chat = Chat(asked)
         chat.ask(OVERVIEW)
         chat.more()
         reading = asked.calls[1][1]
         assert (reading.only, reading.table) == ((WATCHDOG,), TABLE)
+        assert reading.pages == pages
 
     def test_the_history_holds_the_cited_claims_and_no_table(self) -> None:
         answer = replace(_answer("It holds pages.", WATCHDOG), blocks=(TABLE,))

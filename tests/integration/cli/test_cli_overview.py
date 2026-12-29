@@ -5,6 +5,8 @@ a repository with no named source. A fake model writes one sentence of
 each front page. The table above it is the work of ish.
 """
 
+import json
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,6 +15,7 @@ import pytest
 
 from ish import bootstrap
 from ish.adapters import file_source
+from ish.adapters.language_model import _grounded
 from ish.application.ports.language_model import (
     STATED,
     Block,
@@ -51,6 +54,18 @@ SOURCES = {
 }
 
 
+# One source of the three says at its top what it is for. The page of
+# another one is below its top, where it describes one folder.
+ONE_PAGE = {
+    "ish-wiki": {"releases.md": "# Releases\n\nA release takes one day.\n"},
+    "docs": {
+        "boot/README.md": "# Boot\n\nThe board starts in 40 ms.\n",
+        "boot/reset.md": "# Reset\n\nThe watchdog resets the board.\n",
+    },
+    "firmware": SOURCES["firmware"],
+}
+
+
 class Model:
     """Write the first sentence of each source, and cite it."""
 
@@ -59,6 +74,7 @@ class Model:
     def __init__(self, covered: bool = True) -> None:
         self.covered = covered
         self.questions: list[str] = []
+        self.checked: list[str] = []
 
     def answer(self, question, sources, on_block=None, conversation=""):
         self.questions.append(question)
@@ -77,6 +93,7 @@ class Model:
         return self.answer(question, sources, on_block, conversation)
 
     def check(self, claims):
+        self.checked += [claim.text for claim in claims]
         return Verdicts(tuple(STATED for _ in claims))
 
 
@@ -91,16 +108,57 @@ def write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
+class WritesJson(Model):
+    """Reply in the JSON of a backend, with no short answer and one section."""
+
+    def answer(self, question, sources, on_block=None, conversation=""):
+        self.questions.append(question)
+        nothing = {"text": "", "source_ids": [], "quotes": []}
+        said = []
+        for source in sources:
+            text = source.text.split("\n\n")[1].strip()
+            part = re.search(r"front page of (`.+?`)", source.title)
+            assert part is not None
+            said.append(
+                {
+                    "text": f"{part[1]}: {text}",
+                    "source_ids": [source.id],
+                    "quotes": [{"source_id": source.id, "text": text}],
+                }
+            )
+        section = {"heading": "", "style": "prose", "columns": [], "rows": []}
+        reply = json.dumps(
+            {
+                "covered": True,
+                "summary": nothing,
+                "sections": [section | {"passages": said}],
+                "gaps": [],
+                "terms": [],
+            }
+        )
+        if on_block is not None:
+            _grounded.BlockStream(on_block).feed(reply)
+        return _grounded.parse(reply, self.model_name)
+
+
 @pytest.fixture()
-def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
+def files() -> dict[str, dict[str, str]]:
+    """Return the files of each source of the server."""
+    return SOURCES
+
+
+@pytest.fixture()
+def server(
+    files: dict[str, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Served]:
     """Return a server of three sources, which this machine reads over HTTP."""
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(bootstrap, "build_embedder", lambda s: FakeEmbedder())
     held = {
         f"https://svn.example.invalid/{name}": FakeSource(
-            {path: text.encode() for path, text in files.items()}
+            {path: text.encode() for path, text in texts.items()}
         )
-        for name, files in SOURCES.items()
+        for name, texts in files.items()
     }
     monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: held[url])
     settings = of_the_user(
@@ -196,12 +254,75 @@ class TestAServerOfThreeSources:
     def test_the_server_answers_with_the_tools_it_has(
         self, server: Served, monkeypatch, capsys
     ) -> None:
-        """One request says what it holds, and one gives each front page."""
+        """One request says what it holds, and one gives every front page."""
         use(monkeypatch, Model())
         assert remote.main(["ask", QUESTION, "--brief"]) == 0
-        assert [name for name, _arguments in server.calls] == ["about"] + [
-            "sources"
-        ] * 4
+        assert [name for name, _arguments in server.calls] == ["about", "sources"]
+
+
+@pytest.mark.parametrize("files", [ONE_PAGE])
+class TestAServerWhereOneSourceHasAFrontPage:
+    """A model searched for the other parts, and took a page for what a part is for."""
+
+    def test_a_terminal_describes_that_part_alone(
+        self, server: Served, monkeypatch, capsys
+    ) -> None:
+        model = use(monkeypatch, WritesJson())
+        at_a_terminal(monkeypatch)
+        assert remote.main(["ask", QUESTION, *AS_A_TERMINAL]) == 0
+        assert capsys.readouterr().out.rstrip() == (
+            "❯ What does this tree do?\n\n"
+            "What the team knows of the board.\n\n"
+            " Part         What it holds                     Chunks\n"
+            " ─────────────────────────────────────────────────────\n"
+            " ish-wiki     The pages of the team.            1\n"
+            " docs         The specifications of the board.  2\n"
+            " firmware     The code that runs on the board.  3\n"
+            " other files                                    1\n\n"
+            "firmware: The firmware runs on the board. [1]\n\n"
+            "Sources · 1 cited from 1 file: 1 doc "
+            "───────────────────────────────────────────\n"
+            "[1] firmware/README.md:1  Firmware"
+            "                                           doc"
+        )
+        [question] = model.questions
+        assert "front page of these parts: `firmware`." in question
+        assert [name for name, _arguments in server.calls] == ["about", "sources"]
+
+    def test_each_plain_form_has_no_short_answer(
+        self, server: Served, monkeypatch, capsys
+    ) -> None:
+        use(monkeypatch, WritesJson())
+        assert remote.main(["ask", QUESTION]) == 0
+        out = capsys.readouterr().out
+        assert "\n\n`firmware`: The firmware runs on the board. [^1]\n" in out
+        assert "Short answer" not in out
+        assert remote.main(["ask", QUESTION, "--brief"]) == 0
+        out = capsys.readouterr().out
+        assert out.endswith("\n\n`firmware`: The firmware runs on the board.\n")
+
+    def test_the_check_of_the_claims_keeps_it(
+        self, server: Served, monkeypatch, capsys
+    ) -> None:
+        model = use(monkeypatch, WritesJson())
+        monkeypatch.setenv("ISH_CHECK_CLAIMS", "true")
+        assert remote.main(["ask", QUESTION]) == 0
+        out = capsys.readouterr().out
+        assert model.checked == ["`firmware`: The firmware runs on the board."]
+        assert "`firmware`: The firmware runs on the board. [^1]\n" in out
+        assert "Unconfirmed" not in out
+
+    def test_a_config_that_allows_searches_changes_no_step(
+        self, server: Served, monkeypatch, capsys
+    ) -> None:
+        """Three follow-up searches took 12.5 s, for the parts with no page."""
+        model = use(monkeypatch, WritesJson())
+        monkeypatch.setenv("ISH_ASK_TURNS", "3")
+        monkeypatch.setenv("ISH_CHALLENGE", "true")
+        assert remote.main(["ask", QUESTION]) == 0
+        assert "The firmware runs on the board." in capsys.readouterr().out
+        assert len(model.questions) == 1
+        assert [name for name, _arguments in server.calls] == ["about", "sources"]
 
 
 def test_a_repository_with_no_source_shows_its_folders(

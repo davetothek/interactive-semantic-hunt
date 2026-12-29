@@ -293,6 +293,9 @@ class Answer:
             when none ran. A chunk of the first search that is not here
             was not chosen, though a later search can find it again.
         complete: The note of a search says that its chunks leave nothing out.
+        pages: Each source that is the front page of a part of the tree, with
+            the name of that part. Empty for an answer about something in
+            the tree.
     """
 
     parts: tuple[AnswerPart, ...]
@@ -324,6 +327,7 @@ class Answer:
     reasons: tuple[Reason, ...] = ()
     reranked: tuple[Chunk, ...] = ()
     complete: bool = False
+    pages: tuple[tuple[Chunk, str], ...] = ()
 
     @property
     def own(self) -> AnswerBlock | None:

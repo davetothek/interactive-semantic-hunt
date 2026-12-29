@@ -2154,7 +2154,7 @@ def build_result_filter(
     the tree holds passes False, so it counts those types too.
     """
     known = vocabulary or build_vocabulary(settings)
-    shown = None if files is None and root is None else _shown_by(files, root)
+    shown = None if files is None and root is None else shown_by(files, root)
     labels_of = build_labels(settings, files)
     return make_result_filter(
         filters,
@@ -2188,7 +2188,7 @@ def build_labels(
     return labels_of
 
 
-def _shown_by(files: Files | None, root: Path | None) -> Callable[[Path], str]:
+def shown_by(files: Files | None, root: Path | None) -> Callable[[Path], str]:
     """Return the path that ``under`` matches for a file, from a slash.
 
     A file of a source or a place shows as ``/NAME/path``, a file of the

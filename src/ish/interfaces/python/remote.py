@@ -250,6 +250,7 @@ class RemoteIsh:
             fetch=fetch,
             type=type,
             read=texts.get,
+            brief=brief,
             contents=lambda typed: self._contents(typed, given),
             **answer_parts(
                 self.settings,

@@ -1,7 +1,8 @@
 """Test the one answer path of every session, with the parts of each."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -344,8 +345,8 @@ HELD = Contents(
         Part("docs", 80, "The specifications.", under="/docs"),
     ),
 )
-WIKI_PAGE = make_chunk("ish-wiki/Home")
-DOCS_PAGE = make_chunk("docs/README")
+WIKI_PAGE = replace(make_chunk("ish-wiki"), path=Path("ish-wiki/Home.md"))
+DOCS_PAGE = replace(make_chunk("docs"), path=Path("docs/README.md"))
 
 
 class Whole:
@@ -355,7 +356,7 @@ class Whole:
         self.held = held
         self.pages = [WIKI_PAGE, DOCS_PAGE]
         self.asked: list[str] = []
-        # The text, the types, and the part of each search.
+        # The text, the types, and the paths of each search.
         self.fetched: list[tuple[str, tuple[str, ...], str]] = []
 
     def contents(self, typed: str) -> Contents:
@@ -367,11 +368,11 @@ class Whole:
     def fetch(
         self, text: str, kinds: Sequence[str], count: int, *, under: str = ""
     ) -> asking.Fetched:
-        self.fetched.append((text, tuple(kinds), under.split(",")[0]))
+        self.fetched.append((text, tuple(kinds), under))
         if not under:
             return asking.Fetched([Match(BOOT, 0.9)], "beside the tree")
-        first = under.split(",")[0].removesuffix("/README.md")
-        found = [p for p in self.pages if f"{first}/" in p.path.as_posix()]
+        names = under.split(",")
+        found = [p for p in self.pages if f"/{p.path.as_posix()}" in names]
         return asking.Fetched([Match(chunk, 0.5) for chunk in found])
 
     def ask(self, question: str = OVERVIEW, **given: Any) -> Answer:
@@ -411,10 +412,35 @@ class TestAQuestionAboutTheWholeTree:
         assert answer.sources == (WIKI_PAGE, DOCS_PAGE)
         [(_question, sources)] = model.calls
         assert [source.text for source in sources] == [WIKI_PAGE.text, DOCS_PAGE.text]
-        assert [under for _text, _kinds, under in whole.fetched] == [
-            "/ish-wiki/README.md",
-            "/docs/README.md",
+
+    def test_one_search_gives_the_pages_of_every_part(self) -> None:
+        """A search for each part took 28.7 s of a wait of 59 s."""
+        whole = Whole()
+        whole.ask()
+        [(_text, _kinds, under)] = whole.fetched
+        assert {"/ish-wiki/Home.md", "/docs/README.md"} < set(under.split(","))
+
+    def test_the_title_of_a_page_names_its_part(self) -> None:
+        model = ChatModel()
+        Whole().ask(model=model)
+        [(_question, sources)] = model.calls
+        assert [source.title.split(": ")[0] for source in sources] == [
+            "doc, front page of `ish-wiki`",
+            "doc, front page of `docs`",
         ]
+
+    def test_the_model_reads_which_parts_have_a_page(self) -> None:
+        whole, model = Whole(), ChatModel()
+        whole.pages = [DOCS_PAGE]
+        whole.ask(model=model)
+        [(question, _sources)] = model.calls
+        assert "front page of these parts: `docs`." in question
+        assert "leave summary empty" in question
+
+    def test_a_brief_answer_asks_for_one_short_text(self) -> None:
+        model = ChatModel()
+        Whole().ask(model=model, brief=True)
+        assert "Put one sentence for each of them in summary" in model.calls[0][0]
 
     def test_the_model_reads_what_the_reader_sees(self) -> None:
         model = ChatModel()
@@ -494,19 +520,58 @@ class TestAQuestionAboutTheWholeTree:
         answer = Whole().ask()
         assert [(r.slot, r.score) for r in answer.reasons] == [("front page", 0.5)] * 2
 
-    def test_a_follow_up_search_is_an_ordinary_one(self) -> None:
+    @pytest.mark.parametrize("given", [{"turns": 3}, {"default_turns": 3}])
+    def test_the_model_writes_once_with_no_search_of_its_own(self, given: Any) -> None:
+        """A model searched for the parts with no page, and took what it found."""
+
         class Asking(ChatModel):
-            def step(self, question, sources, searched, turns_left, **named):
-                if turns_left and not searched:
-                    return Reply((), False, searches=("boot order",))
-                return self.answer(question, sources)
+            def step(self, *_given, **_named):
+                raise AssertionError("the model got a turn to search")
 
         whole = Whole()
-        answer = whole.ask(model=Asking(), turns=1)
-        assert whole.fetched[-1] == ("boot order", (), "")
-        assert answer.sources == (WIKI_PAGE, DOCS_PAGE, BOOT)
-        assert answer.reasons[-1].slot == "follow-up search"
-        assert answer.note == "beside the tree"
+        answer = whole.ask(model=Asking(), challenge=True, **given)
+        assert len(whole.fetched) == 1
+        assert (answer.turns, answer.searches) == (1, ())
+        assert answer.sources == (WIKI_PAGE, DOCS_PAGE)
+
+    def test_a_file_the_model_read_by_itself_is_no_source(self) -> None:
+        passages = (Passage("It boots.", ("boot.md:1-2",)), Passage("Pages.", ("1",)))
+        answer = Whole().ask(
+            model=ChatModel(Reply(passages, covered=True)),
+            lookup=lambda ref: (BOOT, BOOT.text),
+        )
+        assert BOOT not in answer.sources
+        assert [part.cites for part in answer.parts] == [(), (WIKI_PAGE,)]
+
+    def test_a_pin_with_no_front_page_asks_no_model(self) -> None:
+        """A pin alone says what no part is for."""
+        whole, model = Whole(), ChatModel()
+        whole.pages = []
+        reading = Reading(queries=("x",), question=OVERVIEW, pinned=(PINNED,))
+        answer = whole.ask(reading=reading, model=model)
+        assert (answer.blocks, answer.sources, model.calls) == ((TABLE,), (), [])
+
+    def test_the_wait_for_the_count_is_time_of_the_search(self, monkeypatch) -> None:
+        ticks = iter([10.0, 15.0])
+        monkeypatch.setattr(asking.time, "monotonic", lambda: next(ticks))
+        answer = Whole().ask()
+        assert dict(answer.timings)["searching"] >= 5.0
+        assert answer.seconds >= 5.0
+
+    def test_a_step_shows_before_the_count_and_below_the_table(self) -> None:
+        whole = Whole()
+        seen: list[str] = []
+
+        def contents(typed: str) -> Contents:
+            seen.append("count")
+            return whole.contents(typed)
+
+        whole.ask(
+            contents=contents,
+            on_step=lambda step: seen.append(str(step)),
+            on_block=lambda block: seen.append(block.kind),
+        )
+        assert seen[:4] == ["Searching", "count", "table", "Searching"]
 
     def test_a_filter_of_the_question_stays_in_each_search(self) -> None:
         """``under`` gives way to the part, which is inside of it."""
@@ -531,7 +596,7 @@ class TestAQuestionAboutTheWholeTree:
         answer = whole.ask(asked, reading=reading, model=model)
         assert answer.own == TABLE
         assert whole.asked == [OVERVIEW]
-        assert whole.fetched[0][0] == OVERVIEW
+        assert [text for text, _kinds, _under in whole.fetched] == [OVERVIEW]
         assert model.calls[0][0].startswith(asked)
         # A source that the last answer cited says nothing of the whole tree.
         assert EARLIER not in answer.sources
@@ -581,12 +646,17 @@ class TestTheFullAnswerOfAnOverview:
     def test_it_opens_with_the_same_table(self) -> None:
         whole, model = Whole(), ChatModel()
         shown: list[AnswerBlock] = []
-        reading = Reading(only=(DOCS_PAGE,), table=TABLE)
+        pages = ((DOCS_PAGE, "`docs`"),)
+        reading = Reading(only=(DOCS_PAGE,), table=TABLE, pages=pages)
         answer = whole.ask(reading=reading, model=model, on_block=shown.append)
         assert shown == [TABLE]
         assert answer.own == TABLE
         assert answer.sources == (DOCS_PAGE,)
-        assert "`docs` | The specifications. | 80" in model.calls[0][0]
+        [(question, sources)] = model.calls
+        assert "`docs` | The specifications. | 80" in question
+        assert "front page of these parts: `docs`." in question
+        assert "front page of `docs`" in sources[0].title
+        assert answer.pages == pages
         assert (whole.asked, whole.fetched) == ([], [])
 
     def test_a_table_alone_stays_the_answer(self) -> None:

@@ -4,12 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from ish.application.answer import AnswerBlock, AnswerRow
 from ish.application.overview import (
     MAX_FOLDERS,
+    MAX_PARTS,
     MAX_REQUESTS,
     PAGE_CHUNKS,
     READ_CHUNKS,
+    THE_WHOLE,
     Contents,
     Part,
     asks_for_overview,
@@ -17,6 +18,7 @@ from ish.application.overview import (
     table,
     told,
 )
+from ish.application.ports.chunk_source import MAX_SOURCES, MAX_UNDER_CHARS
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -176,21 +178,55 @@ class TestTheTable:
 
 
 class TestWhatTheModelReads:
-    def test_it_reads_each_row_and_the_sentence(self) -> None:
+    """A model took a page that a search found for what a part is for."""
+
+    @staticmethod
+    def _told(*pages: str, brief: bool = False) -> str:
         block = table(Contents("All of the team.", (WIKI, DOCS), other=3))
         assert block is not None
-        text = told(block)
+        return told(block, pages, brief=brief)
+
+    def test_it_reads_each_row_and_the_sentence(self) -> None:
+        text = self._told("`docs`")
         assert "All of the team." in text
         assert "`ish-wiki` | The pages of the team. | 12,345" in text
         assert "Part | What it holds | Chunks" in text
         assert "other files | - | 3" in text
 
     def test_it_knows_that_the_reader_sees_the_table(self) -> None:
-        text = told(AnswerBlock("table", rows=(AnswerRow(("`a`", "1")),), own=True))
+        text = self._told("`docs`")
         assert "already sees" in text
         assert "Do not repeat" in text
         assert "do not cite" in text
         assert "which tree" in text
+
+    @pytest.mark.parametrize("brief", [True, False])
+    def test_it_describes_only_a_part_whose_page_it_reads(self, brief: bool) -> None:
+        _listed, asked = self._told("`docs`", "`docs`", brief=brief).split("- other")
+        assert "front page of these parts: `docs`." in asked
+        assert "ish-wiki" not in asked
+        assert "Say nothing about any other part" in asked
+        assert "do not say that it has no page" in asked
+        assert "Never conclude from one part" in asked
+
+    @pytest.mark.parametrize("brief", [True, False])
+    def test_it_says_what_the_whole_is_for_only_from_the_page_of_the_whole(
+        self, brief: bool
+    ) -> None:
+        without = self._told("`docs`", brief=brief)
+        assert "write no sentence about the whole tree" in without
+        assert ("leave summary empty" in without) is not brief
+        alone = self._told(THE_WHOLE, brief=brief)
+        assert "front page of the whole tree" in alone
+        assert "these parts" not in alone
+        assert "write no sentence about the whole tree" not in alone
+        assert "leave summary empty" not in alone
+
+    def test_a_brief_answer_has_one_place_for_every_part(self) -> None:
+        """The instruction of a brief answer takes a summary of two sentences."""
+        text = self._told("`ish-wiki`", "`docs`", brief=True)
+        assert "Put one sentence for each of them in summary" in text
+        assert "more than two sentences" in text
 
 
 def page(path: str, line: int = 1) -> Match:
@@ -200,13 +236,15 @@ def page(path: str, line: int = 1) -> Match:
 
 
 class Search:
-    """A search narrowed to a part, which records what each request asked for."""
+    """A search below the paths of a request, which records each request."""
 
     def __init__(self, *found: Match) -> None:
         self.held = found
         self.asked: list[tuple[str, ...]] = []
 
     def __call__(self, under: str, count: int) -> list[Match]:
+        assert len(under) <= MAX_UNDER_CHARS
+        assert count == MAX_SOURCES
         names = tuple(under.split(","))
         self.asked.append(names)
         return [
@@ -216,16 +254,29 @@ class Search:
         ][:count]
 
     @property
-    def parts(self) -> list[str]:
-        """Return the directory that each request named."""
-        return [names[0].removesuffix("/README.md") for names in self.asked]
+    def parts(self) -> list[list[str]]:
+        """Return the directories that each request names the pages of."""
+        return [
+            list(dict.fromkeys(name.rpartition("/")[0] for name in names))
+            for names in self.asked
+        ]
 
 
-def paths(found: list[Match]) -> list[str]:
-    return [match.chunk.path.as_posix() for match in found]
+def paths(found: list[tuple[Match, str]]) -> list[str]:
+    return [match.chunk.path.as_posix() for match, _part in found]
+
+
+def sources(count: int, name: str = "s") -> tuple[Part, ...]:
+    return tuple(Part(f"{name}{n}", 1, under=f"/{name}{n}") for n in range(count))
+
+
+def long_page(path: str, pieces: int = MAX_SOURCES) -> list[Match]:
+    return [page(path, 10 * n + 1) for n in range(pieces)]
 
 
 class TestTheFrontPages:
+    """Each part took a request of its own, and a server takes 2 s for each."""
+
     def test_each_part_gives_its_own_and_not_the_best_ranked(self) -> None:
         search = Search(
             page("docs/README.md", 9),
@@ -242,8 +293,23 @@ class TestTheFrontPages:
             "firmware/index.adoc",
             "docs/README.md",
         ]
-        assert [match.chunk.start_line for match in found] == [1, 1, 1, 9]
-        assert search.parts == ["/ish-wiki", "/docs", "/firmware"]
+        assert [match.chunk.start_line for match, _part in found] == [1, 1, 1, 9]
+        assert [part for _match, part in found] == [
+            "`ish-wiki`",
+            "`docs`",
+            "`firmware`",
+            "`docs`",
+        ]
+
+    def test_one_request_asks_for_the_page_of_every_part(self) -> None:
+        search = Search(page("docs/README.md"))
+        held = Contents(
+            sources=(WIKI, DOCS, FIRMWARE), folders=folders(2), other=3, root=""
+        )
+        assert paths(front_pages(held, search)) == ["docs/README.md"]
+        assert search.parts == [
+            ["", "/ish-wiki", "/docs", "/firmware", "/f01", "/f02"],
+        ]
 
     def test_a_readme_comes_before_an_index_and_one_page_is_enough(self) -> None:
         search = Search(page("docs/index.md"), page("docs/README.md"))
@@ -251,35 +317,84 @@ class TestTheFrontPages:
         assert paths(found) == ["docs/README.md"]
 
     def test_a_long_page_gives_its_start(self) -> None:
-        lines = [page("docs/README.md", 10 * n + 1) for n in reversed(range(9))]
+        lines = reversed(long_page("docs/README.md", 9))
         found = front_pages(Contents(sources=(DOCS,)), Search(*lines))
-        assert [m.chunk.start_line for m in found] == [
+        assert [match.chunk.start_line for match, _part in found] == [
             10 * n + 1 for n in range(PAGE_CHUNKS)
         ]
 
-    def test_a_source_with_no_page_at_its_top_gives_the_shallowest(self) -> None:
-        search = Search(
-            page("docs/a/b/README.md"), page("docs/a/readme.adoc"), page("docs/a/x.md")
-        )
-        found = front_pages(Contents(sources=(DOCS,)), search)
-        assert paths(found) == ["docs/a/readme.adoc"]
-        assert search.asked[-1] == ("/docs",)
-
-    def test_a_folder_is_asked_once(self) -> None:
-        search = Search(page("f01/deep/README.md"))
-        assert front_pages(Contents(folders=folders(1)), search) == []
+    def test_a_page_below_the_top_of_a_part_is_not_its_front_page(self) -> None:
+        search = Search(page("docs/a/README.md"), page("docs/api.md"))
+        assert front_pages(Contents(sources=(DOCS,)), search) == []
         assert len(search.asked) == 1
+
+    def test_a_name_in_another_form_of_unicode_is_the_same_part(self) -> None:
+        """A disk can give the letter and its mark as two characters."""
+        part = Part("caf\u00e9", 1, under="/caf\u00e9")
+        found = front_pages(
+            Contents(sources=(part,)),
+            lambda under, count: [page("cafe\u0301/README.md")],
+        )
+        assert [name for _match, name in found] == ["`caf\u00e9`"]
+
+    def test_a_long_page_does_not_crowd_out_the_page_of_another_part(self) -> None:
+        search = Search(
+            *long_page("ish-wiki/README.md"),
+            *long_page("docs/README.md"),
+            page("firmware/README.md"),
+        )
+        found = front_pages(Contents(sources=(WIKI, DOCS, FIRMWARE)), search)
+        assert {part for _match, part in found} == {
+            "`ish-wiki`",
+            "`docs`",
+            "`firmware`",
+        }
+        # Each request leaves out the parts that a reply gave.
+        assert search.parts == [
+            ["/ish-wiki", "/docs", "/firmware"],
+            ["/docs", "/firmware"],
+            ["/firmware"],
+        ]
+
+    def test_a_full_reply_that_gives_every_part_ends_the_requests(self) -> None:
+        search = Search(page("docs/README.md"), *long_page("ish-wiki/README.md"))
+        front_pages(Contents(sources=(WIKI, DOCS)), search)
+        assert len(search.asked) == 1
+
+    def test_the_requests_are_bounded(self) -> None:
+        search = Search(*(m for n in range(12) for m in long_page(f"s{n}/README.md")))
+        found = front_pages(Contents(sources=sources(12)), search)
+        assert len(search.asked) == MAX_REQUESTS
+        assert len({part for _match, part in found}) == MAX_REQUESTS
+
+    def test_the_parts_are_bounded(self) -> None:
+        search = Search()
+        assert front_pages(Contents(sources=sources(40)), search) == []
+        assert [len(parts) for parts in search.parts] == [MAX_PARTS]
+
+    def test_long_names_split_the_request_at_what_a_server_takes(self) -> None:
+        many = sources(12, "a-long-name-" * 8)
+        search = Search(*(page(f"{part.name}/README.md") for part in many))
+        found = front_pages(Contents(sources=many), search)
+        assert len({part for _match, part in found}) == 12
+        assert 1 < len(search.asked) <= MAX_REQUESTS
+
+    def test_a_name_that_no_request_holds_is_left_out(self) -> None:
+        long = Part("x" * MAX_UNDER_CHARS, 1, under=f"/{'x' * MAX_UNDER_CHARS}")
+        search = Search(page("docs/README.md"))
+        found = front_pages(Contents(sources=(long, DOCS)), search)
+        assert paths(found) == ["docs/README.md"]
 
     def test_the_files_beside_the_folders_give_the_page_of_the_tree(self) -> None:
         search = Search(page("README.md"), page("f01/README.md"))
         found = front_pages(Contents(folders=folders(1), other=3), search)
         assert paths(found) == ["README.md", "f01/README.md"]
-        assert search.asked[0][0] == "/README.md"
+        assert [part for _match, part in found] == [THE_WHOLE, "`f01/`"]
 
     def test_a_tree_inside_a_source_names_its_own_page(self) -> None:
         search = Search(page("docs/spec/README.md"))
         held = Contents(other=3, root="/docs/spec")
-        assert paths(front_pages(held, search)) == ["docs/spec/README.md"]
+        assert front_pages(held, search) == [(page("docs/spec/README.md"), THE_WHOLE)]
 
     def test_a_server_with_no_source_gives_the_page_of_its_tree(self) -> None:
         search = Search(page("README.md"), page("a/README.md"))
@@ -287,24 +402,17 @@ class TestTheFrontPages:
         assert paths(found) == ["README.md"]
         assert len(search.asked) == 1
 
-    def test_the_requests_are_bounded(self) -> None:
-        many = tuple(Part(f"s{n}", 1, under=f"/s{n}") for n in range(40))
-        search = Search()
-        assert front_pages(Contents(sources=many), search) == []
-        assert len(search.asked) == MAX_REQUESTS
-
-    def test_a_first_request_of_a_part_comes_before_a_second_of_another(self) -> None:
-        many = tuple(Part(f"s{n}", 1, under=f"/s{n}") for n in range(40))
-        search = Search(*(page(f"s{n}/deep/README.md") for n in range(12)))
-        front_pages(Contents(sources=many), search)
-        first = [names for names in search.asked if len(names) > 1]
-        assert search.asked[: len(first)] == first
-        assert len(first) == 12
+    def test_the_session_says_how_a_path_shows(self) -> None:
+        """A tree of this machine finds a file by its whole path."""
+        search = Search(page("docs/README.md"))
+        held = Contents(
+            sources=(DOCS,), path_of=lambda path: f"/docs/{path.name.upper()}"
+        )
+        assert front_pages(held, search) == []
 
     def test_what_the_model_reads_is_bounded(self) -> None:
-        many = tuple(Part(f"s{n}", 1, under=f"/s{n}") for n in range(12))
         lines = [page(f"s{n}/README.md", line) for n in range(12) for line in (1, 5, 9)]
-        found = front_pages(Contents(sources=many), Search(*lines))
+        found = front_pages(Contents(sources=sources(12)), Search(*lines))
         assert len(found) == READ_CHUNKS
         assert len(set(paths(found))) == 12
 
@@ -312,14 +420,25 @@ class TestTheFrontPages:
         held = Contents(sources=(Part("a,b", 1, under="/a,b"), DOCS))
         search = Search(page("docs/README.md"))
         assert paths(front_pages(held, search)) == ["docs/README.md"]
-        assert search.parts == ["/docs"]
+        assert search.parts == [["/docs"]]
 
     def test_a_filter_of_the_person_names_the_places(self) -> None:
         """A page outside of what a person asked for is no part of the answer."""
         search = Search(page("docs/README.md"), page("docs/api/README.md"))
         held = Contents(folders=folders(1), under="docs/api/,^/f01", narrowed=True)
-        assert paths(front_pages(held, search)) == ["docs/api/README.md"]
-        assert search.parts[:2] == ["/docs/api", "/f01"]
+        found = front_pages(held, search)
+        assert [(m.chunk.path.as_posix(), part) for m, part in found] == [
+            ("docs/api/README.md", "`docs/api/`")
+        ]
+        assert search.parts == [["/docs/api", "/f01"]]
+
+    def test_a_filter_for_a_folder_of_names_reads_the_sources_in_it(self) -> None:
+        inside = Part("kit/tools", 1, under="/kit/tools")
+        search = Search(page("kit/tools/README.md"), page("docs/README.md"))
+        held = Contents(sources=(DOCS, inside), under="kit", narrowed=True)
+        found = front_pages(held, search)
+        assert [part for _match, part in found] == ["`kit/tools`"]
+        assert search.parts == [["/kit", "/kit/tools"]]
 
     def test_a_filter_that_names_the_root_narrows_nothing(self) -> None:
         search = Search(page("docs/README.md"))

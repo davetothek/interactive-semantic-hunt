@@ -14,9 +14,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   only of the first 100. So it finds a right place that stood further down.
 - A question about a whole tree, such as "What does this tree do?", now starts with a
   table of every part of the tree or the server. ish writes it from the index: each named
-  source or top folder, what it holds, and its chunks. A model then says what each part
-  is for, from the README of each one. Before, the answer described the one part that the
-  search found first.
+  source or top folder, what it holds, and its chunks. A model then says what a part is
+  for, only from the README at the top of that part. A part with no README keeps its row.
+  Before, the answer described the one part that the search found first.
 
 ### Fixed
 

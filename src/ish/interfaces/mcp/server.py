@@ -38,7 +38,11 @@ from ish.application.filters import Filters
 from ish.application.freshness import last_check, no_daemon
 from ish.application.grepable import listing, parse_grepable
 from ish.application.ports.channel import DaemonRecord, Unreachable
-from ish.application.ports.chunk_source import MAX_QUERY_CHARS
+from ish.application.ports.chunk_source import (
+    MAX_QUERY_CHARS,
+    MAX_SOURCES,
+    MAX_UNDER_CHARS,
+)
 from ish.application.ports.daemon import Absence, NoDaemon, TreeState
 from ish.application.ports.vector_store import StoreTooOld, StoreUnreadable
 from ish.application.preview import MAX_WHOLE_BYTES
@@ -98,7 +102,7 @@ MAX_SESSIONS = 16
 # shows a refusal as it is, so the text names no argument of a tool.
 BOUNDED_TEXTS = {
     "query": (MAX_QUERY_CHARS, "query or question", "Send a shorter one."),
-    "under": (4_000, "under: filter", "Name fewer directories."),
+    "under": (MAX_UNDER_CHARS, "under: filter", "Name fewer directories."),
 }
 
 SERVER_NAME = "ish"
@@ -2360,10 +2364,6 @@ def turns_of(value: Any) -> int | None:
     return value
 
 
-# The most chunks one call of the sources tool may return. Each chunk
-# travels with its text, up to the cap a parser sets, so the bound keeps
-# one reply to a few megabytes.
-MAX_SOURCES = 200
 SOURCES_COUNTED = "chunks, which ask_chunks or rerank_candidates sets"
 
 # The most results one search over HTTP may return. A result travels as

@@ -1876,6 +1876,7 @@ class Ish:
             read=read,
             prefetch=read.prefetch,
             lookup=self.cited_lines,
+            brief=brief,
             contents=lambda typed: self._contents(
                 typed, lang=lang, under=under, type=type, label=label
             ),
@@ -2593,6 +2594,7 @@ class Ish:
             root=root,
             under=filters.under,
             narrowed=bool(filters),
+            path_of=bootstrap.shown_by(self.files, self.path),
         )
 
     def _sources_listed(self, chunks: Sequence[Chunk]) -> list[dict[str, object]]:

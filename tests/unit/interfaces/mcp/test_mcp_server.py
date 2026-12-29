@@ -1202,6 +1202,10 @@ class TestAsk:
             assert ("It loads the config" in text) is covered
         table = reply["layout"][0]
         assert (table["kind"], table["own"]) == ("table", True)
+        # A model with no short answer leaves no empty block and no empty heading.
+        kinds = [block["kind"] for block in reply["layout"]]
+        assert kinds == (["table", "prose"] if covered else ["table"])
+        assert "Short answer" not in reply["markdown"]
         assert {"cells": ["`docs/`", "1"], "cites": ""} in table["rows"]
         assert row in json.loads(tools.ask({**call, "brief": True}))["answer"]
         for brief in (True, False):

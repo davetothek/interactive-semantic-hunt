@@ -60,6 +60,7 @@ from ish.application.progress import EMBED, READ, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.stop import Stop
 from ish.interfaces import chat_log
+from ish.interfaces.busy import FRAMES
 from ish.interfaces.copies import Opening
 from ish.interfaces.format import (
     CLOSEST_LEAD,
@@ -1017,11 +1018,20 @@ def turn_usage(
     return f"{usage}\n{missed}" if timing else f"{usage} · {missed}"
 
 
+# What a window shows before the step under way, below the table of ish. A
+# chat shows the steps before the first block with the same mark.
+_UNDER_WAY = f"\n{FRAMES[0]} "
+
+
 def stopped_text(blocks: str, said: str) -> str:
     """Return the reply that a window shows after a stop.
 
     *blocks* are the ones that the window showed, which stay above *said*.
+    A step below them ended with the stop, so leave it out.
     """
+    kept, under_way, step = blocks.rpartition(_UNDER_WAY)
+    # A step is the last line of what shows.
+    blocks = kept if under_way and "\n" not in step.rstrip() else blocks
     return "\n\n".join(filter(None, (blocks, said)))
 
 
@@ -1383,12 +1393,15 @@ class Conversation:
 
         def stepped(done: Any) -> None:
             stop.check()
-            # What the model does shows until a block takes its place.
+            # What the model does shows until a block of it takes its place. The
+            # table of ish comes first and at once, so the step goes below it.
             if not shown:
                 step(str(done))
+            elif stream.opening:
+                write(f"{''.join(shown)}{_UNDER_WAY}{plain_line(str(done))}\n")
 
         self._step = stepped
-        self._stream = StreamedAnswer(
+        stream = self._stream = StreamedAnswer(
             question,
             _no_link,
             write=written,

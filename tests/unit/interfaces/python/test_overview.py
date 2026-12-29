@@ -13,7 +13,13 @@ from ish.adapters import file_source
 from ish.application.answer import Answer
 from ish.application.chat import Chat
 from ish.application.filters import Filters
-from ish.application.ports.chunk_source import ChunkSourceError, ChunkText, Sources
+from ish.application.ports.chunk_source import (
+    MAX_SOURCES,
+    MAX_UNDER_CHARS,
+    ChunkSourceError,
+    ChunkText,
+    Sources,
+)
 from ish.application.ports.language_model import Passage, Reply
 from ish.domain.chunk import Chunk
 from ish.interfaces.python import api
@@ -135,6 +141,22 @@ class TestATreeWithNoSource:
             root / "docs/README.md",
         ]
         assert "The tools of the board." in model.texts[0][0]
+        assert [title.split(": ")[0] for title in model.titles[0]] == [
+            "doc, front page of the whole tree",
+            "doc, front page of `docs/`",
+        ]
+
+    def test_a_brief_answer_is_asked_for_as_one(
+        self, repository: Path, model: Model
+    ) -> None:
+        with Ish(repository, settings=in_memory()) as ish:
+            ish.ask(QUESTION, brief=True)
+            ish.ask(QUESTION)
+        assert ["in summary" in question for question in model.questions] == [
+            True,
+            True,
+        ]
+        assert model.questions[0] != model.questions[1]
 
     def test_a_filter_shows_the_parts_that_pass(
         self, repository: Path, model: Model
@@ -182,6 +204,7 @@ class TestATreeWithNoSource:
 TREES = {
     "ish-wiki": {"Home.md": "# Home\n\nThe pages of the team.\n"},
     "docs": {
+        # A page below the top describes a folder, and not the source.
         "spec/README.md": "# Specifications\n\nWhat the board does.\n",
         "spec/boot/boot.md": "# Boot\n\nIt starts.\n",
     },
@@ -251,7 +274,7 @@ class TestATreeBesideSources:
             str(entry["chunks"]) for entry in entries
         ]
 
-    def test_the_model_reads_the_page_of_every_source(
+    def test_the_model_reads_the_page_at_the_top_of_every_source(
         self, named: Named, model: Model
     ) -> None:
         with Ish(named.project, settings=named.settings) as ish:
@@ -259,9 +282,13 @@ class TestATreeBesideSources:
             read = [ish.files.name_of(chunk.path) for chunk in answer.sources]
         assert read == [
             "ish-wiki/Home.md",
-            "docs/spec/README.md",
             "firmware/README.md",
             "kit/tools/index.md",
+        ]
+        assert [title.split(": ")[0] for title in model.titles[0]] == [
+            "doc, front page of `ish-wiki`",
+            "doc, front page of `firmware`",
+            "doc, front page of `kit/tools`",
         ]
         assert "svn.example.invalid" not in model.questions[0]
 
@@ -294,6 +321,7 @@ class TestATreeBesideSources:
         with Ish(named.root("kit"), settings=named.settings) as ish:
             answer = ish.ask(QUESTION)
         assert rows(answer) == [("`kit/tools`", "Labels: hw", "1")]
+        assert [chunk.path.name for chunk in answer.sources] == ["index.md"]
 
     def test_a_session_that_reads_no_source_names_none(
         self, named: Named, model: Model
@@ -381,6 +409,8 @@ class Server:
         return json.dumps(self.about)
 
     def sources(self, query, limit, *, lang=(), under="", type=(), label=()):
+        assert len(under) <= MAX_UNDER_CHARS
+        assert limit <= MAX_SOURCES
         places = [part.strip("/") for part in under.split(",")]
         self.calls.append((query, places[0], tuple(type)))
         found = [
@@ -438,8 +468,9 @@ class TestAServer:
             "README.md",
             "ish-wiki/Home.md",
             "docs/README.md",
-            "firmware/src/README.md",
         ]
+        # One request for all of them, and none for the page below the top.
+        assert len(server.calls) == 1
         assert model.texts[0][1] == "Text of ish-wiki/Home.md."
 
     def test_where_a_source_is_reaches_no_model_and_no_reader(
@@ -562,8 +593,9 @@ class TestAServer:
         assert chat.ask("how does it start").answer.own is None
         turn = chat.ask(QUESTION)
         assert len(rows(turn.answer)) == 4
-        assert [reason.slot for reason in chat.why()] == ["front page"] * 4
+        assert [reason.slot for reason in chat.why()] == ["front page"] * 3
         full = chat.more()
+        assert model.titles[-1] == model.titles[-2]
         assert full.answer.own == turn.answer.own
         assert full.answer.sources == turn.answer.sources
         assert server.reads == [("about", {})]
