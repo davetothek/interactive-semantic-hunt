@@ -29,6 +29,7 @@ import {
   searchedElse,
   sourceLabel,
   type Turn,
+  readsLine,
   turnsHtml,
   updateAdvice,
 } from "../src/chat";
@@ -449,4 +450,25 @@ test("a kept chat read again is shown, and found by its id", () => {
   assert.equal(book.current, chat);
   assert.equal(book.find("abc"), chat);
   assert.equal(book.find("other"), undefined);
+});
+
+test("an empty chat says what it reads, and gives three questions to start with", () => {
+  const html = turnsHtml([], false, "An answer reads <tree> on this machine.");
+  assert.match(html, /^<div class="empty"><p class="reads">An answer reads &lt;tree&gt; on this machine\.<\/p>/);
+  const questions = [...html.matchAll(/<button type="button" class="example" data-action="example">([^<]+)<\/button>/g)];
+  assert.deepEqual(questions.map(([, text]) => text), [
+    "What does this tree do?", "Where does the program start?", "How do I run the tests?",
+  ]);
+  assert.match(html, /Type \/ for the commands\./);
+  // With no folder open, nothing says what the chat reads.
+  assert.ok(!turnsHtml([]).includes('class="reads"'));
+});
+
+test("the words of what a new chat reads follow the side", () => {
+  assert.equal(readsLine("app", "auto", true), "An answer reads app on this machine, and names its sources.");
+  assert.equal(readsLine("app", "auto", false), "An answer reads the tree of the server, and names its sources.");
+  assert.equal(readsLine("app", "remote", undefined), "An answer reads the tree of the server, and names its sources.");
+  assert.equal(
+    readsLine("app", "auto", undefined), "An answer reads app on this machine or the tree of the server, and names its sources.",
+  );
 });

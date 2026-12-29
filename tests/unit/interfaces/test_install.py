@@ -549,6 +549,26 @@ class TestNvim:
         assert not plugin.exists()
         assert not (package / "ish").exists()
 
+    def test_neovim_finds_the_health_check_in_the_package(self, home: Path) -> None:
+        """``:checkhealth ish`` looks for this path in each package."""
+        target = Nvim({}, home, "linux")
+        target.install()
+        package = home / ".local" / "share" / "nvim" / "site" / "pack" / "ish" / "start"
+        health = package / "ish" / "lua" / "ish" / "health.lua"
+        shipped = CLIENTS / "nvim" / "lua" / "ish" / "health.lua"
+        assert health.read_bytes() == shipped.read_bytes()
+        plugin = package / "ish" / "plugin" / "ish.lua"
+        assert target.uninstall()[-1] == f"Removed {health} and {plugin}"
+        assert not health.exists()
+
+    def test_uninstall_names_one_of_the_two_files_alone(self, home: Path) -> None:
+        target = Nvim({}, home, "linux")
+        target.install()
+        (_health, plugin) = (place for _source, place in target.pairs()[-2:])
+        for _source, place in target.pairs()[:-1]:
+            place.unlink()
+        assert target.uninstall() == [f"Removed {plugin}"]
+
     def test_the_state_names_the_package_folder(self, home: Path) -> None:
         """The files go to two folders, so the state names the one above both."""
         target = Nvim({}, home, "linux")

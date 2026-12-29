@@ -82,10 +82,25 @@ def to_search(query: str, shown: str | None, offered: Offered) -> str | None:
     return " ".join(before)
 
 
-def nothing_found(query: str, offered: Offered) -> Nothing:
-    """Return why a search of *query* found nothing, and what helps."""
-    words, filters = parse_query(query)
-    return _why(words, filters, Filters(), offered)
+def nothing_found(
+    query: str, offered: Offered, beside: Filters | None = None
+) -> Nothing:
+    """Return why a search of *query* found nothing, and what helps.
+
+    *beside* holds the filters that a front end sent apart from the query, such
+    as the type of a list of tests. A filter of the query wins over one of them,
+    as in the search. A person removes a filter only where the query shows it, so
+    for another the step is a new search.
+    """
+    words, typed = parse_query(query)
+    beside = beside or Filters()
+    why, wrong = _why(words, typed.or_else(beside), offered)
+    if wrong is None:
+        return Nothing(why, _way_out(typed, beside) if typed or beside else "")
+    key, name = wrong
+    if name in _values(typed)[key]:
+        return Nothing(why, _see_names(key))
+    return Nothing(why, f"Start a search without {key}:{name}.")
 
 
 def why_empty(query: str, configured: Filters, offered: Offered) -> Nothing:
@@ -96,36 +111,44 @@ def why_empty(query: str, configured: Filters, offered: Offered) -> Nothing:
     the query holds, so the step names no other one.
     """
     words, typed = parse_query(query)
-    if not words and not typed and not configured:
-        return Nothing(EMPTY_INDEX)
-    return _why(words, typed, configured, offered)
-
-
-def _why(words: str, typed: Filters, configured: Filters, offered: Offered) -> Nothing:
-    """Return why *words* find nothing under the filters *typed* and *configured*."""
     used = typed.or_else(configured)
-    own = _values(typed)
+    if not words and not used:
+        return Nothing(EMPTY_INDEX)
+    why, wrong = _why(words, used, offered)
+    if wrong is not None:
+        key, name = wrong
+        return Nothing(why, _see_names(key) if name in _values(typed)[key] else "")
+    if used == configured:
+        # The query holds no filter that changes what the search reads.
+        return Nothing(why)
+    # A filter of the settings stays, so the search still does not read all.
+    reads = "more" if configured else "all"
+    return Nothing(why, f"Remove {typed.words()} to search {reads}.")
+
+
+def _why(
+    words: str, used: Filters, offered: Offered
+) -> tuple[str, tuple[str, str] | None]:
+    """Return why *words* find nothing under *used*, and a name that is wrong.
+
+    The name comes with its key. It is None when each name is a known one.
+    """
     for key, given in _values(used).items():
         names = {name.casefold() for name in offered(f"{key}:")} if given else set()
         for value in given:
             if names and value.casefold() not in names:
-                return Nothing(
-                    f"No {_NAMED[key]} has the name {value}.",
-                    f"Press Tab after {key}: to see the names."
-                    if value in own[key]
-                    else "",
-                )
+                return f"No {_NAMED[key]} has the name {value}.", (key, value)
     if not used:
-        return Nothing(f"No results for {words}." if words else "No results.")
+        return f"No results for {words}." if words else "No results.", None
     narrowed = used.words()
-    said = f"No results for {words} with {narrowed}." if words else ""
-    said = said or f"Nothing passes {narrowed}."
-    if used == configured:
-        # The query holds no filter that changes what the search reads.
-        return Nothing(said)
-    # A filter of the settings stays, so the search still does not read all.
-    reads = "more" if configured else "all"
-    return Nothing(said, f"Remove {typed.words()} to search {reads}.")
+    if not words:
+        return f"Nothing passes {narrowed}.", None
+    return f"No results for {words} with {narrowed}.", None
+
+
+def _see_names(key: str) -> str:
+    """Return how to see the names that the filter *key* takes."""
+    return f"Press Tab after {key}: to see the names."
 
 
 def _values(filters: Filters) -> dict[str, list[str]]:
@@ -135,3 +158,20 @@ def _values(filters: Filters) -> dict[str, list[str]]:
         "type": list(filters.type),
         "label": [each for group in filters.label for each in group.split(",")],
     }
+
+
+def _way_out(typed: Filters, beside: Filters) -> str:
+    """Return how to search with none of the filters of *typed* and *beside*."""
+    hidden = Filters(
+        lang=() if typed.lang else beside.lang,
+        under="" if typed.under else beside.under,
+        type=() if typed.type else beside.type,
+        label=tuple(each for each in beside.label if each not in typed.label),
+    )
+    if not hidden:
+        # A filter that the query replaces is in use again once the word is gone.
+        rest = f"with {beside.words()}" if beside else "all"
+        return f"Remove {typed.words()} to search {rest}."
+    if not typed:
+        return f"Start a search without {hidden.words()}."
+    return f"Remove {typed.words()}, or start a search without {hidden.words()}."

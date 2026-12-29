@@ -11,11 +11,12 @@ import * as crypto from "node:crypto";
 import * as vscode from "vscode";
 
 import { asksAbout } from "./completion";
-import { Latest, Pause, type Searcher, type Sides, searchSides } from "./find";
+import { halfTyped, Latest, Pause, type Searcher, type SideResults, type Sides, searchSides, whyNothing } from "./find";
 import { copyResult, type Listed, type OpenHost, openSource, previewSource } from "./opening";
 import { copied } from "./keys";
 import type { RowAct } from "./parts";
 import { chatDraft, counted } from "./pick";
+import { forgotten, remembered } from "./recent";
 import {
   type Entry,
   facetsHtml,
@@ -24,18 +25,21 @@ import {
   noticesHtml,
   type Notice,
   orderOf,
+  recentHtml,
   searchPage,
   switchHtml,
 } from "./searchPage";
 import type { Completion } from "./server";
 import type { KeymapName } from "./keymap";
+import { THE_SERVER, THIS_MACHINE } from "./side";
 import type { Mode } from "./source";
 
 /**
  * What a search of a tree reads: the sides, or why there is none.
- * *missing* says that ish is not on this machine.
+ * *missing* says that ish is not on this machine, and *step* what helps
+ * after a refusal.
  */
-export type Reading = Sides & { refused?: string; unchosen?: boolean; missing?: boolean };
+export type Reading = Sides & { refused?: string; step?: string; unchosen?: boolean; missing?: boolean };
 
 /** What the view asks of the extension. */
 export interface SearchHost extends OpenHost {
@@ -59,8 +63,14 @@ export interface SearchHost extends OpenHost {
   reads(root: string): Promise<{ local: boolean; remote: boolean }>;
   /** Whether a server is set for *root*. */
   serverSet(root: string): Promise<boolean>;
+  /** Whether a stored index reaches *root* on this machine. Asking starts none. */
+  hasIndex(root: string): Promise<boolean>;
   /** Change the side, as the command of the side does. */
-  setSide(mode: Mode): PromiseLike<void>;
+  setSide(mode: Mode): PromiseLike<unknown>;
+  /** The last searches of this workspace, the newest first. */
+  recent(): readonly string[];
+  /** Keep *queries* as the last searches, on this machine alone. */
+  keepRecent(queries: readonly string[]): void;
   /** Take *query* to the Chat view as a question. */
   ask(query: string): void;
   /** Put *draft*, a question about a result, in the field of the Chat view. */
@@ -90,6 +100,16 @@ interface PageMessage {
   step?: number;
 }
 
+/** How a search runs. */
+interface RunOptions {
+  /** Ask the person nothing. */
+  quiet?: boolean;
+  /** The search follows the typing, so a filter word half typed keeps the list. */
+  typing?: boolean;
+  /** A build of the index ended, with the reason when it failed. */
+  built?: { failed: string | undefined };
+}
+
 export class SearchView implements vscode.WebviewViewProvider {
   static readonly id = "ish.search";
 
@@ -116,12 +136,21 @@ export class SearchView implements vscode.WebviewViewProvider {
   private version = 0;
   private took: number | undefined;
   private busy = false;
+  /** Whether the search that runs follows the typing. Enter makes it one that the person asked for. */
+  private following = false;
+  /** Whether the person moved the highlight since the last letter, so Enter means that row. */
+  private moved = false;
+  /** The tree whose index a button of the view builds. */
+  private building: string | undefined;
+  /** Whether the search after a build runs. */
+  private rebuilt = false;
   private refreshing: string | undefined;
   private reads = { local: false, remote: false };
   private serverSet = false;
   private readonly latest = new Latest();
   private readonly previews = new Latest();
   private readonly looks = new Latest();
+  private readonly switches = new Latest();
   /** A count of the searches that set the sides, which an older look must not replace. */
   private searches = 0;
   private readonly pause: Pause;
@@ -151,10 +180,35 @@ export class SearchView implements vscode.WebviewViewProvider {
 
   /** Show the step of a refresh of the index, or none. */
   setRefreshing(step: string | undefined): void {
-    if (step !== this.refreshing) {
-      this.refreshing = step;
-      this.post();
+    if (step === this.refreshing) {
+      return;
     }
+    this.refreshing = step;
+    if (step === undefined && !this.rebuilt && this.notices.some((notice) => notice.action === "build")) {
+      // The refresh can have built the index that the last search missed.
+      this.building = undefined;
+      this.forget();
+      void this.run(this.typed, { quiet: true });
+      return;
+    }
+    this.post();
+  }
+
+  /**
+   * Take the end of a refresh of *root*, with the reason when it *failed*.
+   * After a build that a button of the view asked for, search again. A
+   * build can end before its first step shows, so the steps cannot tell.
+   */
+  refreshEnded(root: string, failed: string | undefined): void {
+    if (root !== this.building) {
+      return;
+    }
+    this.building = undefined;
+    this.forget();
+    this.rebuilt = true;
+    void this.run(this.typed, { quiet: true, built: { failed } }).finally(() => {
+      this.rebuilt = false;
+    });
   }
 
   /** The folder that the view reads: that of its results, else of a new search. */
@@ -188,7 +242,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     }
     const looked = this.look();
     if (again) {
-      await this.run(this.typed, true);
+      await this.run(this.typed, { quiet: true });
     }
     await looked;
   }
@@ -202,7 +256,7 @@ export class SearchView implements vscode.WebviewViewProvider {
     const again = this.busy || this.pause.waiting;
     this.forget();
     if (again) {
-      void this.run(this.typed, true);
+      void this.run(this.typed, { quiet: true });
     } else {
       this.post();
     }
@@ -238,7 +292,8 @@ export class SearchView implements vscode.WebviewViewProvider {
         return;
       case "query":
         this.typed = message.text ?? "";
-        this.pause.then(() => void this.run(this.typed));
+        this.moved = false;
+        this.pause.then(() => void this.run(this.typed, { typing: true }));
         return;
       case "preview":
         this.preview(index, message.version);
@@ -264,17 +319,67 @@ export class SearchView implements vscode.WebviewViewProvider {
       case "install":
         this.host.install();
         return;
+      case "build":
+        this.building = this.folder();
+        this.refreshIndex();
+        return;
+      case "retry":
+        void this.run(this.typed);
+        return;
+      case "again":
+        this.typed = message.text ?? "";
+        void this.run(this.typed);
+        return;
+      case "forget":
+        this.host.keepRecent(forgotten(this.host.recent(), message.text ?? ""));
+        this.post();
+        return;
       case "facet":
-        this.facet = message.name ?? "";
+        // A second press on a facet shows every type again.
+        this.facet = message.name === this.facet ? "" : message.name ?? "";
         this.selected = orderOf(this.listing, this.facet)[0] ?? -1;
+        this.moved = false;
         this.version++;
         this.post();
         return;
       case "switch":
-        if (message.mode === "local" || message.mode === "remote") {
-          void this.host.setSide(message.mode);
-        }
+        void this.switchTo(message.mode);
         return;
+    }
+  }
+
+  /**
+   * Change the side to *mode*. With both sides set, the switch can show
+   * one side alone, because the tree has no other. Say so then, or the
+   * click on "Both" looks like one that did nothing.
+   */
+  private async switchTo(mode: string | undefined): Promise<void> {
+    if (mode !== "auto" && mode !== "local" && mode !== "remote") {
+      return;
+    }
+    const current = this.switches.next();
+    await this.host.setSide(mode);
+    const root = this.host.root(this.root);
+    if (mode !== "auto" || root === undefined) {
+      return;
+    }
+    // The setting is new, so the sides that the view holds can be of the old one.
+    const reads = await this.host.reads(root).catch(() => ({ local: false, remote: false }));
+    if (current() && reads.local !== reads.remote) {
+      const side = reads.local ? THIS_MACHINE : THE_SERVER;
+      this.toast(`Both is set, and only ${side} answers for this tree`);
+    }
+  }
+
+  private toast(text: string): void {
+    void this.view?.webview.postMessage({ type: "toast", text });
+  }
+
+  /** Keep the query of the results in view, because the person uses one of them. */
+  private remember(query = this.shown): void {
+    const kept = this.host.recent();
+    if (kept[0] !== query.trim()) {
+      this.host.keepRecent(remembered(kept, query));
     }
   }
 
@@ -288,10 +393,11 @@ export class SearchView implements vscode.WebviewViewProvider {
       return;
     }
     const result = this.at(index, version)?.result;
+    if (result !== undefined) {
+      this.remember();
+    }
     if (act === "copyPlace") {
-      copyResult(result, (place) => {
-        void this.view?.webview.postMessage({ type: "toast", text: copied(place) });
-      });
+      copyResult(result, (place) => this.toast(copied(place)));
     } else if (result !== undefined && asksAbout(this.shown)) {
       // The query is the question, and the place says what it is about.
       this.host.askAbout(chatDraft(result) + this.shown.trim());
@@ -338,13 +444,15 @@ export class SearchView implements vscode.WebviewViewProvider {
 
   /**
    * Search for *text*, and show what it finds unless a newer search
-   * started. A *quiet* search asks the person nothing.
+   * started. After a build that left no index, keep the pane, with the
+   * reason of the build.
    */
-  private async run(text: string, quiet = false): Promise<void> {
+  private async run(text: string, { quiet = false, typing = false, built }: RunOptions = {}): Promise<void> {
     this.pause.cancel();
     const current = this.latest.next();
     const query = text.trim();
     this.asked = text;
+    this.following = typing;
     this.unchosen = false;
     this.root = this.host.root(this.root);
     const root = this.root;
@@ -363,6 +471,10 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (reading.unchosen) {
       this.chosen = undefined;
       this.busy = false;
+      if (built !== undefined) {
+        this.fill(text, root, this.listing, afterBuild(this.notices, built.failed));
+        return;
+      }
       this.unchosen = true;
       this.fill(text, root, [], [{ text: UNCHOSEN, level: "warn" }]);
       return;
@@ -371,34 +483,49 @@ export class SearchView implements vscode.WebviewViewProvider {
       // Ask again at the next search: the person may set up a side since.
       this.chosen = undefined;
       this.busy = false;
-      this.fill(text, root, [], [{ text: reading.refused, level: "error", install: reading.missing }]);
+      const action = reading.missing ? "install" : undefined;
+      this.fill(text, root, [], [{ text: reading.refused, level: "error", step: reading.step, action }]);
       return;
     }
     this.reads = { local: reading.local !== undefined, remote: reading.remote !== undefined };
     this.searches++;
     const began = Date.now();
-    const sides = await searchSides(reading, query, root, this.host.limit());
+    // The space at the end tells the server that the last filter word is whole.
+    const sides = await searchSides(reading, text.trimStart(), root, this.host.limit());
     if (!current()) {
+      return;
+    }
+    if (this.following && halfTyped(sides)) {
+      this.busy = false;
+      this.post();
       return;
     }
     const listing = sides.flatMap((side) =>
       side.results.map((result) => ({ result, onServer: side.onServer })),
     );
-    const notices: Notice[] = [];
-    for (const side of sides) {
-      if (side.failed !== undefined) {
-        notices.push({ text: side.failed, level: "error" });
-      }
-      if (side.note !== undefined) {
-        notices.push({ text: side.note, level: "warn" });
-      }
-    }
-    if (listing.length === 0 && sides.every((side) => side.failed === undefined)) {
-      notices.push({ text: `No results for ${query}`, level: "info" });
-    }
+    const notices = noticesOf(sides);
+    notices.push(...whyNothing(sides, query).map((nothing): Notice => ({ ...nothing, level: "info" })));
     this.busy = false;
     this.took = Date.now() - began;
     this.fill(text, root, listing, notices);
+    if (sides.some((side) => !side.onServer && side.failed !== undefined)) {
+      void this.offerBuild(notices, root);
+    }
+  }
+
+  /**
+   * Offer to build the index in *notices*, those of a search that failed on
+   * this machine, when *root* has none. A server that hangs answers late
+   * or never, so the failure is in view before this asks.
+   */
+  private async offerBuild(notices: Notice[], root: string): Promise<void> {
+    // A server that cannot tell gives no reason to build an index.
+    const indexed = await this.host.hasIndex(root).catch(() => true);
+    if (indexed || this.notices !== notices) {
+      return;
+    }
+    this.notices = notices.map((each) => (each.action === "retry" ? { ...each, action: "build" } : each));
+    this.post();
   }
 
   /** Show *listing* and *notices* as the answer to *text*. */
@@ -414,6 +541,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       this.facet = "";
     }
     this.selected = orderOf(listing, this.facet)[0] ?? -1;
+    this.moved = false;
     this.version++;
     this.previews.drop();
     this.post();
@@ -423,11 +551,14 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (!this.ready) {
       return;
     }
-    const notices = [...this.notices];
+    let notices = [...this.notices];
     if (this.refreshing !== undefined) {
+      // The build runs already, so its button has nothing to do.
+      notices = notices.map((each) => (each.action === "build" ? { ...each, action: undefined } : each));
       notices.unshift({ text: `Refreshing the index: ${this.refreshing}`, level: "info" });
     }
-    if (notices.length === 0 && this.shown.trim() === "" && !this.busy) {
+    const start = this.notices.length === 0 && this.shown.trim() === "" && !this.busy;
+    if (start && notices.length === 0) {
       notices.push({ text: PROMPT, level: "info" });
     }
     const time = this.busy
@@ -442,6 +573,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       switch: switchHtml(this.reads, this.serverSet),
       facets: facetsHtml(this.listing, this.facet, time),
       notices: noticesHtml(notices),
+      recent: start ? recentHtml(this.host.recent()) : "",
       list: listHtml(this.listing, this.facet, this.selected, {
         version: this.version,
         asks: asksAbout(this.shown),
@@ -464,6 +596,8 @@ export class SearchView implements vscode.WebviewViewProvider {
       return;
     }
     this.selected = index;
+    this.moved = true;
+    this.remember();
     if (!this.host.preview()) {
       return;
     }
@@ -475,20 +609,29 @@ export class SearchView implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Open a result. A text that no search has read yet starts its search
-   * at once, so Enter never opens a result of an older query.
+   * Open a result. Enter sends the *text* of the field, and searches it
+   * when the list is of an older query: no search read it yet, or its
+   * search kept the list for a filter word half typed. After the person
+   * moved the highlight in that list, Enter opens the row. A call with no
+   * text names its row.
    */
   private open(index: number, version: number | undefined, beside: boolean, text?: string): void {
-    if (text !== undefined && (text !== this.asked || this.unchosen)) {
+    if (text !== undefined && !this.moved && (text !== this.shown || text !== this.asked || this.unchosen)) {
+      if (this.busy && text === this.asked) {
+        // The search of this text runs. Show its answer, whatever the last word is.
+        this.following = false;
+        return;
+      }
       this.typed = text;
       void this.run(text);
       return;
     }
     const entry = this.at(index, version);
-    if (entry === undefined || this.listed === undefined || (text !== undefined && text !== this.shown)) {
+    if (entry === undefined || this.listed === undefined) {
       return;
     }
     this.selected = index;
+    this.remember();
     this.previews.drop();
     void openSource(
       this.listedOf(this.listed, entry),
@@ -505,6 +648,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       );
       return;
     }
+    this.remember(query);
     this.host.ask(query);
   }
 
@@ -527,6 +671,31 @@ export class SearchView implements vscode.WebviewViewProvider {
     }
     void this.view?.webview.postMessage({ type: "completed", text, completion });
   }
+}
+
+/** The failures and the notes of *sides*. The last failure has the button that searches again. */
+function noticesOf(sides: readonly SideResults[]): Notice[] {
+  const notices: Notice[] = [];
+  for (const { failed, note } of sides) {
+    if (failed !== undefined) {
+      notices.push({ text: failed, level: "error" });
+    }
+    if (note !== undefined) {
+      notices.push({ text: note, level: "warn" });
+    }
+  }
+  const last = notices.filter((notice) => notice.level === "error").at(-1);
+  if (last !== undefined) {
+    last.action = "retry";
+  }
+  return notices;
+}
+
+/** *notices* after a build that left no index. The reason it *failed* takes the place of the one before. */
+function afterBuild(notices: readonly Notice[], failed: string | undefined): Notice[] {
+  return notices.map((each) =>
+    each.action === "build" && failed !== undefined ? { ...each, text: failed } : each,
+  );
 }
 
 /** Scroll the editor in view, the preview, half its height, as `J` and `K` ask. */

@@ -15,6 +15,11 @@ export const THIS_MACHINE = "this machine";
 export const THE_SERVER = "the server";
 export const BOTH_SIDES = "this machine and the server";
 
+/** *words* with a capital first letter, for the start of a sentence or a label. */
+export function sentence(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** What a menu of the side offers: a choice, its words, and what it does. */
 export interface SideChoice {
   mode: Mode;

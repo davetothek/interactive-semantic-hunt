@@ -7,7 +7,8 @@
 
 import { isFilterWord } from "./completion";
 import { type Result, resultsOf } from "./results";
-import type { Completion, Found } from "./server";
+import type { Completion, Found, Nothing } from "./server";
+import { sentence, THE_SERVER, THIS_MACHINE } from "./side";
 
 /** What a search asks of a server, as much as this module reads. */
 export interface Searcher {
@@ -29,6 +30,10 @@ export interface SideResults {
   note?: string;
   /** Why the side gave no result: the text of the server, or of the failure. */
   failed?: string;
+  /** Why the side found nothing. An older server gives no reason. */
+  nothing?: Nothing;
+  /** Whether the query ends in a filter word half typed, as the server knows it. */
+  typing?: boolean;
 }
 
 async function ask(
@@ -40,7 +45,8 @@ async function ask(
 ): Promise<SideResults> {
   try {
     const found = await from.search(query, root, limit);
-    return { onServer, results: resultsOf(found), note: found.note };
+    const { note, nothing, typing } = found;
+    return { onServer, results: resultsOf(found), note, nothing, typing };
   } catch (error) {
     return { onServer, results: [], failed: error instanceof Error ? error.message : String(error) };
   }
@@ -65,6 +71,44 @@ export function searchSides(
     asked.push(ask(sides.remote, true, query, root, limit));
   }
   return Promise.all(asked);
+}
+
+/**
+ * Whether a list that follows the typing keeps what it shows: the query
+ * ends in a filter word half typed, so this answer is for no whole word.
+ * A failure, and a result of a side that knows no such word, still show.
+ */
+export function halfTyped(sides: readonly SideResults[]): boolean {
+  return (
+    sides.some((side) => side.typing) &&
+    sides.every((side) => side.failed === undefined && (side.typing || side.results.length === 0))
+  );
+}
+
+/**
+ * Why *sides* found nothing for *query*, in the words of the server. Two
+ * reasons name their sides. A server of an older ish gives no reason, so
+ * the text is then one of this client. A list that holds a result or a
+ * failure needs no reason.
+ */
+export function whyNothing(sides: readonly SideResults[], query: string): Nothing[] {
+  if (sides.some((side) => side.failed !== undefined || side.results.length > 0)) {
+    return [];
+  }
+  const said = new Map<string, { onServer: boolean; nothing: Nothing }>();
+  for (const { onServer, nothing } of sides) {
+    if (nothing !== undefined && !said.has(nothing.text)) {
+      said.set(nothing.text, { onServer, nothing });
+    }
+  }
+  if (said.size === 0) {
+    return [{ text: `No results for ${query}.`, step: "" }];
+  }
+  return [...said.values()].map(({ onServer, nothing }) =>
+    said.size === 1
+      ? nothing
+      : { ...nothing, text: `${sentence(onServer ? THE_SERVER : THIS_MACHINE)}: ${nothing.text}` },
+  );
 }
 
 /**

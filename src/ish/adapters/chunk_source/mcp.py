@@ -44,6 +44,9 @@ UNKNOWN_TOOL = "Unknown tool:"
 # first, so its refusal names the release of the server.
 NEWER_TOOLS = {"read_file": "file"}
 
+# The parts of ``nothing`` of ``search_code``: why it is empty, and what helps.
+NOTHING = ("text", "step")
+
 # The fields of a result in the ``entries`` of ``search_code``, each with
 # the type a client reads.
 ENTRY_FIELDS: dict[str, type | tuple[type, ...]] = {
@@ -111,9 +114,9 @@ class McpChunkSource:
         arguments |= _narrowing(lang, under, type, label)
         self._check("search_code", arguments)
         text, meta = self._client.answer("search_code", arguments)
-        nothing = f"{NO_RESULTS} {query.strip()!r} under "
-        if text.startswith(nothing):
-            return Found("")
+        typing = meta.get("typing") is True
+        if text.startswith(f"{NO_RESULTS} {query.strip()!r} under "):
+            return Found("", nothing=_nothing(meta.get("nothing")), typing=typing)
         results = meta.get("results")
         if not isinstance(results, list) or not all(
             isinstance(result, str) for result in results
@@ -125,6 +128,7 @@ class McpChunkSource:
             tuple(results),
             _entries(meta.get("entries"), len(results)),
             note if isinstance(note, str) and note else None,
+            typing=typing,
         )
 
     def read(self, tool: str, arguments: Mapping[str, Any]) -> str:
@@ -261,6 +265,19 @@ class McpChunkSource:
         self._types[chunk] = str(entry["type"])
         self._credits[chunk.path] = credit_in(entry)
         return chunk
+
+
+def _nothing(sent: Any) -> Mapping[str, str] | None:
+    """Return why a search found nothing, as a server *sent* it, or None.
+
+    Keep the two texts that a front end shows. A reason with no text is none.
+    """
+    if not isinstance(sent, dict):
+        return None
+    text, step = (
+        part if isinstance(part, str) else "" for part in map(sent.get, NOTHING)
+    )
+    return {"text": text, "step": step} if text else None
 
 
 def _entries(sent: Any, count: int) -> tuple[Mapping[str, Any], ...] | None:

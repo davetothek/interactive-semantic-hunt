@@ -96,6 +96,45 @@ class TestSearch:
         found = _source(served).search("exposure", 5, "plain", lang=["python"])
         assert found == Found("")
 
+    def test_the_reason_of_an_empty_list_travels(self, served: Running) -> None:
+        found = _source(served).search("exposure type:c", 5, "plain")
+        assert found.text == ""
+        assert found.nothing == {
+            "text": "No type has the name c.",
+            "step": "Press Tab after type: to see the names.",
+        }
+        assert found.typing
+
+    @pytest.mark.parametrize(
+        "nothing",
+        [None, "x", {}, {"text": ""}, {"text": 3, "step": "a"}, {"step": "a"}],
+        ids=["none", "text", "empty", "blank", "type", "step"],
+    )
+    def test_a_reason_in_another_shape_is_dropped(self, nothing) -> None:
+        """An older server sends none, and each client then has a text of its own."""
+        reply = Reply("No results for 'x' under /srv.", {"nothing": nothing})
+        running = _serving("search_code", lambda arguments: reply)
+        try:
+            found = _source(running).search("x", 5, "plain")
+        finally:
+            running.close()
+        assert (found.text, found.nothing, found.typing) == ("", None, False)
+
+    def test_a_reason_keeps_its_two_texts_alone(self) -> None:
+        sent = {"text": "None.", "step": 3, "path": "/srv/secret"}
+        reply = Reply("No results for 'x' under /srv.", {"nothing": sent})
+        running = _serving("search_code", lambda arguments: reply)
+        try:
+            found = _source(running).search("x", 5, "plain")
+        finally:
+            running.close()
+        assert found.nothing == {"text": "None.", "step": ""}
+
+    def test_a_half_typed_word_travels_beside_the_results(self) -> None:
+        line = "a.md:1-2  section  A"
+        assert self._found({"results": [line], "typing": True}).typing
+        assert not self._found({"results": [line], "typing": "yes"}).typing
+
     def test_a_result_that_quotes_the_marker_is_kept(self) -> None:
         line = "notes.md:1-2  section  No results for 'x' under review"
         running = _serving("search_code", lambda arguments: line)

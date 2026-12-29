@@ -10,7 +10,7 @@
 
 import { sideName } from "./pick";
 import type { IndexState } from "./server";
-import { silentView, statusView, stoppedView, type StatusView, waitingView } from "./status";
+import { silentView, STOPPED, statusView, stoppedView, type StatusView, waitingView } from "./status";
 
 /** How often to ask what the index is doing, while it is doing it. */
 export const WATCH_MS = 700;
@@ -40,6 +40,11 @@ export interface StatusHost {
   server(root: string): StatusServer | undefined;
   /** Show *view*, or hide the item for undefined. */
   draw(view: StatusView | undefined): void;
+  /**
+   * Told once that a refresh of *root* ended, with the reason when it
+   * *failed*. A refresh that a restart stops has no end.
+   */
+  ended(root: string, failed: string | undefined): void;
   /** Run *run* after *ms*, and return a handle for `cancel`. */
   later(run: () => void, ms: number): unknown;
   cancel(handle: unknown): void;
@@ -96,9 +101,9 @@ export class StatusPoller {
           this.watch(server, root);
         }
       },
-      () => {
+      (error) => {
         if (mine === this.generation) {
-          this.end(root, { silent: true }, true);
+          this.end(root, { silent: true }, reason(error));
         }
       },
     );
@@ -189,7 +194,7 @@ export class StatusPoller {
         return;
       }
       if (waited >= WATCH_LIMIT_MS) {
-        this.end(root, last?.refreshing === undefined ? { state: last } : { waiting: last.refreshing }, false);
+        this.end(root, last?.refreshing === undefined ? { state: last } : { waiting: last.refreshing });
         return;
       }
       waited += WATCH_MS;
@@ -200,15 +205,15 @@ export class StatusPoller {
       }
       // A server that stopped, or that a restart replaced, gets no call.
       if (this.host.server(root) !== server) {
-        this.end(root, { stopped: true }, true);
+        this.end(root, { stopped: true }, STOPPED);
         return;
       }
       let state: IndexState;
       try {
         state = await server.status(root);
-      } catch {
+      } catch (error) {
         if (mine === this.generation) {
-          this.end(root, { silent: true }, true);
+          this.end(root, { silent: true }, reason(error));
         }
         return;
       }
@@ -216,7 +221,7 @@ export class StatusPoller {
         return;
       }
       if (state.refreshing === undefined) {
-        this.end(root, { state }, false);
+        this.end(root, { state });
         return;
       }
       last = state;
@@ -226,10 +231,17 @@ export class StatusPoller {
     void tick();
   }
 
-  /** Stop following a refresh, and draw what it left. */
-  private end(root: string, shown: Shown, failed: boolean): void {
+  /**
+   * Stop following a refresh, and draw what it left. *failed* is the reason
+   * of a server that gave no answer, which slows the pace. A refresh that
+   * still runs has no end yet, and the slow pace finds it again.
+   */
+  private end(root: string, shown: Shown, failed?: string): void {
     this.watching = false;
-    this.failures = failed ? this.failures + 1 : 0;
+    this.failures = failed === undefined ? 0 : this.failures + 1;
+    if (!("waiting" in shown)) {
+      this.host.ended(root, failed ?? ("state" in shown ? shown.state?.problem : undefined));
+    }
     this.show(root, shown);
   }
 
@@ -257,4 +269,8 @@ export class StatusPoller {
       this.host.draw(statusView(side.local ? shown.state : undefined, name));
     }
   }
+}
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

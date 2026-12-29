@@ -50,14 +50,16 @@ The editor beside it is the preview.
 
 From top to bottom, the view shows:
 
-- When a server is set, a switch between `This machine` and `The
-  server`. It writes `ish.source`, so the chat, the picker, and the
-  status bar follow. The pressed part names each side that a search
-  reads, so `auto` can press both.
+- When a server is set, a switch between `This machine`, `The server`,
+  and `Both`. It writes `ish.source`, so the chat, the picker, and the
+  status bar follow. `Both` writes `auto`. The pressed part names the side
+  that a search reads. With `auto` and a tree that has one side alone, that
+  side is pressed, and a click on `Both` says so.
 - The query field. It takes the filter words that every ish interface
   takes.
 - A facet for each type of the results, with its count, and the time of
-  the search. A click on a facet shows that type alone. A server of an
+  the search. A click on a facet shows that type alone, and a second click
+  shows every type again. A server of an
   older ish sends no types, so the view shows no facet for it.
 - The results, in groups by file. A row shows the tag of its kind, the
   name, the lines or the place, and a bar of the score.
@@ -65,6 +67,26 @@ From top to bottom, the view shows:
 
 The accent is orange for this machine and teal for the server. Every
 other color comes from your theme.
+
+An empty query shows the last searches of this workspace, at most 8, the
+newest first. The view keeps a search when you preview, open, copy, or ask
+about one of its results, or ask the query. A click on a search runs it
+again, and its cross removes it. The searches stay in the state of the
+workspace on this machine.
+
+An empty list says why it is empty, and what helps: a filter that nothing
+passes, or a name that no language, type, or label has. The results stay
+while a filter word is half typed. `Enter` searches with the word as it is.
+After you move the highlight in those results, `Enter` opens the row, and so
+does a double click.
+A server of an older ish gives no reason, so the view then says that the
+query has no results.
+
+A tree with no index shows `Build the index`, which does what `Refresh the
+index` does. The view searches again when the build ends. A build that failed
+shows its reason. A search that failed shows its reason and `Try again`. When
+no server answers, the view has no such button, because ish asks for a server
+once. Run `ish: Restart the server`, then search again.
 
 The `Refresh the index` button of the view refreshes the folder of the
 view, not of the file in the editor. A change of the side, a refresh, or
@@ -341,6 +363,10 @@ keys, and press Tab or Enter:
 The view asks ish for the commands of a chat once for each server, and
 lists those of them that it runs, in the words of `ish chat`. An ish of
 0.21.0 or older gives no list, and the view lists the commands above.
+
+An empty chat says what an answer reads: the folder on this machine, or the
+tree of the server. It offers three questions that fit any tree. A click puts
+one in the field, for you to change or send.
 
 The filters and the side show as chips above the text box. A click on
 the cross of a filter clears it, and a click on the side chooses where

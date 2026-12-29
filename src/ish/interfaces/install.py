@@ -45,6 +45,9 @@ NVIM_MODULES = (
 # the command ``:Ish``, so a person calls no setup function.
 NVIM_PLUGIN = "ish.lua"
 
+# The check behind ``:checkhealth ish``. Neovim finds it by this place.
+NVIM_HEALTH = Path("lua") / "ish" / "health.lua"
+
 CLIENT_GUIDE = "https://davetothek.github.io/interactive-semantic-hunt/clients/"
 
 # The MCP server of the Claude Code plugin. It reads this tree and the
@@ -338,8 +341,16 @@ class Nvim(Files):
             (CLIENTS / "nvim" / name, package / "lua" / "utils" / name)
             for name in NVIM_MODULES
         ]
-        plugin = Path("plugin") / NVIM_PLUGIN
-        return [*pairs, (CLIENTS / "nvim" / plugin, package / plugin)]
+        by_place = (NVIM_HEALTH, Path("plugin") / NVIM_PLUGIN)
+        return pairs + [(CLIENTS / "nvim" / name, package / name) for name in by_place]
+
+    def uninstall(self) -> list[str]:
+        """Remove the package. One line names the two files found by their place."""
+        lines = super().uninstall()
+        by_place = [str(place) for _source, place in self.pairs()[len(NVIM_MODULES) :]]
+        if not all(f"Removed {place}" in lines for place in by_place):
+            return lines
+        return [*lines[: -len(by_place)], f"Removed {' and '.join(by_place)}"]
 
     def hints(self) -> list[str]:
         lines = [

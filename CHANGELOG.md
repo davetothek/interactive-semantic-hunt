@@ -10,8 +10,19 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The reply of `search_code` tells an editor client why a search found nothing and what
+  helps, as `nothing` of `_meta`. `typing` says that a filter word is half typed. The
+  text for an agent is the same.
+- In Neovim, an empty list of results says why it is empty and what helps, such as
+  `No type has the name cod.` The rows stay while a filter word is half typed, and an
+  empty prompt says what a query can hold.
 - In Neovim, `ctrl+c` in the window of an answer stops an answer that you wait for. `q`
   closes the window.
+- `:checkhealth ish` in Neovim checks the version of Neovim, `ish` and `ish-mcp` on
+  PATH, fzf-lua, and fzf. `ish install nvim` installs it.
+- `ish-mcp --version` shows the version and exits.
+- In Neovim, a second `:Ish ask` in a tab uses the window of the answer again. The
+  earlier answer stays a buffer, and `ctrl+^` shows it.
 - In Neovim, `F1` in the list of results shows the keys of ish in a window. `F1`, `q`,
   and `Esc` close it and give the list back.
 - In Neovim, `:Ish resume` opens the last list again, with its query. Map

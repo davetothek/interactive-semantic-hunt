@@ -9,6 +9,17 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Added
 
+- An empty list of the Search view and of the picker says why it is empty and what
+  helps, such as `No type has the name x.` It needs a newer ish. An older one gives
+  the text `No results for QUERY.`
+- An empty query in the Search view shows the last 8 searches of the workspace whose
+  results you used. A click runs one again, and its cross removes it.
+- An empty chat says what an answer reads, and offers three questions. A click puts one
+  in the field and sends nothing.
+- The switch of the Search view has a part `Both`, which searches this machine and the
+  server.
+- A tree with no index shows `Build the index` in the Search view, and a search that
+  failed shows `Try again`. A build that fails shows its reason.
 - Each entry of the key bar of the Search view and the Chat view is a button that does
   what its key does. The Chat view shows `stop` in the bar while an answer runs, with
   its key only while the field is empty.
@@ -23,6 +34,10 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Changed
 
+- The Search view and the picker keep their results while a filter word is half typed.
+- When no server answers a search, the Search view says how to ask again.
+- A click on a type above the results gives the focus back to the query field. A click
+  on the pressed type shows every type again.
 - `F1` shows the keys in groups, in a card over the view. `F1`, `Esc`, a click outside
   the card, and the `keys` button close it. The two views have the same card.
 - The key bars have the order and the labels of the picker and the chat of the

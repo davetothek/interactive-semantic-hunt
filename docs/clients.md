@@ -21,6 +21,10 @@ start. It defines the command `:Ish` and the `<Plug>` mappings, so you call
 no setup function. With a plugin manager that does not use that package,
 call `require('utils.ish').setup()` once.
 
+`:checkhealth ish` checks what the client needs: the version of Neovim, `ish`
+and `ish-mcp` on PATH with their versions, fzf-lua, and fzf. It starts no
+daemon and no index run. `ish doctor` in a shell checks the rest.
+
 `:Ish` takes a subcommand, as `:Telescope` does. With no word it opens the
 list with an empty query.
 
@@ -114,8 +118,11 @@ that a line break split, and it tries each `:line:column:` cut of a name
 against the disk, from the right. A result that is a PDF, Word, PowerPoint,
 or Excel file opens in the system opener, not in a buffer. A `lang:`,
 `type:`, or `under:` word typed into the query narrows the list. A search
-with no result shows one row that says so, and a search that failed shows
-why.
+with no result says why in one row, and what helps in the next one. The
+text comes from the server. With an older server, the client says only that
+nothing matches. A search that failed shows why. While a filter word is half
+typed, such as `type:co`, the list keeps its rows. An empty prompt shows one
+quiet row that says what a query can hold. No key acts on such a row.
 
 | key | what it does |
 |---|---|
@@ -319,6 +326,12 @@ While the answer waits, `ctrl+c` in its window stops it, and the window says
 the question. A closed answer stops its command, and so does the end of
 Neovim, so no model works on an answer that nobody reads.
 
+A second question in the same tab uses the window of the answer again. The
+earlier answer stays a buffer, and `ctrl+^` shows it. Its command runs on, and
+the answer arrives in that buffer. `q` closes the window and wipes the answer
+that it shows, and the earlier answers stay in `:ls!`. `split` opens the first
+answer of a tab, and also the next one when an answer is alone in its tab.
+
 In the answer, `gf` opens the source the cursor points at in the window
 the question came from, so the answer stays in view. The module sets these
 keys on the buffer of the answer, where no global mapping of the same key
@@ -487,6 +500,14 @@ the queries of the turn, `text`, the reply as Markdown with `[n]`
 markers, and `cited`, the source of each marker. Pass the id with the next question, and the
 server reads it in the light of the turns before it. With `more`, the
 reply is the full answer of the last question of a brief chat.
+
+`search_code` also has `_meta`, for an editor client that searches while a
+person types. With no result, `nothing` holds the reason as `text` and what
+helps as `step`, which is empty when nothing does. The reason names the filters
+of the query and those that the call sent apart. `typing` is true while the
+query ends in a filter word half typed, such as `type:c`. A client then keeps
+the list it shows. A space after the word says that the word is whole. An
+older server sends neither.
 
 `command` takes a command of a chat in place of a question, as
 [Steer a question](usage.md#steer-a-question) gives them:

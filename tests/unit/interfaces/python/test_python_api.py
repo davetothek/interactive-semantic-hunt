@@ -454,6 +454,12 @@ class TestCompleting:
         assert {"code", "doc"} < set(ish.values("type:"))
         assert ish.values("typo:") == []
 
+    def test_every_value_of_a_filter_is_named(self, project: Path) -> None:
+        """A single value is one too, and ``candidates()`` leaves it out."""
+        ish = _ish(project)
+        assert ish.values("type:") == ["code", "config", "doc", "test"]
+        assert ish.values("walrus") == []
+
 
 class TestReadingWhatIsStored:
     """Verify a stored read never brings the index up to date.

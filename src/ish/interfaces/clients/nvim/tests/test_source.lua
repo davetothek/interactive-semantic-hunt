@@ -3481,7 +3481,7 @@ local function rows_with(...)
   ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
   return rows
 end
-check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus\tnote', 'END' })
+check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus.\tnote', 'END' })
 check('a note wins over the word of no result', rows_with({}, 'a reason'), { 'a reason\tnote', 'END' })
 check('a search with a result has no such row', #rows_with({ 'w.py:1:1:[0.50] function walrus' }), 2)
 check('several rows can be marked', { options.fzf_opts['--multi'], options.keymap.fzf['shift-tab'] }, { true, 'toggle+down' })
@@ -3503,9 +3503,125 @@ server.ensure = function() return false end
 vim.system = function(_, _, done) done({ code = 0, stdout = '', stderr = '' }); return {} end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
 vim.wait(500, function() return rows[#rows] == 'END' end, 5)
-check('a run of ish with no result says so too', rows, { 'No results for red walrus\tnote', 'END' })
+check('a run of ish with no result says so too', rows, { 'No results for red walrus.\tnote', 'END' })
 server.search, server.ensure, server.local_server.exists = kept.search, kept.ensure, kept.exists
 vim.system, vim.fn.executable = kept.system, kept.executable
+package.loaded['fzf-lua'].fzf_live = kept.fzf
+vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
+-- Why a list is empty, and what it shows before the first word.
+;(function()
+local kept = { search = server.search, there = server.remote.search, ensure = server.ensure, fzf = package.loaded['fzf-lua'].fzf_live }
+local HERE, BOTH = { use_local = true, use_remote = false }, { use_local = true, use_remote = true }
+local REASON = { text = 'No type has the name cod.', step = 'Press Tab after type: to see the names.' }
+server.ensure = function() return true end
+vim.notify = function() end
+
+-- The reason of the reply of search_code, as the client hands it on.
+local function why_of(meta)
+  local made, reply, restore = fake_server()
+  local got = 'not called'
+  made.search('walrus', { cwd = '/tree' }, function(_, _, _, _, why) got = why end)
+  reply({ content = { { type = 'text', text = 'No results.' } }, _meta = meta })
+  restore()
+  return got
+end
+check('the reason and the half typed word come from _meta', why_of({ results = {}, nothing = REASON, typing = true }),
+  { nothing = REASON, typing = true })
+check('a reason with no step keeps an empty step', why_of({ results = {}, nothing = { text = 'No results.' } }),
+  { nothing = { text = 'No results.', step = '' }, typing = false })
+check('an older server gives no reason', why_of({ results = {} }), { typing = false })
+check('a reason that is no text is none', why_of({ results = {}, nothing = { text = 7 }, typing = 'yes' }), { typing = false })
+
+-- Open a list where each query in *here* and *there* has its reply, and
+-- return a function that types a query and gives the rows of the list.
+local options
+local function list_of(choice, here, there)
+  local live
+  package.loaded['fzf-lua'].fzf_live = function(fn, o) live, options = fn, o end
+  local function answers(replies)
+    return function(text, _, cb) cb(unpack(replies[text] or { {} }, 1, 5)) end
+  end
+  server.search, server.remote.search = answers(here), answers(there or {})
+  ish._pick(server, choice, { cwd = '/tree' })
+  return function(text)
+    local rows = {}
+    local content = live(text)
+    if content then
+      content(function(line) table.insert(rows, line) end, function() table.insert(rows, 'END') end)
+    end
+    return rows
+  end
+end
+local function because(text, step, typing)
+  return { {}, nil, {}, {}, { nothing = { text = text, step = step or '' }, typing = typing or false } }
+end
+local FOUND = { { 'w.py:3:1:[0.50] function walrus' } }
+
+local empty = list_of(HERE, { ['x type:cod '] = because(REASON.text, REASON.step), y = because('No results for y.') })
+local rows = empty('x type:cod ')
+check('an empty list says why, and what helps', rows, { REASON.text .. '\tnote', REASON.step .. '\tnote', 'END' })
+check('a reason with no step is one row', empty('y'), { 'No results for y.\tnote', 'END' })
+vim.fn.setreg('"', 'mine')
+local buffers = #vim.api.nvim_list_bufs()
+for _, key in ipairs({ 'enter', 'ctrl-s', 'ctrl-v', 'ctrl-t', 'alt-q', 'alt-Q', 'ctrl-y' }) do
+  options.actions[key].fn({ rows[1], rows[2] }, {})
+end
+check('no key acts on a reason or a step', { #vim.api.nvim_list_bufs(), vim.fn.getreg('"') }, { buffers, 'mine' })
+
+local same, other = because('No results for x.'), because('No label has the name hal.', 'Press Tab after label: to see the names.')
+check('one reason of two sides is one row', list_of(BOTH, { x = same }, { x = same })('x'), { 'No results for x.\tnote', 'END' })
+check('two reasons name their sides', list_of(BOTH, { x = same }, { x = other })('x'), {
+  'This machine: No results for x.\tnote',
+  'Server: No label has the name hal.\tnote', 'Press Tab after label: to see the names.\tnote', 'END',
+})
+check('a side that failed says so, and the other one names itself',
+  list_of(BOTH, { x = same }, { x = { {}, 'the server stopped' } })('x'),
+  { 'This machine: No results for x.\tnote', 'the server stopped\tnote', 'END' })
+check('a result of one side needs no reason', #list_of(BOTH, { x = FOUND }, { x = other })('x'), 2)
+
+-- A filter word half typed finds nothing yet, so the rows stay.
+local typing = list_of(HERE, { walrus = FOUND, ['walrus type:'] = because('No results.', '', true),
+  ['walrus type:cod'] = { FOUND[1], nil, {}, {}, { typing = true } }, ['walrus type:x'] = because('No type has the name x.') })
+local found = typing('walrus')
+check('a half typed filter word keeps the rows', { #found, typing('walrus type:'), typing('walrus type:cod') }, { 2, found, found })
+options.actions['ctrl-y'].fn({ typing('walrus type:')[1] }, {})
+check('a row that stays still has its place', vim.fn.getreg('"'), 'w.py:3')
+check('a whole word that no filter has says so', typing('walrus type:x'), { 'No type has the name x.\tnote', 'END' })
+local first = list_of(HERE, { ['type:'] = because('No results.', '', true) })
+check('a list with no rows yet says why', first('type:'), { 'No results.\tnote', 'END' })
+local mixed = list_of(BOTH, { walrus = FOUND, ['walrus type:'] = because('No results.', '', true) },
+  { ['walrus type:'] = { {}, 'the server stopped' } })
+mixed('walrus')
+check('a failure shows while a word is half typed', mixed('walrus type:')[2], 'the server stopped\tnote')
+
+-- A late answer for an older query is no list to keep.
+do
+  local held, live = {}, nil
+  package.loaded['fzf-lua'].fzf_live = function(fn) live = fn end
+  server.search = function(_, _, cb) table.insert(held, cb) end
+  ish._pick(server, HERE, { cwd = '/tree' })
+  local got = {}
+  for index, text in ipairs({ 'walrus', 'seal', 'seal type:' }) do
+    got[index] = {}
+    live(text)(function(line) table.insert(got[index], line) end, function() end)
+  end
+  held[2](unpack(FOUND, 1, 5))
+  held[1]({ 'v.py:9:1:[0.50] function other' })
+  held[3](unpack(because('No results.', '', true), 1, 5))
+  check('the rows that stay are of the last whole query', got[3], { 'No results.\tnote' })
+end
+
+-- Before the first word, one quiet row says what a query can hold.
+local placeholder = python.block('vocabulary.py', 'SEARCH_PLACEHOLDER = "', ''):match('^(.-)"')
+local quiet = list_of(HERE, { walrus = FOUND, ['type:'] = because('No results.', '', true) })
+check('an empty field shows the placeholder of the picker', quiet(''), { placeholder .. '\thint', 'END' })
+check('no key acts on the placeholder', place_of(quiet('')[1]), nil)
+check('the placeholder has an empty preview', ish._internal.preview_row(quiet('')[1]).content, {})
+check('a half typed word keeps the placeholder', quiet('type:'), { placeholder .. '\thint', 'END' })
+server.search, server.remote.search, server.ensure = kept.search, kept.there, kept.ensure
 package.loaded['fzf-lua'].fzf_live = kept.fzf
 vim.notify = saved_notify
 end)()
@@ -3721,6 +3837,71 @@ vim.wait(500, function() return vim.api.nvim_buf_get_lines(0, 0, -1, false)[1] =
 local answered = vim.api.nvim_get_current_buf()
 vim.api.nvim_feedkeys('q', 'xt', false)
 check('q closes an answer that came', vim.api.nvim_buf_is_valid(answered), false)
+
+-- A second question in a tab uses the window of the answer again.
+do
+  vim.cmd('silent! only')
+  local runs = {}
+  vim.system = function(_, _, done)
+    local run = { done = done, ended = false }
+    table.insert(runs, run)
+    return { kill = function() run.ended = true end }
+  end
+  local origin = vim.api.nvim_get_current_win()
+  local function asks(question)
+    ask_module.ask(question, { cwd = '/tree' })
+    return vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  end
+  local function first_line(buffer)
+    return vim.api.nvim_buf_get_lines(buffer, 0, -1, false)[1]
+  end
+  local window, one = asks('one')
+  vim.api.nvim_set_current_win(origin)
+  local again, two = asks('two')
+  check('a second question uses the window of the answer again', { again, #vim.api.nvim_tabpage_list_wins(0), first_line(two) }, { window, 2, '# two' })
+  check('the earlier answer stays a buffer, and its command runs on', { vim.api.nvim_buf_is_valid(one), runs[1].ended }, { true, false })
+  runs[1].done({ code = 0, stdout = 'The first answer.', stderr = '' })
+  vim.wait(500, function() return first_line(one) == 'The first answer.' end, 5)
+  check('an answer that waits out of sight arrives in its buffer', { first_line(one), vim.api.nvim_get_current_buf() }, { 'The first answer.', two })
+  vim.cmd('buffer #')
+  check('ctrl+^ shows the earlier answer', { vim.api.nvim_get_current_buf(), vim.api.nvim_buf_is_valid(two), runs[2].ended }, { one, true, false })
+  local _, three = asks('three')
+  check('a question from the window of the answer stays there', { vim.api.nvim_get_current_win(), #vim.api.nvim_tabpage_list_wins(0) }, { window, 2 })
+  vim.api.nvim_feedkeys('q', 'xt', false)
+  check('q closes the answer that shows, and goes back to the file', {
+    vim.api.nvim_win_is_valid(window), vim.api.nvim_buf_is_valid(three), runs[3].ended, vim.api.nvim_get_current_win(),
+  }, { false, false, true, origin })
+  check('the earlier answers stay after q', { vim.api.nvim_buf_is_valid(one), vim.api.nvim_buf_is_valid(two) }, { true, true })
+  local _, four = asks('four')
+  local _, five = asks('five')
+  vim.cmd('close')
+  check('a window that closes in another way ends its answer too', { vim.api.nvim_buf_is_valid(five), runs[5].ended, vim.api.nvim_buf_is_valid(four) }, { false, true, true })
+
+  local alone = asks('alone')
+  vim.cmd('only')
+  local beside = asks('beside')
+  check('an answer alone in its tab stays in view', { alone ~= beside, #vim.api.nvim_tabpage_list_wins(0) }, { true, 2 })
+  vim.cmd('enew')
+  vim.cmd('silent! only')
+
+  -- The setting of the user opens the first answer of each tab.
+  local split = ask_module.split
+  ask_module.split = 'botright 7split'
+  local low = asks('six')
+  vim.cmd('tabnew')
+  local other = asks('seven')
+  check('another tab has a window of its own, as the setting says', {
+    vim.api.nvim_win_get_height(low), low ~= other, vim.api.nvim_win_get_height(other), #vim.api.nvim_tabpage_list_wins(0),
+  }, { 7, true, 7, 2 })
+  ask_module.split = split
+  vim.cmd('tabclose')
+  vim.cmd('silent! only')
+  for _, buffer in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[buffer].ish_question then
+      vim.api.nvim_buf_delete(buffer, { force = true })
+    end
+  end
+end
 vim.system, server.choose, vim.fn.executable, server.confirm = kept.system, kept.choose, kept.executable, confirm
 
 -- A Neovim that ends takes the command with it.
@@ -3744,6 +3925,82 @@ kept.system({ vim.v.progpath, '--headless', '--clean', '-S', script }, { text = 
 local pid = tonumber(vim.fn.readfile(pid_file)[1])
 check('the end of Neovim ends the command', vim.wait(2000, function() return vim.uv.kill(pid, 0) ~= 0 end, 10), true)
 vim.uv.kill(pid, 9)
+end)()
+
+-- ---------------------------------------------------------------------
+-- `:checkhealth ish` reads what is on this machine, and starts nothing else.
+;(function()
+local kept = { system = vim.system, executable = vim.fn.executable, exepath = vim.fn.exepath, has = vim.fn.has, health = vim.health,
+  fzf = package.loaded['fzf-lua'] }
+local file = here .. '/lua/ish/health.lua'
+local asked
+-- Check a machine with *programs*, each with what its `--version` writes, or
+-- false when it fails. Return each line of the report with its level.
+local function report(programs, has)
+  local lines = {}
+  asked = {}
+  local health = {}
+  for _, level in ipairs({ 'start', 'ok', 'warn', 'error', 'info' }) do
+    health[level] = function(text, advice) table.insert(lines, { level, text, advice }) end
+  end
+  vim.health = health
+  vim.fn.has = function() return has or 1 end
+  vim.fn.executable = function(name) return programs[name] ~= nil and 1 or 0 end
+  vim.fn.exepath = function(name) return programs[name] ~= nil and '/bin/' .. name or '' end
+  vim.system = function(argv)
+    table.insert(asked, table.concat(argv, ' '))
+    local text = programs[argv[1]]
+    return { wait = function() return { code = text and 0 or 2, stdout = text or '', stderr = '' } end }
+  end
+  dofile(file).check()
+  vim.health, vim.fn.has, vim.fn.executable, vim.fn.exepath = kept.health, kept.has, kept.executable, kept.exepath
+  vim.system = kept.system
+  return lines
+end
+local DOCTOR = { 'info', 'Run `ish doctor` in a shell to check the index, the daemon, and the models.' }
+local NEOVIM = { 'ok', ('Neovim %d.%d.%d'):format(vim.version().major, vim.version().minor, vim.version().patch) }
+local whole = { ish = 'ish 1.2.3\n', ['ish-mcp'] = 'ish-mcp 1.2.3\n', fzf = '0.60.0 (brew)\n' }
+check('a whole setup is well', report(whole), {
+  { 'start', 'ish' }, NEOVIM,
+  { 'ok', 'ish 1.2.3 (/bin/ish)' }, { 'ok', 'ish-mcp 1.2.3 (/bin/ish-mcp)' },
+  { 'ok', 'fzf-lua is present' }, { 'ok', 'fzf 0.60.0 (/bin/fzf)' }, DOCTOR,
+})
+check('the check runs no daemon and no index run', asked, { 'ish --version', 'ish-mcp --version', 'fzf --version' })
+check('two versions of ish are named', report(vim.tbl_extend('force', whole, { ['ish-mcp'] = 'ish-mcp 1.2.2\n' }))[4], {
+  'warn', 'ish-mcp 1.2.2 (/bin/ish-mcp) is not the version of ish', { 'Install one version of ish, and take the other one off PATH.' },
+})
+check('a program that names no version is still there', report(vim.tbl_extend('force', whole, { ['ish-mcp'] = false }))[4],
+  { 'ok', 'ish-mcp names no version (/bin/ish-mcp)' })
+check('an old fzf is named', report(vim.tbl_extend('force', whole, { fzf = '0.29 (devel)' }))[6],
+  { 'error', 'fzf 0.29.0 (/bin/fzf) is too old', { 'Install fzf 0.40 or later.' } })
+package.loaded['fzf-lua'] = nil
+local bare = report({})
+check('each missing part says what to do', { bare[3], bare[4], bare[5], bare[6], bare[7] }, {
+  { 'error', 'ish is not on PATH', { 'Install ish, and start Neovim from a shell that finds it.' } },
+  { 'warn', 'ish-mcp is not on PATH, so each search starts ish and is slower', { 'Install ish again. ish-mcp comes with it.' } },
+  { 'error', 'fzf-lua is not present, so the list of results cannot open', { 'Install the plugin fzf-lua (ibhagwan/fzf-lua).' } },
+  { 'error', 'fzf is not on PATH', { 'Install fzf 0.40 or later.' } }, DOCTOR,
+})
+check('nothing runs for a program that is not there', asked, {})
+package.loaded['fzf-lua'] = { config = kept.fzf.config }
+package.loaded['fzf-lua.config'] = { setup_opts = { fzf_bin = 'sk' } }
+check('another finder of fzf-lua takes the place of fzf', report({ sk = 'sk 0.10.0' })[6], { 'ok', 'fzf-lua uses sk (/bin/sk)' })
+package.loaded['fzf-lua.config'] = nil
+package.loaded['fzf-lua'] = kept.fzf
+check('an old Neovim ends the check', report(whole, 0), {
+  { 'start', 'ish' }, { 'error', NEOVIM[2] .. ' is too old', { 'Install Neovim 0.10 or later.' } }, DOCTOR,
+})
+
+-- Neovim itself finds the file by its place.
+local script = vim.fn.tempname() .. '.lua'
+vim.fn.writefile({
+  ('vim.opt.runtimepath:append(%q)'):format(here),
+  'vim.fn.executable = function() return 0 end',
+  "vim.cmd('silent checkhealth ish')",
+  "io.stdout:write(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\\n'))",
+}, script)
+local shown = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script }, { text = true }):wait(10000).stdout or ''
+check(':checkhealth ish finds the check', { shown:find('ish is not on PATH', 1, true) ~= nil, shown:find('ish doctor', 1, true) ~= nil }, { true, true })
 end)()
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))

@@ -239,6 +239,33 @@ test("a candidate row of the Chat view holds the candidate alone", () => {
   assert.ok(!html.includes("slash-what"));
 });
 
+test("an example question goes in the field, and nothing is sent", () => {
+  const page = started();
+  page.question.focused = false;
+  // The button has no answer and no turn around it.
+  const button = {
+    dataset: { action: "example" },
+    textContent: "How do I run the tests?",
+    closest: (selector: string) => (selector.includes("[data-action]") ? button : null),
+  } as { dataset: Record<string, string>; textContent: string; closest(selector: string): unknown };
+  const before = page.sent.length;
+  const click = () =>
+    page.element("turns").listeners.get("click")?.({ target: button, preventDefault: () => undefined });
+  click();
+  assert.equal(page.question.value, "How do I run the tests?");
+  assert.equal(page.question.selectionStart, page.question.value.length);
+  assert.ok(page.question.focused);
+  // Another example takes its place, and a text of the person stays.
+  button.textContent = "What does this tree do?";
+  click();
+  assert.equal(page.question.value, "What does this tree do?");
+  page.type("my own question");
+  click();
+  assert.equal(page.question.value, "my own question");
+  assert.equal(page.element("notice").textContent, "The field holds a text. Clear it first.");
+  assert.equal(page.sent.length, before);
+});
+
 test("F1 shows the keys of the chat, and Escape closes them", () => {
   const page = started();
   const help = () => page.element("help");

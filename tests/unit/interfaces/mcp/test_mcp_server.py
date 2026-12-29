@@ -408,6 +408,18 @@ class TestCompleteFilter:
 class TestEntryPoint:
     """Verify the process wrapper."""
 
+    @pytest.mark.parametrize("flag", ["-V", "--version"])
+    def test_the_version_ends_the_program_before_it_opens_a_tree(
+        self, monkeypatch, tmp_path: Path, capsys, flag: str
+    ) -> None:
+        (tmp_path / "ish.toml").write_text("= x")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("ish.interfaces.installed.version", lambda: "9.9.9")
+        with pytest.raises(SystemExit) as stopped:
+            main([flag])
+        assert stopped.value.code == 0
+        assert capsys.readouterr().out == "ish-mcp 9.9.9\n"
+
     def test_a_config_that_does_not_read_is_one_line(
         self, monkeypatch, tmp_path: Path, capsys
     ) -> None:
@@ -2440,6 +2452,57 @@ class TestAReadBuildsNoIndex:
         tools.search({"query": "load the config"})
         join_uses()
         assert daemon_of_the_test().watched == [[project.resolve()]]
+
+
+class TestAnEditorHearsWhyAListIsEmpty:
+    """The tool ``search_code`` says in ``_meta`` why it found nothing.
+
+    An editor client wrote a text of its own, and it could not tell a query
+    with no match from a filter word that is wrong or half typed.
+    """
+
+    @pytest.fixture()
+    def found(self, tools: IshTools, project: Path, stub_backend):
+        search = next(t for t in tools.tools() if t.name == "search_code")
+        return lambda query, **more: search.handler({"query": query, **more})
+
+    def test_a_search_with_no_result_gives_the_reason_and_the_step(self, found) -> None:
+        reply = found("walrus type:doc")
+        assert reply.startswith("No results for 'walrus type:doc' under ")
+        assert reply.count("\n") == 0
+        assert reply.meta == {
+            "results": [],
+            "entries": [],
+            "nothing": {
+                "text": "No results for walrus with type:doc.",
+                "step": "Remove type:doc to search all.",
+            },
+        }
+
+    def test_a_reason_with_no_step_gives_an_empty_one(self, found, monkeypatch) -> None:
+        nothing = found("walrus lang:cobol under:/lib/ ").meta["nothing"]
+        assert nothing["text"] == "No language has the name cobol."
+        monkeypatch.setattr(api.Ish, "search", lambda *_args, **_given: [])
+        assert found("walrus").meta["nothing"] == {
+            "text": "No results for walrus.",
+            "step": "",
+        }
+
+    def test_a_filter_of_the_call_is_in_the_reason(self, found) -> None:
+        """Neovim sends the type of its list as an argument, and not in the query."""
+        assert found("walrus", type=["doc"]).meta["nothing"] == {
+            "text": "No results for walrus with type:doc.",
+            "step": "Start a search without type:doc.",
+        }
+
+    def test_a_filter_word_half_typed_says_so(self, found) -> None:
+        for query in ("config type:", "config type:c", "config lang:py,js"):
+            assert found(query).meta["typing"] is True, query
+
+    def test_any_other_search_says_no_such_thing(self, found) -> None:
+        for query in ("config", "config type:code", "config type:c "):
+            assert "typing" not in found(query).meta, query
+        assert "nothing" not in found("config").meta
 
 
 class TestATreeBesideAnIndexedPlace:

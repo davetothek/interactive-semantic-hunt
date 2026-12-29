@@ -84,11 +84,14 @@ export function statusView(state: IndexState | undefined, side: string): StatusV
   };
 }
 
+/** What a view says of a server whose process stopped. */
+export const STOPPED = "The ish server of this tree stopped.";
+
 /** The view of a server whose process stopped. */
 export function stoppedView(side: string): StatusView {
   return {
     text: `$(error) ish · server stopped · ${side}`,
-    tooltip: `The ish server of this tree stopped. ${CLICK}`,
+    tooltip: `${STOPPED} ${CLICK}`,
     level: "error",
   };
 }

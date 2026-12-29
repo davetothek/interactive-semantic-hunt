@@ -47,6 +47,8 @@ export interface IndexState {
   chunks?: number;
   /** Why a search leaves an index of the tree out, or undefined when none is. */
   leftOut?: string;
+  /** Why the last refresh of the tree failed, or undefined when none did. */
+  problem?: string;
 }
 
 /** What `complete_filter` answers. */
@@ -72,6 +74,24 @@ export interface Found {
   /** Each result as data, from `_meta.entries`, when the server sends them. */
   entries?: unknown[];
   note?: string;
+  /** Why nothing matched, from `_meta.nothing`. An older ish sends none. */
+  nothing?: Nothing;
+  /** True while the query ends in a filter word half typed, from `_meta.typing`. */
+  typing?: true;
+}
+
+/** Why a search found nothing, and what helps, which is "" when nothing does. */
+export interface Nothing {
+  text: string;
+  step: string;
+}
+
+/** Read `_meta.nothing`, or give undefined for another shape. */
+function parseNothing(sent: unknown): Nothing | undefined {
+  const { text, step } = (sent ?? {}) as { text?: unknown; step?: unknown };
+  return typeof text === "string" && text !== ""
+    ? { text, step: typeof step === "string" ? step : "" }
+    : undefined;
 }
 
 interface ToolResult {
@@ -334,6 +354,13 @@ export class IshServer {
     if (typeof note === "string" && note !== "") {
       found.note = note;
     }
+    const nothing = parseNothing(result._meta?.nothing);
+    if (nothing !== undefined) {
+      found.nothing = nothing;
+    }
+    if (result._meta?.typing === true) {
+      found.typing = true;
+    }
     return found;
   }
 
@@ -436,7 +463,7 @@ export function stopTree(child: ChildProcess): void {
   }
 }
 
-/** Read the two lines a status bar needs out of `index_status`. */
+/** Read the lines that a status bar and the Search view need out of `index_status`. */
 export function parseStatus(text: string): IndexState {
   const state: IndexState = {};
   const doing = /refreshing\s*:\s*([^\n]+)/.exec(text)?.[1]?.trim();
@@ -450,6 +477,10 @@ export function parseStatus(text: string): IndexState {
   const leftOut = /left out\s*:\s*([^\n]+)/.exec(text)?.[1]?.trim();
   if (leftOut !== undefined) {
     state.leftOut = leftOut;
+  }
+  const problems = [...text.matchAll(/^ *problem *: *(\S.*)$/gm)].map((match) => match[1].trim());
+  if (problems.length > 0) {
+    state.problem = problems.join(" ");
   }
   return state;
 }

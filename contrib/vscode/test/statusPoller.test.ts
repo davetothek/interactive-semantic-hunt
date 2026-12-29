@@ -53,6 +53,8 @@ class FakeHost implements StatusHost {
   chosen: { local: boolean; remote: boolean } | undefined = { local: true, remote: false };
   up: FakeServer | undefined = new FakeServer();
   drawn: Array<StatusView | undefined> = [];
+  /** Each refresh that ended: its tree, and why it failed. */
+  ends: Array<[string, string | undefined]> = [];
   timers = new Map<number, { run: () => void; ms: number }>();
   private next = 0;
 
@@ -70,6 +72,9 @@ class FakeHost implements StatusHost {
   }
   draw(view: StatusView | undefined): void {
     this.drawn.push(view);
+  }
+  ended(root: string, failed: string | undefined): void {
+    this.ends.push([root, failed]);
   }
   later(run: () => void, ms: number): unknown {
     this.timers.set(++this.next, { run, ms });
@@ -304,6 +309,51 @@ test("a refresh that the server refuses draws the error", async () => {
   poller.start(server, ROOT);
   await settle();
   assert.equal(host.text, "$(error) ish · server not answering · this machine");
+  poller.dispose();
+});
+
+test("the end of a refresh is told once, with the reason when it failed", async () => {
+  const ending = async (change: (server: FakeServer, host: FakeHost) => void) => {
+    const { host, server, poller } = setup();
+    server.answers = [{ chunks: 3 }];
+    change(server, host);
+    poller.start(server, ROOT);
+    await settle();
+    poller.dispose();
+    return host.ends;
+  };
+  assert.deepEqual(await ending(() => undefined), [[ROOT, undefined]]);
+  const refused = await ending((server) => {
+    server.refresh = async () => {
+      throw new Error("ish cannot start its daemon.");
+    };
+  });
+  assert.deepEqual(refused, [[ROOT, "ish cannot start its daemon."]]);
+  const problem = "cannot reach the embedder";
+  assert.deepEqual(await ending((server) => (server.answers = [{ chunks: 0, problem }])), [[ROOT, problem]]);
+  assert.deepEqual(await ending((server) => (server.answers = [new Error("no answer")])), [[ROOT, "no answer"]]);
+  const stopped = await ending((_server, host) => (host.up = undefined));
+  assert.deepEqual(stopped, [[ROOT, "The ish server of this tree stopped."]]);
+});
+
+test("a refresh that still runs, or that a restart stops, has no end", async () => {
+  const { host, server, poller } = setup();
+  server.answers = [{ refreshing: "Embedding 3 of 9 chunks" }];
+  poller.start(server, ROOT);
+  await settle();
+  for (let waited = 0; waited <= WATCH_LIMIT_MS; waited += WATCH_MS) {
+    await host.fire(WATCH_MS);
+  }
+  assert.deepEqual(host.ends, []);
+  // The slow pace finds the refresh again, and then its end.
+  await host.fire(STATUS_MS);
+  server.answers = [{ chunks: 9 }];
+  await host.fire(WATCH_MS);
+  assert.deepEqual(host.ends, [[ROOT, undefined]]);
+  poller.start(server, ROOT);
+  poller.stop();
+  await settle();
+  assert.equal(host.ends.length, 1);
   poller.dispose();
 });
 

@@ -65,6 +65,12 @@ end
 -- can write that number, because `clean` takes each tab out of the text.
 local SEP = '\t'
 
+-- What a query can hold, `SEARCH_PLACEHOLDER` of `interfaces/vocabulary.py`.
+-- A test compares the two.
+local PLACEHOLDER = 'Search, or narrow with lang:cpp type:doc under:/src/'
+-- The end of the row that holds it, which names no place.
+local HINT = SEP .. 'hint'
+
 -- The tables of places, by the number of the list. Only the latest
 -- lists stay, so a long session does not grow without end.
 local LISTS = {}
@@ -471,7 +477,9 @@ end
 -- one, in the same order. The third holds the result as data of each
 -- line, in the order of the lines, or false where a server sent none.
 -- The fourth holds for each line whether it is one of the server. The
--- fifth holds the words of the query that mark a hit.
+-- fifth holds the words of the query that mark a hit. The sixth says why
+-- the list is empty: `reasons`, one for each different text, and `typing`,
+-- which is true while the query ends in a filter word half typed.
 local function search_all(server, choice, text, opts, done)
   local wanted = (choice.use_local and 1 or 0) + (choice.use_remote and 1 or 0)
   local found = { here = {}, there = {} }
@@ -479,6 +487,36 @@ local function search_all(server, choice, text, opts, done)
   local entries = { here = {}, there = {} }
   -- Each server reads the same query, so the words of one serve for both.
   local words = {}
+  local why = { here = {}, there = {} }
+  -- A failure of a side, or a result of one that knows no such word, is
+  -- an answer for the query as it is.
+  local function half_typed()
+    local typing = false
+    for _, side in ipairs({ 'here', 'there' }) do
+      typing = typing or why[side].typing == true
+      if not why[side].typing and (said[side] or #found[side] > 0) then
+        return false
+      end
+    end
+    return typing
+  end
+  -- Name the side of a reason when the list says something of both sides.
+  local function reasons()
+    local here, there = why.here.nothing, why.there.nothing
+    if here and there and here.text == there.text then
+      return { here }
+    end
+    local both = (here or said.here) and (there or said.there)
+    local listed = {}
+    for _, side in ipairs({ { look.HERE, here }, { look.SERVER, there } }) do
+      local name, nothing = side[1], side[2]
+      if nothing then
+        local text = both and name:sub(1, 1):upper() .. name:sub(2) .. ': ' .. nothing.text or nothing.text
+        table.insert(listed, { text = text, step = nothing.step })
+      end
+    end
+    return listed
+  end
   local function answered()
     wanted = wanted - 1
     if wanted > 0 then
@@ -503,18 +541,18 @@ local function search_all(server, choice, text, opts, done)
         table.insert(notes, said[side])
       end
     end
-    done(lines, notes, listed, far, words)
+    done(lines, notes, listed, far, words, { reasons = reasons(), typing = half_typed() })
   end
   if choice.use_local then
-    server.search(text, opts, function(lines, note, listed, given)
-      found.here, said.here, entries.here = lines, note, listed or {}
+    server.search(text, opts, function(lines, note, listed, given, reason)
+      found.here, said.here, entries.here, why.here = lines, note, listed or {}, reason or {}
       words = #words > 0 and words or given or {}
       answered()
     end)
   end
   if choice.use_remote then
-    server.remote.search(text, opts, function(lines, note, listed, given)
-      found.there, said.there, entries.there = lines, note, listed or {}
+    server.remote.search(text, opts, function(lines, note, listed, given, reason)
+      found.there, said.there, entries.there, why.there = lines, note, listed or {}, reason or {}
       words = #words > 0 and words or given or {}
       answered()
     end)
@@ -710,6 +748,15 @@ local function preview_of(place, failed)
   }
 end
 _internal.preview_of = preview_of
+
+-- Return what the preview shows for *entry*. The row of an empty field says
+-- what to type, so the preview beside it stays empty.
+local function preview_row(entry, failed)
+  if entry:sub(-#HINT) == HINT then
+    return { content = {}, do_not_cache = true }
+  end
+  return preview_of(place_of(entry), failed)
+end
 
 local function warn(message)
   vim.notify('ish: ' .. message, vim.log.levels.WARN)
@@ -1207,7 +1254,7 @@ local function list_previewer(builtin)
     self.ish_failed = nil
     failed = failed and failed.entry == entry and failed.why or nil
     if not place or failed or not on_server(place) then
-      return preview_of(place, failed)
+      return preview_row(entry, failed)
     end
     local function selected()
       return self.ish_turn == turn and self.last_entry == entry
@@ -1247,11 +1294,19 @@ local function write_note(write_line, note)
   write_line(clean(note) .. SEP .. 'note')
 end
 
--- Write why a search shows no result: each of *notes*, or with none, that
--- nothing matches *text*. An empty list looks like a search that did not run.
-local function write_nothing(write_line, text, notes)
-  if #notes == 0 then
-    notes = { 'No results for ' .. text }
+-- Write why a search shows no result: each of *reasons* with the step that
+-- helps, then each of *notes*. With none of them, as from an older server,
+-- write that nothing matches *text*. An empty list looks like a search that
+-- did not run.
+local function write_nothing(write_line, text, notes, reasons)
+  if #notes == 0 and #(reasons or {}) == 0 then
+    reasons = { { text = ('No results for %s.'):format(text), step = '' } }
+  end
+  for _, reason in ipairs(reasons or {}) do
+    write_note(write_line, reason.text)
+    if reason.step ~= '' then
+      write_note(write_line, reason.step)
+    end
   end
   for _, note in ipairs(notes) do
     write_note(write_line, note)
@@ -1337,13 +1392,26 @@ function M._pick(server, choice, opts)
   for key, bind in pairs({ ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down', [look.HEADER_KEY] = look.HEADER_BIND }) do
     binds[key] = not taken[key] and bind or nil
   end
+  -- fzf clears its list for each query. So the client keeps the rows that
+  -- the list shows, and writes them again while a filter word is half typed.
+  local shown = {}
+  local function show(text, rows, write_line, write)
+    -- An answer for an older query draws nothing that a person sees.
+    if this.query == text then
+      shown = rows
+    end
+    vim.tbl_map(write_line, rows)
+    write(nil)
+  end
   local fzf = require('fzf-lua')
   fzf.fzf_live(function(query)
     local text = query_text(query)
     this.query = text
     header.typed(text)
     if text == '' then
-      return nil
+      return function(write_line, write)
+        show(text, { paint.quiet(PLACEHOLDER) .. HINT }, write_line, write)
+      end
     end
     if choice.use_local and not choice.use_remote and not server.ensure() then
       return function(write_line, write)
@@ -1355,14 +1423,16 @@ function M._pick(server, choice, opts)
     -- arrives. Waiting for it here would stop Neovim redrawing for the
     -- length of a round trip, which is what made typing feel heavy.
     return function(write_line, write)
-      search_all(server, choice, text, opts, function(lines, notes, listed, far, words)
+      search_all(server, choice, text, opts, function(lines, notes, listed, far, words, why)
         tell(notes)
-        local rows = rows_of(lines, listed, far, paint, { query = text, words = words })
-        vim.tbl_map(write_line, rows)
-        if #rows == 0 then
-          write_nothing(write_line, text, notes)
+        if why.typing and #shown > 0 then
+          return show(text, shown, write_line, write)
         end
-        write(nil)
+        local rows = rows_of(lines, listed, far, paint, { query = text, words = words })
+        if #rows == 0 then
+          write_nothing(function(line) table.insert(rows, line) end, text, notes, why.reasons)
+        end
+        show(text, rows, write_line, write)
       end)
     end
   end, {
@@ -1538,6 +1608,7 @@ _internal.search_all = search_all
 _internal.noter = noter
 _internal.clean = clean
 _internal.write_note = write_note
+_internal.preview_row = preview_row
 M._internal = _internal
 
 return M
