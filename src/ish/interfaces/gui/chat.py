@@ -1753,6 +1753,12 @@ class ChatView:
         self.focus_field()
         return None
 
+    def _ask_clicked(self) -> Coroutine[Any, Any, None] | None:
+        """Do what Enter does: take the marked command of the list, or ask."""
+        if self._slash:
+            return self.pick_slash(self.question.value or "", enter=True)
+        return self.ask()
+
     def close_slash(self) -> None:
         """Close the list of the commands until the text of the field changes."""
         self._closed_for = self.question.value or ""
@@ -2681,7 +2687,10 @@ class ChatView:
                 shown=lambda: self._source_shown() is not None,
             ),
             Shared.ASK: Entry(
-                "Enter", BAR_LABELS[Shared.ASK], HELP_LABELS[Shared.ASK], self.ask
+                "Enter",
+                BAR_LABELS[Shared.ASK],
+                HELP_LABELS[Shared.ASK],
+                self._ask_clicked,
             ),
             Shared.KEYS: Entry(
                 "F1",

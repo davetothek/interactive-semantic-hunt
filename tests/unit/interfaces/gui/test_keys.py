@@ -916,6 +916,27 @@ class TestTheBarOfTheKeys:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_ask_takes_the_marked_command_as_enter_does(self, tmp_path: Path) -> None:
+        """The click sent ``/ne``, which is no command, and the text was lost."""
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            press_entry(window, user, "chat", "commands")
+            view.question.set_value("/ne")
+            view.show_slash("/ne")
+            press_entry(window, user, "chat", "ask")
+            await asyncio.sleep(0.05)
+            assert view.question.value == "/new"
+            await user.should_not_see("is no command")
+            # The whole name runs, as it does on Enter.
+            view.show_slash("/new")
+            press_entry(window, user, "chat", "ask")
+            await until(lambda: view.question.value == "")
+            assert not view.slash_list.visible
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_commands_leaves_the_normal_mode_of_vim(self, tmp_path: Path) -> None:
         """The normal mode shows no list of the commands."""
 

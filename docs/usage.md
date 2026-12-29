@@ -2006,7 +2006,8 @@ end of a drag.
 The question has the focus when Chat opens, in a new chat, and when you open
 a kept chat. `F1` shows the keys of Chat, and so does `?` outside a text
 field. `commands` of the key bar writes `/` in an empty question, which lists
-the commands. `ctrl+y` copies the place of the open source as `path:line`,
+the commands. While the list shows, `ask` of the bar takes the marked
+command, as Enter does. `ctrl+y` copies the place of the open source as `path:line`,
 also while the question has the focus and holds no selection.
 
 A kept chat keeps where each source is, not its text. When you open a
