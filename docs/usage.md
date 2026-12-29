@@ -713,7 +713,10 @@ tree or the server of the chat. When the chat began in the picker, the
 picker shows its query, its list, and the marked result again at once. A
 chat of `ish chat` or `ish remote chat` opens the search with an empty
 query. The index stays open and refreshes once, for both windows. The theme
-and each option that you change with F2 go along.
+and each option that you change with F2 go along. The filters of
+`ish remote chat`, such as `--type code`, start the query of its search as
+`type:code`, so you can change them there. A folder with a space in its name
+stays behind, because a query cannot hold it.
 
 With no words in the query, `ctrl+l` or `alt+enter` goes back to the chat
 that you left, with its replies and its draft. It asks no model. The key bar

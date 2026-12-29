@@ -1264,8 +1264,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """End the picker to ask about the query, when a chat can answer it.
 
         With no words in the query, go back to the chat that the person left. The
-        question is then empty. Say why instead, and stay, for an empty query, an output that is
-        no terminal, or a language model that is not set.
+        question is then empty. Say why instead, and stay, for a query with no
+        words and no such chat, an output that is no terminal, or a language model
+        that is not set.
         """
         query = self.query_one(Input).value.strip()
         if self._goes_back():

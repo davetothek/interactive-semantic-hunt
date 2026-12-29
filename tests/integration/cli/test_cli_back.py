@@ -267,6 +267,39 @@ class TestTheFilters:
         searched = (("doc",), (), "sub")
         assert held == [searched, ((), (), ""), ("doc",), "sub", searched]
 
+    LINE = ("--type", "code", "--under", "docs", "--lang", "cpp", "--label", "a,b")
+
+    @pytest.mark.parametrize(
+        ("line", "query"),
+        [
+            (LINE, "lang:cpp type:code label:a,b under:docs "),
+            ((), ""),
+            # A query splits its words at each space, so it cannot hold this one.
+            (("--under", "my docs"), ""),
+        ],
+    )
+    def test_those_of_a_line_for_a_server_start_its_search(
+        self, trees: Path, served: Served, windows, chats, line, query: str
+    ) -> None:
+        """The person sees them in the query, and can take them out."""
+        typed = Carried(text="type:doc reset")
+        windows.acts = [asks("type:doc reset", typed), ends]
+        chats.acts = [back(), back()]
+        assert remote_main(["chat", "--url", served.url, *line]) == 0
+        first, second = windows.shown
+        assert first.given["carried"].text == query
+        assert second.given["carried"].text == "type:doc reset"
+
+    def test_those_of_a_server_stay_out_of_the_search_of_a_tree(
+        self, trees: Path, served: Served, windows, chats
+    ) -> None:
+        chats.acts = [to_tree(trees / "docs"), back()]
+        windows.acts = [ends]
+        assert remote_main(["chat", "--url", served.url, "--type", "code"]) == 0
+        (picker,) = windows.shown
+        assert picker.session.place == str(trees / "docs")
+        assert picker.given["carried"].text == ""
+
 
 class TestTheEndOfTheProgram:
     @pytest.mark.parametrize("code", [0, 130])

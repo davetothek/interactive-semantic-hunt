@@ -55,8 +55,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - A question from the picker always starts a new chat, also after you come back from one.
   The chat before it is in the kept chats, and the new one keeps its model and its
-  filters. In 80 columns, the key bar of the chat leaves
-  out `↵ ask`, which the box of the question shows too.
+  filters. In 80 columns, the key bar of the chat leaves out `↵ ask`, which the box of
+  the question shows too.
 - In the window, each copy says what it copied, such as `Copied chat.py:303`, for 2
   seconds. An arrow key in the list of results moves the mark and no longer scrolls the
   list away from it.

@@ -14,6 +14,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+from ish.application.filters import parse_query
+from ish.interfaces.conversation import taken
 from ish.interfaces.places import Opened, Places, Refresh, servers_of
 from ish.interfaces.threads import cap_blas_threads
 from ish.settings import Settings, load_settings
@@ -72,6 +74,21 @@ def turn_to_search(opened: Opened) -> None:
         for name, value in given.items()
     }
     opened.session.settings = replace(opened.session.settings, **held)
+
+
+def query_of(opened: Opened) -> str:
+    """Return the filters that the line gives a server, as the start of a query.
+
+    A picker sends a server the filters of its query alone. A tree has those of the
+    line in its settings, so return nothing for it, and for filters that a query
+    cannot hold, such as a folder with a space in its name.
+    """
+    if opened.place.host is None:
+        return ""
+    chosen, rest = taken(opened.narrowing)
+    given = replace(chosen, lang=tuple(cast(Sequence[str], rest.get("lang") or ())))
+    words = given.words()
+    return f"{words} " if words and parse_query(words) == ("", given) else ""
 
 
 def _filters(settings: Settings) -> bool:

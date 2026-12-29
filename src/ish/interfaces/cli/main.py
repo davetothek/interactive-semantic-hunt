@@ -670,6 +670,8 @@ class Turns:
             follow_up = continue_line(path=path, config=self._config)
         self._follow_up = follow_up
         self._later = Later()
+        # The filters of the line, for the first search of the server that it named.
+        self._line_query = opening.query_of(first)
         # What the next picker and the next chat get.
         self._search: Carried = NOTHING
         self._chat: Carried = NOTHING
@@ -698,6 +700,9 @@ class Turns:
         from ish.interfaces.places import in_turn
         from ish.interfaces.tui.app import AskThis
 
+        if self._line_query and self.places.shown is self._first:
+            self._search = replace(self._search, text=self._line_query)
+            self._line_query = ""
         ended = in_turn(self.places, self._picker, self._search)
         if isinstance(ended, AskThis):
             self.places.shown.workers.extend(ended.workers)
@@ -744,9 +749,9 @@ class Turns:
 
         A question of the picker is a new subject, so it starts a new chat, under
         the model and the filters of the last one. That one stays among the kept
-        chats. With no question, go on with the last one. Return None when the person goes
-        back to the search, and else the exit code: 1 for a tree with no index,
-        and 3 when only the sources beside such a tree answer.
+        chats. With no question, go on with the last one. Return None when the
+        person goes back to the search, and else the exit code: 1 for a tree with
+        no index, and 3 when only the sources beside such a tree answer.
         """
         from ish.interfaces.cli import chat
         from ish.interfaces.cli.opening import turn_to_chat
