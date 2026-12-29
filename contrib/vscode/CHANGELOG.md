@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-29
+
 ### Added
 
 - An empty list of the Search view and of the picker says why it is empty and what
