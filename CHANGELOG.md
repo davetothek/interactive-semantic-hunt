@@ -24,6 +24,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   ran into the card beside it.
 - In the window, the question field has the focus after a click on Chat, after a click on
   a kept chat, and after `alt+Enter` in Search.
+- In the window, Read file shows a file of up to 2,000 lines whole, and scrolls to the
+  result. It left out each line more than 200 lines above the result.
 
 ## 0.31.0 - 2026-12-28
 
