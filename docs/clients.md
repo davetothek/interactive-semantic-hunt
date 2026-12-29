@@ -114,8 +114,11 @@ that a line break split, and it tries each `:line:column:` cut of a name
 against the disk, from the right. A result that is a PDF, Word, PowerPoint,
 or Excel file opens in the system opener, not in a buffer. A `lang:`,
 `type:`, or `under:` word typed into the query narrows the list. A search
-with no result shows one row that says so, and a search that failed shows
-why.
+with no result says why in one row, and what helps in the next one. The
+text comes from the server. With an older server, the client says only that
+nothing matches. A search that failed shows why. While a filter word is half
+typed, such as `type:co`, the list keeps its rows. An empty prompt shows one
+quiet row that says what a query can hold. No key acts on such a row.
 
 | key | what it does |
 |---|---|

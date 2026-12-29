@@ -3481,7 +3481,7 @@ local function rows_with(...)
   ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
   return rows
 end
-check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus\tnote', 'END' })
+check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus.\tnote', 'END' })
 check('a note wins over the word of no result', rows_with({}, 'a reason'), { 'a reason\tnote', 'END' })
 check('a search with a result has no such row', #rows_with({ 'w.py:1:1:[0.50] function walrus' }), 2)
 check('several rows can be marked', { options.fzf_opts['--multi'], options.keymap.fzf['shift-tab'] }, { true, 'toggle+down' })
@@ -3503,9 +3503,125 @@ server.ensure = function() return false end
 vim.system = function(_, _, done) done({ code = 0, stdout = '', stderr = '' }); return {} end
 ish._pick(server, { use_local = true, use_remote = false }, { cwd = '/tree' })
 vim.wait(500, function() return rows[#rows] == 'END' end, 5)
-check('a run of ish with no result says so too', rows, { 'No results for red walrus\tnote', 'END' })
+check('a run of ish with no result says so too', rows, { 'No results for red walrus.\tnote', 'END' })
 server.search, server.ensure, server.local_server.exists = kept.search, kept.ensure, kept.exists
 vim.system, vim.fn.executable = kept.system, kept.executable
+package.loaded['fzf-lua'].fzf_live = kept.fzf
+vim.notify = saved_notify
+end)()
+
+-- ---------------------------------------------------------------------
+-- Why a list is empty, and what it shows before the first word.
+;(function()
+local kept = { search = server.search, there = server.remote.search, ensure = server.ensure, fzf = package.loaded['fzf-lua'].fzf_live }
+local HERE, BOTH = { use_local = true, use_remote = false }, { use_local = true, use_remote = true }
+local REASON = { text = 'No type has the name cod.', step = 'Press Tab after type: to see the names.' }
+server.ensure = function() return true end
+vim.notify = function() end
+
+-- The reason of the reply of search_code, as the client hands it on.
+local function why_of(meta)
+  local made, reply, restore = fake_server()
+  local got = 'not called'
+  made.search('walrus', { cwd = '/tree' }, function(_, _, _, _, why) got = why end)
+  reply({ content = { { type = 'text', text = 'No results.' } }, _meta = meta })
+  restore()
+  return got
+end
+check('the reason and the half typed word come from _meta', why_of({ results = {}, nothing = REASON, typing = true }),
+  { nothing = REASON, typing = true })
+check('a reason with no step keeps an empty step', why_of({ results = {}, nothing = { text = 'No results.' } }),
+  { nothing = { text = 'No results.', step = '' }, typing = false })
+check('an older server gives no reason', why_of({ results = {} }), { typing = false })
+check('a reason that is no text is none', why_of({ results = {}, nothing = { text = 7 }, typing = 'yes' }), { typing = false })
+
+-- Open a list where each query in *here* and *there* has its reply, and
+-- return a function that types a query and gives the rows of the list.
+local options
+local function list_of(choice, here, there)
+  local live
+  package.loaded['fzf-lua'].fzf_live = function(fn, o) live, options = fn, o end
+  local function answers(replies)
+    return function(text, _, cb) cb(unpack(replies[text] or { {} }, 1, 5)) end
+  end
+  server.search, server.remote.search = answers(here), answers(there or {})
+  ish._pick(server, choice, { cwd = '/tree' })
+  return function(text)
+    local rows = {}
+    local content = live(text)
+    if content then
+      content(function(line) table.insert(rows, line) end, function() table.insert(rows, 'END') end)
+    end
+    return rows
+  end
+end
+local function because(text, step, typing)
+  return { {}, nil, {}, {}, { nothing = { text = text, step = step or '' }, typing = typing or false } }
+end
+local FOUND = { { 'w.py:3:1:[0.50] function walrus' } }
+
+local empty = list_of(HERE, { ['x type:cod '] = because(REASON.text, REASON.step), y = because('No results for y.') })
+local rows = empty('x type:cod ')
+check('an empty list says why, and what helps', rows, { REASON.text .. '\tnote', REASON.step .. '\tnote', 'END' })
+check('a reason with no step is one row', empty('y'), { 'No results for y.\tnote', 'END' })
+vim.fn.setreg('"', 'mine')
+local buffers = #vim.api.nvim_list_bufs()
+for _, key in ipairs({ 'enter', 'ctrl-s', 'ctrl-v', 'ctrl-t', 'alt-q', 'alt-Q', 'ctrl-y' }) do
+  options.actions[key].fn({ rows[1], rows[2] }, {})
+end
+check('no key acts on a reason or a step', { #vim.api.nvim_list_bufs(), vim.fn.getreg('"') }, { buffers, 'mine' })
+
+local same, other = because('No results for x.'), because('No label has the name hal.', 'Press Tab after label: to see the names.')
+check('one reason of two sides is one row', list_of(BOTH, { x = same }, { x = same })('x'), { 'No results for x.\tnote', 'END' })
+check('two reasons name their sides', list_of(BOTH, { x = same }, { x = other })('x'), {
+  'This machine: No results for x.\tnote',
+  'Server: No label has the name hal.\tnote', 'Press Tab after label: to see the names.\tnote', 'END',
+})
+check('a side that failed says so, and the other one names itself',
+  list_of(BOTH, { x = same }, { x = { {}, 'the server stopped' } })('x'),
+  { 'This machine: No results for x.\tnote', 'the server stopped\tnote', 'END' })
+check('a result of one side needs no reason', #list_of(BOTH, { x = FOUND }, { x = other })('x'), 2)
+
+-- A filter word half typed finds nothing yet, so the rows stay.
+local typing = list_of(HERE, { walrus = FOUND, ['walrus type:'] = because('No results.', '', true),
+  ['walrus type:cod'] = { FOUND[1], nil, {}, {}, { typing = true } }, ['walrus type:x'] = because('No type has the name x.') })
+local found = typing('walrus')
+check('a half typed filter word keeps the rows', { #found, typing('walrus type:'), typing('walrus type:cod') }, { 2, found, found })
+options.actions['ctrl-y'].fn({ typing('walrus type:')[1] }, {})
+check('a row that stays still has its place', vim.fn.getreg('"'), 'w.py:3')
+check('a whole word that no filter has says so', typing('walrus type:x'), { 'No type has the name x.\tnote', 'END' })
+local first = list_of(HERE, { ['type:'] = because('No results.', '', true) })
+check('a list with no rows yet says why', first('type:'), { 'No results.\tnote', 'END' })
+local mixed = list_of(BOTH, { walrus = FOUND, ['walrus type:'] = because('No results.', '', true) },
+  { ['walrus type:'] = { {}, 'the server stopped' } })
+mixed('walrus')
+check('a failure shows while a word is half typed', mixed('walrus type:')[2], 'the server stopped\tnote')
+
+-- A late answer for an older query is no list to keep.
+do
+  local held, live = {}, nil
+  package.loaded['fzf-lua'].fzf_live = function(fn) live = fn end
+  server.search = function(_, _, cb) table.insert(held, cb) end
+  ish._pick(server, HERE, { cwd = '/tree' })
+  local got = {}
+  for index, text in ipairs({ 'walrus', 'seal', 'seal type:' }) do
+    got[index] = {}
+    live(text)(function(line) table.insert(got[index], line) end, function() end)
+  end
+  held[2](unpack(FOUND, 1, 5))
+  held[1]({ 'v.py:9:1:[0.50] function other' })
+  held[3](unpack(because('No results.', '', true), 1, 5))
+  check('the rows that stay are of the last whole query', got[3], { 'No results.\tnote' })
+end
+
+-- Before the first word, one quiet row says what a query can hold.
+local placeholder = python.block('vocabulary.py', 'SEARCH_PLACEHOLDER = "', ''):match('^(.-)"')
+local quiet = list_of(HERE, { walrus = FOUND, ['type:'] = because('No results.', '', true) })
+check('an empty field shows the placeholder of the picker', quiet(''), { placeholder .. '\thint', 'END' })
+check('no key acts on the placeholder', place_of(quiet('')[1]), nil)
+check('the placeholder has an empty preview', ish._internal.preview_row(quiet('')[1]).content, {})
+check('a half typed word keeps the placeholder', quiet('type:'), { placeholder .. '\thint', 'END' })
+server.search, server.remote.search, server.ensure = kept.search, kept.there, kept.ensure
 package.loaded['fzf-lua'].fzf_live = kept.fzf
 vim.notify = saved_notify
 end)()
