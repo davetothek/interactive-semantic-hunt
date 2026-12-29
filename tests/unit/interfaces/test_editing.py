@@ -757,6 +757,22 @@ out.standard = [field.readOnly, box.dataset.ishMode || ""];
 
 
 @needs_node
+def test_the_page_goes_on_in_the_insert_mode_behind_its_text() -> None:
+    found = in_a_page("""
+press("Escape");
+field.value = "/";
+ishField.insert(field);
+out.behind = [field.readOnly, field.selectionStart, field.selectionEnd,
+  box.dataset.ishMode];
+field.setSelectionRange(0, 0);
+ishField.insert(field);
+out.kept = [field.value, field.selectionStart];
+""")
+    # The insert mode is on already the second time, so nothing changes.
+    assert found == {"behind": [False, 1, 1, "insert"], "kept": ["/", 0]}
+
+
+@needs_node
 def test_the_block_cursor_covers_a_character_with_its_mark() -> None:
     found = in_a_page("""
 field.value = "ae\\u0301";

@@ -229,6 +229,12 @@ var ishField = (() => {
     states.set(field, ishEditing.filled(stateOf(field), field.value, cursorOf(field)));
     paint(field);
   }, 50);
+  // The page wrote the start of a line, and the person goes on with it in the
+  // insert mode, at its end.
+  const insert = (field) => setTimeout(() => {
+    if (!isNormal(field)) return;
+    apply(field, ishEditing.press(stateOf(field), field.value, cursorOf(field), "A"));
+  }, 50);
   // A click or a lost focus ends a chord.
   document.addEventListener("mousedown", drop, true);
   document.addEventListener("focusout", drop, true);
@@ -261,5 +267,5 @@ var ishField = (() => {
     });
   }, true);
 
-  return {key, sent, refresh, stepOf, reset: forget};
+  return {key, sent, refresh, insert, stepOf, reset: forget};
 })();
