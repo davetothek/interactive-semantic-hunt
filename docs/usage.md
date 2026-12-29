@@ -1291,7 +1291,9 @@ helps:
   not judge a name, because this machine does not know the names there.
 - No index: the text of [A tree with no index](#a-tree-with-no-index).
   `ctrl+y` copies the command that it names. The picker builds no index. The
-  preview stays empty. In a window too small for both, the box takes its place.
+  preview stays empty. In a window too small for both, the box takes its place, and
+  the key bar leaves out `alt+p`. When the window cuts the text even then, a notice
+  names the key that copies the command.
 - A search that failed: the reason, in the color of an error, in place of
   the results of the query before. An embedder that does not answer is one.
 

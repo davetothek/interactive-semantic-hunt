@@ -408,6 +408,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._preview_shown = (
             self.start_preview if carried.preview is None else carried.preview
         )
+        # Whether the text of a tree with no index takes the place of the preview.
+        self._preview_taken = False
         # What the status line says of the index.
         self._state = Content.styled(index_words(Index.OPENING), "$text-muted")
 
@@ -509,9 +511,17 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._show_preview()
 
     def _show_preview(self) -> None:
-        """Show the preview while the person wants it and the results leave it room."""
-        shown = self._preview_shown and not self._needs_the_preview()
+        """Show the preview while the person wants it and the results leave it room.
+
+        Write the key bar again when the room changes, because the bar offers
+        the preview only where it can show.
+        """
+        taken = self._needs_the_preview()
+        shown = self._preview_shown and not taken
         self.query_one(self.SECOND).set_class(not shown, "hidden")
+        if taken != self._preview_taken:
+            self._preview_taken = taken
+            self._write_key_bar()
 
     def _needs_the_preview(self) -> bool:
         """Return True when the text of a tree with no index needs that place too.
@@ -520,17 +530,24 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """
         if not self._missing or self._current_results:
             return False
+        return not self._holds_the_text(beside_the_preview=True)
+
+    def _holds_the_text(self, *, beside_the_preview: bool) -> bool:
+        """Return True when the box of the results shows every line of its text.
+
+        Judge the size it has beside the preview, or alone in the window.
+        """
         # The panes get their new size late, after a resize of the window. The
         # lines around them keep their height, so these tell the room at once.
         around = self.query("#status, #search-box, #keys")
         width = self.size.width
         height = self.size.height - sum(each.outer_size.height for each in around)
-        if self._wide:
+        if beside_the_preview and self._wide:
             width -= int(width * self.side_percent / 100)
-        else:
+        elif beside_the_preview:
             height -= int(height * self.stack_percent / 100)
         # The box has a border of one cell on each side.
-        return len(self.query_one(PickList).said_at(width - 2)) > height - 2
+        return len(self.query_one(PickList).said_at(width - 2)) <= height - 2
 
     def edges(self) -> list[Edge]:
         """Return the border between the results and the preview."""
@@ -669,6 +686,13 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         line.show(Content.assemble(*left), right)
 
     def show_keys(self) -> None:
+        """Write the key bar, and the key that the text of the box names."""
+        self._write_key_bar()
+        if self._missing:
+            # The text names the key that copies, which follows the mode.
+            self._show_missing()
+
+    def _write_key_bar(self) -> None:
         """Write the key bar: each key the picker answers, and what it does now."""
         results = self.query_one(ResultList)
         other = "flat list" if self.grouped else "group by file"
@@ -696,23 +720,21 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             ]
             back = 2
         else:
+            preview = Hint(
+                "alt+p",
+                "hide preview" if self._preview_shown else "preview",
+                "toggle_preview",
+            )
             keys = [
                 *shared,
                 Hint("^g", "flat" if self.grouped else "group", "group"),
-                Hint(
-                    "alt+p",
-                    "hide preview" if self._preview_shown else "preview",
-                    "toggle_preview",
-                ),
+                *([] if self._preview_taken else [preview]),
                 RESIZE,
                 Hint("^t", "theme", "cycle_theme"),
                 Hint("esc", "normal" if self.modes.vim else "quit", "escape"),
             ]
             back = 1
         self.key_bar(keys, front=len(shared), back=back)
-        if self._missing:
-            # The text names the key that copies, which follows the mode.
-            self._show_missing()
 
     def _left_a_chat(self) -> bool:
         """Return True once the person left a chat of the place that shows."""
@@ -833,17 +855,30 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if self.arrived or listed:
             # A person who came with a query waits for its results, and a list
             # that shows hides the text of the box. So say it in a notice too.
-            self.notify(plain(str(missing)), severity="warning", markup=False)
+            self.notify(plain(self._missing), severity="warning", markup=False)
+        else:
+            # The lines around the box have their height once the window drew.
+            self.call_after_refresh(self._tell_a_cut_text)
+
+    def _tell_a_cut_text(self) -> None:
+        """Name the key that copies in a notice, when the window cuts the text.
+
+        That line is the last of the box, and the key gives the whole
+        command. A text that names no command goes in the notice itself.
+        """
+        if not self._holds_the_text(beside_the_preview=False):
+            said = self._copy_step() or plain(self._missing)
+            self.notify(said, severity="warning", markup=False)
 
     def _show_missing(self) -> None:
-        """Say in the box of the results that the tree has no index.
-
-        Name the key that copies the command of the text, when it names one.
-        """
-        key = self.shared_keys(normal=self.modes.normal)[Shared.COPY]
-        step = copies_the_command(key) if command_in(self._missing) else ""
-        self.query_one(PickList).say(reason(self._missing, step))
+        """Say in the box of the results that the tree has no index."""
+        self.query_one(PickList).say(reason(self._missing, self._copy_step()))
         self._show_preview()
+
+    def _copy_step(self) -> str:
+        """Name the key that copies the command of the text, when it names one."""
+        key = self.shared_keys(normal=self.modes.normal)[Shared.COPY]
+        return copies_the_command(key) if command_in(self._missing) else ""
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
@@ -952,6 +987,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._scored = show_scores
         self._answered = query
         box.say(NO_TEXT if results else empty)
+        self._show_preview()
         self._show_rows(marked)
         if not results:
             self._say("")

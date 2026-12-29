@@ -39,12 +39,14 @@ from tests.unit.interfaces.tui.fakes import (
 )
 from tests.unit.interfaces.tui.test_chat import listed
 from tests.unit.interfaces.tui.test_chat import typed as send
+from tests.unit.interfaces.tui.test_keys import keys_text
 from tests.unit.interfaces.tui.test_switch import field, told
 from tests.unit.interfaces.tui.test_switch_picker import Pickers, names
 from tests.unit.interfaces.tui.test_tui_app import count_of, filters_shown, preview_text
 
 TREE = Path("/fw/docs")
 MISSING = no_index(TREE)
+DEEP = Path("/fw") / "/".join(["folders"] * 12)
 
 
 def drawn(app: IshApp) -> list[str]:
@@ -382,7 +384,14 @@ class TestAFolderWithNoSlashAtItsEnd:
 
 
 class TestATreeWithNoIndex:
-    def missing(self, script: Any, text: str = MISSING, **options: Any) -> Any:
+    def missing(
+        self,
+        script: Any,
+        text: str = MISSING,
+        *,
+        size: tuple[int, int] = (140, 40),
+        **options: Any,
+    ) -> Any:
         session = FakeSession(chunks=[])
         session.missing = text
 
@@ -390,7 +399,7 @@ class TestATreeWithNoIndex:
             app = IshApp(session, Path("."), debounce_ms=0, **options)
             copies: list[str] = []
             app.copy_to_clipboard = copies.append  # type: ignore[method-assign]
-            async with app.run_test(size=(140, 40)) as pilot:
+            async with app.run_test(size=size) as pilot:
                 await _until(lambda: empty_text(app))
                 await script(app, pilot, copies)
 
@@ -461,6 +470,58 @@ class TestATreeWithNoIndex:
 
         self.missing(script)
 
+    @pytest.mark.parametrize("size", [(140, 40), (120, 12), (80, 24), (40, 20)])
+    def test_the_text_of_a_long_path_shows_with_no_notice(
+        self, size: tuple[int, int]
+    ) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await pilot.pause()
+            assert "".join(drawn(app)).replace(" ", "") == "".join(
+                empty_text(app).split()
+            )
+            assert told(app) == []
+
+        self.missing(script, no_index(DEEP), size=size)
+
+    @pytest.mark.parametrize("size", [(120, 10), (80, 12), (40, 12)])
+    def test_a_notice_names_the_key_when_the_window_cuts_the_text(
+        self, size: tuple[int, int]
+    ) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await _until(lambda: told(app))
+            assert told(app) == ["ctrl+y copies the command."]
+            assert not self.pane(app).display
+            assert not any("ctrl+y" in line for line in drawn(app))
+
+        self.missing(script, no_index(DEEP), size=size)
+
+    def test_a_notice_says_a_cut_text_that_names_no_command(self) -> None:
+        text = no_index(DEEP, building=True)
+
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await _until(lambda: told(app))
+            assert told(app) == [text]
+
+        self.missing(script, text, size=(40, 10))
+
+    def test_the_key_bar_offers_the_preview_only_where_it_can_show(self) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            assert "hide preview" in keys_text(app)
+            # The drag of the border changes the panes and no size of the window.
+            app.share(70)
+            await pilot.resize_terminal(140, 10)
+            await _until(lambda: not self.pane(app).display)
+            await pilot.pause()
+            assert "preview" not in keys_text(app)
+            app.share(20)
+            assert self.pane(app).display
+            assert "hide preview" in keys_text(app)
+            app.share(70)
+            assert not self.pane(app).display
+            assert "preview" not in keys_text(app)
+
+        self.missing(script)
+
     def test_the_preview_gives_its_place_only_while_the_text_needs_it(self) -> None:
         async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
             assert self.pane(app).display
@@ -496,6 +557,14 @@ class TestATreeWithNoIndex:
                 await pilot.pause()
                 assert names(app) == ["alpha", "beta"]
                 assert "alpha" in preview_text(app)
+                assert self.pane(app).display
+                # With no result, the text of the tree takes the whole place.
+                await typed(pilot, "zebra")
+                assert empty_text(app) == "No results for zebra."
+                await pilot.press("ctrl+g")
+                await _until(lambda: not self.pane(app).display)
+                await typed(pilot, "alpha")
+                assert names(app) == ["alpha"]
                 assert self.pane(app).display
 
         asyncio.run(body())
