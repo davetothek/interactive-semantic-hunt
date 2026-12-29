@@ -272,6 +272,21 @@ class TestTheCardOfTheKeys:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_one_press_shows_it_after_a_reload_of_the_page(
+        self, tmp_path: Path
+    ) -> None:
+        """The first press closed the card of the page before."""
+
+        async def test(user: User, window: app.Window) -> None:
+            help_key(user, window)
+            assert window.key_card.shown
+            await user.open("/")
+            assert not window.key_card.shown
+            help_key(user, window)
+            assert card(window)["View"][-2:] == EVERYWHERE
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_the_page_asks_for_it_in_one_place(self, tmp_path: Path) -> None:
         async def test(user: User, window: app.Window) -> None:
             body = window.anchor.client.body_html

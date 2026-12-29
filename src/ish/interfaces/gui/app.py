@@ -448,8 +448,9 @@ class Window:
             ui.add_body_html(f"<script>{script}</script>")
         ui.on(keys.KEYS_EVENT, self.toggle_keys)
         ui.on(keys.COPY_EVENT, self._copy_shown)
-        # The bars of a page before this one are gone with it.
+        # The bars and the card of a page before this one are gone with it.
         self.key_bars = {}
+        self.key_card = keys.KeyCard()
         self.settings_view.forget_fields()
         self.show_scheme(self.scheme)
         self.show_code_style(self.code_style)
