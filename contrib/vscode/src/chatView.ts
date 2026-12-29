@@ -109,6 +109,9 @@ export interface ChatHost extends OpenHost {
  */
 type Scroll = "end" | "reply";
 
+/** What a new chat can keep of the chat that it follows. */
+type Carried = Pick<Conversation, "root" | "local" | "mode" | "model" | "models">;
+
 /** What a turn says when a person stopped its answer. */
 export const STOPPED = "Stopped. /retry asks it again.";
 
@@ -194,14 +197,9 @@ export class ChatView implements vscode.WebviewViewProvider {
   private listed: ChatCommand[] | undefined;
   /**
    * The side and the model that `/new` keeps for the next chat, until
-   * that chat starts.
+   * that chat starts. `carriedHere` says whether they still count.
    */
-  private carried: Pick<Conversation, "root" | "local" | "model" | "models"> | undefined;
-  /**
-   * The chat that stays in view after the person chose another side. A
-   * new chat that follows it asks the side chosen, and not that of this one.
-   */
-  private outlived: Conversation | undefined;
+  private carried: Carried | undefined;
   /** The line under the turns: what a command set, or why it failed. */
   private notice: string | undefined;
   /** The text the box takes once the page is ready. */
@@ -293,8 +291,9 @@ export class ChatView implements vscode.WebviewViewProvider {
   /**
    * Leave the chat in view, so the next question starts a new one. With
    * *keep*, the new chat keeps the side and the model of the chat it
-   * follows, as `/new` of `ish chat` keeps them. After a change of the
-   * side it keeps neither, so it asks where the person chose.
+   * follows, as `/new` of `ish chat` keeps them. `carriedHere` lets go
+   * of both when that chat `strays`, so the new chat asks where the
+   * person chose.
    */
   newChat(keep = true): void {
     if (this.waiting()) {
@@ -302,9 +301,9 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     const left = this.book.current;
     // A second /new before a question keeps what the first one kept.
-    this.carried = keep && (left === undefined || left !== this.outlived)
+    this.carried = keep
       ? left !== undefined
-        ? { root: left.root, local: left.local, model: left.model, models: left.models }
+        ? { root: left.root, local: left.local, mode: left.mode, model: left.model, models: left.models }
         : this.carried
       : undefined;
     this.book.leave();
@@ -314,9 +313,46 @@ export class ChatView implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Put *text* in the box of the view, for the person to finish and
-   * send: a quoted selection of "Ask ish about this", a question about
-   * a result of the picker, or the last question for `/edit`. With
+   * Whether *chat* asks a side that the setting does not name now. The
+   * automatic side names neither side, so it takes only a chat that it
+   * chose the side of. This is the one place of that rule.
+   */
+  private strays(chat: Pick<Conversation, "local" | "mode">): boolean {
+    const mode = this.host.mode();
+    return mode === "auto" ? chat.mode !== "auto" : chat.local !== (mode === "local");
+  }
+
+  /**
+   * Make the view ready for a text from outside it, which must not reach
+   * a side that the person left: leave a chat that `strays`. Return false
+   * while an answer runs in such a chat, because the view cannot leave it.
+   */
+  private takesOutside(): boolean {
+    const chat = this.book.current;
+    if (chat === undefined || !this.strays(chat)) {
+      return true;
+    }
+    if (this.waiting()) {
+      return false;
+    }
+    this.newChat();
+    return true;
+  }
+
+  /**
+   * Put *text* from outside the view in the box, for the person to finish
+   * and send: a quoted selection of "Ask ish about this", or a question
+   * about a result of the picker.
+   */
+  draft(text: string): void {
+    if (this.takesOutside()) {
+      this.fill(text);
+    }
+  }
+
+  /**
+   * Put *text* in the box of the view, for the chat in view: a draft, a
+   * question that comes back, or the last question for `/edit`. With
    * *editing*, the text is the last question, which `/edit` changes.
    * With *focus*, the box takes the focus. A view whose page does not
    * listen yet takes the text when the page is ready.
@@ -375,7 +411,9 @@ export class ChatView implements vscode.WebviewViewProvider {
   }
 
   /**
-   * List the chats ish kept of this tree, the pinned ones first. Enter
+   * List the chats ish kept of this tree, the pinned ones first. The
+   * side is that of the chat in view, or of a new chat when the chat in
+   * view `strays`, so the list follows the choice of the person. Enter
    * shows the chosen chat again to go on with it. The buttons of a row
    * pin the chat or unpin it, and delete it after the person confirms.
    */
@@ -383,12 +421,15 @@ export class ChatView implements vscode.WebviewViewProvider {
     if (this.waiting()) {
       return;
     }
-    const root = this.book.current?.root ?? this.host.root();
+    const current = this.book.current;
+    const chat = current === undefined || this.strays(current) ? undefined : current;
+    const root = chat?.root ?? this.host.root();
     if (root === undefined) {
       void vscode.window.showWarningMessage("ish: open a folder or a file first.");
       return;
     }
-    const local = this.book.current?.local ?? (await this.host.side(root));
+    const mode = this.host.mode();
+    const local = chat?.local ?? (await this.host.side(root));
     if (local === undefined) {
       return;
     }
@@ -415,7 +456,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       const chosen = pick.selectedItems[0];
       pick.hide();
       if (chosen !== undefined) {
-        void this.openKept(root, local, chosen.entry);
+        void this.openKept({ root, local, mode }, chosen.entry);
       }
     });
     pick.onDidTriggerItemButton(async (event) => {
@@ -484,8 +525,11 @@ export class ChatView implements vscode.WebviewViewProvider {
     return true;
   }
 
-  /** Show the kept chat *entry* again, to go on with it. */
-  private async openKept(root: string, local: boolean, entry: Kept): Promise<void> {
+  /** Show the kept chat *entry* again, to go on with it on the side *from* names. */
+  private async openKept(
+    from: Pick<Conversation, "root" | "local" | "mode">,
+    entry: Kept,
+  ): Promise<void> {
     // A chat shown again replaces the chat that /new left.
     this.carried = undefined;
     const open = this.book.find(entry.chat);
@@ -498,15 +542,14 @@ export class ChatView implements vscode.WebviewViewProvider {
     let turns: KeptTurn[];
     try {
       turns = parseKeptTurns(
-        (await this.host.call(root, local, "chats", { chat: entry.chat })).text,
+        (await this.host.call(from.root, from.local, "chats", { chat: entry.chat })).text,
       );
     } catch (error) {
       void vscode.window.showWarningMessage(`ish: ${reason(error)}`);
       return;
     }
     const chat: Conversation = {
-      root,
-      local,
+      ...from,
       chat: entry.chat,
       started: entry.updated * 1000,
       turns: [],
@@ -604,12 +647,10 @@ export class ChatView implements vscode.WebviewViewProvider {
       this.newChat(false);
     } else {
       const mode = this.host.mode();
-      const same = mode === (chat.local ? "local" : "remote");
-      this.outlived = same ? undefined : chat;
-      this.notice = same
-        ? undefined
-        : `This chat goes on with ${nextSideName(mode, chat.local)}. ` +
-          `A new chat asks ${nextSideName(mode, undefined)}.`;
+      this.notice = this.strays(chat)
+        ? `This chat goes on with ${nextSideName(mode, chat.local)}. ` +
+          `A new chat asks ${nextSideName(mode, undefined)}.`
+        : undefined;
     }
     this.refresh();
   }
@@ -617,16 +658,13 @@ export class ChatView implements vscode.WebviewViewProvider {
   /**
    * Ask *text* as a question, in the chat in view or a new one. The text
    * never reads as a command, so a query that starts with a slash is
-   * asked as it is. The text comes from a search, so after a change of
-   * the side it starts a chat on the side that the search reads.
+   * asked as it is. The text comes from a search, so it never goes to a
+   * chat that `strays`.
    */
   async ask(text: string): Promise<void> {
     const line = text.trim();
-    if (line === "" || this.waiting()) {
+    if (line === "" || this.waiting() || !this.takesOutside()) {
       return;
-    }
-    if (this.book.current !== undefined && this.book.current === this.outlived) {
-      this.newChat();
     }
     this.notice = undefined;
     await this.question(line);
@@ -728,9 +766,14 @@ export class ChatView implements vscode.WebviewViewProvider {
     });
   }
 
-  /** What /new kept, when the tree in view is the tree of the chat it left. */
-  private carriedHere(): Pick<Conversation, "root" | "local" | "model" | "models"> | undefined {
-    return this.carried !== undefined && this.carried.root === this.host.root()
+  /**
+   * What /new kept, when the tree in view is the tree of the chat it left
+   * and the side still holds.
+   */
+  private carriedHere(): Carried | undefined {
+    return this.carried !== undefined &&
+      this.carried.root === this.host.root() &&
+      !this.strays(this.carried)
       ? this.carried
       : undefined;
   }
@@ -806,6 +849,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
     this.carried = undefined;
     const started = this.book.start(root, local, Date.now());
+    started.mode = this.host.mode();
     if (carried !== undefined) {
       started.model = carried.model;
       started.models = carried.models;

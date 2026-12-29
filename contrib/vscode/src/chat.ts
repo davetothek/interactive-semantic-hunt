@@ -143,6 +143,8 @@ export interface Conversation {
   root: string;
   /** Whether it reads the tree on this machine, and not a server. */
   local: boolean;
+  /** The setting of the side when the view started the chat or opened it. */
+  mode?: Mode;
   turns: Turn[];
   /** The id of the chat on the server, once the first reply gave it. */
   chat?: string;

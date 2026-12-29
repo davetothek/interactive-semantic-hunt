@@ -1165,7 +1165,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const where = root === undefined
         ? document.uri.fsPath
         : path.relative(root, document.uri.fsPath).split(path.sep).join("/");
-      chatView.fill(
+      chatView.draft(
         quoteSelection(
           where,
           selection.start.line + 1,
@@ -1206,7 +1206,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Open the Chat view with the start of a question about a result.
   const chatAbout = (draft: string): void => {
-    void showChat(true).then(() => chatView.fill(draft));
+    void showChat(true).then(() => chatView.draft(draft));
   };
 
   // Open the Chat view and ask the query of the picker as a question.

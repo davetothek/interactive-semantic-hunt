@@ -11,8 +11,10 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 - A change of the side keeps the chat in view. The chat goes on with its own side,
   which the chip above the field names, and the next new chat asks the side that you
-  chose. A question from a search starts that new chat. Before, a change of the side
-  in the Search view took the chat away.
+  chose. `Alt+Enter` in a search, the chat button of a result, and `Ask ish about
+  this` start that new chat, so their text goes to the side that you chose. The
+  history then lists the chats of that side. Before, a change of the side in the
+  Search view took the chat away.
 - When an answer arrives, the Chat view shows it from its question. A short answer
   shows whole, and a view that you scrolled stays where it is. Before, the view went
   to the sources at the end.

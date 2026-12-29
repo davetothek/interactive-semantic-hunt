@@ -1147,3 +1147,145 @@ test("a change of the side with no chat in view shows the new side", async () =>
   assert.equal(posted.at(-1)?.notice, "");
   assert.ok(sideLine(posted).includes(">asks the server</a>"));
 });
+
+/** The setting names this machine, and a new chat reads it. */
+function chooseHere(host: Host): void {
+  host.setting = "local";
+  host.local = true;
+  host.found = true;
+}
+
+/** A chat on the server with one answer. The setting names the server. */
+async function chatOnServer() {
+  const host = new Host();
+  host.setting = "remote";
+  host.local = false;
+  host.found = false;
+  const opened = open(host);
+  opened.send({ type: "ready" });
+  await settle();
+  host.answers.push(turnReply("It resets."));
+  await opened.ask("why?");
+  assert.deepEqual(host.callSides, [false]);
+  return { host, ...opened };
+}
+
+test("a query from a search never goes to a kept chat of the side that the person left", async () => {
+  const { host, view, chat, ask } = await chatOnServer();
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  const pick = await history(view);
+  chooseHere(host);
+  view.sideChanged();
+  await settle();
+  // The list was open before the change, so it still holds a chat of the server.
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "a", turns: [{ question: "Boot?", answer: "It arms." }] }),
+  }));
+  pick.accept(pick.items[0]);
+  await settle();
+  assert.equal(chat()?.chat, "a");
+  assert.equal(chat()?.local, false);
+  // A follow-up that the person types in that chat stays in it.
+  host.answers.push(turnReply("It waits."));
+  await ask("and then?");
+  assert.equal(host.callSides.at(-1), false);
+  host.answers.push(turnReply("Here."));
+  await view.ask("where?");
+  assert.equal(host.callSides.at(-1), true);
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["where?"]);
+});
+
+test("a query from a search follows the setting before the view hears of the change", async () => {
+  for (const first of ["a chat in view", "a chat that /new left"]) {
+    const { host, view, chat, ask } = await chatOnServer();
+    if (first !== "a chat in view") {
+      await ask("/new");
+    }
+    chooseHere(host);
+    host.answers.push(turnReply("Here."));
+    await view.ask("where?");
+    assert.equal(host.callSides.at(-1), true, first);
+    assert.equal(chat()?.local, true, first);
+  }
+});
+
+test("a draft from outside the view starts a new chat after a change of the side", async () => {
+  const { host, view, chat, posted, ask } = await chatOnServer();
+  // While the setting names the side of the chat, a draft is a follow-up.
+  view.draft("About fuse: ");
+  assert.equal(chat()?.turns.length, 1);
+  chooseHere(host);
+  view.sideChanged();
+  await settle();
+  assert.equal(chat()?.turns.length, 1);
+  view.draft("About reset: ");
+  await settle();
+  assert.equal(chat(), undefined);
+  assert.equal(fills(posted).at(-1)?.text, "About reset: ");
+  assert.ok(sideLine(posted).includes(">asks this machine</a>"));
+  host.answers.push(turnReply("Here."));
+  await ask("About reset: why?");
+  assert.equal(host.callSides.at(-1), true);
+});
+
+test("/edit after a change of the side stays in its chat", async () => {
+  const { host, view, chat, posted, ask, send } = await chatOnServer();
+  chooseHere(host);
+  view.sideChanged();
+  await settle();
+  const before = chat();
+  await ask("/edit");
+  assert.equal(chat(), before);
+  assert.deepEqual(fills(posted).at(-1), { type: "fill", text: "why?", editing: true, focus: true });
+  host.answers.push(turnReply("It waits."));
+  send({ type: "ask", text: "why now?", editing: true });
+  await settle();
+  assert.equal(host.callSides.at(-1), false);
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["why now?"]);
+});
+
+test("a draft fills no field of a chat of the other side while its answer runs", async () => {
+  const { host, view, posted, ask, send } = await chatOnServer();
+  host.answers.push(host.held());
+  await ask("and then?");
+  // The setting names the side of the chat, so the draft is the next question.
+  view.draft("About fuse: ");
+  assert.equal(fills(posted).length, 1);
+  chooseHere(host);
+  view.sideChanged();
+  view.draft("About reset: ");
+  assert.equal(fills(posted).length, 1);
+  assert.equal(shown.at(-1), "ish: wait for the answer first, or stop it.");
+  send({ type: "stop" });
+  await settle();
+});
+
+test("after a change of the side the history lists the chats of the side that a new chat asks", async () => {
+  const { host, view, chat } = await chatOnServer();
+  host.answers.push(keptReply({ chat: "a", title: "Boot" }));
+  (await history(view)).hide();
+  assert.equal(host.callSides.at(-1), false);
+  chooseHere(host);
+  view.sideChanged();
+  await settle();
+  host.answers.push(keptReply({ chat: "b", title: "Reset" }));
+  const pick = await history(view);
+  assert.equal(host.callSides.at(-1), true);
+  // The list takes no chat out of view.
+  assert.equal(chat()?.chat, "c1");
+  pick.hide();
+});
+
+test("a chat of a named side gives way to the automatic side, and a chat that began there stays", async () => {
+  const { host, view, chat } = await chatOnServer();
+  host.setting = "auto";
+  host.local = true;
+  host.found = true;
+  view.sideChanged();
+  await settle();
+  host.answers.push(turnReply("Here."), turnReply("Here too."));
+  await view.ask("where?");
+  assert.equal(host.callSides.at(-1), true);
+  await view.ask("and when?");
+  assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["where?", "and when?"]);
+});

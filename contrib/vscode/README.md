@@ -336,12 +336,14 @@ the same in each chat of ish. The commands need an ish newer than
 To ask about code, select it, and choose `Ask ish about this` in the
 context menu of the editor. The text box gets the selection as a quote,
 with its file and lines. Write the question under it, and press Enter.
+`Chat about this`, a button of a result in the picker, starts a question
+about that result the same way.
 
 The buttons of the view title:
 
 | button | what it does |
 |---|---|
-| history | show a chat that ish kept of this tree, and go on with it. The buttons of a row pin a chat, unpin it, or delete it after a dialog asks. A pinned chat lists first. Pin and delete need an ish newer than 0.21.0 |
+| history | show a chat that ish kept of this tree, and go on with it. The buttons of a row pin a chat, unpin it, or delete it after a dialog asks. A pinned chat lists first. After a change of the side, it lists the chats of the side you chose. Pin and delete need an ish newer than 0.21.0 |
 | `+` | start a new chat. The chat you leave stays in the history |
 | `...` → Narrow the chat by type and label | narrow each question to the types and the labels you tick. The tree gives the values |
 | `...` → Choose where a search and a chat read | the side of Search and Chat: automatic, this machine, or the server. It writes `ish.source` |
@@ -349,8 +351,11 @@ The buttons of the view title:
 The filters stay with the workspace. The side is the setting `ish.source`,
 for Search and for Chat. A chat stays with the tree and the side of its
 first question. A change of the side leaves a chat with a question in view, and the
-next new chat asks the side you chose. `Alt+Enter` in a search starts that
-new chat. The view holds the chats of
+next new chat asks the side you chose. A question that you type in the chat in
+view goes to the side of that chat. `Alt+Enter` in a search, `Chat about this`,
+and `Ask ish about this` start the new chat, so their text goes to the side you
+chose. While an answer runs in a chat of the other side, they ask you to wait.
+The view holds the chats of
 a window in memory, so a reload of the window forgets them. ish keeps
 each chat on this machine, as `ish chat` does, unless `keep_chats` is
 off, and the history opens a kept chat again. When the server

@@ -232,6 +232,78 @@ test("a change of the side in the settings keeps the chat in view", async () => 
   }
 });
 
+/** Change the side to *side*, as the settings do. */
+function choose(side: string): void {
+  values.source = side;
+  const changed = { affectsConfiguration: (key: string) => key === "ish.source" };
+  configured.forEach((listener) => listener(changed as never));
+}
+
+/** Ask the server in the Chat view, run *body*, and give the side back. */
+async function afterServerChat(body: (chat: ReturnType<typeof drawn>) => Promise<void>): Promise<void> {
+  const chat = drawn("ish.chat");
+  commands.get("ish.newChat")?.();
+  await until("side", () => String(chat.last("turns")?.chips).includes(">asks the server</a>"));
+  const ask = () => chat.send({ type: "ask", text: "why does it reset?" });
+  ask();
+  let held: unknown;
+  await until("answer", () => {
+    // A change of the side that ends now can hold the question. Send it again, as a person does.
+    const turns = chat.last("turns");
+    if (String(turns?.notice).startsWith("This question would go to") && turns?.busy === false && turns !== held) {
+      held = turns;
+      ask();
+    }
+    return String(turns?.html).includes("It resets.");
+  });
+  try {
+    await body(chat);
+  } finally {
+    choose("remote");
+  }
+}
+
+/** Wait for the text in the field, and check that no chat of the server gets it. */
+async function fillsNewChat(chat: ReturnType<typeof drawn>, text: string): Promise<void> {
+  await until("text in the field", () => String(chat.last("fill")?.text).includes(text));
+  assert.equal(chat.last("turns")?.title, "");
+  await until("side of the new chat", () => String(chat.last("turns")?.chips).includes(">asks this machine</a>"));
+}
+
+test("the chat button of a result starts a new chat after a change of the side", async () => {
+  await afterServerChat(async (chat) => {
+    const { picker, far } = await searched("reset cause");
+    choose("local");
+    await until("line of the side", () => String(chat.last("turns")?.notice).startsWith("This chat goes on"));
+    const about = (far.buttons as Array<{ tooltip: string }>).findIndex(({ tooltip }) => tooltip === "Chat about this");
+    await picker.press(far, about);
+    await fillsNewChat(chat, "src/far.py");
+  });
+});
+
+test("Ask ish about this starts a new chat after a change of the side", async () => {
+  const window = fake.window as unknown as { activeTextEditor: unknown };
+  const at = { line: 0, character: 0 };
+  window.activeTextEditor = {
+    document: {
+      uri: { scheme: "file", fsPath: path.join(folder, "near.py") },
+      languageId: "python",
+      getText: () => "fuse = 1",
+    },
+    selection: { isEmpty: false, isSingleLine: true, start: at, end: { line: 0, character: 8 } },
+  };
+  try {
+    await afterServerChat(async (chat) => {
+      choose("local");
+      await until("line of the side", () => String(chat.last("turns")?.notice).startsWith("This chat goes on"));
+      await commands.get("ish.askAboutSelection")?.();
+      await fillsNewChat(chat, "fuse = 1");
+    });
+  } finally {
+    window.activeTextEditor = undefined;
+  }
+});
+
 test("with ish missing, the dialog of the install opens once by itself, then from a button alone", async () => {
   const warned: Array<{ modal: boolean; buttons: unknown[] }> = [];
   const real = fake.window.showWarningMessage;
