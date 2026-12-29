@@ -452,7 +452,9 @@ class RemoteIsh:
         sources = tuple(part for part in sources if part.chunks or not filters)
         if not name:
             # The folders count what the source around the server holds.
-            sources = tuple(p for p in sources if not f"{root}/".startswith(p.under))
+            sources = tuple(
+                p for p in sources if not f"{root}/".startswith(f"{p.under}/")
+            )
         folders = self._parts(told, "folders", root)
         more = _more(told.get("more_folders"))
         # Each chunk has one type, so the types count each chunk once.

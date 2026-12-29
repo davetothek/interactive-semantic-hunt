@@ -20,6 +20,8 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from html import unescape
+from html.entities import html5
 from itertools import zip_longest
 from pathlib import Path
 
@@ -270,8 +272,12 @@ _OPENS = re.compile(r"(?<!\S)(?:\[|~{3})")
 _LEADING = re.compile(r"\A(?:[#>]+\s*|[*+=_-]+(?:\s+|$))+")
 # A tag, or an address that a view makes a link of.
 _TAG = re.compile(r"<(?=[A-Za-z/!?]|[^\s<>]*@)([^<>]*)(>?)")
-# The start of a character reference, such as "&#91;" for "[".
-_REFERENCE = re.compile(r"&(?=#?\w+;)")
+# A character reference, such as "&#91;" for "[", and the start of one.
+_REFERENCE = re.compile(r"&(#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]*;)")
+_STARTS_REFERENCE = re.compile(r"&(?=#?\w+;)")
+# The characters that mark up a text where they stand in words. A reference to one
+# names the character alone, so it is written with a backslash.
+_MARKS_UP = frozenset("*_#+-=|~\\")
 _PLAIN = str.maketrans("`[]", "'()")
 
 
@@ -281,9 +287,8 @@ def owner_words(text: str) -> str:
     A view reads the whole answer as Markdown. So these words must open no
     block of code, look like no citation, define no footnote and no link, and
     end no cell. Write another character for such a mark, because a view that
-    reads the text twice drops an escape. Do so for the start of a character
-    reference too, because a view writes the mark that it names. Keep a code
-    span that is whole.
+    reads the text twice drops an escape. A character reference is the character
+    that it names, because a view writes that. Keep a code span that is whole.
     """
     line = _LEADING.sub("", words_of(text))
     shown: list[str] = []
@@ -303,12 +308,29 @@ def _unmarked(text: str) -> str:
 def unmarked(text: str) -> str:
     """Return *text*, which holds no code to keep, with no mark of code or a link.
 
-    A tag, a bracket, a backtick, and a fence show as other characters, and so
-    does the start of a character reference, which can stand for each of them.
+    A tag, a bracket, a backtick, and a fence show as other characters. A character
+    reference shows as what it names, under the same rule. One that such a text
+    makes, as "&amp;lt;" does, names nothing.
     """
-    shown = _TAG.sub(lambda tag: f"‹{tag[1]}{'›' if tag[2] else ''}", text)
-    shown = _REFERENCE.sub("＆", re.sub(r"~{3,}", "~", shown))
+    shown = _REFERENCE.sub(_named, text)
+    shown = _TAG.sub(lambda tag: f"‹{tag[1]}{'›' if tag[2] else ''}", shown)
+    shown = _STARTS_REFERENCE.sub("＆", re.sub(r"~{3,}", "~", shown))
     return shown.translate(_PLAIN)
+
+
+def _named(reference: re.Match[str]) -> str:
+    """Return the characters that *reference* names, as words on the same line."""
+    name = reference[1]
+    if name[0] != "#" and name not in html5:
+        return reference[0]
+    shown = []
+    for char in unescape(reference[0]):
+        if char.isspace():
+            # A plain one at the start of a line is the indent of a block.
+            shown.append("\xa0")
+        elif char.isprintable():
+            shown.append(f"\\{char}" if char in _MARKS_UP else char)
+    return "".join(shown)
 
 
 def counted(block: AnswerBlock) -> str:

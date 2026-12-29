@@ -19,7 +19,7 @@ import posixpath
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import chain, count
+from itertools import chain, count, pairwise
 from pathlib import Path, PurePosixPath
 
 from ish.application.files import Files, Within
@@ -156,11 +156,16 @@ _ITEM = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=\S)| (?= )|$)")
 
 @dataclass(frozen=True, slots=True)
 class _Piece:
-    """A block of code of a doc, or the lines between two empty lines or blocks."""
+    """A block of code of a doc, or the lines between two empty lines or blocks.
+
+    *above* is what comes before the opening fence of a block in an item of a list:
+    the indent of the item, or its mark when the block opens on that line.
+    """
 
     lines: list[str]
     code: bool = False
     language: str = ""
+    above: str = ""
 
 
 def _pieces(text: str) -> Iterator[_Piece]:
@@ -169,17 +174,17 @@ def _pieces(text: str) -> Iterator[_Piece]:
     Find a block as CommonMark does. At most three spaces come before its opening
     fence and its closing one, and before what holds it: a quote or an item of a
     list, also on the line that opens the item. The block ends with what holds it.
-    Give its lines without the marks and the indent of that. Give the lines below
-    it without that indent too, because the item does not go on past the block.
+    Give its lines without the marks and the indent of that. A block in a quote
+    leaves the quote, because each line of it needs the mark.
     """
     holders: list[int] = []
     lines: list[str] = []
     block: _Piece | None = None
-    mark, indent, margin = "", 0, 0
+    mark, indent = "", 0
     for line in text.split("\n"):
+        flat = line.expandtabs(4)
         if block is not None:
-            # A tab in the code of a block that nothing holds stays a tab.
-            inside, held = _within(line.expandtabs(4) if holders else line, holders)
+            inside, held = _within(flat, holders)
             if held == len(holders):
                 fence = _FENCE.fullmatch(inside)
                 if fence and fence[2].startswith(mark) and not fence[3].strip():
@@ -187,14 +192,12 @@ def _pieces(text: str) -> Iterator[_Piece]:
                     block = None
                 else:
                     spaces = len(inside) - len(inside.lstrip(" "))
-                    block.lines.append(inside[min(spaces, indent) :])
+                    start = len(flat) - len(inside) + min(spaces, indent)
+                    block.lines.append(_from_column(line, start))
                 continue
             yield block
             block = None
-        flat = line.expandtabs(4)
         bare = flat.rstrip()
-        if bare[:margin].strip():
-            margin = 0
         inside, held = _within(bare, holders)
         inside = _opened(inside, holders, held)
         fence = _FENCE.fullmatch(inside)
@@ -203,17 +206,29 @@ def _pieces(text: str) -> Iterator[_Piece]:
                 yield _Piece(lines)
             lines = []
             language = _AFTER_LANGUAGE.split(fence[3].strip(), maxsplit=1)[0]
-            block = _Piece([], True, language)
-            mark, indent = fence[2], len(fence[1])
             above = bare[: len(bare) - len(inside)]
-            margin = 0 if ">" in above else len(above) + indent
+            block = _Piece([], True, language, "" if ">" in above else above)
+            mark, indent = fence[2], len(fence[1])
         elif bare:
-            lines.append(flat[margin:] if margin else line)
+            lines.append(line)
         elif lines:
             yield _Piece(lines)
             lines = []
     if block is not None or lines:
         yield block or _Piece(lines)
+
+
+def _from_column(line: str, column: int) -> str:
+    """Return *line* from *column* on, with each tab after it as a tab.
+
+    A tab that goes on past *column* gives the spaces that it has there.
+    """
+    at = 0
+    for number, char in enumerate(line):
+        if at >= column:
+            return " " * (at - column) + line[number:]
+        at += 4 - at % 4 if char == "\t" else 1
+    return " " * (at - column)
 
 
 def _within(line: str, holders: Sequence[int]) -> tuple[str, int]:
@@ -262,8 +277,12 @@ _ADDRESS = re.compile(r"<(https?://[^<>\s]*)>")
 _BACKTICKS = re.compile(r"`+")
 # A bar that ends a cell of a table. A backslash before it keeps it in the cell.
 _BAR = re.compile(r"(?<!\\)\|")
-# What the line below the head of a table holds, with the marks of what holds it.
-_RULE = " \t0123456789.)>*+|:-"
+# The line below the head of a table.
+_RULE = re.compile(r"\|? *:?-+:? *(?:\| *:?-+:? *)*\|?")
+# The start of a line that ends a paragraph: an item, a quote, or a rule.
+_BREAKS = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)|>|(?:[*_-] *){3,}$")
+# The marks of the quotes and the items of lists before the head of a table.
+_MARKS = re.compile(r"(?:[ >]|[-*+] |\d{1,9}[.)] )*")
 
 
 def shown(text: str) -> str:
@@ -278,6 +297,11 @@ def shown(text: str) -> str:
     code again, in a form that every view reads alike, and no other backtick or
     fence. Then no text of a doc is code in one view and a mark in another, and no
     block goes on past the doc.
+
+    A block in an item of a list stays in the item, so the list goes on below it.
+    An empty line comes before it, and each of its lines has the indent of the
+    item. So a view that finds no item there reads code too: a block, or lines
+    with the indent of code.
     """
     return "\n\n".join(
         _block(piece) if piece.code else _words("\n".join(piece.lines))
@@ -286,32 +310,98 @@ def shown(text: str) -> str:
 
 
 def _block(piece: _Piece) -> str:
-    """Return *piece*, a block of code, behind a fence that no line of it closes."""
+    """Return *piece*, a block of code, behind a fence that no line of it closes.
+
+    The mark of an item is on a line of its own above the fence, because
+    ``fences()`` reads a fence only at the start of a line.
+    """
     longest = max(map(len, _BACKTICKS.findall("\n".join(piece.lines))), default=0)
     fence = "`" * max(longest + 1, 3)
-    return "\n".join([f"{fence}{piece.language}", *piece.lines, fence])
+    inside = " " * len(piece.above)
+    lines = [f"{inside}{line}" if line else "" for line in piece.lines]
+    mark = [piece.above.rstrip()] if piece.above.strip() else []
+    opens = f"{inside}{fence}{piece.language}"
+    return "\n".join([*mark, opens, *lines, inside + fence])
 
 
 def _words(text: str) -> str:
     """Return *text*, lines with no block of code, with no mark that misleads.
 
-    Keep a span of code that is on one line. In a table, a bar in it ends a cell in
-    one view and not in another, so write it with a backslash.
+    In a table, a bar in code ends a cell in one view and not in another, so write
+    it with a backslash there, and only there. What is written decides where a
+    table is, because a view reads that.
     """
-    table = any("-" in line and not line.strip(_RULE) for line in text.split("\n"))
+    written = _written(text, None)
+    table = _table_in(written)
+    return written if table is None else _written(text, table)
+
+
+def _written(text: str, table: int | None) -> str:
+    """Return *text* as ``_words()`` does, with a table from the line *table* on.
+
+    Keep each span of code. Write one that goes on past a line end on one line.
+    """
+    whole = any("|" in line and _is_rule(line) for line in text.split("\n"))
     found: list[str] = []
-    at = 0
+    at = ends = 0
     for start, end, run in _spans(text):
         code = text[start + run : end - run]
         if "\n" in code:
-            continue
+            if whole or not _goes_on(text, start, end):
+                continue
+            # A space at an end can hold a backtick of the code apart from the mark.
+            first, *lines, last = code.split("\n")
+            inner = [line.strip() for line in lines]
+            code = " ".join([first.rstrip(), *inner, last.lstrip()])
         words = _unmarked(text[at:start])
         found += [words, " " if _takes_a_backtick(words) else ""]
+        ends += words.count("\n")
         runs = {len(ticks) for ticks in _BACKTICKS.findall(code)}
         mark = "`" * next(n for n in count(1) if n not in runs)
-        found.append(f"{mark}{_BAR.sub(r'\|', code) if table else code}{mark}")
+        if table is not None and ends >= table:
+            code = _BAR.sub(r"\|", code)
+        found.append(f"{mark}{code}{mark}")
         at = end
     return "".join([*found, _unmarked(text[at:])])
+
+
+def _goes_on(text: str, start: int, end: int) -> bool:
+    """Return True when *text* is one paragraph from *start* to *end*.
+
+    A heading ends with its line. A line below can start a block of its own.
+    """
+    first, *others = text[text.rfind("\n", 0, start) + 1 : end].split("\n")
+    return not _HEADING.match(first) and not any(
+        rule.match(line.lstrip())
+        for line in others
+        for rule in (_HEADING, _BELOW, _BREAKS)
+    )
+
+
+def _is_rule(line: str) -> bool:
+    """Return True when *line* can be the line below the head of a table."""
+    return _RULE.fullmatch(line.strip(" \t>")) is not None
+
+
+def _table_in(text: str) -> int | None:
+    """Return the line of *text* where a table starts, counted from 0, or None.
+
+    The head of a table holds a bar, and the rule below it has as many cells.
+    """
+    lines = text.split("\n")
+    for number, (head, rule) in enumerate(pairwise(lines)):
+        if "|" not in head or not _is_rule(rule):
+            continue
+        cells = sum(bool(cell.strip(" \t>")) for cell in rule.split("|"))
+        if cells in (_cells(head), _cells(_MARKS.sub("", head, count=1))):
+            return number
+    return None
+
+
+def _cells(head: str) -> int:
+    """Return how many cells *head* has, the first line of a table."""
+    cells = _BAR.split(head.strip())
+    return len(cells) - (not cells[0]) - (len(cells) > 1 and not cells[-1])
 
 
 def _takes_a_backtick(words: str) -> bool:

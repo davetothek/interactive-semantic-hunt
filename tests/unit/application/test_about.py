@@ -165,13 +165,26 @@ class TestTheShownText:
             ("a <b>bold</b> <!-- x --> 1 < 2", "a ‹b›bold‹/b› ‹!-- x --› 1 < 2"),
             ("<script\nsrc=x>", "‹script\nsrc=x›"),
             ("<1@a.example>", "‹1@a.example›"),
-            # A character reference stands for the character it names.
-            ("&#91;1&#93; &lbrack;1&#x5d;", "＆#91;1＆#93; ＆lbrack;1＆#x5d;"),
+            # A character reference is the character it names, written as a word.
+            ("&#91;1&#93; &lbrack;1&#x5d;", "(1) (1)"),
+            ("R&amp;D writes &lt;name&gt; in 5&nbsp;V", "R&D writes ‹name› in 5\xa0V"),
+            # Four spaces at the start of a line are the indent of code.
+            ("a\n\n&nbsp;&nbsp;&nbsp;&#32;b", "a\n\n\xa0\xa0\xa0\xa0b"),
+            ("&amp;#91;1&amp;#93;", "＆#91;1＆#93;"),
+            ("a&#10;&#96;&#96;&#96;&#x202e;&#0;b&none;", "a\xa0'''\ufffdb＆none;"),
+            ("&#42;a&#42; &#124; &#92;`b`", "\\*a\\* \\| \\\\ `b`"),
             ("R&D, a & b; &c", "R&D, a & b; &c"),
             # A code span that a view can read in another way is words.
             ("a ` b [1]", "a ' b (1)"),
             ("a \\`[1]` b", "a \\'(1)' b"),
-            ("Run `make\nall` [1] `end`.", "Run 'make\nall' (1) `end`."),
+            # A span that goes on past a line end is on one line.
+            ("Run `make\n  -j[1]` [1] `end`.", "Run `make -j[1]` (1) `end`."),
+            ("a `b |\nc`\nd", "a `b | c`\nd"),
+            ("- a `b\n  <c>`, `d\n      | e`", "- a `b <c>`, `d | e`"),
+            ("a `b\n> c` `d\n***\ne`", "a 'b\n> c' 'd\n***\ne'"),
+            ("- a ` b\n- c ` d", "- a ' b\n- c ' d"),
+            ("# a `b\nc` d", "# a 'b\nc' d"),
+            ("a|`b\n-|-\nc`|d", "a|'b\n-|-\nc'|d"),
             ("a `` ` `` and ```b[1]```", "a `` ` `` and `b[1]`"),
             ("[](\\)`[1]`", "\\ `[1]`"),
             ("https://a.example/`b`", "https://a.example/ `b`"),
@@ -179,6 +192,11 @@ class TestTheShownText:
             # A row of a table ends a cell at each bar, also in code.
             ("`a|b` c", "`a|b` c"),
             ("|a|\n|-|\n|`b|[1]\\|c`|", "|a|\n|-|\n|`b\\|[1]\\|c`|"),
+            ("`a|b`\n- |c|\n  |-|\n  |`d|e`|", "`a|b`\n- |c|\n  |-|\n  |`d\\|e`|"),
+            # A line under words with no such cells is the rule of no table.
+            ("Usage\n-----\nRun `a | b`.", "Usage\n-----\nRun `a | b`."),
+            ("`a | b`\n---", "`a | b`\n---"),
+            ("Run `a | b`:\n- 10", "Run `a | b`:\n- 10"),
             # A fence that no block of code has is words.
             ("a ~~~ ```", "a ~ '''"),
         ],
@@ -225,15 +243,23 @@ class TestTheShownText:
             ("~~~~ python x\n```\nb", "````python\n```\nb\n````"),
             ("```\n\ta\n\n  b\n```", "```\n\ta\n\n  b\n```"),
             ("```<b>&#91;\n```", "```\n```"),
-            # A block in an item of a list, and on the line of the item.
-            ("1. a\n\n   ```\n   b\n     c", "1. a\n\n```\nb\n  c\n```"),
-            ("- ```\n  make\n  ```\n\nNext [1].", "```\nmake\n```\n\nNext (1)."),
-            ("- a\n\n  - ```\n    b\n- c", "- a\n\n```\nb\n```\n\n- c"),
-            ("-     ```\n-\n  ```\n  b", "-     '''\n-\n\n```\nb\n```"),
-            # The words of the item go on below its block, and are no code there.
+            # A block in an item of a list stays in it, on lines of its own.
+            ("1. a\n\n   ```\n   b\n     c", "1. a\n\n   ```\n   b\n     c\n   ```"),
             (
-                "10. a\n\n    ```\n    b\n    ```\n\n    c\n     d\n11. e",
-                "10. a\n\n```\nb\n```\n\nc\n d\n11. e",
+                "1. ```\n   make\n   ```\n2. Next [1].",
+                "1.\n   ```\n   make\n   ```\n\n2. Next (1).",
+            ),
+            (
+                "- a\n\n  - ```\n    b\n\n    c\n- d",
+                "- a\n\n  -\n    ```\n    b\n\n    c\n    ```\n\n- d",
+            ),
+            ("-     ```\n-\n  ```\n  b", "-     '''\n-\n\n  ```\n  b\n  ```"),
+            # A tab in a block is one, also when the item takes a part of it.
+            ("- ```\n  a:\n  \tb\n\tc", "-\n  ```\n  a:\n  \tb\n    c\n  ```"),
+            # What goes on below the block keeps its place in the lists.
+            (
+                "- a\n    - b\n\n        ```\n        c\n        ```\n\n    - d\n- e",
+                "- a\n    - b\n\n      ```\n      c\n      ```\n\n    - d\n- e",
             ),
             # A quote ends its own block.
             ("> ```\n> b[1]\nc", "```\nb[1]\n```\n\nc"),

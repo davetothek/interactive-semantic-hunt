@@ -401,6 +401,31 @@ class TestTheSameFromAServer:
         named = sum(entry["chunks"] for entry in told["sources"])
         assert (told["part"], told["chunks"], named) == ("docs", 5, 5)
 
+    def test_a_source_with_the_start_of_the_name_of_the_place_keeps_its_row(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The client took ``docs`` for the source where ``docs-old`` runs."""
+        for name in ("docs", "docs-old"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "a.md").write_text("# A\n\nThe words.\n")
+        settings = of_the_user(
+            Settings(
+                git=False,
+                sources=(f"docs={tmp_path}/docs", f"docs-old={tmp_path}/docs-old"),
+            )
+        )
+        place = tmp_path / "docs-old"
+        bootstrap.refresh_indexes(settings, place, create=True)
+        served = IshTools(settings, place, over_http=True)
+        monkeypatch.setattr(bootstrap, "build_chunk_source", lambda _: Wire(served))
+        remote = RemoteIsh(Settings(remote="https://docs.example.invalid/mcp"))
+
+        held = remote.described().held
+
+        assert [(part.name, part.chunks) for part in held.sources] == [("docs", 1)]
+        assert held.other == 1
+        served.close()
+
     @pytest.mark.parametrize("both", ["new"], indirect=True)
     def test_a_tree_with_an_index_of_its_sources_alone_names_its_groups(
         self, both

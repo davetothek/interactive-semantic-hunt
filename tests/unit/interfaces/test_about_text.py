@@ -15,6 +15,7 @@ from ish.application.filters import Filters
 from ish.application.overview import Contents, Part
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.vector_store import StoreUnreadable
+from ish.domain.text import fenced_lines
 from ish.interfaces.conversation import CHAT_COMMANDS, Conversation, about
 from ish.interfaces.format import citations, format_about
 from ish.interfaces.python.session import Reach
@@ -175,6 +176,22 @@ HOSTILE = [
     "`a``[1]`b``[1]`",
     # A view that makes a link of an address reads on to the next space.
     "http://a.example/`[1]` www.a.example/`[1]` (http://a.example/`<b>`)",
+    # A block in an item that a view does not see, because the item is no list there.
+    "a\n2. ```\n   [1] <b>x</b>",
+    "a\n10. b\n\n    ```\n    [1] <b>x</b>\n    ```\n    [1]",
+    "-\n\n  ```\n  [1] <b>x</b>",
+    "10.\n    ```\n    [1] <b>x</b>",
+    "     - ```\n       [1] <b>x</b>",
+    # A span on two lines with a backtick at an end of its code.
+    "` ``\n[1] <b>`",
+    "`[1] <b>\n`` `",
+    "``` `[1]\n<b>` ```",
+    # A line that is the head of a table only once ish wrote it.
+    "`a|[1]\nb` c\n-|-\nd",
+    '[a](b "c|d") `e|[1]` | f\n-|-|-',
+    "a&#124;`b|[1]`\n-|-\n",
+    "a&#10;-|-&#10;`b|[1]`",
+    "&amp;#91;1&amp;#93; &amp;lt;b&amp;gt; &#38;#91;1&#38;#93;",
 ]
 # The rules of the views: the plain ones, those of the page of an editor, and those
 # of the terminal, which make a link of an address in the text.
@@ -207,13 +224,17 @@ class TestThePageOfAView:
     """Read what ``/about`` shows with a parser of CommonMark, HTML and all."""
 
     HELD = Contents(folders=(Part("src/", 3, under="/src"),), other=1)
+    CODE = ("fence", "code_block")
+
+    def shown(self, text: str) -> str:
+        """Return the page with the doc *text* above the table."""
+        about = describe(self.HELD, lambda name: NO_DOC if name else doc_from(text))
+        return format_about(about)
 
     def seen(self, text: str, rules: str) -> list[Token]:
-        """Return the tokens of the page with the doc *text* above the table."""
-        about = describe(self.HELD, lambda name: NO_DOC if name else doc_from(text))
-        return (
-            MarkdownIt(rules, {"html": True}).enable("table").parse(format_about(about))
-        )
+        """Return the tokens of that page."""
+        view = MarkdownIt(rules, {"html": True}).enable("table")
+        return view.parse(self.shown(text))
 
     @pytest.mark.parametrize("rules", RULES)
     @pytest.mark.parametrize("text", HOSTILE)
@@ -241,12 +262,42 @@ class TestThePageOfAView:
         cells = [token.content for token in page[start:] if token.type == "inline"]
         assert cells == ["Part", "Chunks", "`src/`", "3", "other files", "1"], text
         assert page[-1].type == "table_close", text
+        # The terminal and the window ask ish which lines are code.
+        flags = fenced_lines(self.shown(text))
+        views = {token.type: set[int]() for token in page if token.type in self.CODE}
+        for token in page:
+            if token.type in self.CODE and token.map:
+                views[token.type] |= set(range(*token.map))
+        ours = {number for number, code in enumerate(flags) if code}
+        assert views.get("fence", set()) <= ours, text
+        assert ours <= set().union(*views.values()), text
 
     def test_a_block_of_code_keeps_its_text(self) -> None:
         page = self.seen("1. Do:\n\n   ```sh\n   ls [1] | `wc`\n   ```\n", "commonmark")
 
         (code,) = [token for token in page if token.type == "fence"]
         assert (code.info, code.content) == ("sh", "ls [1] | `wc`\n")
+
+    @pytest.mark.parametrize("mark", ["- ", "1. ", "10. ", "-   "])
+    @pytest.mark.parametrize("depth", [1, 2, 3])
+    def test_the_items_below_a_block_of_code_stay_items(
+        self, mark: str, depth: int
+    ) -> None:
+        """A list below a block of code in an item showed as code, with its marks."""
+        step = " " * len(mark)
+        lines = [f"{step * n}{mark}Level {n}\n" for n in range(depth)]
+        inside = step * depth
+        lines += [f"{inside}```\n{inside}all:\n{inside}\tcc x.c\n{inside}```\n"]
+        for n in reversed(range(depth)):
+            lines += [f"{step * (n + 1)}More of {n}\n", f"{step * n}{mark}Next {n}\n"]
+
+        page = self.seen("\n".join(lines), "commonmark")
+
+        assert not [token for token in page if token.type == "code_block"]
+        (code,) = [token for token in page if token.type == "fence"]
+        assert code.content == "all:\n\tcc x.c\n"
+        assert sum(token.type == "list_item_open" for token in page) == 2 * depth
+        assert sum(t.type.endswith("_list_open") for t in page) == depth
 
 
 class _Session:
