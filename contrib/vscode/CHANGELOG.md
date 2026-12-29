@@ -10,14 +10,16 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 ### Added
 
 - Each entry of the key bar of the Search view and the Chat view is a button that does
-  what its key does. The Chat view shows `stop` in the bar while an answer runs.
+  what its key does. The Chat view shows `stop` in the bar while an answer runs, with
+  its key only while the field is empty.
 - A result, and a source of an answer, shows buttons under the pointer and with the
   focus: open to the side, and copy `path:line`. A result also has `Ask about this`,
   which puts its place and your query in the field of the Chat view.
 - A right click on a result or a source shows a menu with `Open`, `Open to the Side`,
   and `Copy Path and Line`. The menu of a result also has `Ask About This`.
 - `Ctrl+Enter` opens the source with the focus to the side, and `Ctrl+Y` copies its
-  `path:line`.
+  `path:line`. In the normal mode of Vim, both keys act on the source that `J` or `K`
+  selected.
 
 ### Changed
 

@@ -147,7 +147,7 @@ function rowHtml(entry: Entry, index: number, selected: number, { version, asks 
   const about = result.credit === undefined ? held : `${held}\n${creditLine(result.credit)}`;
   // The field keeps the focus and has a key for each button, so Tab passes them by.
   const actions = rowActions(
-    asks ? ["openSide", "copyPlace", "askAbout"] : ["openSide", "copyPlace"], ` data-index="${index}"`, false,
+    asks ? ["openSide", "copyPlace", "askAbout"] : ["openSide", "copyPlace"], ` data-index="${index}"`, "",
   );
   const menu = contextAttribute({ ishView: "search", ishAsk: asks, index, version });
   return (

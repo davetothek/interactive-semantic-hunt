@@ -136,9 +136,9 @@ active. The keys that edit the text are
 [those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim):
 motions, text objects such as `ciw`, counts, `y` and `p`, and `.`.
 A shortcut with Ctrl, Alt, or Cmd keeps its meaning, apart from
-`Ctrl+D` and `Ctrl+U`, and `Ctrl+G` in the Chat view. A character that
-Option types on macOS, such as `[` on a Nordic keyboard, is a key like the
-others. The other keys act on the view:
+`Ctrl+D` and `Ctrl+U`, and in the Chat view `Ctrl+G`, `Ctrl+Enter`, and
+`Ctrl+Y`. A character that Option types on macOS, such as `[` on a Nordic
+keyboard, is a key like the others. The other keys act on the view:
 
 | key | the Search view | the Chat view |
 |---|---|---|
@@ -148,6 +148,7 @@ others. The other keys act on the view:
 | `J`, `K` | scroll the preview half its height | select the next or the previous source |
 | `]f`, `[f` | the first result of the next or the previous file | the sources of the next or the previous answer |
 | `o` | open the result | open the selected source |
+| `Ctrl+Enter`, `Ctrl+Y` | open the result to the side, or copy `path:line` | the same for the selected source. With none selected, `Ctrl+Enter` asks |
 | `yy` | copy `path:line` | copy the last answer |
 | `Enter` | open the result | ask |
 | `?` | list the keys | list the keys |
@@ -289,7 +290,9 @@ with the side it reads. The citations, the field, the send button, and
 the source you opened last take the accent of that side: orange for
 this machine, teal for the server. The key bar shows below the field, and
 each entry is a button that does what its key does. `stop` takes the place
-of `ask` while an answer runs. `F1` shows the key card with all keys.
+of `ask` while an answer runs. It names `Enter` only while the field is
+empty, because `Enter` stops no answer while the field holds a text. `F1`
+shows the key card with all keys.
 
 `Enter` asks the question, and `Shift+Enter` starts a new line. `Ctrl+G`,
 also on a Mac, or the button beside Send, makes the question field large,
@@ -318,8 +321,10 @@ opens the file and marks the lines of the source. Under each reply:
 The sources follow: the cited ones first, then the ones the answer read
 and did not cite, folded. A list that you open stays open while the chat
 goes on. A click on a source opens it. A source under the pointer, or with the
-focus, shows two buttons: open to the side, on `Ctrl+Enter`, and copy
-`path:line`, on `Ctrl+Y`. A right click shows the same actions as a menu.
+focus, shows two buttons: open to the side, and copy `path:line`. `Ctrl+Enter`
+and `Ctrl+Y` do the same for the source with the focus, which `Tab` gives it. In
+the question field, `Ctrl+Enter` asks. A right click shows the same actions as a
+menu.
 
 The text box completes a command. Type `/`, then choose with the arrow
 keys, and press Tab or Enter:

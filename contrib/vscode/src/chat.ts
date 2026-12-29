@@ -791,6 +791,17 @@ export const CHAT_BAR: readonly BarKey[] = keyBar(
   { STOP: "Enter", COMMANDS: "/", LARGE: LARGE_KEY },
 );
 
+/**
+ * *bar* with a second `stop` that names no key. The page shows it in place
+ * of the first while the field holds a text, because Enter then stops nothing.
+ */
+function withBareStop(bar: readonly BarKey[]): BarKey[] {
+  return bar.flatMap((entry): BarKey[] => {
+    const [, label, press, help] = entry;
+    return label === CHAT_ACTIONS.STOP ? [entry, ["", label, press, help]] : [entry];
+  });
+}
+
 /** The key bar of each mode of the keymap `vim`. */
 export const CHAT_VIM_BAR: { insert: readonly BarKey[]; normal: readonly BarKey[] } = {
   insert: [["esc", "normal", "Escape", "go to the normal mode"], ...CHAT_BAR],
@@ -832,6 +843,7 @@ export const CHAT_KEYS: readonly KeyGroup[] = [
       ["J K", "select the next or the previous source"],
       ["]f [f", "the sources of the next or the previous answer"],
       ["o", "open the selected source"],
+      ["ctrl+Enter ctrl+y", "open the selected source to the side, or copy its place"],
     ],
   },
   {
@@ -1059,7 +1071,7 @@ function sourcesHtml(turn: Turn, index: number): string {
       `${escapeHtml(nameOf(source))}</span>` +
       `<span class="dim row-where">${escapeHtml(sourceLabel(source))}</span>` +
       `<span class="spacer"></span><span class="dim row-type">${escapeHtml(source.type)}</span></a>` +
-      `${rowActions(["openSide", "copyPlace"], data, true)}</div>`
+      `${rowActions(["openSide", "copyPlace"], data, "source")}</div>`
     );
   };
   const cited = all.flatMap((source, at) => (source.cited ? [row(source, at)] : []));
@@ -1341,6 +1353,7 @@ export function page(nonce: string): string {
   #large[aria-pressed="true"] { color: var(--ish-accent); border-color: var(--ish-accent); }
   /* While an answer runs, Enter in an empty field stops it, and asks nothing. */
   body:not(.ish-busy) .key[data-press="stop"], body.ish-busy .key[data-press="Enter"] { display: none; }
+  body.ish-text .key[data-press="stop"]:not(.bare), body:not(.ish-text) .key.bare { display: none; }
   ${PARTS_CSS}
   ${VIM_CSS}
   body.ish-vim #mode { padding: 0 4px 4px; }
@@ -1374,7 +1387,9 @@ export function page(nonce: string): string {
 </div>
 ${keyCard(CHAT_KEYS)}
 </div>
-${barsHtml(CHAT_BAR, CHAT_VIM_BAR)}
+${barsHtml(withBareStop(CHAT_BAR), {
+    insert: withBareStop(CHAT_VIM_BAR.insert), normal: withBareStop(CHAT_VIM_BAR.normal),
+  })}
 <script nonce="${nonce}">
 ${editingScript()}
 ${PAGE_KEYS_SCRIPT}
@@ -1441,7 +1456,9 @@ ${PARTS_SCRIPT}
     const at = inNormal() ? question.selectionEnd : question.selectionStart;
     return typeof at === "number" ? question.value.slice(0, at) : question.value;
   }
+  // Show what follows the text of the field: the list over it, and the stop of the key bar.
   function showSlash() {
+    document.body.classList.toggle("ish-text", question.value.trim() !== "");
     // The normal mode types no command, so it lists none.
     matches = inNormal() ? [] : slashMatches(question.value, commands);
     if (matches.length > 0) {
@@ -1539,6 +1556,8 @@ ${PARTS_SCRIPT}
     }
     // The rules get a composed key too, because a dead key can be a motion.
     if (vim && vimKey(event)) { return; }
+    // In the normal mode, the source that J marked has the two keys of a source.
+    if (inNormal() && sourceKey(event, markedRow())) { return; }
     if (card.open && helpKey(event, false, help)) { return; }
     if (event.key === "Escape" && card.open) {
       event.preventDefault();
@@ -1605,6 +1624,7 @@ ${PARTS_SCRIPT}
       if (vim) { event.preventDefault(); }
       editing = false;
       question.value = "";
+      showSlash();
       redraw();
       vscode.postMessage({ type: "cancelEdit" });
       return;
@@ -1620,6 +1640,21 @@ ${PARTS_SCRIPT}
     // In the normal mode, a key the view takes runs no command of VS Code.
     if (normal && event.defaultPrevented) { event.stopPropagation(); }
   });
+  // Run the key of *event* on the source of *row*, if both are there.
+  // Return true for a key that this used.
+  function sourceKey(event, row) {
+    if (!row || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) { return false; }
+    if (event.key === "Enter") {
+      runSource("openSide", row);
+    } else if (event.key === "y" && event.ctrlKey) {
+      runSource("copyPlace", row);
+    } else {
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
   // The keys of the card, and of a source with the focus, from a place
   // beside the box. Return true for a key that this used.
   function besideKey(event) {
@@ -1628,16 +1663,7 @@ ${PARTS_SCRIPT}
     } else if (card.open && helpKey(event, false, help)) {
       return true;
     } else {
-      const held = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
-      const row = held ? event.target.closest(".source")?.querySelector(".row") ?? null : null;
-      if (row === null) { return false; }
-      if (event.key === "Enter") {
-        runSource("openSide", row);
-      } else if (event.key === "y" && event.ctrlKey) {
-        runSource("copyPlace", row);
-      } else {
-        return false;
-      }
+      return sourceKey(event, event.target.closest(".source")?.querySelector(".row"));
     }
     event.preventDefault();
     event.stopPropagation();

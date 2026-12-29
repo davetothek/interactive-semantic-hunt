@@ -243,6 +243,7 @@ test("the page puts a filled text in the question field, and sends nothing", () 
         return elements.get(id);
       },
       addEventListener: () => undefined,
+      body: { classList: { toggle: () => undefined } },
     },
     window: {
       addEventListener: (name: string, listener: (event: unknown) => void) =>

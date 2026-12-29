@@ -12,15 +12,17 @@ import type { Hints } from "./vim";
 /** How long a short message shows, in milliseconds. */
 export const TOAST_MS = 2000;
 
-/** The entries of a key bar. Each one is a button that presses its key. */
+/** The entries of a key bar. Each one is a button that presses its key. An entry with the key "" shows its label alone. */
 export function barHtml(keys: readonly BarKey[]): string {
   return keys
-    .map(
-      ([key, label, press, help]) =>
-        `<button type="button" class="key" data-press="${escapeHtml(press)}" ` +
-        `title="${escapeHtml(sentence(help))}" aria-label="${escapeHtml(`${label} (${key})`)}">` +
-        `<b>${escapeHtml(key)}</b>${escapeHtml(label)}</button>`,
-    )
+    .map(([key, label, press, help]) => {
+      const bare = key === "";
+      return (
+        `<button type="button" class="key${bare ? " bare" : ""}" data-press="${escapeHtml(press)}" ` +
+        `title="${escapeHtml(sentence(help))}" aria-label="${escapeHtml(bare ? label : `${label} (${key})`)}">` +
+        `${bare ? "" : `<b>${escapeHtml(key)}</b>`}${escapeHtml(label)}</button>`
+      );
+    })
     .join("");
 }
 
@@ -63,14 +65,11 @@ export function keyCard(groups: readonly KeyGroup[]): string {
 const icon = (path: string) =>
   `<svg class="act-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
 
-/** The buttons of a row: what each one says, and its icon, drawn as the codicon of the picker. */
+/** The buttons of a row: what each one says, its key or "", and its icon, drawn as the codicon of the picker. */
 const ROW_BUTTONS = {
-  openSide: { title: "Open to the side (ctrl+Enter)", icon: icon("M2.5 2.5h11v11h-11zM8 2.5v11") },
-  copyPlace: {
-    title: "Copy path:line (ctrl+y)",
-    icon: icon("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"),
-  },
-  askAbout: { title: "Ask about this", icon: icon("M2.5 3h11v8H7.5l-3 2.5V11h-2z") },
+  openSide: { says: "Open to the side", key: "ctrl+Enter", icon: icon("M2.5 2.5h11v11h-11zM8 2.5v11") },
+  copyPlace: { says: "Copy path:line", key: "ctrl+y", icon: icon("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3") },
+  askAbout: { says: "Ask about this", key: "", icon: icon("M2.5 3h11v8H7.5l-3 2.5V11h-2z") },
 };
 
 /** The name of a button of a row, which is also the action it sends. */
@@ -78,14 +77,18 @@ export type RowButton = keyof typeof ROW_BUTTONS;
 
 /**
  * The buttons *names* of a row. *data* holds the attributes that say which
- * row it is. With *tab* false, Tab passes the buttons by, for a list
- * whose field keeps the focus and has a key for each of them.
+ * row it is. *focus* names a row that gets the focus itself, such as
+ * `source`: Tab then reaches the buttons, and their keys act on the row
+ * with the focus, as the tooltip says. With *focus* "", Tab passes the
+ * buttons by, for a list whose field keeps the focus and has the keys.
  */
-export function rowActions(names: readonly RowButton[], data: string, tab: boolean): string {
+export function rowActions(names: readonly RowButton[], data: string, focus: string): string {
   const buttons = names.map((name) => {
-    const { title, icon } = ROW_BUTTONS[name];
+    const { says, key, icon } = ROW_BUTTONS[name];
+    const where = focus === "" ? "" : ` on the ${focus} with the focus`;
+    const title = key === "" ? says : `${says} (${key}${where})`;
     return (
-      `<button type="button" class="row-action" data-action="${name}"${data}${tab ? "" : ' tabindex="-1"'} ` +
+      `<button type="button" class="row-action" data-action="${name}"${data}${focus === "" ? ' tabindex="-1"' : ""} ` +
       `title="${title}" aria-label="${title}">${icon}</button>`
     );
   });

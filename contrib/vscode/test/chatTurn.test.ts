@@ -404,8 +404,8 @@ test("a source has its buttons beside its link, and names itself to the menu of 
     n: 1, cited: true, path: "src/a.py", symbol: "f", type: "code", line: 12, last: 30, where: "", url: "",
   } as unknown as NonNullable<Turn["sources"]>[number];
   const html = turnsHtml([{ question: "why?", html: "<p>It resets.</p>", cited: [], searched: [], sources: [source] } as Turn]);
-  assert.match(html, /<\/a><span class="row-actions"><button type="button" class="row-action" data-action="openSide" data-turn="0" data-source="0" title="Open to the side \(ctrl\+Enter\)"/);
-  assert.match(html, /data-action="copyPlace" data-turn="0" data-source="0" title="Copy path:line \(ctrl\+y\)"/);
+  assert.match(html, /<\/a><span class="row-actions"><button type="button" class="row-action" data-action="openSide" data-turn="0" data-source="0" title="Open to the side \(ctrl\+Enter on the source with the focus\)"/);
+  assert.match(html, /data-action="copyPlace" data-turn="0" data-source="0" title="Copy path:line \(ctrl\+y on the source with the focus\)"/);
   const [, context] = /<div class="source" data-vscode-context="([^"]*)"/.exec(html) ?? [];
   assert.deepEqual(JSON.parse(context.replaceAll("&quot;", '"')), {
     webviewSection: "ish.row", preventDefaultContextMenuItems: true, ishView: "chat", turn: 0, source: 0,

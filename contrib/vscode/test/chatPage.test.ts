@@ -622,6 +622,38 @@ test("stop shows in the key bar while an answer runs, and keeps the text of the 
   ));
 });
 
+test("stop in the key bar names its key only while the field is empty", () => {
+  const view = started();
+  view.reply({ type: "turns", html: "", busy: true });
+  const shows = () => (view.bodyClasses.has("ish-text") ? "stop alone" : "stop with its key");
+  view.type("later");
+  assert.equal(shows(), "stop alone");
+  // Enter does not stop the answer, so a text of blanks counts as empty, as Enter reads it.
+  view.type("  ");
+  assert.equal(shows(), "stop with its key");
+  view.reply({ type: "fill", text: "why?", editing: true });
+  assert.equal(shows(), "stop alone");
+  view.press("Escape");
+  assert.equal(view.question.value, "");
+  assert.equal(shows(), "stop with its key");
+  view.reply({ type: "turns", html: "", busy: false });
+  view.type("why?");
+  view.press("Enter");
+  assert.equal(shows(), "stop with its key");
+  const html = page("n");
+  const stops = [...html.matchAll(/<button [^>]*data-press="stop"[^>]*>.*?<\/button>/g)].map(([button]) => button);
+  const about = 'data-press="stop" title="Stop the answer that runs"';
+  const pair = [
+    `<button type="button" class="key" ${about} aria-label="stop (↵)"><b>↵</b>stop</button>`,
+    `<button type="button" class="key bare" ${about} aria-label="stop">stop</button>`,
+  ];
+  // One pair for the bar of each keymap and mode.
+  assert.deepEqual(stops, [...pair, ...pair, ...pair]);
+  assert.ok(html.includes(
+    'body.ish-text .key[data-press="stop"]:not(.bare), body:not(.ish-text) .key.bare { display: none; }',
+  ));
+});
+
 test("the key card of the chat opens and closes from the box, the bar, and any place of the page", () => {
   const view = started();
   const card = () => view.element("help").hidden === false;
@@ -662,6 +694,9 @@ test("the buttons and the keys of a source open it to the side, and copy its pla
     view.listeners.get("keydown")?.({ key: name, target, preventDefault() {}, stopPropagation() {}, ...extra });
     return view.sent.at(-1);
   };
+  view.type("why?");
+  view.press("Enter", { ctrlKey: true });
+  assert.deepEqual(view.sent.at(-1), { type: "ask", text: "why?", editing: false }, "in the field, the key asks");
   view.sent.length = 0;
   assert.deepEqual(key("Enter", { ctrlKey: true }), { type: "openSide", turn: 0, source: 2 });
   assert.deepEqual(key("y", { ctrlKey: true }), { type: "copyPlace", turn: 0, source: 2 });
