@@ -14,6 +14,7 @@ from ish import bootstrap
 from ish.domain.chunk import Chunk
 from ish.interfaces.cli import chat as chat_program
 from ish.interfaces.cli import main as main_module
+from ish.interfaces.cli import terminal
 from ish.interfaces.cli.main import main
 from ish.interfaces.places import NOTHING, Place, Switch
 from ish.interfaces.tui.app import AskThis
@@ -231,3 +232,51 @@ class TestAQuestionFromTheLastPlace:
         windows.acts = [to_tree(trees / "docs"), lambda _window: AskThis("what is it?")]
         assert main(["", str(trees / "app"), "-i", "--no-cache"]) == 0
         assert seen == [(windows.shown[-1].session, True)]
+
+
+class TestTheThemeOfTheStart:
+    """The picker and the chat take the theme that fits what the terminal said."""
+
+    @pytest.mark.parametrize(
+        ("reply", "config", "theme"),
+        [
+            ("\x1b]11;rgb:1d1d/2020/2121\x1b\\", "", "ish-ink"),
+            ("\x1b]11;rgb:fdfd/f6f6/e3e3\x1b\\", "", "ish-paper"),
+            (None, "", "ansi-dark"),
+            ("\x1b]11;rgb:1d1d/2020/2121\x1b\\", "ansi-light", "ansi-light"),
+        ],
+    )
+    def test_both_windows_start_in_it(
+        self,
+        trees: Path,
+        windows,
+        monkeypatch: pytest.MonkeyPatch,
+        reply: str | None,
+        config: str,
+        theme: str,
+    ) -> None:
+        monkeypatch.setenv("TERM", "xterm-256color")
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.delenv("COLORFGBG", raising=False)
+        monkeypatch.setattr(terminal, "background_reply", lambda: reply)
+        (trees / "app" / "ish.toml").write_text(f"tui_theme = {config!r}\n")
+        windows.acts = [lambda _window: None]
+        assert main(["", str(trees / "app"), "-i"]) == 0
+        assert windows.shown[0].given["theme"] == theme
+
+        given: list[str] = []
+
+        class Chat:
+            theme_failure = ""
+            return_code = 0
+
+            def __init__(self, _session: Any, **options: Any) -> None:
+                given.append(options["theme"])
+
+            def run(self) -> None:
+                return None
+
+        monkeypatch.setattr("ish.interfaces.tui.chat.ChatApp", Chat)
+        session = windows.shown[0].session
+        assert chat_program.in_a_window(session, brief=False) == 0
+        assert given == [theme]

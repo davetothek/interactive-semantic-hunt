@@ -332,16 +332,70 @@ class TestTheThemeOfAPicker:
     @pytest.mark.parametrize(
         ("reply", "theme"),
         [
-            ("\x1b]11;rgb:ffff/ffff/ffff\x1b\\", "ansi-light"),
-            ("\x1b]11;rgb:fdfd/f6f6/e3e3\x07", "ansi-light"),
-            ("\x1b]11;rgb:1d1d/2020/2121\x1b\\", "ansi-dark"),
-            ("\x1b]11;rgb:f/f/f\x07", "ansi-light"),
+            ("\x1b]11;rgb:ffff/ffff/ffff\x1b\\", "ish-paper"),
+            ("\x1b]11;rgb:fdfd/f6f6/e3e3\x07", "ish-paper"),
+            ("\x1b]11;rgb:1d1d/2020/2121\x1b\\", "ish-ink"),
+            ("\x1b]11;rgb:f/f/f\x07", "ish-paper"),
         ],
     )
     def test_the_background_the_terminal_names_chooses(
         self, reply: str, theme: str
     ) -> None:
-        assert term.tui_theme("", environ={}, ask=lambda: reply) == theme
+        environ = {"TERM": "xterm-256color"}
+        assert term.tui_theme("", environ=environ, ask=lambda: reply) == theme
+
+    def test_each_theme_of_the_start_is_registered(self) -> None:
+        from textual.theme import BUILTIN_THEMES
+
+        from ish.interfaces.tui.theme import THEMES as OWN
+
+        dark = {theme.name: theme.dark for theme in OWN}
+        assert dark == {term.OWN_LIGHT_THEME: False, term.OWN_DARK_THEME: True}
+        assert {term.LIGHT_THEME, term.DARK_THEME} <= set(BUILTIN_THEMES)
+
+    @pytest.mark.parametrize(
+        ("environ", "own"),
+        [
+            ({"TERM": "xterm", "COLORTERM": "truecolor"}, True),
+            ({"TERM": "tmux-256color"}, True),
+            ({"TERM": "xterm-kitty"}, True),
+            ({"TERM": "xterm"}, False),
+            ({"TERM": "xterm-16color"}, False),
+            ({"TERM": "linux"}, False),
+            ({"TERM": "dumb"}, False),
+            ({}, False),
+            ({"TERM": "xterm-256color", "NO_COLOR": "1"}, False),
+            ({"TERM": "xterm-256color", "NO_COLOR": ""}, False),
+        ],
+    )
+    def test_few_colors_keep_the_colors_of_the_terminal(
+        self, environ: dict[str, str], own: bool
+    ) -> None:
+        """In 16 colors, the tint of the selected row is the background."""
+
+        def started(reply: str) -> str:
+            return term.tui_theme("", environ=environ, ask=lambda: reply)
+
+        light = started("\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+        dark = started("\x1b]11;rgb:0000/0000/0000\x1b\\")
+        assert light == ("ish-paper" if own else "ansi-light")
+        assert dark == ("ish-ink" if own else "ansi-dark")
+
+    @pytest.mark.parametrize(
+        ("colorfgbg", "theme"),
+        [("0;15", "ansi-light"), ("15;0", "ansi-dark"), ("", "ansi-dark")],
+    )
+    @pytest.mark.parametrize("reply", [None, "garbage"])
+    def test_no_answer_keeps_the_colors_of_a_terminal_with_every_color(
+        self, reply: str | None, colorfgbg: str, theme: str
+    ) -> None:
+        """COLORFGBG is no answer: a shell can hold the one of another terminal."""
+        environ = {
+            "TERM": "xterm-256color",
+            "COLORTERM": "truecolor",
+            "COLORFGBG": colorfgbg,
+        }
+        assert term.tui_theme("", environ=environ, ask=lambda: reply) == theme
 
     def test_a_theme_the_settings_name_wins(self) -> None:
         def never() -> str:

@@ -8,6 +8,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The picker and the chat of the terminal start in the colors of ish: `ish-ink` on a
+  dark terminal and `ish-paper` on a light one. They keep `ansi-dark` or `ansi-light`,
+  the colors of the terminal, when the terminal does not name its background, when it
+  shows fewer than 256 colors, and when `NO_COLOR` is set. A theme that you set, or kept
+  with `ctrl+t`, stays. To go back to the colors of the terminal, press `ctrl+t` until
+  the picker names `ansi-dark` or `ansi-light`, or choose one on F2.
+
 ## 0.31.0 - 2026-12-28
 
 ### Added
