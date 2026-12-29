@@ -130,7 +130,7 @@ class TestNothingFound:
                 Filters(type=("doc",)),
                 Nothing(
                     "No results for walrus with type:code.",
-                    "Remove type:code to search all.",
+                    "Remove type:code to search with type:doc.",
                 ),
             ),
             (

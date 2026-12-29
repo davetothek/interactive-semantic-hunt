@@ -97,7 +97,9 @@ def _way_out(typed: Filters, beside: Filters) -> str:
         label=tuple(each for each in beside.label if each not in typed.label),
     )
     if not hidden:
-        return f"Remove {typed.words()} to search all."
+        # A filter that the query replaces is in use again once the word is gone.
+        rest = f"with {beside.words()}" if beside else "all"
+        return f"Remove {typed.words()} to search {rest}."
     if not typed:
         return f"Start a search without {hidden.words()}."
     return f"Remove {typed.words()}, or start a search without {hidden.words()}."
