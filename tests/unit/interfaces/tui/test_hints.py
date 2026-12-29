@@ -16,10 +16,10 @@ from textual import events
 from textual.containers import Vertical
 from textual.geometry import Region
 from textual.screen import ModalScreen
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import Input, OptionList, SelectionList, Static
 
 from ish.application.answer import Answer
-from ish.interfaces.places import Place
+from ish.interfaces.places import Opened, Place, Places
 from ish.interfaces.tui.app import IshApp
 from ish.interfaces.tui.chat import ChatApp
 from ish.interfaces.tui.frame import RESIZE, fitting, one_line_each
@@ -98,6 +98,22 @@ def border_of(app: Window, selector: str) -> str:
         for name in ("border-blurred", "secondary", "accent")
     }
     return named.get(color.hex, color.hex)
+
+
+def type_at_once(app: Window, *keys: events.Key) -> None:
+    """Post *keys* with no pause between them, as a slow connection gives them."""
+    for key in keys:
+        app.post_message(key)
+
+
+def with_places(session: Session) -> ChatApp:
+    """Return a chat that can go to another tree, as ``ish chat`` starts it."""
+
+    def no_other(_name: object) -> Opened:
+        raise AssertionError("The test opens no other place")
+
+    places = Places(Opened(session), open_tree=no_other, open_server=no_other)
+    return ChatApp(session, places=places)
 
 
 class TestAClickOnAKeyOfTheBar:
@@ -401,6 +417,60 @@ class TestTheBarOfTheChat:
         assert kept == "why?"
         assert "Send or clear the question first. A command stands alone." in said
 
+    @pytest.mark.parametrize("closed", [False, True])
+    def test_a_second_click_on_commands_keeps_the_list_open(self, closed) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(140, 30)) as pilot:
+                await pilot.pause()
+                await click(app, pilot, "#keys", "commands")
+                listed = app.query_one("#slash", OptionList)
+                await pilot.press("down", "down")
+                marked = listed.highlighted
+                if closed:
+                    await pilot.press("escape")
+                    await pilot.pause()
+                    assert not listed.display
+                await click(app, pilot, "#keys", "commands")
+                same = listed.highlighted == marked
+                return app.field.value, listed.display, same, notices(app)
+
+        # A list that Esc closed opens again, with no mark.
+        assert run(body()) == ("/", True, not closed, [])
+
+    @pytest.mark.parametrize("keymap", ["standard", "vim"])
+    def test_80_columns_with_the_key_of_the_trees_name_what_the_changelog_says(
+        self, keymap
+    ) -> None:
+        """``ish chat`` gives the window its places, so the bar has one key more."""
+        session = Session()
+        session.settings = Settings(tui_keymap=keymap)
+
+        async def body():
+            app = with_places(session)
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.pause()
+                found = [keys_text(app).split("  ")]
+                await pilot.press("escape")
+                await pilot.pause()
+                await pilot.resize_terminal(140, 24)
+                await pilot.pause()
+                wide = keys_text(app)
+                await pilot.resize_terminal(80, 24)
+                await pilot.pause()
+                border = str(app.query_one("#messages").border_subtitle)
+                return [*found, keys_text(app).split("  ")], wide, border
+
+        (insert, other), wide, border = run(body())
+        for shown in (insert, wide.split("  ")):
+            assert {"^r tree", "^l chats", "^n new"} <= set(shown)
+        if keymap == "vim":
+            assert {"^r tree", "^s more sources", "q quit"} <= set(other)
+        else:
+            assert other == insert
+        # The box of the replies names the kept chats in each mode.
+        assert border == "^l chats"
+
 
 class TestTheListOfTheKeys:
     """The list on F1 floats over the window, under headings."""
@@ -631,6 +701,28 @@ class TestTheBoxWithTheFocus:
             [side, quiet, quiet],
         ]
 
+    @pytest.mark.parametrize("width", [80, 140])
+    @pytest.mark.parametrize(
+        ("place", "side"),
+        [("/tree", "accent"), ("https://ish.example.com/mcp", "secondary")],
+    )
+    def test_the_filters_take_it_too(self, place, side, width) -> None:
+        async def body():
+            app = ChatApp(Session())
+            app.place = Place(place)
+            async with app.run_test(size=(width, 40)) as pilot:
+                await pilot.press("ctrl+f")
+                await pilot.pause()
+                seen = [border_of(app, "#filters-box")]
+                for _ in range(2):
+                    # From the types to the title of the filters, and to the chat.
+                    await pilot.press("shift+tab")
+                    await pilot.pause()
+                    seen.append(border_of(app, "#filters-box"))
+                return seen
+
+        assert run(body()) == [side, side, "border-blurred"]
+
     def test_a_screen_over_the_window_leaves_the_field_as_it_is(self) -> None:
         async def body():
             app = picker()
@@ -691,9 +783,126 @@ class TestALetterOnAListTypesInTheField:
 
         assert run(body()) == (True, False, "")
 
+    @pytest.mark.parametrize("box", ["#sources", "#messages"])
+    @pytest.mark.parametrize("vim", [False, True])
+    def test_a_key_with_alt_stays_on_the_list_and_scrolls_the_source(
+        self, box, vim
+    ) -> None:
+        """A terminal sends alt+j as Escape and j, so the key has a character."""
+        moved: list[int] = []
+
+        class Watched(ChatApp):
+            def action_preview(self, direction: int) -> None:
+                moved.append(direction)
+
+        async def body():
+            app = Watched(vim_session() if vim else Session())
+            async with app.run_test(size=(140, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one(box).focus()
+                await pilot.pause()
+                for key in ("j", "k", "x"):
+                    type_at_once(app, events.Key(f"alt+{key}", key))
+                    await pilot.pause()
+                assert app.focused is not None
+                return app.focused.id, app.field.value
+
+        assert run(body()) == (box.removeprefix("#"), "")
+        assert moved == [1, -1]
+
+    @pytest.mark.parametrize("how", ["tab", "shift+tab", "click"])
+    def test_a_command_of_vim_right_after_the_focus_moved_types_nothing(
+        self, how
+    ) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.pause()
+                assert not app.modes.normal
+                if how != "click":
+                    type_at_once(app, events.Key(how, None))
+                else:
+                    x, y = app.query_one("#messages").region.offset + (4, 2)
+                    app.post_message(mouse(events.MouseDown, x, y, 1))
+                    app.post_message(mouse(events.MouseUp, x, y, 1))
+                type_at_once(app, events.Key("j", "j"), events.Key("j", "j"))
+                await pilot.pause()
+                assert app.focused is not None
+                return app.focused.id, app.modes.normal, app.field.value
+
+        box = "sources" if how == "shift+tab" else "messages"
+        assert run(body()) == (box, True, "")
+
+    def test_tab_ends_a_chord_of_vim(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.press("tab", "g")
+                await pilot.pause()
+                waits = app.modes.pending
+                await pilot.press("tab")
+                await pilot.pause()
+                return waits, app.modes.pending
+
+        assert run(body()) == ("g", "")
+
+    def test_a_text_right_after_i_types_in_the_question(self) -> None:
+        async def body():
+            app = ChatApp(vim_session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                await pilot.press("tab")
+                await pilot.pause()
+                await pilot.press("i")
+                type_at_once(app, *(events.Key(each, each) for each in "hij"))
+                await pilot.pause()
+                return app.modes.normal, app.field.value
+
+        assert run(body()) == (False, "hij")
+
+    @pytest.mark.parametrize("vim", [False, True])
+    def test_a_letter_on_the_title_of_the_filters_types_too(self, vim) -> None:
+        async def body():
+            app = ChatApp(vim_session() if vim else Session())
+            async with app.run_test(size=(80, 40)) as pilot:
+                await pilot.press("ctrl+f")
+                await pilot.pause()
+                await pilot.press("shift+tab")
+                await pilot.pause()
+                title = app.focused
+                await pilot.press("space")
+                await pilot.pause()
+                kept = app.focused is title, app.field.value
+                await pilot.press("enter")
+                await pilot.pause()
+                folded = app.query_one("#filters-box").has_class("-collapsed")
+                await pilot.press(*(["i"] if vim else []), "h", "i")
+                await pilot.pause()
+                return kept, folded, app.field.has_focus, app.field.value
+
+        assert run(body()) == ((True, ""), True, True, "hi")
+
+    def test_space_on_a_filter_ticks_it(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 40)) as pilot:
+                types = app.query_one("#types", SelectionList)
+                await _until(lambda: types.option_count > 0)
+                await pilot.press("ctrl+f")
+                await pilot.pause()
+                await pilot.press("down", "space")
+                await pilot.pause()
+                assert types.highlighted is not None
+                marked = types.get_option_at_index(types.highlighted).value
+                return types.selected == [marked], types.has_focus, app.field.value
+
+        assert run(body()) == (True, True, "")
+
 
 class TestEnterOnASourceOpensIt:
-    """Enter on the list of sources did nothing."""
+    """Enter on the list of sources opens the marked source, and the keys say so."""
 
     def test_enter_opens_the_marked_source(self, tmp_path) -> None:
         session = Sources(5)
@@ -717,6 +926,58 @@ class TestEnterOnASourceOpensIt:
 
         run(body())
         assert editor.calls == [["vi", "+3", str(path)]]
+
+    @pytest.mark.parametrize("vim", [False, True])
+    def test_the_bar_and_the_box_name_what_enter_does(self, vim) -> None:
+        async def body():
+            app = ChatApp(vim_session() if vim else Session())
+            async with app.run_test(size=(140, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                ran: list[str] = []
+                app.run_hint = ran.append  # type: ignore[method-assign]
+                box = app.query_one("#ask-box")
+                seen = []
+
+                def look() -> None:
+                    enter = [e for e in keys_text(app).split("  ") if e[0] == "↵"]
+                    seen.append((enter, str(box.border_subtitle)))
+
+                look()
+                await pilot.press("tab", "tab")
+                await pilot.pause()
+                assert app.focused is app.query_one("#sources")
+                look()
+                await click(app, pilot, "#keys", "↵ open")
+                # The words stay right when the window draws them behind F1.
+                await pilot.press("f1")
+                await pilot.pause()
+                await pilot.resize_terminal(130, 30)
+                await pilot.pause()
+                look()
+                await pilot.press("escape")
+                await pilot.pause()
+                await pilot.press("escape")
+                await pilot.pause()
+                look()
+                return seen, ran
+
+        away = (["↵ open"], "")
+        asks = (["↵ ask"], "↵ send")
+        assert run(body()) == ([asks, away, away, asks], ["open_source"])
+
+    def test_the_box_names_the_key_that_stops_from_the_sources(self) -> None:
+        async def body():
+            app = ChatApp(Session())
+            async with app.run_test(size=(80, 30)) as pilot:
+                await ask(app, pilot, "why?", 1)
+                app.query_one("#sources").focus()
+                await pilot.pause()
+                app._answers(True)
+                running = str(app.query_one("#ask-box").border_subtitle)
+                app._answers(False)
+                return running, str(app.query_one("#ask-box").border_subtitle)
+
+        assert run(body()) == ("esc stop", "")
 
 
 class TestTheCopyOfAReply:

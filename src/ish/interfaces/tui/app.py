@@ -384,6 +384,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         typed into reads as an interface that has not started.
         """
         self.take_theme()
+        self.follow_focus()
         self.query_one("#search-box").border_title = "Search"
         self.query_one("#preview-pane").set_class(not self._preview_shown, "hidden")
         self.query_one(ResultList).border_title = "Results"

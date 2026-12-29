@@ -414,6 +414,10 @@ PASSING = frozenset(
     }
 )
 
+# The modifiers whose keys type no text. A terminal sends alt+j as Escape and
+# j, so Textual gives that key the character j.
+MODIFIERS = frozenset({"alt", "ctrl", "super", "hyper", "meta"})
+
 # The keys with alt that a field binds to an edit.
 ALT_EDITS = frozenset({"alt+backspace", "alt+delete"})
 
@@ -1016,6 +1020,7 @@ class Framed[R](App[R]):
             isinstance(at, NormalKeys)
             and not self.modes.normal
             and event.is_printable
+            and MODIFIERS.isdisjoint(event.key.split("+"))
             and event.key not in at.keeps
         )
 
@@ -1417,17 +1422,21 @@ class Framed[R](App[R]):
             away = self.away_from_the_field()
             self.query_one(".field").set_class(away, "quiet")
 
-    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+    def follow_focus(self) -> None:
+        """Call ``focus_moved()`` each time the focus of the window moves."""
+        self.watch(self.screen, "focused", self.focus_moved, init=False)
+
+    def focus_moved(self, before: Widget | None, now: Widget | None) -> None:
         """Start the normal mode of vim when the field gives the focus away.
 
         Vim leaves the insert mode when the person leaves the text. A
         list or the replies take no text, so Tab or a click there starts
-        the normal mode, and each letter is a command. Decide after the
-        focus moved, so a screen of F1 or F2 keeps the mode of the window.
+        the normal mode, and each letter is a command. Textual calls this
+        as the focus moves, so the next key already finds the new mode.
         """
-        if self.modes.vim and isinstance(event.widget, ModalField):
+        if self.modes.vim and isinstance(before, ModalField):
             self.modes.pending = ""
-            self.call_after_refresh(self._left_the_field)
+            self._left_the_field()
 
     def _left_the_field(self) -> None:
         """Start the normal mode when a widget of the window took the focus.

@@ -546,6 +546,8 @@ columns. From the top, it shows:
   shows, the field gives rows to it. The size stays until you change it, or
   until the chat ends.
 - A key bar. In a narrow window, it leaves out the least important keys.
+  While the list of sources has the focus, it says `↵ open`, because Enter
+  opens the marked source there.
 
 At 120 columns and more, the sources stand beside the chat, at half the
 width. The list starts tall, and the text of the marked source always
@@ -584,7 +586,7 @@ them, for a new reply and for a reply of a kept chat.
 | up, down | move between the lines of the question. While the list of the commands shows, move in that list |
 | PageUp, PageDown | scroll the chat a page. In a question of several lines, go to its first or last line first. In a large question field, move in the question |
 | Tab | go to the replies, then to the list of sources, then back to the question. While the filters show, they come before the sources |
-| a letter | on the replies, the sources, or the filters: go back to the question, and type the letter there. The normal mode of the keymap `vim` keeps its keys |
+| a letter | on the replies, the sources, or the filters: go back to the question, and type the letter there. Space ticks a filter. The normal mode of the keymap `vim` keeps its keys |
 | Enter on the list of sources | open the marked source, as ctrl+o does |
 | ctrl+j, ctrl+k | mark the next or the previous source |
 | ctrl+y | copy `path:line` of the marked source, in every keymap. `/copy` copies the last answer, and so does `yy` of the normal mode |

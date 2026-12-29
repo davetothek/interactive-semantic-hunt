@@ -77,6 +77,7 @@ from textual.widgets import (
     Static,
     TextArea,
 )
+from textual.widgets.collapsible import CollapsibleTitle
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from ish import programs
@@ -387,6 +388,29 @@ class TickList(NormalKeys, SelectionList[str]):
         return Strip([Segment(mark, segments[1].style), *segments[3:]])
 
 
+class FiltersTitle(NormalKeys, CollapsibleTitle):
+    """The heading of the filters, which Tab reaches and Enter folds.
+
+    Space does nothing here, because it ticks a filter one step of Tab away.
+    """
+
+    keeps = frozenset({"space"})
+
+
+class Filters(Collapsible):
+    """The Type and Label filters under a heading that reads the keys of the window."""
+
+    def __init__(self, *, id: str) -> None:
+        super().__init__(title="Filters", collapsed=True, id=id, classes="box")
+        plain_title = self._title
+        self._title = FiltersTitle(
+            label=self.title,
+            collapsed_symbol=plain_title.collapsed_symbol,
+            expanded_symbol=plain_title.expanded_symbol,
+            collapsed=True,
+        )
+
+
 # The paragraph of Textual, which its package does not export by name.
 _PARAGRAPH: Any = Markdown.BLOCKS["paragraph_open"]
 
@@ -533,7 +557,7 @@ class ChatApp(Framed[Switch | None]):
         background: $background;
         background-tint: $background 0%;
     }
-    #filters-box { height: auto; }
+    #filters-box { height: auto; padding: 0; }
     .field.large TextArea { height: 1fr; scrollbar-size-vertical: 1; }
     #slash {
         display: none;
@@ -623,6 +647,11 @@ class ChatApp(Framed[Switch | None]):
         Binding("down", "slash(1)", "Next command", show=False, priority=True),
         Binding("tab", "slash_pick(0)", "Take command", show=False, priority=True),
         Binding("enter", "slash_pick(1)", "Take command", show=False, priority=True),
+        # Priority, so the focus moves before the window reads the next key.
+        Binding("tab", "step_focus(1)", "Next box", show=False, priority=True),
+        Binding(
+            "shift+tab", "step_focus(-1)", "Previous box", show=False, priority=True
+        ),
         Binding("escape", "slash_close", "Close commands", show=False, priority=True),
     ]
 
@@ -780,7 +809,7 @@ class ChatApp(Framed[Switch | None]):
                 yield Vertical(id="turns")
             with Vertical(id="side"):
                 # Hidden until ctrl+f. Its heading names what is ticked.
-                with Collapsible(title="Filters", collapsed=True, id="filters-box"):
+                with Filters(id="filters-box"):
                     filters = self.conversation.chat.filters
                     for name, title, widget in (
                         ("type", "Type", "types"),
@@ -806,6 +835,7 @@ class ChatApp(Framed[Switch | None]):
     async def on_mount(self) -> None:
         """Take the theme of the settings, the question field, and a kept chat."""
         self.take_theme()
+        self.follow_focus()
         messages = self.query_one("#messages", VerticalScroll)
         messages.border_title = "Chat"
         show_on_border(messages, Hint("^l", ChatAction.CHATS, "chats"))
@@ -1163,10 +1193,35 @@ class ChatApp(Framed[Switch | None]):
             self._title = title
             self.show_status()
 
+    def action_step_focus(self, step: int) -> None:
+        """Give the focus to the next box, or to the previous one."""
+        self.modes.pending = ""
+        if step > 0:
+            self.screen.focus_next()
+        else:
+            self.screen.focus_previous()
+
+    def _on_the_sources(self) -> bool:
+        """Return True while the list of sources has the focus of the window.
+
+        A screen such as F1 has a focus of its own, and leaves this one.
+        """
+        return self.screen_stack[0].focused is self.query_one("#sources")
+
+    def focus_moved(self, before: Widget | None, now: Widget | None) -> None:
+        """Name what Enter does, which opens a source from the list of sources."""
+        super().focus_moved(before, now)
+        if self.query_one("#sources") in (before, now):
+            self.show_keys()
+            self._show_ask_border()
+
     def show_keys(self) -> None:
         """Write the key bar: each key the chat answers in its mode."""
         normal = self.modes.normal
-        shared = shared_hints(self.shared_keys(normal=normal), self.SHARED_ACTIONS)
+        bound = self.shared_keys(normal=normal)
+        if self._on_the_sources():
+            bound[Shared.OPEN] = bound.pop(Shared.ASK)
+        shared = shared_hints(bound, self.SHARED_ACTIONS)
         if self.places is not None:
             shared.append(Hint("^r", "tree", "places"))
         # The normal mode keeps the way to more sources longest. The box of the
@@ -1316,10 +1371,13 @@ class ChatApp(Framed[Switch | None]):
             self._ask_key(),
         )
 
-    def _ask_key(self) -> Hint:
-        """Return the key of the box, and what it does now."""
+    def _ask_key(self) -> Hint | str:
+        """Return the key of the box, and what it does now.
+
+        Return no key while Enter opens a source of the list.
+        """
         if not self.answering:
-            return Hint("↵", "send", "send")
+            return "" if self._on_the_sources() else Hint("↵", "send", "send")
         keys = "esc" if self._stops_on_escape() else "esc esc"
         return Hint(keys, ChatAction.STOP, "stop")
 
@@ -1464,12 +1522,17 @@ class ChatApp(Framed[Switch | None]):
             field.action_submit()
 
     def action_commands(self) -> None:
-        """List the commands, as ``/`` at the start of a question does."""
+        """List the commands, as ``/`` at the start of a question does.
+
+        An open list stays as it is, and a list that Esc closed opens again.
+        """
         self.field.focus()
-        if self.field.value:
+        if self.field.value not in ("", "/"):
             self.notify("Send or clear the question first. A command stands alone.")
-        else:
+        elif not self._slash:
+            self._closed_for = None
             self.write_field("/")
+            self.show_slash("/")
 
     async def action_send(self) -> None:
         """Send the question, or take the marked command, as Enter does."""

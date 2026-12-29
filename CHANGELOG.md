@@ -29,19 +29,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keeps the focus.
 - `/copy` copies the last answer in the chat of the terminal and in the line chat. In
   the chat of the terminal, `copy answer` below each reply copies that reply.
-- Enter on the list of sources in the chat of the terminal opens the marked source.
+- Enter on the list of sources in the chat of the terminal opens the marked source. The
+  key bar says `↵ open` while the list has the focus.
 
 ### Changed
 
 - The key bar of the chat of the terminal names the commands, the filters, and the key
   that quits. A narrow bar leaves out the least important keys first, so `^l chats` and
-  `^n new` show in 80 columns.
+  `^n new` show in 80 columns. In the normal mode of `vim` they need more columns.
 - F1 in the terminal lists the keys under headings, each action once. A click outside
   the list closes it.
 - In the picker, one click marks a result and shows its preview. A double click opens
   the result.
 - In the terminal, the box that has the focus has the border in the color of the side. A
-  letter typed on the replies or the sources goes to the question.
+  letter typed on the replies, the sources, or the filters goes to the question.
 - In Neovim, the list of results looks like the picker of the terminal. A row shows the
   kind, the name, `path:line`, and a score bar. The header names the state of the index,
   its chunks, the side, and the keys. The prompt is `ish❯`.
