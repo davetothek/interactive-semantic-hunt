@@ -123,6 +123,34 @@ test("a command that cannot start rejects rather than hangs", async () => {
   assert.equal(reasons.length, 1);
 });
 
+test("a write to a server that reads no more fails the call, and nothing else", async () => {
+  // The process ends its input and stays for a moment, so each write to it breaks.
+  const deaf = `require("node:fs").closeSync(0);
+    console.error("no server answers");
+    setTimeout(() => process.exit(3), 300);`;
+  const reasons: string[] = [];
+  const uncaught: Error[] = [];
+  const keep = (error: Error) => void uncaught.push(error);
+  process.on("uncaughtException", keep);
+  const server = fake({ args: ["-e", deaf], onStopped: (reason) => reasons.push(reason) });
+  try {
+    server.ensure();
+    while (server.lastError === "") {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(await server.available(), false);
+    while (server.running) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepEqual(uncaught, []);
+    assert.deepEqual(reasons, ["the server stopped with code 3"]);
+    assert.equal(server.lastError, "no server answers");
+  } finally {
+    server.stop();
+    process.off("uncaughtException", keep);
+  }
+});
+
 test("stop rejects what is in flight", async () => {
   const server = fake();
   const slow = server.callTool("slow", { ms: 2_000 });

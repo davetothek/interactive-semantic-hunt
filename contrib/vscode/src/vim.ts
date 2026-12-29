@@ -99,12 +99,14 @@ export const EDIT_KEYS: Hints = [
 /**
  * The style of the normal mode. The body of a page with the keymap
  * `vim` has the class `ish-vim`, and `editing_field.js` marks it with
- * the mode. The selection of one character is the block cursor, and an
- * empty field draws the block at its start.
+ * the mode. The Search view adds `ish-known` once the keymap is known.
+ * The selection of one character is the block cursor, and an empty
+ * field draws the block at its start.
  */
 export const VIM_CSS = `
   #mode, #bars .vim-bar { display: none; }
   body:not(.ish-vim) .vim { display: none !important; }
+  body:not(.ish-known) .standard, body.ish-vim .standard { display: none !important; }
   body.ish-vim #mode { display: flex; justify-content: flex-end; font-size: 11px;
     font-family: var(--vscode-editor-font-family); }
   #mode .insert { color: var(--vscode-descriptionForeground); }

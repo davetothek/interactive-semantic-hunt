@@ -79,6 +79,8 @@ export interface SearchHost extends OpenHost {
   refresh(root: string): void;
   /** Open the dialog that installs ish. */
   install(): void;
+  /** Forget that no server answered, so the next choice of the sides asks for one. */
+  askAgain(): void;
 }
 
 /** What the view says before the first query. */
@@ -86,6 +88,8 @@ export const PROMPT =
   "Type what the code does. Narrow with lang:cpp, type:doc, or under:/src/.";
 
 export const NO_FOLDER = "Open a folder or a file first.";
+/** What the view says in place of a failure while a press on its button runs. */
+export const TRYING = "Trying again…";
 export const UNCHOSEN = "No side is chosen. Press Enter to search.";
 
 /** A message of the page of the view. */
@@ -106,6 +110,8 @@ interface RunOptions {
   quiet?: boolean;
   /** The search follows the typing, so a filter word half typed keeps the list. */
   typing?: boolean;
+  /** The person asked to try a search again that failed. */
+  again?: boolean;
   /** A build of the index ended, with the reason when it failed. */
   built?: { failed: string | undefined };
 }
@@ -138,6 +144,8 @@ export class SearchView implements vscode.WebviewViewProvider {
   private busy = false;
   /** Whether the search that runs follows the typing. Enter makes it one that the person asked for. */
   private following = false;
+  /** Whether the search that runs tries a failed one again. */
+  private again = false;
   /** Whether the person moved the highlight since the last letter, so Enter means that row. */
   private moved = false;
   /** The tree whose index a button of the view builds. */
@@ -156,6 +164,7 @@ export class SearchView implements vscode.WebviewViewProvider {
   private readonly pause: Pause;
   /** The keys of the query field. */
   private keymap: KeymapName = "standard";
+  private known = false;
 
   constructor(private readonly host: SearchHost) {
     this.pause = new Pause(() => host.debounceMs());
@@ -222,6 +231,12 @@ export class SearchView implements vscode.WebviewViewProvider {
     this.sendKeymap();
   }
 
+  /** Take whether the setting or a server gave the keymap. Until then Esc clears no query. */
+  setKnown(known: boolean): void {
+    this.known = known;
+    this.sendKeymap();
+  }
+
   /** Take a change of the setting `ish.preview`. */
   previewChanged(): void {
     this.post();
@@ -229,7 +244,7 @@ export class SearchView implements vscode.WebviewViewProvider {
 
   private sendKeymap(): void {
     if (this.ready) {
-      void this.view?.webview.postMessage({ type: "keymap", keymap: this.keymap });
+      void this.view?.webview.postMessage({ type: "keymap", keymap: this.keymap, known: this.known });
     }
   }
 
@@ -295,6 +310,14 @@ export class SearchView implements vscode.WebviewViewProvider {
         this.moved = false;
         this.pause.then(() => void this.run(this.typed, { typing: true }));
         return;
+      case "clear":
+        if (this.listing.length > 0 && !this.busy && !this.pause.waiting) {
+          // The list in view answers the query that goes, so an Esc by mistake loses nothing.
+          this.remember();
+        }
+        this.typed = "";
+        void this.run("");
+        return;
       case "preview":
         this.preview(index, message.version);
         return;
@@ -324,7 +347,7 @@ export class SearchView implements vscode.WebviewViewProvider {
         this.refreshIndex();
         return;
       case "retry":
-        void this.run(this.typed);
+        this.retry();
         return;
       case "again":
         this.typed = message.text ?? "";
@@ -443,12 +466,30 @@ export class SearchView implements vscode.WebviewViewProvider {
   }
 
   /**
+   * Run the query of the field again after a failure. After a refusal no
+   * side is chosen, so ask for a server again too, and then draw the switch,
+   * which shows once one answers. A second press waits for the first.
+   */
+  private retry(): void {
+    if (this.busy && this.again) {
+      return;
+    }
+    if (this.chosen !== undefined) {
+      void this.run(this.typed, { again: true });
+      return;
+    }
+    this.host.askAgain();
+    void this.run(this.typed, { again: true }).then(() => this.look());
+  }
+
+  /**
    * Search for *text*, and show what it finds unless a newer search
    * started. After a build that left no index, keep the pane, with the
    * reason of the build.
    */
-  private async run(text: string, { quiet = false, typing = false, built }: RunOptions = {}): Promise<void> {
+  private async run(text: string, { quiet = false, typing = false, again = false, built }: RunOptions = {}): Promise<void> {
     this.pause.cancel();
+    this.again = again || (this.busy && this.again);
     const current = this.latest.next();
     const query = text.trim();
     this.asked = text;
@@ -483,7 +524,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       // Ask again at the next search: the person may set up a side since.
       this.chosen = undefined;
       this.busy = false;
-      const action = reading.missing ? "install" : undefined;
+      const action = reading.missing ? "install" : "retry";
       this.fill(text, root, [], [{ text: reading.refused, level: "error", step: reading.step, action }]);
       return;
     }
@@ -551,7 +592,9 @@ export class SearchView implements vscode.WebviewViewProvider {
     if (!this.ready) {
       return;
     }
-    let notices = [...this.notices];
+    let notices = this.notices.map((each): Notice =>
+      each.action === "retry" && this.busy && this.again ? { text: TRYING, level: "info" } : each,
+    );
     if (this.refreshing !== undefined) {
       // The build runs already, so its button has nothing to do.
       notices = notices.map((each) => (each.action === "build" ? { ...each, action: undefined } : each));

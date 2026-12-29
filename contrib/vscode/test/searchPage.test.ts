@@ -5,7 +5,7 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import * as vm from "node:vm";
 
-import { canvas, measuring, pageScript } from "./page_script";
+import { canvas, deleting, measuring, pageScript } from "./page_script";
 import { pythonDict } from "./python_words";
 
 import {
@@ -201,6 +201,19 @@ test("each key of the view does one thing", () => {
   assert.equal(press("Enter", { isComposing: true }), undefined);
 });
 
+test("Escape clears a query, once no list and no key card is open", () => {
+  const press = (more = {}, listed = false, help = false, written = true) =>
+    searchKey({ key: "Escape", ...more }, listed, help, written);
+  assert.equal(press(), "clear");
+  assert.equal(press({}, true), "closeList");
+  assert.equal(press({}, false, true), "closeKeys");
+  assert.equal(press({}, false, false, false), undefined);
+  // The end of a composition, a key that stays down, and another shortcut.
+  for (const more of [{ isComposing: true }, { repeat: true }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }]) {
+    assert.equal(press(more), undefined, JSON.stringify(more));
+  }
+});
+
 interface Element {
   value: string;
   hidden: boolean;
@@ -260,6 +273,7 @@ function started() {
     return elements.get(id) as Element;
   };
   get("help").hidden = true;
+  const body = element();
   const listeners = new Map<string, (event: unknown) => void>();
   const window = new Map<string, (event: unknown) => void>();
   const sent: Array<Record<string, unknown>> = [];
@@ -276,7 +290,8 @@ function started() {
       getElementById: get,
       createElement: canvas,
       hasFocus: () => true,
-      body: element(),
+      execCommand: deleting(() => get("query")),
+      body,
       addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
     },
     window: { addEventListener: (name: string, listener: (event: unknown) => void) => window.set(name, listener) },
@@ -318,7 +333,7 @@ function started() {
     assert.ok(searchPage("n").includes(`data-press="${keys}"`), keys);
     get("bars").listeners.get("click")?.({ target: { closest: () => ({ dataset: { press: keys } }) } });
   };
-  return { get, query, press, type, reply, state, sent, timers, mouse, bar, resize: () => resize() };
+  return { get, body, query, press, type, reply, state, sent, timers, mouse, bar, resize: () => resize() };
 }
 
 test("the arrows and ctrl+n move the highlight in the order shown, and preview it", () => {
@@ -461,6 +476,104 @@ test("F1 shows the keys from anywhere, and Escape closes them", () => {
   assert.equal(page.get("help").hidden, true);
   // Another key outside the query field stays with the page.
   assert.ok(!page.press("Enter", {}, {}).taken);
+});
+
+test("Escape closes the list and the card on its own press, and the next one clears the query", () => {
+  const page = started();
+  page.reply({ type: "keymap", keymap: "standard", known: true });
+  page.type("ty");
+  page.reply({ type: "completed", text: "ty", completion: { text: "ty", candidates: ["type:", "tyx:"] } });
+  page.press("Escape");
+  assert.equal(page.get("options").hidden, true);
+  assert.equal(page.query.value, "ty");
+  page.press("F1");
+  page.press("Escape");
+  assert.equal(page.get("help").hidden, true);
+  assert.equal(page.query.value, "ty");
+  page.sent.length = 0;
+  // Esc on a button of the page is not for the field.
+  assert.ok(!page.press("Escape", {}, {}).taken);
+  assert.ok(page.press("Escape").taken);
+  assert.equal(page.query.value, "");
+  assert.deepEqual(page.sent, [{ type: "clear" }]);
+  page.type("a");
+  assert.deepEqual(page.sent.at(-1), { type: "query", text: "a" });
+});
+
+test("the undo of a cleared query puts the cursor back, and selects nothing", () => {
+  const page = started();
+  page.reply({ type: "keymap", keymap: "standard", known: true });
+  page.type("one two");
+  page.query.selectionStart = 3;
+  page.press("Escape");
+  // The browser selects the text that its undo gives back.
+  page.query.value = "one two";
+  page.query.selectionStart = 0;
+  page.query.listeners.get("input")?.({ inputType: "historyUndo" });
+  assert.equal(page.query.selectionStart, 3);
+  assert.deepEqual(page.sent.at(-1), { type: "query", text: "one two" });
+  // Another undo is not of this query.
+  page.query.value = "one";
+  page.query.selectionStart = 0;
+  page.query.listeners.get("input")?.({ inputType: "historyUndo" });
+  assert.equal(page.query.selectionStart, 0);
+});
+
+test("an undo by hand of the same text moves no cursor", () => {
+  const page = started();
+  page.reply({ type: "keymap", keymap: "standard", known: true });
+  const input = (value: string, inputType: string, at = 0) => {
+    page.query.value = value;
+    page.query.selectionStart = at;
+    page.query.listeners.get("input")?.({ inputType });
+    return page.query.selectionStart;
+  };
+  page.type("one two");
+  page.query.selectionStart = 3;
+  page.press("Escape");
+  // A letter in the empty field, and then two undos: the second one is of the Esc.
+  input("x", "insertText", 1);
+  input("", "historyUndo");
+  assert.equal(input("one two", "historyUndo"), 3);
+  // The undo of an edit ends at the same text. The cursor belongs at the edit.
+  input("xone two", "insertText", 1);
+  assert.equal(input("one two", "historyUndo"), 0);
+  // So does the undo of a deletion by hand. An Esc comes first, with undos past it and back.
+  page.query.selectionStart = 3;
+  page.press("Escape");
+  assert.equal(input("one two", "historyUndo"), 3);
+  input("one", "historyUndo");
+  input("one two", "historyRedo");
+  input("", "historyRedo");
+  assert.equal(input("one two", "historyUndo"), 3);
+  input("", "deleteContentBackward");
+  assert.equal(input("one two", "historyUndo"), 0);
+});
+
+test("Escape clears nothing while the keymap is not known, and the key card says nothing of it", () => {
+  const page = started();
+  const kept = (what: string) => {
+    page.type("one two");
+    page.sent.length = 0;
+    assert.ok(!page.press("Escape").taken, what);
+    assert.equal(page.query.value, "one two", what);
+    assert.deepEqual(page.sent, [], what);
+    assert.ok(!page.body.classes.has("ish-known"), what);
+  };
+  kept("before the first message");
+  page.reply({ type: "keymap", keymap: "standard", known: false });
+  kept("before a server gave the keymap");
+  page.reply({ type: "keymap", keymap: "standard", known: true });
+  assert.ok(page.body.classes.has("ish-known"));
+  assert.ok(page.press("Escape").taken);
+  assert.equal(page.query.value, "");
+  assert.match(searchPage("n"), /body:not\(\.ish-known\) \.standard, /);
+});
+
+test("the key card names Esc for the query under the keymap standard alone", () => {
+  const html = searchPage("n");
+  assert.ok(html.includes('<dt>Esc</dt><dd>close a list</dd><dt class="standard">Esc</dt><dd class="standard">clear the query</dd>'));
+  assert.match(html, /body\.ish-vim \.standard \{ display: none !important; \}/);
 });
 
 test("a click previews and keeps the focus in the query, a double click opens", () => {

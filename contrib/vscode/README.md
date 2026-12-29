@@ -70,9 +70,10 @@ other color comes from your theme.
 
 An empty query shows the last searches of this workspace, at most 8, the
 newest first. The view keeps a search when you preview, open, copy, or ask
-about one of its results, or ask the query. A click on a search runs it
-again, and its cross removes it. The searches stay in the state of the
-workspace on this machine.
+about one of its results, or ask the query. It also keeps a query that you
+clear with `Esc` while its results show. A click on a search runs it again,
+and its cross removes it. The searches stay in the state of the workspace on
+this machine.
 
 An empty list says why it is empty, and what helps: a filter that nothing
 passes, or a name that no language, type, or label has. The results stay
@@ -85,8 +86,10 @@ query has no results.
 A tree with no index shows `Build the index`, which does what `Refresh the
 index` does. The view searches again when the build ends. A build that failed
 shows its reason. A search that failed shows its reason and `Try again`. When
-no server answers, the view has no such button, because ish asks for a server
-once. Run `ish: Restart the server`, then search again.
+no server answers, a new query asks for none, because the extension keeps that
+answer. `Try again` asks for the server again and runs the query of the field.
+`ish: Restart the server` stops every server of the window, and the next search
+then asks again too. With ish missing, the view shows `Install ish` alone.
 
 The `Refresh the index` button of the view refreshes the folder of the
 view, not of the file in the editor. A change of the side, a refresh, or
@@ -102,6 +105,7 @@ so, and `Enter` searches and asks.
 | `Ctrl+Y` | copy `path:line` |
 | `Alt+Enter` | take the query to the Chat view as a question |
 | `Tab` | finish a filter word |
+| `Esc` | close the list of filter words or the key card. With none open, clear the query. The undo key brings the query back. With an empty query, or before [the keymap](#the-keys-of-vim) is known, `Esc` stays with VS Code |
 | `F1` | show or hide the key card, which lists these keys |
 | right click | show the menu of the result |
 
@@ -149,10 +153,14 @@ config, run `ish: Restart the server`. The views take the new value at
 the next search or question. An ish that does not give the keymap changes
 nothing, so the views stay `standard`.
 
+Until a server of the folder gives the keymap, Esc clears no query in the
+Search view, because the config can ask for `vim`. Set `ish.keymap` to
+`standard` to clear the query with Esc in that state too.
+
 Under `vim`, a field starts in the insert mode. Esc closes an open list
-or the key card first, then goes to the normal mode, where a letter
-is a command and types nothing. The prompt changes from `❯` to `❮`,
-`-- NORMAL --` shows, the cursor is a block, and the key bar names the
+or the key card first, then goes to the normal mode, and clears no query. In
+the normal mode, a letter is a command and types nothing. The prompt changes
+from `❯` to `❮`, `-- NORMAL --` shows, the cursor is a block, and the key bar names the
 keys of the mode. A click on an empty place of the view leaves the keys
 active. The keys that edit the text are
 [those of every ish interface](https://davetothek.github.io/interactive-semantic-hunt/usage/#use-the-keys-of-vim):

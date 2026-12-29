@@ -23,7 +23,13 @@ from ish.interfaces.tui import app as picker
 from ish.interfaces.tui.app import AskThis, IshApp
 from ish.interfaces.tui.screens import PlacesScreen
 from ish.settings import Settings
-from tests.unit.interfaces.tui.fakes import FakeSession, _idle, _until, chunk
+from tests.unit.interfaces.tui.fakes import (
+    FakeSession,
+    _idle,
+    _until,
+    chunk,
+    empty_text,
+)
 from tests.unit.interfaces.tui.test_switch import (
     HOST,
     URL,
@@ -34,6 +40,7 @@ from tests.unit.interfaces.tui.test_switch import (
     status,
     told,
 )
+from tests.unit.interfaces.tui.test_tui_app import preview_text
 
 SENT = "def remote_reset():\n    pass\n"
 
@@ -466,19 +473,24 @@ class TestThePickerOnAnotherTree:
         machine.run(first, second)
         assert old.done == ["refresh", "refreshed", "closed"]
 
-    def test_a_tree_with_no_index_opens_and_says_so(self, tmp_path) -> None:
+    @pytest.mark.parametrize("query", ["", "alpha"])
+    def test_a_tree_with_no_index_opens_and_says_so(self, tmp_path, query) -> None:
         machine = Pickers(tmp_path)
         missing = "docs has no index. Build one with: ish index docs"
         docs = machine.trees["docs"]
         docs.missing, docs._chunks = missing, []
 
         async def first(app: Any, _pilot: Any) -> None:
+            field(app).value = query
             app.go(machine.path("docs"))
             await over(app)
 
         async def second(app: Any, _pilot: Any) -> None:
             await _until(lambda: missing in told(app))
+            assert field(app).value == query
             assert "no index" in status(app)
+            assert empty_text(app) == missing
+            assert preview_text(app) == ""
             app.exit()
 
         machine.run(first, second)

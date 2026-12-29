@@ -393,6 +393,114 @@ test("a server that does not answer says how to ask again, and that works", asyn
   }
 });
 
+test("Try again asks a server that did not answer, and a second press starts nothing more", async () => {
+  const { last, send } = drawn("ish.search");
+  const notices = () => String(last("state")?.notices);
+  // A server that stops at once until the file `up` exists. It counts its starts.
+  const flaky = path.join(folder, "flaky-ish");
+  const up = path.join(folder, "up");
+  const starts = path.join(folder, "starts");
+  const count = () => fs.readFileSync(starts, "utf8").length;
+  fs.writeFileSync(
+    flaky,
+    `#!/bin/sh\nprintf x >> "${starts}"\n[ -e "${up}" ] || { echo "cannot reach the server" >&2; exit 1; }\nexec "${program}"\n`,
+    { mode: 0o755 },
+  );
+  values.askCommand = flaky;
+  commands.get("ish.restart")?.();
+  const refused = () => notices().includes("cannot reach the server") && notices().includes('data-action="retry"');
+  try {
+    send({ type: "query", text: "reset three" });
+    await until("button", refused);
+    assert.equal(count(), 1);
+    // The step says what to correct first, and names no other way as the needed one.
+    assert.match(notices(), /<div class="step">Check the server, its address, and your sign-in, then try again\./);
+    // The answer that no server is up is kept, so another query starts none.
+    send({ type: "query", text: "reset four" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(count(), 1);
+    send({ type: "retry" });
+    assert.match(notices(), /Trying again…/);
+    await until("button again", refused);
+    assert.equal(count(), 2);
+    fs.writeFileSync(up, "");
+    send({ type: "retry" });
+    send({ type: "retry" });
+    await until("results", () => String(last("state")?.list).includes("far.py"));
+    await until("switch", () => String(last("state")?.switch).includes('data-mode="remote"'));
+    assert.equal(notices(), "");
+    assert.equal(count(), 3);
+    assert.deepEqual(calls("search_code").map(({ args }) => args.query), ["reset four"]);
+  } finally {
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+  }
+});
+
+test("the Search view learns that the keymap is known, from a setting that names it", () => {
+  const { last, send } = drawn("ish.search");
+  const change = (keymap: string | undefined) => {
+    values.keymap = keymap;
+    for (const listener of configured) {
+      listener({ affectsConfiguration: (key: string) => key === "ish.keymap" } as never);
+    }
+  };
+  send({ type: "ready" });
+  assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: false });
+  try {
+    change("standard");
+    assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: true });
+  } finally {
+    change(undefined);
+  }
+  assert.deepEqual(last("keymap"), { type: "keymap", keymap: "standard", known: false });
+});
+
+test("Try again stops the process that ran and answered nothing", async () => {
+  const { last, send } = drawn("ish.search");
+  const refused = () => String(last("state")?.notices).includes('data-action="retry"');
+  // A server that keeps running and refuses the handshake.
+  const stuck = path.join(folder, "stuck-ish");
+  const pids = path.join(folder, "pids");
+  const ran = () => (fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split("\n").map(Number) : []);
+  const runs = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  fs.writeFileSync(
+    stuck,
+    `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id } = JSON.parse(line);
+  if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: 1, message: "not now" } }));
+});
+`,
+    { mode: 0o755 },
+  );
+  values.askCommand = stuck;
+  commands.get("ish.restart")?.();
+  try {
+    send({ type: "query", text: "reset five" });
+    await until("first process", () => ran().length === 1);
+    await until("button", refused);
+    const [first] = ran();
+    assert.ok(runs(first), "the process still runs");
+    send({ type: "retry" });
+    await until("end of the first process", () => !runs(first));
+    await until("second process", () => ran().length === 2);
+    await until("button again", refused);
+  } finally {
+    values.askCommand = program;
+    commands.get("ish.restart")?.();
+    // A process that the extension forgot would hold the test run open.
+    ran().filter(runs).forEach((pid) => process.kill(pid));
+  }
+});
+
 test("the end of the extension stops the process that reads the sources", async () => {
   const { picker, far } = await searched("reset");
   picker.accept(far);

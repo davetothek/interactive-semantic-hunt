@@ -69,3 +69,22 @@ test("a setting of vim holds before any server starts, and auto drops it again",
   keymap.check();
   assert.deepEqual(shown.got, ["vim", "standard"]);
 });
+
+test("a view knows its keymap once the setting or a server of its folder gives one", () => {
+  const known: boolean[] = [];
+  const shown = { ...view("/a"), at: "/a", folder: () => shown.at, setKnown: (value: boolean) => void known.push(value) };
+  const { keymap, setting } = started("auto", shown);
+  keymap.tell("/b", "standard");
+  keymap.tell("/a", undefined);
+  assert.deepEqual(known, []);
+  keymap.tell("/a", "standard");
+  keymap.tell("/a", "standard");
+  assert.deepEqual(known, [true]);
+  // The view keeps the keymap in a folder with no server, and that folder can want the other one.
+  shown.at = "/c";
+  keymap.check();
+  assert.deepEqual(known, [true, false]);
+  setting.value = "standard";
+  keymap.check();
+  assert.deepEqual(known, [true, false, true]);
+});

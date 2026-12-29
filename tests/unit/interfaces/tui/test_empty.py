@@ -15,6 +15,7 @@ from ish.application.freshness import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.embedder import EmbedderFailed
 from ish.application.ports.language_model import LanguageModelError
+from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
 from ish.interfaces.conversation import CHAT_HINTS, MORE_ASKS, RETRY_ASKS
@@ -38,12 +39,14 @@ from tests.unit.interfaces.tui.fakes import (
 )
 from tests.unit.interfaces.tui.test_chat import listed
 from tests.unit.interfaces.tui.test_chat import typed as send
+from tests.unit.interfaces.tui.test_keys import keys_text
 from tests.unit.interfaces.tui.test_switch import field, told
 from tests.unit.interfaces.tui.test_switch_picker import Pickers, names
 from tests.unit.interfaces.tui.test_tui_app import count_of, filters_shown, preview_text
 
 TREE = Path("/fw/docs")
 MISSING = no_index(TREE)
+DEEP = Path("/fw") / "/".join(["folders"] * 12)
 
 
 def drawn(app: IshApp) -> list[str]:
@@ -381,7 +384,14 @@ class TestAFolderWithNoSlashAtItsEnd:
 
 
 class TestATreeWithNoIndex:
-    def missing(self, script: Any, text: str = MISSING, **options: Any) -> Any:
+    def missing(
+        self,
+        script: Any,
+        text: str = MISSING,
+        *,
+        size: tuple[int, int] = (140, 40),
+        **options: Any,
+    ) -> Any:
         session = FakeSession(chunks=[])
         session.missing = text
 
@@ -389,7 +399,7 @@ class TestATreeWithNoIndex:
             app = IshApp(session, Path("."), debounce_ms=0, **options)
             copies: list[str] = []
             app.copy_to_clipboard = copies.append  # type: ignore[method-assign]
-            async with app.run_test(size=(140, 40)) as pilot:
+            async with app.run_test(size=size) as pilot:
                 await _until(lambda: empty_text(app))
                 await script(app, pilot, copies)
 
@@ -435,6 +445,139 @@ class TestATreeWithNoIndex:
             assert copies == []
 
         self.missing(script, text)
+
+    @staticmethod
+    def shows(app: IshApp) -> bool:
+        """Return True when the box shows each word of its text."""
+        return " ".join(drawn(app)).split() == empty_text(app).split()
+
+    @staticmethod
+    def pane(app: IshApp) -> Any:
+        return app.query_one("#preview-pane")
+
+    @pytest.mark.parametrize(
+        "size", [(140, 40), (120, 10), (80, 24), (80, 12), (40, 14)]
+    )
+    def test_the_whole_text_shows_in_every_window(self, size: tuple[int, int]) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await pilot.resize_terminal(*size)
+            await _until(lambda: self.shows(app))
+            assert preview_text(app) == ""
+            await pilot.press("alt+p")
+            await pilot.pause()
+            assert not self.pane(app).display
+            assert self.shows(app)
+
+        self.missing(script)
+
+    @pytest.mark.parametrize("size", [(140, 40), (120, 12), (80, 24), (40, 20)])
+    def test_the_text_of_a_long_path_shows_with_no_notice(
+        self, size: tuple[int, int]
+    ) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await pilot.pause()
+            assert "".join(drawn(app)).replace(" ", "") == "".join(
+                empty_text(app).split()
+            )
+            assert told(app) == []
+
+        self.missing(script, no_index(DEEP), size=size)
+
+    @pytest.mark.parametrize("size", [(120, 10), (80, 12), (40, 12)])
+    def test_a_notice_names_the_key_when_the_window_cuts_the_text(
+        self, size: tuple[int, int]
+    ) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await _until(lambda: told(app))
+            assert told(app) == ["ctrl+y copies the command."]
+            assert not self.pane(app).display
+            assert not any("ctrl+y" in line for line in drawn(app))
+
+        self.missing(script, no_index(DEEP), size=size)
+
+    def test_a_notice_says_a_cut_text_that_names_no_command(self) -> None:
+        text = no_index(DEEP, building=True)
+
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await _until(lambda: told(app))
+            assert told(app) == [text]
+
+        self.missing(script, text, size=(40, 10))
+
+    def test_a_window_that_closed_says_nothing_of_a_cut_text(self) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await _until(lambda: told(app))
+            app.clear_notifications()
+            await app.query_one(PickList).remove()
+            app._tell_a_cut_text()
+            assert told(app) == []
+
+        self.missing(script, no_index(DEEP), size=(80, 12))
+
+    def test_the_key_bar_offers_the_preview_only_where_it_can_show(self) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            assert "hide preview" in keys_text(app)
+            # The drag of the border changes the panes and no size of the window.
+            app.share(70)
+            await pilot.resize_terminal(140, 10)
+            await _until(lambda: not self.pane(app).display)
+            await pilot.pause()
+            assert "preview" not in keys_text(app)
+            app.share(20)
+            assert self.pane(app).display
+            assert "hide preview" in keys_text(app)
+            app.share(70)
+            assert not self.pane(app).display
+            assert "preview" not in keys_text(app)
+
+        self.missing(script)
+
+    def test_the_preview_gives_its_place_only_while_the_text_needs_it(self) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            assert self.pane(app).display
+            await pilot.resize_terminal(80, 12)
+            await _until(lambda: not self.pane(app).display)
+            await pilot.resize_terminal(80, 24)
+            await _until(lambda: self.pane(app).display)
+            # The smallest list that the keys and the drag of the border give.
+            app.share(100)
+            await pilot.pause()
+            assert not self.pane(app).display
+            assert self.shows(app)
+            app.share(50)
+            await pilot.pause()
+            assert self.pane(app).display
+
+        self.missing(script)
+
+    def test_a_list_from_before_stays_and_a_notice_says_the_text(self) -> None:
+        """The index went away after the picker listed what it held."""
+
+        class Gone(FakeSession):
+            def chunks(self, query: str = "") -> list[Chunk]:
+                return self._chunks
+
+        session = Gone()
+        session.missing = MISSING
+
+        async def body() -> None:
+            app = IshApp(session, Path("."), debounce_ms=0)
+            async with app.run_test(size=(80, 12)) as pilot:
+                await _until(lambda: MISSING in told(app))
+                await pilot.pause()
+                assert names(app) == ["alpha", "beta"]
+                assert "alpha" in preview_text(app)
+                assert self.pane(app).display
+                # With no result, the text of the tree takes the whole place.
+                await typed(pilot, "zebra")
+                assert empty_text(app) == "No results for zebra."
+                await pilot.press("ctrl+g")
+                await _until(lambda: not self.pane(app).display)
+                await typed(pilot, "alpha")
+                assert names(app) == ["alpha"]
+                assert self.pane(app).display
+
+        asyncio.run(body())
 
     def test_the_normal_mode_names_its_own_key(self, monkeypatch: Any) -> None:
         async def script(app: IshApp, pilot: Any, copies: list[str]) -> None:

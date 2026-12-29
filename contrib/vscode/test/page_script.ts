@@ -24,3 +24,20 @@ export function measuring(watch: (run: () => void) => void) {
     },
   };
 }
+
+/**
+ * The `execCommand` of a document that types in *field*, as far as a page
+ * uses it: "delete" takes the selection out, and tells of the input. *ran*
+ * gets each command, because a page that writes the value itself ends the undo.
+ */
+export function deleting(field: () => { value: string; listeners: Map<string, (event: never) => void> }, ran: string[] = []) {
+  return (command: string): boolean => {
+    assert.equal(command, "delete");
+    ran.push(command);
+    const made = field() as ReturnType<typeof field> & { selectionStart: number; selectionEnd?: number };
+    const { selectionStart: start, selectionEnd: end = made.value.length } = made;
+    made.value = made.value.slice(0, start) + made.value.slice(end);
+    made.listeners.get("input")?.({ type: "input" } as never);
+    return true;
+  };
+}

@@ -187,6 +187,10 @@ export class IshServer {
         }
       }
     });
+    // A process can go before it reads a request. The write then fails here,
+    // and an error that nobody hears ends up with the editor. The end of the
+    // process gives the reason and fails the calls.
+    child.stdin?.on("error", (error: Error) => this.options.log?.(`cannot write to the server: ${error.message}`));
     child.on("error", (error: Error) => {
       this.gone(child, `cannot start ${this.options.command}: ${error.message}`);
     });

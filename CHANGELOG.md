@@ -73,6 +73,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- In a tree with no index, the picker of the terminal says so in the box of the results
+  alone, and the preview stays empty. In a small window, the box takes the place of the
+  preview too. When the window still cuts the text, a notice names the key that copies the
+  command.
 - In the picker, the box of the results says why it is empty, and what helps: the filter
   to remove, or the value that names no language, type, or label. The preview said
   "No results found.".
@@ -156,6 +160,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With the Python 3.12.3 of Ubuntu 24.04, a path after an option works, such as
+  `ish "reset cause" -i src`. ish said that it did not know the argument.
 - When the answer to a question that you changed with `/edit` fails, `/retry` asks the
   changed question. It asked the question before the change, and replaced its answer.
 - In the picker and the chat of the terminal, no text such as `]11;rgb:1d1d/2020/2121`

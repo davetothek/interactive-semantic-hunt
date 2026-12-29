@@ -34,8 +34,13 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Changed
 
+- `Esc` clears the query of the Search view when no list and no key card is open. The
+  undo key brings the query back, and a query with results stays in the recent searches.
+  Under the keymap `vim`, `Esc` still goes to the normal mode. With `ish.keymap` on
+  `auto`, `Esc` clears nothing until a server of the folder gives the keymap.
 - The Search view and the picker keep their results while a filter word is half typed.
-- When no server answers a search, the Search view says how to ask again.
+- When no server answers a search, the Search view says what to check, and shows
+  `Try again`. The button asks for the server again and runs the query of the field.
 - A click on a type above the results gives the focus back to the query field. A click
   on the pressed type shows every type again.
 - `F1` shows the keys in groups, in a card over the view. `F1`, `Esc`, a click outside
@@ -58,6 +63,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Fixed
 
+- A server of ish that stops as it starts gives its reason alone. The extension also
+  raised an error that nothing handled.
 - The Search view takes no focus from the editor when its page loads beside it.
 - A list of sources that you opened in the Chat view stays open when the view draws the
   chat again.

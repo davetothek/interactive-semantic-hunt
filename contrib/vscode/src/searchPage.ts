@@ -301,6 +301,7 @@ export const KEY_HELP: readonly KeyGroup[] = [
       ["Tab", HELP_LABELS.COMPLETE],
       ["Esc", "close a list"],
     ],
+    standard: [["Esc", "clear the query"]],
     vim: EDIT_KEYS,
   },
   {
@@ -339,6 +340,7 @@ export type SearchAction =
   | "next"
   | "previous"
   | "closeList"
+  | "clear"
   | "keys"
   | "closeKeys";
 
@@ -349,17 +351,20 @@ export interface KeyPress {
   altKey?: boolean;
   shiftKey?: boolean;
   isComposing?: boolean;
+  repeat?: boolean;
 }
 
 /**
  * What *event* does, or undefined to leave the key to the page.
  * *listed* says that the candidates of a filter word show, and *help*
- * that the list of keys shows.
+ * that the list of keys shows. *clears* says that Esc may clear the
+ * query. A press that closed one of the two clears nothing while it stays down.
  */
 export function searchKey(
   event: KeyPress,
   listed: boolean,
   help: boolean,
+  clears = false,
 ): SearchAction | undefined {
   if (event.isComposing) {
     return undefined;
@@ -371,7 +376,10 @@ export function searchKey(
     return help ? "closeKeys" : "keys";
   }
   if (key === "Escape") {
-    return help ? "closeKeys" : listed ? "closeList" : undefined;
+    if (help || listed) {
+      return help ? "closeKeys" : "closeList";
+    }
+    return clears && plain && !event.repeat ? "clear" : undefined;
   }
   if ((key === "ArrowDown" && plain) || (key.toLowerCase() === "n" && control)) {
     return listed ? "next" : "down";
@@ -621,8 +629,16 @@ ${PARTS_SCRIPT}
   // The first row of each file, and whether the query field has the keys of Vim.
   let files = [];
   let vim = false;
+  // Whether the keymap is known. A person with the keymap vim presses Esc to leave the insert mode, not to clear.
+  let known = false;
   // Whether a click opens a result, because the preview is off.
   let clickOpens = false;
+  // Whether the page itself empties the query, which it reports apart.
+  let clearing = false;
+  // The query that Esc cleared last, and the place of its cursor.
+  let cleared = null;
+  // The query at the last input event.
+  let last = "";
   const inNormal = () => vim && document.body.dataset.ishMode === "normal";
   // Draw the cursor of the normal mode again, after the page wrote the query.
   function redraw() {
@@ -672,6 +688,15 @@ ${PARTS_SCRIPT}
   function send() {
     vscode.postMessage({ type: "query", text: query.value });
   }
+  // The browser deletes the text, so its undo gives the query back. A new value of the field would end the undo.
+  function clear() {
+    clearing = true;
+    cleared = { text: query.value, at: query.selectionStart };
+    query.setSelectionRange(0, query.value.length);
+    document.execCommand("delete");
+    clearing = false;
+    vscode.postMessage({ type: "clear" });
+  }
   function take(index) {
     const text = offered.text;
     const rest = query.value.slice(text.length);
@@ -712,6 +737,8 @@ ${PARTS_SCRIPT}
       vscode.postMessage({ type: "ask", text: query.value });
     } else if (action === "closeList") {
       closeOptions();
+    } else if (action === "clear") {
+      clear();
     } else if (action === "keys") {
       card.show(true);
     }
@@ -761,7 +788,7 @@ ${PARTS_SCRIPT}
     // The rules get a composed key too, because a dead key can be a motion.
     if (vim && event.target === query && vimKey(event)) { return; }
     if (card.open && helpKey(event, false, help)) { return; }
-    const action = searchKey(event, offered !== null, card.open);
+    const action = searchKey(event, offered !== null, card.open, known && !vim && query.value !== "");
     if (action === undefined) { return; }
     const inQuery = event.target === query;
     if (action !== "keys" && action !== "closeKeys" && !inQuery) { return; }
@@ -789,10 +816,19 @@ ${PARTS_SCRIPT}
     }
     onKey(event);
   });
-  query.addEventListener("input", () => {
+  query.addEventListener("input", (event) => {
+    const history = String(event.inputType).startsWith("history");
+    if (event.inputType === "historyUndo" && cleared !== null && query.value === cleared.text) {
+      // The undo selects the text it gives back, and the next letter would write over it.
+      query.setSelectionRange(cleared.at, cleared.at);
+    } else if (!history && !clearing && last === cleared?.text) {
+      // An edit of the text that came back drops the Esc from the undo history of the browser.
+      cleared = null;
+    }
+    last = query.value;
     card.show(false);
     closeOptions();
-    send();
+    if (!clearing) { send(); }
   });
   // Fit the placeholder to the field, at the start and at each new width.
   const PLACEHOLDER = ${JSON.stringify(SEARCH_PLACEHOLDER)};
@@ -895,6 +931,8 @@ ${PARTS_SCRIPT}
     const data = event.data;
     if (data.type === "keymap") {
       vim = data.keymap === "vim";
+      known = data.known !== false;
+      document.body.classList.toggle("ish-known", known);
       document.body.classList.toggle("ish-vim", vim);
       if (vim) { ishField.refresh(query); } else { ishField.reset(query); }
       return;

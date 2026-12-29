@@ -85,6 +85,7 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
     ask: (query) => calls.push(`ask ${query}`),
     askAbout: (draft) => calls.push(`draft ${draft}`),
     install: () => calls.push("install"),
+    askAgain: () => calls.push("ask again"),
     ...more,
   });
   let receive: (message: unknown) => void = () => undefined;
@@ -516,6 +517,16 @@ test("the keymap reaches the page once it listens, and each change after", () =>
   assert.deepEqual(keymaps(), ["standard", "vim", "vim"]);
 });
 
+test("the page learns whether the keymap is known, at the start and with each change", () => {
+  const { view, posted, receive } = started(() => ({}));
+  const known = () => posted.filter((message) => message.type === "keymap").map((m) => m.known);
+  assert.deepEqual(known(), [false]);
+  view.setKnown(true);
+  assert.deepEqual(known(), [false, true]);
+  receive({ type: "ready" });
+  assert.deepEqual(known(), [false, true, true]);
+});
+
 test("J and K scroll the editor in view half its height, within the file", () => {
   const { receive } = started(() => ({}));
   const revealed: number[] = [];
@@ -550,11 +561,70 @@ test("a search with ish missing offers a button, and the button asks for the ins
   assert.deepEqual(page.calls, ["install"]);
 });
 
-test("a refusal of another kind has no button", async () => {
-  const page = started(() => ({ refused: "no server answers" }));
+const RETRY = '<button type="button" class="act" data-action="retry">Try again</button>';
+
+test("a refusal of another kind has the button that tries again, below the reason and the step", async () => {
+  const page = started(() => ({ refused: "no server answers", step: "Restart it." }));
   await page.type("reset");
-  assert.ok(page.state().notices.includes("no server answers"));
-  assert.ok(!page.state().notices.includes("<button"));
+  assert.equal(
+    page.state().notices,
+    `<div class="notice error">no server answers<div class="step">Restart it.</div>${RETRY}</div>`,
+  );
+});
+
+test("a press on Try again after a refusal asks the server again, once, and says so", async () => {
+  const answers: Array<(reading: Reading) => void> = [];
+  const local = manual();
+  const page = started(() => ({}), {
+    choose: () => new Promise((resolve) => void answers.push(resolve)),
+    serverSet: async () => answers.length > 2,
+  });
+  await page.type("reset");
+  answers[0]({ refused: "no server answers" });
+  await settle();
+  assert.deepEqual(page.calls, []);
+  page.receive({ type: "retry" });
+  await page.send({ type: "retry" });
+  assert.deepEqual(page.calls, ["ask again"]);
+  assert.equal(answers.length, 2);
+  assert.equal(page.state().notices, '<div class="notice info">Trying again…</div>');
+  assert.match(page.state().facets, /searching…/);
+  // A letter in the meantime starts a new search, which waits for the same answer.
+  await page.type("reset b");
+  assert.equal(page.state().notices, '<div class="notice info">Trying again…</div>');
+  const count = page.posted.length;
+  await page.send({ type: "retry" });
+  assert.equal(page.posted.length, count, "a further press starts nothing");
+  assert.deepEqual(page.calls, ["ask again"]);
+  assert.equal(answers.length, 2);
+  answers[1]({ refused: "still no server" });
+  await settle();
+  assert.equal(page.state().notices, `<div class="notice error">still no server${RETRY}</div>`);
+  // A letter after a refusal tries nothing again, and the reason stays until the answer.
+  await page.type("reset c");
+  assert.match(page.state().notices, /still no server/);
+  assert.deepEqual(page.calls, ["ask again"]);
+  answers[2]({ refused: "still no server" });
+  await settle();
+  await page.send({ type: "retry" });
+  assert.deepEqual(page.calls, ["ask again", "ask again"]);
+  answers[3]({ remote: local.searcher });
+  await settle();
+  local.waiting[0](found("a.py"));
+  await settle();
+  assert.match(page.state().list, /a\.py/);
+  assert.equal(page.state().notices, "");
+  assert.match(page.state().switch, /data-mode="remote"/, "the switch shows with a server that answers");
+});
+
+test("a refusal that another press cannot change has no Try again", async () => {
+  const missing = started(() => ({ refused: "ish is not installed", missing: true }));
+  await missing.type("reset");
+  assert.doesNotMatch(missing.state().notices, /Try again/);
+  assert.equal(missing.state().notices.match(/<button/g)?.length, 1);
+  const nowhere = started(() => ({}), { root: () => undefined });
+  await nowhere.type("reset");
+  assert.doesNotMatch(nowhere.state().notices, /<button/);
 });
 
 test("a refusal says what helps, on a line of its own", async () => {
@@ -839,7 +909,10 @@ test("a search that failed shows its reason and runs again", async () => {
   await settle();
   assert.equal(local.waiting.length, 1, "a refresh repeats no other failure");
   await page.send({ type: "retry" });
-  assert.equal(local.waiting.length, 2);
+  await page.send({ type: "retry" });
+  assert.equal(local.waiting.length, 2, "a second press starts no second search");
+  assert.match(page.state().notices, /Trying again…/);
+  assert.deepEqual(page.calls, [], "the side was chosen, so only the search runs again");
   local.waiting[1](found("a.py"));
   await settle();
   assert.match(page.state().list, /a\.py/);
@@ -910,6 +983,61 @@ test("a kept search runs again at once, and goes away on request", async () => {
   // The page of a view that opens again gets the text of the field.
   page.receive({ type: "ready" });
   assert.equal(page.posted.filter((message) => message.type === "fill").at(-1)?.text, "reset cause");
+});
+
+test("a cleared query looks as an empty one at once, and the search that runs draws nothing", async () => {
+  const store = recents("reset cause");
+  const page = await withResults(store.host);
+  page.receive({ type: "again", text: "slow" });
+  await settle();
+  assert.match(page.state().facets, /searching…/);
+  await page.send({ type: "clear" });
+  const cleared = page.state();
+  assert.equal(cleared.list, "");
+  assert.equal(cleared.facets, "");
+  assert.match(cleared.notices, /Type what the code does/);
+  assert.match(cleared.recent, /data-again="reset cause"/);
+  const count = page.posted.length;
+  page.local.waiting[1](found("late.py"));
+  await settle();
+  assert.equal(page.posted.length, count);
+  assert.equal(page.local.waiting.length, 2);
+  // A page that opens again starts with the empty field.
+  page.receive({ type: "ready" });
+  assert.equal(page.posted.filter((message) => message.type === "fill").at(-1)?.text, "");
+});
+
+test("a cleared query is kept when its results are in view, and else not", async () => {
+  const store = recents();
+  const page = await withResults(store.host);
+  await page.send({ type: "clear" });
+  assert.deepEqual(store.kept, ["watchdog"]);
+  assert.match(page.state().recent, /data-again="watchdog"/);
+  // No result, a search that runs, and a text that waits for its search.
+  await page.type("walrus");
+  page.local.waiting[1]({ lines: [] });
+  await settle();
+  await page.send({ type: "clear" });
+  await page.type("one");
+  page.local.waiting[2](found("a.py"));
+  await settle();
+  await page.type("one two");
+  await page.send({ type: "clear" });
+  assert.deepEqual(store.kept, ["watchdog"]);
+});
+
+test("a text that is cleared in the pause before its search starts none", async () => {
+  const store = recents();
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), { ...store.host, debounceMs: () => 20 });
+  await page.send({ type: "again", text: "one" });
+  local.waiting[0](found("a.py"));
+  await settle();
+  page.receive({ type: "query", text: "one two" });
+  await page.send({ type: "clear" });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(local.waiting.length, 1);
+  assert.deepEqual(store.kept, []);
 });
 
 test("the pressed facet goes back to All", async () => {
