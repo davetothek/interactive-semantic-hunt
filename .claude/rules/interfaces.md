@@ -123,8 +123,11 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `cli/opening.py`, and `main()` of `mcp/server.py` do so. The call also loads the
   modules of the channel, which an update can move. The last one also calls
   `build_starter()` and `load_readers()`, because a search fails when an update moved
-  the modules of these. A server can wait for hours before its first call. A front
-  end calls `load_readers()` through `Refresher`, once it shows what is stored.
+  the modules of these. A server can wait for hours before its first call, so
+  `mcp()` of `cli/remote.py` calls `load_readers()` too. A front end calls it
+  through `Refresher`, once it shows what is stored. The chat window with no
+  refresh calls `load_readers()` of `interfaces/refresher.py`, which runs it on a
+  thread.
 - A read of a stored tree opens each index to read, looks for no changed file, and
   writes nothing. Only an index in memory is filled on the way to an answer.
 - Tell the daemon of each read, with the owner of the path and never a folder of it.

@@ -276,7 +276,7 @@ class TestWhatACommandImports:
     def test_a_read_of_an_index_imports_only_what_it_uses(
         self, project: Path, monkeypatch, words: list[str]
     ) -> None:
-        """Each search imported every parser, each model, and the picker."""
+        """A search and a listing load no parser, no model, and no picker."""
 
         class Fake:
             model_name = "fake"

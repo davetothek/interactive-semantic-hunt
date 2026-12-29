@@ -48,6 +48,19 @@ class _Stopped(Exception):
     """End a refresh that ``stop()`` asked to end, at its next step."""
 
 
+def load_readers() -> threading.Thread:
+    """Load what a later read or answer needs, for a front end with no refresh.
+
+    An update of ish can move a module while the program stays open. Return
+    the daemon thread at once, so the window shows first.
+    """
+    thread = threading.Thread(
+        target=bootstrap.load_readers, name="ish-readers", daemon=True
+    )
+    thread.start()
+    return thread
+
+
 class Refresher:
     """Refresh the stored index of one session on a daemon thread."""
 
