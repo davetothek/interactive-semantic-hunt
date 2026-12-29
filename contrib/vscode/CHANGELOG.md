@@ -7,8 +7,27 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- Each entry of the key bar of the Search view and the Chat view is a button that does
+  what its key does. The Chat view shows `stop` in the bar while an answer runs.
+- A result, and a source of an answer, shows buttons under the pointer and with the
+  focus: open to the side, and copy `path:line`. A result also has `Ask about this`,
+  which puts its place and your query in the field of the Chat view.
+- A right click on a result or a source shows a menu with `Open`, `Open to the Side`,
+  and `Copy Path and Line`. The menu of a result also has `Ask About This`.
+- `Ctrl+Enter` opens the source with the focus to the side, and `Ctrl+Y` copies its
+  `path:line`.
+
 ### Changed
 
+- `F1` shows the keys in groups, in a card over the view. `F1`, `Esc`, a click outside
+  the card, and the `keys` button close it. The two views have the same card.
+- The key bars have the order and the labels of the picker and the chat of the
+  terminal. A key with Ctrl shows as `^g`.
+- The empty query field of the Search view names the filter words, as the picker of the
+  terminal does.
+- A copy in the Search view says `Copied path:line` on the view for two seconds.
 - A change of the side keeps the chat in view. The chat goes on with its own side,
   which the chip above the field names, and the next new chat asks the side that you
   chose. `Alt+Enter` in a search, the chat button of a result, and `Ask ish about
@@ -22,6 +41,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ### Fixed
 
+- A list of sources that you opened in the Chat view stays open when the view draws the
+  chat again.
 - `Enter` with a follow-up in the field no longer stops the answer that runs. The text
   stays in the field, and the view says `Wait for the reply to finish.` until the
   reply is there. The Stop button stops the answer, and `Enter` in an empty field

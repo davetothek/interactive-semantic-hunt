@@ -78,6 +78,7 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
       want: async () => assert.fail("a result of this machine reads no server"),
     },
     ask: (query) => calls.push(`ask ${query}`),
+    askAbout: (draft) => calls.push(`draft ${draft}`),
     install: () => calls.push("install"),
     ...more,
   });
@@ -467,6 +468,37 @@ test("ctrl+y with no result says that there is none", async () => {
   vscode.shown.length = 0;
   await page.send({ type: "copy", index: -1, version: page.state().version });
   assert.deepEqual(vscode.shown, ["ish: no result to copy"]);
+});
+
+test("a copy says the place on the page, and nothing in the status bar", async () => {
+  const page = await withResults();
+  vscode.shown.length = 0;
+  await page.send({ type: "copy", index: 1, version: page.state().version });
+  assert.deepEqual(page.posted.at(-1), { type: "toast", text: "Copied docs/b.md:3" });
+  assert.deepEqual(vscode.shown, []);
+});
+
+test("ask about this puts the place and the query in the chat, for a row of the list in view alone", async () => {
+  const page = await withResults();
+  const version = page.state().version;
+  assert.match(page.state().list, /data-action="askAbout"/);
+  await page.send({ type: "askAbout", index: 1, version: version - 1 });
+  assert.deepEqual(page.calls.filter((call) => call.startsWith("draft")), []);
+  await page.send({ type: "askAbout", index: 1, version });
+  assert.deepEqual(page.calls.filter((call) => call.startsWith("draft")), ["draft About f in docs/b.md:3-9: watchdog"]);
+});
+
+test("the menu of a row opens it, opens it to the side, and copies its place", async () => {
+  const page = await withResults();
+  const version = page.state().version;
+  page.view.runRow("open", { index: 0, version });
+  await settle();
+  page.view.runRow("openSide", { index: 0, version });
+  page.view.runRow("copyPlace", { index: 0, version });
+  await settle();
+  const options = vscode.documents.map((shown) => shown.options) as Array<Record<string, unknown>>;
+  assert.deepEqual(options.map((o) => o.viewColumn), [vscode.ViewColumn.Active, vscode.ViewColumn.Beside]);
+  assert.equal(vscode.clipboard.at(-1), "src/a.py:3");
 });
 
 test("the keymap reaches the page once it listens, and each change after", () => {

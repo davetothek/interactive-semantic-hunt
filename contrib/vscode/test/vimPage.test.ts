@@ -7,7 +7,7 @@ import * as vm from "node:vm";
 
 import { page } from "../src/chat";
 import { searchPage } from "../src/searchPage";
-import { pageScript } from "./page_script";
+import { canvas, measuring, pageScript } from "./page_script";
 
 type Listener = (event: unknown) => void;
 
@@ -104,6 +104,7 @@ function started(html: string, fieldId: string, tagName: string) {
     }),
     document: {
       getElementById: byId,
+      createElement: canvas,
       body,
       addEventListener: (name: string, listener: Listener) => listeners.set(name, listener),
     },
@@ -112,6 +113,7 @@ function started(html: string, fieldId: string, tagName: string) {
       getSelection: () => selection.text,
     },
     navigator,
+    ...measuring(() => undefined),
     CSS: { escape: (value: string) => value },
     Event: class {
       constructor(readonly type: string) {}
@@ -298,11 +300,10 @@ for (const [name, open] of [["the Chat view", chat], ["the Search view", search]
 
   test(`${name}: under vim, the keys that scroll keep the list of keys open`, () => {
     const view = open();
-    const box = name === "the Chat view" ? "help" : "main";
     view.keymap("vim");
     view.press("Escape");
     view.press("?");
-    view.byId(box).clientHeight = 200;
+    view.byId("help").clientHeight = 200;
     view.scrolled.length = 0;
     view.press("j");
     view.press("ArrowDown");

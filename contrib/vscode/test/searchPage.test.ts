@@ -2,12 +2,11 @@
 // and the script of its page, run against stand-ins for the page.
 
 import * as assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "node:test";
 import * as vm from "node:vm";
 
-import { pageScript } from "./page_script";
+import { canvas, measuring, pageScript } from "./page_script";
+import { pythonDict } from "./python_words";
 
 import {
   type Entry,
@@ -26,18 +25,8 @@ import {
   TEXT_TAGS,
   tagOf,
 } from "../src/searchPage";
-import { escapeHtml } from "../src/chat";
+import { escapeHtml } from "../src/html";
 import type { Result } from "../src/results";
-
-const repo = join(__dirname, "..", "..", "..", "..");
-
-/** The `"key": "value"` pairs of the dict *name* in the Python file *file*. */
-function pythonDict(file: string, name: string): Record<string, string> {
-  const source = readFileSync(join(repo, "src", "ish", "interfaces", file), "utf8");
-  const body = source.slice(source.indexOf(`${name} = {`));
-  const pairs = body.slice(0, body.indexOf("}")).matchAll(/"(\w+)": "([^"]+)"/g);
-  return Object.fromEntries([...pairs].map((pair) => [pair[1], pair[2]]));
-}
 
 test("a row has the tag that the picker of the terminal gives its kind", () => {
   assert.deepEqual(TEXT_TAGS, pythonDict("results.py", "TEXT_TAGS"));
@@ -177,6 +166,7 @@ interface Element {
   value: string;
   hidden: boolean;
   innerHTML: string;
+  textContent: string;
   selectionStart: number;
   scrollTop: number;
   dataset: Record<string, string>;
@@ -198,6 +188,7 @@ function element(): Element {
     value: "",
     hidden: false,
     innerHTML: "",
+    textContent: "",
     selectionStart: 0,
     scrollTop: 0,
     dataset: {},
@@ -233,12 +224,18 @@ function started() {
   const listeners = new Map<string, (event: unknown) => void>();
   const window = new Map<string, (event: unknown) => void>();
   const sent: Array<Record<string, unknown>> = [];
+  const timers: Array<{ run: () => void; after: number }> = [];
+  let resize: () => void = () => undefined;
   vm.runInNewContext(script, {
+    setTimeout: (run: () => void, after: number) => timers.push({ run, after }),
+    clearTimeout: () => undefined,
+    ...measuring((run) => (resize = run)),
     acquireVsCodeApi: () => ({
       postMessage: (message: Record<string, unknown>) => sent.push(JSON.parse(JSON.stringify(message))),
     }),
     document: {
       getElementById: get,
+      createElement: canvas,
       body: element(),
       addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
     },
@@ -271,7 +268,17 @@ function started() {
   const reply = (data: Record<string, unknown>) => window.get("message")?.({ data });
   const state = (more: Record<string, unknown> = {}) =>
     reply({ type: "state", version: 4, order: [0, 2, 1], selected: 0, ...more });
-  return { get, query, press, type, reply, state, sent };
+  /** Press the mouse on a place that *matches* a selector, or on none. */
+  const mouse = (...matches: string[]) =>
+    listeners.get("mousedown")?.({
+      target: { closest: (selector: string) => (matches.some((name) => selector.split(", ").includes(name)) ? {} : null) },
+    });
+  /** Click the button of the key bar that presses *keys*, as the page draws it. */
+  const bar = (keys: string) => {
+    assert.ok(searchPage("n").includes(`data-press="${keys}"`), keys);
+    get("bars").listeners.get("click")?.({ target: { closest: () => ({ dataset: { press: keys } }) } });
+  };
+  return { get, query, press, type, reply, state, sent, timers, mouse, bar, resize: () => resize() };
 }
 
 test("the arrows and ctrl+n move the highlight in the order shown, and preview it", () => {
@@ -404,4 +411,142 @@ test("the page loads nothing and runs its own script and style alone", () => {
   assert.ok(!html.includes("style="));
   assert.match(html, /role="combobox"/);
   assert.match(html, /role="listbox" aria-label="Results"/);
+});
+
+test("a click on an entry of the key bar does what its key does", () => {
+  const page = started();
+  page.state();
+  page.type("watchdog");
+  page.bar("Enter");
+  assert.deepEqual(page.sent.at(-1), { type: "open", how: "here", index: 0, version: 4, text: "watchdog" });
+  page.bar("ctrl+y");
+  assert.deepEqual(page.sent.at(-1), { type: "copy", index: 0, version: 4 });
+  page.bar("alt+Enter");
+  assert.deepEqual(page.sent.at(-1), { type: "ask", text: "watchdog" });
+  page.type("type:");
+  page.bar("Tab");
+  assert.deepEqual(page.sent.at(-1), { type: "complete", text: "type:" });
+});
+
+test("complete in the key bar lists the filter words after a word that is none", () => {
+  const page = started();
+  page.type("watchdog");
+  page.bar("Tab");
+  assert.equal(page.get("options").hidden, false);
+  assert.match(page.get("options").innerHTML, /data-candidate="0">lang:</);
+  assert.equal(page.query.value, "watchdog ");
+  page.press("Enter");
+  assert.equal(page.query.value, "watchdog lang:");
+});
+
+test("each entry of the key bar is a button with a name and a tooltip", () => {
+  const html = searchPage("n");
+  assert.ok(html.includes(
+    '<div class="bar" id="keys"><button type="button" class="key" data-press="Enter" ' +
+      'title="Open the highlighted result or source" aria-label="open (↵)"><b>↵</b>open</button>',
+  ));
+  assert.ok(html.includes(
+    '<button type="button" class="key" data-press="F1" title="Show these keys" aria-label="keys (f1)"><b>f1</b>keys</button>',
+  ));
+  assert.match(html, /\.key:hover \{ background: var\(--vscode-toolbar-hoverBackground\)/);
+});
+
+test("the key card closes with its button, a press outside it, Esc, and F1", () => {
+  const page = started();
+  const card = () => page.get("help").hidden === false;
+  page.bar("F1");
+  assert.ok(card());
+  // The press on the button comes before its click, which closes the card.
+  page.mouse('[data-press="F1"]');
+  page.bar("F1");
+  assert.ok(!card());
+  page.bar("F1");
+  page.mouse("#help");
+  assert.ok(card(), "a press in the card leaves it open");
+  page.mouse();
+  assert.ok(!card());
+  page.press("F1");
+  page.press("F1");
+  assert.ok(!card());
+  page.press("F1");
+  page.press("Escape");
+  assert.ok(!card());
+});
+
+test("the key card lies over the page and scrolls, and its button stays in view", () => {
+  const html = searchPage("n");
+  assert.match(html, /#help \{ position: absolute;[^}]*max-height: calc\(100% - 16px\);[^}]*overflow-y: auto;/);
+  assert.ok(html.indexOf('id="help"') < html.indexOf('id="bars"'));
+  assert.ok(html.includes("<h2>Query</h2><dl><dt>alt+Enter</dt><dd>ask the question or the query, and read the answer in the chat</dd>"));
+});
+
+test("a row has a button for each action, with its key in the tooltip", () => {
+  const html = listHtml(LISTING.slice(0, 1), "", 0, { version: 4, asks: true });
+  const buttons = [...html.matchAll(/<button type="button" class="row-action" ([^>]*)>/g)].map(([, about]) => about);
+  assert.deepEqual(buttons, [
+    'data-action="openSide" data-index="0" tabindex="-1" title="Open to the side (ctrl+Enter)" aria-label="Open to the side (ctrl+Enter)"',
+    'data-action="copyPlace" data-index="0" tabindex="-1" title="Copy path:line (ctrl+y)" aria-label="Copy path:line (ctrl+y)"',
+    'data-action="askAbout" data-index="0" tabindex="-1" title="Ask about this" aria-label="Ask about this"',
+  ]);
+  assert.ok(!listHtml(LISTING.slice(0, 1), "", 0, { version: 4, asks: false }).includes("askAbout"));
+});
+
+test("a right click on a row names the row, its list, and whether there is a query to ask", () => {
+  const html = listHtml(LISTING.slice(0, 1), "", 0, { version: 4, asks: true });
+  const [, context] = /data-vscode-context="([^"]*)"/.exec(html) ?? [];
+  assert.deepEqual(JSON.parse(context.replaceAll("&quot;", '"')), {
+    webviewSection: "ish.row", preventDefaultContextMenuItems: true, ishView: "search", ishAsk: true, index: 0, version: 4,
+  });
+});
+
+test("a button of a row does its action, and a second click on it opens nothing", () => {
+  const page = started();
+  page.state();
+  const button = (action: string) => {
+    const made = element();
+    made.dataset = { action, index: "1" };
+    return { target: { closest: () => made } };
+  };
+  const list = page.get("list").listeners;
+  const before = page.sent.length;
+  list.get("click")?.(button("openSide"));
+  list.get("click")?.(button("copyPlace"));
+  list.get("click")?.(button("askAbout"));
+  list.get("dblclick")?.(button("copyPlace"));
+  assert.deepEqual(page.sent.slice(before), [
+    { type: "open", how: "side", index: 1, version: 4 },
+    { type: "copy", index: 1, version: 4 },
+    { type: "askAbout", index: 1, version: 4 },
+  ]);
+});
+
+test("the empty query field says what the field of every search says", () => {
+  assert.ok(searchPage("n").includes('placeholder="Search, or narrow with lang:cpp type:doc under:/src/"'));
+});
+
+test("a narrow query field ends its placeholder with a whole word", () => {
+  const page = started();
+  const at = (width: number) => {
+    Object.assign(page.query, { clientWidth: width });
+    page.resize();
+    return (page.query as unknown as { placeholder: string }).placeholder;
+  };
+  // The stand-in measures one for each character.
+  assert.equal(at(80), "Search, or narrow with lang:cpp type:doc under:/src/");
+  assert.equal(at(45), "Search, or narrow with lang:cpp type:doc…");
+  assert.equal(at(40), "Search, or narrow with lang:cpp…");
+  assert.equal(at(3), "…");
+});
+
+test("a copy shows a short message for two seconds, also over the key card", () => {
+  const page = started();
+  page.state();
+  page.press("F1");
+  page.press("y", { ctrlKey: true });
+  page.reply({ type: "toast", text: "Copied src/a.py:3" });
+  assert.equal(page.get("help").hidden, false);
+  assert.equal(page.get("toast").textContent, "Copied src/a.py:3");
+  assert.equal(page.timers.at(-1)?.after, 2000);
+  page.timers.at(-1)?.run();
+  assert.equal(page.get("toast").textContent, "");
 });

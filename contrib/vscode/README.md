@@ -61,7 +61,7 @@ From top to bottom, the view shows:
   older ish sends no types, so the view shows no facet for it.
 - The results, in groups by file. A row shows the tag of its kind, the
   name, the lines or the place, and a bar of the score.
-- The keys.
+- The key bar. Each entry is a button that does what its key does.
 
 The accent is orange for this machine and teal for the server. Every
 other color comes from your theme.
@@ -80,7 +80,19 @@ so, and `Enter` searches and asks.
 | `Ctrl+Y` | copy `path:line` |
 | `Alt+Enter` | take the query to the Chat view as a question |
 | `Tab` | finish a filter word |
-| `F1` | list these keys |
+| `F1` | show or hide the key card, which lists these keys |
+| right click | show the menu of the result |
+
+The row under the pointer, and the highlighted row while the query field has
+the focus, show a button for each action: open to the side, copy `path:line`,
+and ask about this. The menu of a right click has `Open`, `Open to the Side`,
+`Copy Path and Line`, and `Ask About This`. `Ask About This` puts the place of
+the result and your query in the field of the Chat view, and you press `Enter`
+to send it. It shows when the query has a word to ask about.
+
+The key card lies over the view. `F1`, `Esc`, a click outside it, and the
+`keys` button of the key bar close it. The Chat view has the same card. After
+a copy, each of the two views says `Copied path:line` for two seconds.
 
 A preview opens in a preview tab. It puts the cursor at the first line
 of the result and marks its lines in the overview ruler. A preview
@@ -140,7 +152,7 @@ others. The other keys act on the view:
 | `Enter` | open the result | ask |
 | `?` | list the keys | list the keys |
 
-The list of keys shows the keys of the mode first. In the normal
+The key card shows the keys of the mode first in each group. In the normal
 mode, `j`, `k`, the arrows, `Ctrl+D`, `Ctrl+U`, Page Up, and Page Down
 scroll it, and `Esc`, `F1`, and `?` close it.
 
@@ -275,8 +287,9 @@ on the server that starts next.
 The view looks like the Search view. The title of the chat heads it,
 with the side it reads. The citations, the field, the send button, and
 the source you opened last take the accent of that side: orange for
-this machine, teal for the server. The keys show below the field, and
-`F1` lists them all.
+this machine, teal for the server. The key bar shows below the field, and
+each entry is a button that does what its key does. `stop` takes the place
+of `ask` while an answer runs. `F1` shows the key card with all keys.
 
 `Enter` asks the question, and `Shift+Enter` starts a new line. `Ctrl+G`,
 also on a Mac, or the button beside Send, makes the question field large,
@@ -303,7 +316,10 @@ opens the file and marks the lines of the source. Under each reply:
 - A grey line gives the time, the model, the chunks read, and the cost.
 
 The sources follow: the cited ones first, then the ones the answer read
-and did not cite, folded. A click on a source opens it.
+and did not cite, folded. A list that you open stays open while the chat
+goes on. A click on a source opens it. A source under the pointer, or with the
+focus, shows two buttons: open to the side, on `Ctrl+Enter`, and copy
+`path:line`, on `Ctrl+Y`. A right click shows the same actions as a menu.
 
 The text box completes a command. Type `/`, then choose with the arrow
 keys, and press Tab or Enter:
