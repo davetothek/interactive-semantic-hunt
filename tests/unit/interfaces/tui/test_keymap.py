@@ -1,7 +1,10 @@
 """Test the keymaps of the picker and the chat, apart from any window."""
 
+import time
+
 import pytest
 from textual._xterm_parser import XTermParser
+from textual.constants import ESCAPE_DELAY
 from textual.events import Key
 
 from ish.interfaces.tui.keymap import (
@@ -11,6 +14,7 @@ from ish.interfaces.tui.keymap import (
     STANDARD,
     VIM,
     Modes,
+    name_alt_enter,
 )
 
 
@@ -120,6 +124,37 @@ class TestCtrlJIsNotEnter:
 
     def test_ctrl_k_reads_as_ctrl_k(self) -> None:
         assert self.keys("\x0b") == ["ctrl+k"]
+
+
+class TestAltEnterIsNotEnter:
+    """Most terminals send alt+Enter as Escape and Enter in one write, as tmux does.
+
+    Textual reads that as Enter, which sends a question that is not ready.
+    """
+
+    def keys(self, *writes: str) -> list[str]:
+        """Return the keys of *writes*, each one after the wait for a sequence ends."""
+        name_alt_enter()
+        parser, read = XTermParser(), []
+        for data in writes:
+            read += parser.feed(data)
+            time.sleep(ESCAPE_DELAY)
+            read += parser.tick()
+        return [event.key for event in read if isinstance(event, Key)]
+
+    def test_the_bytes_of_a_terminal_read_as_alt_enter(self) -> None:
+        assert self.keys("\x1b\r") == ["alt+enter"]
+
+    def test_the_keyboard_protocol_of_kitty_reads_as_alt_enter(self) -> None:
+        assert self.keys("\x1b[13;3u") == ["alt+enter"]
+
+    def test_escape_and_a_later_enter_stay_two_keys(self) -> None:
+        assert self.keys("\x1b", "\r") == ["escape", "enter"]
+
+    def test_it_types_no_character(self) -> None:
+        name_alt_enter()
+        events = [e for e in XTermParser().feed("\x1b\r") if isinstance(e, Key)]
+        assert [e.is_printable for e in events] == [False]
 
 
 class TestCtrlSlashReadsAsOneKey:
