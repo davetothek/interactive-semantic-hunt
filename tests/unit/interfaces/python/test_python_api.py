@@ -666,6 +666,8 @@ class TestAsk:
             return self.Model()
 
         monkeypatch.setattr(bootstrap, "build_language_model", build)
+        # The backend has a default model for the rerank, which needs its command.
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: None)
         with _ish(project) as ish:
             with pytest.raises(LanguageModelError):
                 ish.ask("how to configure")
