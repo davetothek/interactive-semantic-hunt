@@ -1274,11 +1274,13 @@ function M._pick(server, choice, opts)
         vim.env.NVIM_ISH_HEADER = nil
       end,
     },
-    fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1' },
+    -- Several rows can be marked, and Enter sends them to the quickfix list.
+    fzf_opts = { ['--delimiter'] = '\\t', ['--with-nth'] = '1', ['--multi'] = true },
     -- Tab finishes a filter word the way a shell does, and names the
     -- choices when it cannot finish one. The values are not guessable:
     -- `lang:` takes a parser name or an alias, `under:` takes a path.
-    keymap = { fzf = { ['tab'] = complete_bind() } },
+    -- With Tab taken, shift-Tab marks a row and goes to the next one.
+    keymap = { fzf = { ['tab'] = complete_bind(), ['shift-tab'] = 'toggle+down' } },
   })
 end
 

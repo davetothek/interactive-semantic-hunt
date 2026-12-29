@@ -2789,9 +2789,9 @@ check('a large question after a kept no says it once',
   after_no(function() ask_module.ask('why', { cwd = '/tree', large = true }) end), { {}, no_index, 1 })
 
 -- The rows of one search for *text*.
-local rows
-package.loaded['fzf-lua'].fzf_live = function(fn)
-  rows = {}
+local rows, options
+package.loaded['fzf-lua'].fzf_live = function(fn, o)
+  rows, options = {}, o
   fn('red walrus')(function(line) table.insert(rows, line) end, function() table.insert(rows, 'END') end)
 end
 local function rows_with(...)
@@ -2804,6 +2804,19 @@ end
 check('a search with no result says so in one row', rows_with({}), { 'No results for red walrus\tnote', 'END' })
 check('a note wins over the word of no result', rows_with({}, 'a reason'), { 'a reason\tnote', 'END' })
 check('a search with a result has no such row', #rows_with({ 'w.py:1:1:[0.50] function walrus' }), 2)
+check('several rows can be marked', { options.fzf_opts['--multi'], options.keymap.fzf['shift-tab'] }, { true, 'toggle+down' })
+rows_with({ 'w.py:3:1:[0.50] function walrus', 'v.py:4:1:[0.40] function seal' })
+local folder = vim.fn.tempname()
+vim.fn.mkdir(folder, 'p')
+vim.fn.writefile({ 'one', 'two', 'three', 'four' }, folder .. '/w.py')
+vim.fn.writefile({ 'one', 'two', 'three', 'four' }, folder .. '/v.py')
+server.search = function(_, _, cb) cb({ 'w.py:3:1:[0.50] function walrus', 'v.py:4:1:[0.40] function seal' }) end
+ish._pick(server, { use_local = true, use_remote = false }, { cwd = folder })
+options.actions.enter.fn({ rows[1], rows[2] }, {})
+check('Enter sends the marked rows to the quickfix list', vim.tbl_map(function(item)
+  return { vim.fs.basename(vim.api.nvim_buf_get_name(item.bufnr)), item.lnum }
+end, vim.fn.getqflist()), { { 'w.py', 3 }, { 'v.py', 4 } })
+vim.cmd('cclose')
 
 -- Without the server, ish itself finds nothing.
 server.ensure = function() return false end

@@ -106,6 +106,7 @@ why.
 | key | what it does |
 |---|---|
 | `Enter`, `ctrl-s`, `ctrl-v`, `ctrl-t` | open, split, vertical split, and tab. `Enter` with several rows selected fills the quickfix list |
+| `shift-Tab`, `alt-a` | mark the row and go to the next one, and mark each row |
 | `alt-q`, `alt-Q` | the quickfix list and the location list |
 | `ctrl-y` | copy `path:line` of the row to the unnamed register, and to `+` when the editor has a clipboard |
 | `alt-enter` | take the query to `:Ish ask` |

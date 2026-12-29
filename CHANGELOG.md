@@ -28,6 +28,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   process hung or ended. The client starts it again after 10 seconds with no answer, and
   says so when that does not help. A process that ended while the client asked about the
   index no longer leads to the offer to build one.
+- In Neovim, you can mark several results in the list, with `shift-Tab` or `alt-a`, and
+  `Enter` sends them to the quickfix list. The list took no mark.
 
 ## 0.31.0 - 2026-12-28
 
