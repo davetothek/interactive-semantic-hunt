@@ -28,7 +28,8 @@ import {
 } from "./ask";
 import { BuildAnswers, type Choice, choose, chooseQuietly, type Mode } from "./source";
 import { asksAbout, takeCandidate } from "./completion";
-import { candidatesFor, Latest, Pause, searchSides, type SideResults } from "./find";
+import { candidatesFor, halfTyped, Latest, Pause, searchSides, type SideResults, whyNothing } from "./find";
+import { readRecent } from "./recent";
 import { copyResult, type Listed, type OpenHost, openSource, previewSource } from "./opening";
 import { noteOnce, type Result } from "./results";
 import {
@@ -257,6 +258,9 @@ function settings(): Settings {
 
 /** The key of what the workspace keeps for the chat. */
 const CHAT_FILTERS = "ish.chat.filters";
+
+/** The key of the last searches of the Search view in the state of the workspace. */
+const RECENT = "ish.search.recent";
 
 /** How long one turn of a chat may take. A full answer takes about a minute. */
 const CHAT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -560,8 +564,10 @@ function toItems(results: readonly Result[], onServer: boolean, remote: boolean)
   return items;
 }
 
-function toNotice(text: string): Item {
-  return { label: `$(info) ${text}`, alwaysShow: true };
+/** A row that says *text*, with *step*, what helps, on the line below it. */
+function toNotice(text: string, step = ""): Item {
+  const detail = step === "" ? {} : { detail: step };
+  return { label: `$(info) ${text}`, alwaysShow: true, ...detail };
 }
 
 /**
@@ -710,15 +716,21 @@ async function search(
       ? toItems(side.results, side.onServer && local !== undefined, side.onServer)
       : [toNotice(side.failed)];
 
-  const results = async (query: string): Promise<{ items: Item[]; count: number }> => {
-    const sides = await searchSides({ local, remote }, query, root, wanted.limit);
+  // The rows of *value*, or undefined while its last filter word is half
+  // typed, so the list keeps the rows it has.
+  const results = async (value: string): Promise<{ items: Item[]; count: number } | undefined> => {
+    // The space at the end tells the server that the last filter word is whole.
+    const sides = await searchSides({ local, remote }, value.trimStart(), root, wanted.limit);
+    if (halfTyped(sides)) {
+      return undefined;
+    }
     const notes = sides.map((side) => side.note).filter((note): note is string => note !== undefined);
     for (const note of fresh(notes)) {
       void vscode.window.showInformationMessage(`ish: ${note}`);
     }
-    const items = sides.flatMap(itemsOf);
+    const empty = whyNothing(sides, value.trim()).map(({ text, step }) => toNotice(text, step));
     return {
-      items: items.length > 0 ? items : [toNotice(`No results for ${query}`)],
+      items: [...sides.flatMap(itemsOf), ...empty],
       count: sides.reduce((count, side) => count + side.results.length, 0),
     };
   };
@@ -735,12 +747,16 @@ async function search(
     const began = Date.now();
     const [offered, found] = await Promise.all([
       candidatesFor(server, value, root).then((names) => toCandidates(names, value)),
-      results(query),
+      results(value),
     ]);
     if (!current()) {
       return;
     }
     pick.busy = false;
+    if (found === undefined) {
+      pick.items = [...offered, ...pick.items.filter((item) => item.candidate === undefined)];
+      return;
+    }
     pick.title = pickerTitle(tree, sideShown, { count: found.count, ms: Date.now() - began });
     answered = query;
     pick.items = [...offered, ...found.items];
@@ -1024,12 +1040,12 @@ async function answer(
  * runs when the setting changes, so a person who edits it in the
  * settings gets the same result.
  */
-async function setSide(wanted: Mode | undefined): Promise<void> {
+async function setSide(wanted: Mode | undefined): Promise<boolean> {
   const target =
     vscode.workspace.workspaceFolders === undefined
       ? vscode.ConfigurationTarget.Global
       : vscode.ConfigurationTarget.Workspace;
-  await changeSide(settings().source, wanted, (mode) =>
+  return changeSide(settings().source, wanted, (mode) =>
     vscode.workspace.getConfiguration("ish").update("source", mode, target),
   );
 }
@@ -1277,7 +1293,10 @@ export function activate(context: vscode.ExtensionContext): void {
       return choice ?? { local: false, remote: false };
     },
     serverSet: async (root) => isInstalled() && servers.remoteUp(root),
+    hasIndex: (root) => servers.for(root).exists(root),
     setSide: (mode) => setSide(mode),
+    recent: () => readRecent(state.get(RECENT, [])),
+    keepRecent: (queries) => void state.update(RECENT, queries),
     ...servers.opens,
     ask: (query) => askAbout(query),
     askAbout: (draft) => chatAbout(draft),

@@ -1,7 +1,7 @@
 // A stand-in for `ish remote mcp`, for the test of the picker.
 //
 // Answer a search with two results of a tree that this machine does not
-// hold. Write each call to the file that FAKE_REMOTE_LOG names. An open of
+// hold. A query with `type:c` finds nothing. Write each call to the file that FAKE_REMOTE_LOG names. An open of
 // `slow.py` waits until the file beside it, with `.go`, exists.
 
 import * as fs from "node:fs";
@@ -47,7 +47,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   }
   const { name, arguments: args } = params;
   fs.appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, name, args })}\n`);
-  if (name === "search_code") {
+  if (name === "search_code" && String(args.query).includes("type:c")) {
+    const nothing = { text: "No type has the name c.", step: "Press Tab after type: to see the names." };
+    said(id, "", { results: [], nothing, ...(!String(args.query).endsWith(" ") && { typing: true }) });
+  } else if (name === "search_code") {
     const entries = [entry("src/far.py", "reset", 12), entry("slow.py", "slow", 1)];
     said(id, "", { results: ["a", "b"], entries });
   } else if (name === "open_source") {

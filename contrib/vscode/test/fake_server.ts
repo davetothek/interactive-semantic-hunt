@@ -108,6 +108,19 @@ lines.on("line", (line) => {
         });
         return;
       }
+      if (args.query === "reason" || args.query === "bad reason") {
+        const good = { text: "No type has the name x.", step: "Press Tab after type: to see the names." };
+        reply(id, {
+          content: [{ type: "text", text: "No results for 'reason' under /tmp/tree." }],
+          isError: false,
+          _meta: {
+            results: [],
+            nothing: args.query === "reason" ? good : { text: 3 },
+            typing: args.query === "reason" ? true : "yes",
+          },
+        });
+        return;
+      }
       if (args.query === "entries") {
         reply(id, {
           content: [{ type: "text", text: "[0.60] w.py:1-2  function  walrus" }],

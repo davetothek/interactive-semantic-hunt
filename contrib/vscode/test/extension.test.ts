@@ -14,6 +14,7 @@ type Listener = (event: never) => unknown;
 /** A quick pick with the parts that the picker uses and the Chat view does not. */
 class Picker extends fake.FakeQuickPick<Record<string, unknown>> {
   value = "";
+  busy = false;
   activeItems: Array<Record<string, unknown>> = [];
   private readonly typed: Array<(value: string) => void> = [];
   private readonly moved: Array<(items: unknown[]) => void> = [];
@@ -158,6 +159,19 @@ test("the picker previews and opens a result of the server that the folder does 
   assert.deepEqual(calls("open_source").map(({ args }) => args), [asked, asked]);
   // A slow file must not hold a search, so another process reads it.
   assert.notEqual(calls("open_source")[0].pid, calls("search_code")[0].pid);
+});
+
+test("the picker keeps its rows while a filter word is half typed, then says why there are none", async () => {
+  const { picker } = await searched("reset");
+  const rows = picker.items;
+  picker.type("reset type:c");
+  await until("search", () => calls("search_code").some(({ args }) => args.query === "reset type:c"));
+  await until("answer", () => !picker.busy);
+  assert.deepEqual(picker.items, rows);
+  picker.type("reset type:c ");
+  await until("reason", () => picker.items.length === 1);
+  const [{ label, detail }] = picker.items;
+  assert.deepEqual([label, detail], ["$(info) No type has the name c.", "Press Tab after type: to see the names."]);
 });
 
 test("a preview that arrives after the picker closed shows nothing", async () => {

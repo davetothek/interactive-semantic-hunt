@@ -72,6 +72,24 @@ export interface Found {
   /** Each result as data, from `_meta.entries`, when the server sends them. */
   entries?: unknown[];
   note?: string;
+  /** Why nothing matched, from `_meta.nothing`. An older ish sends none. */
+  nothing?: Nothing;
+  /** True while the query ends in a filter word half typed, from `_meta.typing`. */
+  typing?: true;
+}
+
+/** Why a search found nothing, and what helps, which is "" when nothing does. */
+export interface Nothing {
+  text: string;
+  step: string;
+}
+
+/** Read `_meta.nothing`, or give undefined for another shape. */
+function parseNothing(sent: unknown): Nothing | undefined {
+  const { text, step } = (sent ?? {}) as { text?: unknown; step?: unknown };
+  return typeof text === "string" && text !== ""
+    ? { text, step: typeof step === "string" ? step : "" }
+    : undefined;
 }
 
 interface ToolResult {
@@ -333,6 +351,13 @@ export class IshServer {
     const note = result._meta?.note;
     if (typeof note === "string" && note !== "") {
       found.note = note;
+    }
+    const nothing = parseNothing(result._meta?.nothing);
+    if (nothing !== undefined) {
+      found.nothing = nothing;
+    }
+    if (result._meta?.typing === true) {
+      found.typing = true;
     }
     return found;
   }

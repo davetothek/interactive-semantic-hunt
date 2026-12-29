@@ -177,6 +177,21 @@ test("search reads the results from _meta, not from the text", async () => {
   }
 });
 
+test("search gives why nothing matched, and that a filter word is half typed", async () => {
+  const server = fake();
+  try {
+    assert.deepEqual(await server.search("reason", "/tree", 40), {
+      lines: [],
+      nothing: { text: "No type has the name x.", step: "Press Tab after type: to see the names." },
+      typing: true,
+    });
+    // Another shape, and none from an older server, give no field.
+    assert.deepEqual(await server.search("bad reason", "/tree", 40), { lines: [] });
+  } finally {
+    server.stop();
+  }
+});
+
 test("search passes on the entries of _meta beside the lines", async () => {
   const server = fake();
   try {

@@ -488,6 +488,13 @@ markers, and `cited`, the source of each marker. Pass the id with the next quest
 server reads it in the light of the turns before it. With `more`, the
 reply is the full answer of the last question of a brief chat.
 
+`search_code` also has `_meta`, for an editor client that searches while a
+person types. With no result, `nothing` holds the reason as `text` and what
+helps as `step`, which is empty when nothing does. `typing` is true while the
+query ends in a filter word half typed, such as `type:c`. A client then keeps
+the list it shows. A space after the word says that the word is whole. An
+older server sends neither.
+
 `command` takes a command of a chat in place of a question, as
 [Steer a question](usage.md#steer-a-question) gives them:
 

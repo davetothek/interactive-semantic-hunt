@@ -43,6 +43,7 @@ interface State {
   switch: string;
   facets: string;
   notices: string;
+  recent: string;
   list: string;
   order: number[];
   selected: number;
@@ -69,8 +70,12 @@ function started(reading: () => Reading, more: Partial<SearchHost> = {}) {
     },
     reads: async () => ({ local: true, remote: false }),
     serverSet: async () => false,
+    hasIndex: async () => true,
+    recent: () => [],
+    keepRecent: () => undefined,
     setSide: async (mode) => {
       calls.push(`side ${mode}`);
+      return true;
     },
     marks: () => undefined,
     copies: {
@@ -550,4 +555,196 @@ test("a refusal of another kind has no button", async () => {
   await page.type("reset");
   assert.ok(page.state().notices.includes("no server answers"));
   assert.ok(!page.state().notices.includes("<button"));
+});
+
+const TYPING: Found = { lines: [], entries: [], typing: true, nothing: { text: "No type has the name c.", step: "" } };
+
+test("a search with no result shows the reason of the server and the step", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  await page.type("walrus type:x");
+  local.waiting[0]({ lines: [], nothing: { text: "No type has the name x.", step: "Press Tab after type:." } });
+  await settle();
+  assert.match(page.state().notices, /No type has the name x\.<div class="step">Press Tab after type:\.<\/div>/);
+});
+
+test("a half-typed filter word keeps the results, and Enter searches with it", async () => {
+  const page = await withResults();
+  const before = page.state();
+  await page.type("watchdog type:c");
+  page.local.waiting[1](TYPING);
+  await settle();
+  const kept = page.state();
+  assert.equal(kept.list, before.list);
+  assert.equal(kept.version, before.version);
+  assert.equal(kept.notices, "");
+  assert.doesNotMatch(kept.facets, /searching/);
+  // Enter opens no result of the older query, and asks for no more letters.
+  await page.send({ type: "open", index: 0, version: kept.version, text: "watchdog type:c", how: "here" });
+  assert.equal(vscode.documents.length, 0);
+  page.local.waiting[2](TYPING);
+  await settle();
+  assert.match(page.state().notices, /No type has the name c\./);
+  assert.equal(page.state().list, "");
+});
+
+test("a half-typed word as the first thing in the field keeps the prompt", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }));
+  await page.type("type:");
+  local.waiting[0](TYPING);
+  await settle();
+  assert.match(page.state().notices, /Type what the code does/);
+});
+
+test("a search sends the space at the end, which says that a filter word is whole", async () => {
+  const asked: string[] = [];
+  const searcher: Searcher = {
+    search: async (query) => {
+      asked.push(query);
+      return found("a.py");
+    },
+    complete: async (text) => ({ text, candidates: [] }),
+  };
+  const page = started(() => ({ local: searcher }));
+  await page.type("  watchdog type:c ");
+  assert.deepEqual(asked, ["watchdog type:c "]);
+});
+
+test("a tree with no index shows the text of the server and a button that builds the index", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), { hasIndex: async () => false });
+  await page.type("watchdog");
+  local.failures[0](new Error("ish has no index of /tree."));
+  await settle();
+  assert.match(page.state().notices, /ish has no index of \/tree\.<button [^>]*data-action="build">Build the index</);
+  assert.doesNotMatch(page.state().notices, /Try again/);
+  await page.send({ type: "build" });
+  assert.deepEqual(page.calls, ["refresh /tree"]);
+  // The build runs, so its step shows and the button does not.
+  page.view.setRefreshing("embedding 3 of 9 chunks");
+  assert.doesNotMatch(page.state().notices, /data-action="build"/);
+  // The index is there, so the query runs again, with no question.
+  page.view.setRefreshing(undefined);
+  await settle();
+  assert.equal(local.waiting.length, 2);
+  assert.deepEqual(page.quietly, [false, true]);
+});
+
+test("a search that failed shows its reason and runs again", async () => {
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), {
+    hasIndex: async () => {
+      throw new Error("the server stopped");
+    },
+  });
+  await page.type("watchdog");
+  local.failures[0](new Error("cannot reach the model"));
+  await settle();
+  assert.match(page.state().notices, /cannot reach the model<button [^>]*data-action="retry">Try again</);
+  page.view.setRefreshing("reading");
+  page.view.setRefreshing(undefined);
+  await settle();
+  assert.equal(local.waiting.length, 1, "a refresh repeats no other failure");
+  await page.send({ type: "retry" });
+  assert.equal(local.waiting.length, 2);
+  local.waiting[1](found("a.py"));
+  await settle();
+  assert.match(page.state().list, /a\.py/);
+});
+
+test("two failures have one button that tries again", async () => {
+  const local = manual();
+  const remote = manual();
+  const page = started(() => ({ local: local.searcher, remote: remote.searcher }));
+  await page.type("watchdog");
+  local.failures[0](new Error("one"));
+  remote.failures[0](new Error("two"));
+  await settle();
+  assert.equal(page.state().notices.match(/Try again/g)?.length, 1);
+});
+
+/** The searches that a view keeps, as the state of the workspace holds them. */
+function recents(...kept: string[]) {
+  const store = { kept, host: {} as Partial<SearchHost> };
+  store.host = {
+    recent: () => store.kept,
+    keepRecent: (queries) => {
+      store.kept = [...queries];
+    },
+  };
+  return store;
+}
+
+test("an empty query shows the last searches, and a search hides them", async () => {
+  const store = recents("reset cause");
+  const page = await withResults(store.host);
+  assert.equal(page.state().recent, "");
+  await page.type("");
+  assert.match(page.state().recent, /data-again="reset cause"/);
+  assert.match(page.state().notices, /Type what the code does/);
+});
+
+test("a search is kept when the person uses a result of it, not at each pause", async () => {
+  const store = recents();
+  const page = await withResults(store.host);
+  assert.deepEqual(store.kept, []);
+  await page.send({ type: "preview", index: 1, version: page.state().version });
+  assert.deepEqual(store.kept, ["watchdog"]);
+  for (const [query, message] of [
+    ["one", { type: "open", how: "here" }], ["two", { type: "copy" }], ["three", { type: "askAbout" }],
+  ] as const) {
+    await page.type(query);
+    page.local.waiting.at(-1)?.(found("src/a.py"));
+    await settle();
+    await page.send({ index: 0, version: page.state().version, ...message });
+    assert.equal(store.kept[0], query);
+  }
+  await page.send({ type: "ask", text: "why does it reset" });
+  assert.equal(store.kept[0], "why does it reset");
+});
+
+test("a kept search runs again at once, and goes away on request", async () => {
+  const store = recents("reset cause", "watchdog");
+  const local = manual();
+  const page = started(() => ({ local: local.searcher }), { ...store.host, debounceMs: () => 60_000 });
+  await page.send({ type: "forget", text: "watchdog" });
+  assert.deepEqual(store.kept, ["reset cause"]);
+  assert.doesNotMatch(page.state().recent, /watchdog/);
+  await page.send({ type: "again", text: "reset cause" });
+  assert.equal(local.waiting.length, 1);
+  local.waiting[0](found("a.py"));
+  await settle();
+  // The page of a view that opens again gets the text of the field.
+  page.receive({ type: "ready" });
+  assert.equal(page.posted.filter((message) => message.type === "fill").at(-1)?.text, "reset cause");
+});
+
+test("the pressed facet goes back to All", async () => {
+  const page = await withResults();
+  await page.send({ type: "facet", name: "doc" });
+  await page.send({ type: "facet", name: "doc" });
+  assert.deepEqual(page.state().order, [0, 1]);
+  assert.match(page.state().facets, /data-facet="" aria-pressed="true"/);
+});
+
+test("Both sets the automatic side, and says so when a tree has one side alone", async () => {
+  let changes = true;
+  const page = started(() => ({}), {
+    serverSet: async () => true,
+    setSide: async (mode) => {
+      page.calls.push(`side ${mode}`);
+      return changes;
+    },
+  });
+  await settle();
+  await page.send({ type: "switch", mode: "auto" });
+  assert.deepEqual(page.calls, ["side auto"]);
+  const toasts = () => page.posted.filter((message) => message.type === "toast").map((message) => message.text);
+  assert.deepEqual(toasts(), []);
+  changes = false;
+  await page.send({ type: "switch", mode: "auto" });
+  assert.deepEqual(toasts(), ["Both is set, and only this machine answers for this tree"]);
+  await page.send({ type: "switch", mode: "elsewhere" });
+  assert.equal(page.calls.length, 2);
 });
