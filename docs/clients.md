@@ -274,9 +274,14 @@ the window does not open. So a question that you write always has a place to
 go. An empty question asks nothing. `ctrl+g` keeps the meaning that Neovim gives
 it.
 
+While the answer waits, `ctrl+c` in its window stops it, and the window says
+`Stopped.` `q` closes the window of an answer and goes back to the window of
+the question. A closed answer stops its command, and so does the end of
+Neovim, so no model works on an answer that nobody reads.
+
 In the answer, `gf` opens the source the cursor points at in the window
-the question came from, so the answer stays in view. The module sets the
-key on the buffer of the answer, where no global mapping of the same key
+the question came from, so the answer stays in view. The module sets these
+keys on the buffer of the answer, where no global mapping of the same key
 reaches. `split` and `link_keys` change the window and the keys:
 
 ```lua

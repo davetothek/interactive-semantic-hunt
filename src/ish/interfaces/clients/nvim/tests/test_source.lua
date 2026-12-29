@@ -2763,5 +2763,96 @@ check('a file of a web server shows its source the same way', { there[1], there[
 vim.fn.jobstop(child)
 end)()
 
+-- ---------------------------------------------------------------------
+-- The command of an answer ends with its window.
+;(function()
+local kept = { system = vim.system, choose = server.choose, executable = vim.fn.executable }
+vim.fn.executable = function() return 1 end
+server.choose = function(_, _, cb) cb({ use_local = true, use_remote = true }) end
+local process, ended, asked_server
+vim.system = function(_, options, done)
+  process, ended = nil, nil
+  process = kept.system({ 'sleep', '60' }, options, function(result)
+    ended = result.signal
+    done(result)
+  end)
+  return process
+end
+local confirm = server.confirm
+server.confirm = function() asked_server = true end
+local function wait_for(keys)
+  vim.cmd('silent! only | enew!')
+  vim.cmd('split')
+  local origin = vim.api.nvim_get_current_win()
+  ask_module.ask('why', { cwd = '/tree' })
+  local buffer = vim.api.nvim_get_current_buf()
+  local waiting = vim.api.nvim_buf_get_lines(buffer, 2, 3, false)[1]
+  if keys then
+    vim.api.nvim_feedkeys(vim.keycode(keys), 'xt', false)
+  else
+    vim.cmd('close')
+  end
+  vim.wait(2000, function() return ended ~= nil end, 5)
+  -- Let the client read the end of the process.
+  vim.wait(20)
+  if not ended then
+    process:kill(9)
+  end
+  return { ended = ended, buffer = buffer, origin = origin, waiting = waiting }
+end
+local closed = wait_for(nil)
+check('a closed answer ends its command as ctrl+c does', { closed.ended, vim.api.nvim_buf_is_valid(closed.buffer) }, { 2, false })
+check('the waiting line names the key that stops it', closed.waiting, 'Waiting for the answer, 0 s. ctrl+c stops it.')
+local quit = wait_for('q')
+check('q closes the answer, ends its command, and goes back', {
+  quit.ended, vim.api.nvim_buf_is_valid(quit.buffer), vim.api.nvim_get_current_win() == quit.origin,
+}, { 2, false, true })
+local stopped = wait_for('<C-c>')
+check('ctrl+c ends the command and keeps the window', {
+  stopped.ended, vim.api.nvim_get_current_buf() == stopped.buffer, vim.api.nvim_buf_get_lines(stopped.buffer, 0, -1, false),
+}, { 2, true, { '# why', '', 'Stopped.' } })
+check('a stopped answer offers no server', asked_server, nil)
+check('after the end, ctrl+c has its own meaning again', vim.fn.maparg('<C-c>', 'n'), '')
+
+-- The answer can be the last window.
+vim.cmd('silent! only')
+local last = vim.api.nvim_get_current_buf()
+vim.api.nvim_feedkeys('q', 'xt', false)
+check('q in the last window leaves an empty buffer', {
+  vim.api.nvim_buf_is_valid(last), #vim.api.nvim_list_wins(), vim.api.nvim_buf_get_name(0),
+}, { false, 1, '' })
+
+-- An answer that came keeps q, and nothing is left to stop.
+vim.system = function(_, _, done) done({ code = 0, stdout = 'An answer.', stderr = '' }); return { kill = function() error('ended') end } end
+ask_module.ask('why', { cwd = '/tree' })
+vim.wait(500, function() return vim.api.nvim_buf_get_lines(0, 0, -1, false)[1] == 'An answer.' end, 5)
+local answered = vim.api.nvim_get_current_buf()
+vim.api.nvim_feedkeys('q', 'xt', false)
+check('q closes an answer that came', vim.api.nvim_buf_is_valid(answered), false)
+vim.system, server.choose, vim.fn.executable, server.confirm = kept.system, kept.choose, kept.executable, confirm
+
+-- A Neovim that ends takes the command with it.
+local script, pid_file = vim.fn.tempname() .. '.lua', vim.fn.tempname()
+vim.fn.writefile(vim.split(([[
+for _, name in ipairs({ 'ish_server', 'ish_ask' }) do
+  package.preload['utils.' .. name] = function() return dofile('%s/' .. name .. '.lua') end
+end
+require('utils.ish_server').choose = function(_, _, cb) cb({ use_local = true, use_remote = false }) end
+vim.fn.executable = function() return 1 end
+local system = vim.system
+vim.system = function(_, options, done)
+  local process = system({ 'sleep', '60' }, options, done)
+  vim.fn.writefile({ tostring(process.pid) }, '%s')
+  return process
+end
+require('utils.ish_ask').ask('why', { cwd = '/tree' })
+vim.cmd('qa!')
+]]):format(here, pid_file), '\n'), script)
+kept.system({ vim.v.progpath, '--headless', '--clean', '-S', script }, { text = true }):wait(5000)
+local pid = tonumber(vim.fn.readfile(pid_file)[1])
+check('the end of Neovim ends the command', vim.wait(2000, function() return vim.uv.kill(pid, 0) ~= 0 end, 10), true)
+vim.uv.kill(pid, 9)
+end)()
+
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end

@@ -8,11 +8,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- In Neovim, `ctrl+c` in the window of an answer stops an answer that you wait for. `q`
+  closes the window.
+
 ### Fixed
 
 - In Neovim, a result that you open, and a source that `gf` opens from an answer, shows
   from its first line, a few lines below the top of the window. The first line stood at
   the bottom of the window, with the rest of the result below it.
+- In Neovim, an answer that you close stops its `ish ask`, and so does the end of Neovim.
+  The command ran on, and its model with it.
 
 ## 0.31.0 - 2026-12-28
 

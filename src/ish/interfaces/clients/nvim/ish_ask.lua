@@ -13,6 +13,8 @@
 -- In the answer, `link_keys` open the source the cursor points at in the
 -- window the question came from, so the answer stays in view. They are
 -- set on the buffer, where no global mapping of the same key reaches.
+-- `q` closes the answer. While it waits, ctrl+c stops it. A closed answer
+-- stops its command too, so no model writes for nobody.
 --
 --   vim.keymap.set('n', '<leader>fa', function() require('utils.ish_ask').ask() end,
 --     { desc = 'Ask ish a question' })
@@ -144,9 +146,21 @@ local function open_source()
   links.open(link)
 end
 
+-- Close *window*, and go back to *origin*, the window that it came from. The
+-- last window of the editor shows an empty buffer in its place.
+local function leave(window, origin)
+  if vim.api.nvim_win_is_valid(window) and not pcall(vim.api.nvim_win_close, window, true) then
+    vim.api.nvim_win_call(window, vim.cmd.enew)
+  end
+  if vim.api.nvim_win_is_valid(origin) then
+    vim.api.nvim_set_current_win(origin)
+  end
+end
+
 -- Open the window of an answer on a buffer that holds no file, and
 -- return the buffer.
 local function open(question)
+  local origin = vim.api.nvim_get_current_win()
   local buffer = vim.api.nvim_create_buf(false, true)
   vim.cmd(M.split)
   vim.api.nvim_win_set_buf(0, buffer)
@@ -157,6 +171,9 @@ local function open(question)
   for _, key in ipairs(M.link_keys) do
     vim.keymap.set('n', key, open_source, { buffer = buffer, desc = 'Open the source under the cursor' })
   end
+  vim.keymap.set('n', 'q', function()
+    leave(vim.api.nvim_get_current_win(), origin)
+  end, { buffer = buffer, nowait = true, desc = 'Close the answer' })
   return buffer
 end
 
@@ -193,12 +210,7 @@ local function compose(text, send)
     if vim.fn.mode(1):find('^ni') then
       vim.cmd.stopinsert()
     end
-    if vim.api.nvim_win_is_valid(window) then
-      vim.api.nvim_win_close(window, true)
-    end
-    if vim.api.nvim_win_is_valid(origin) then
-      vim.api.nvim_set_current_win(origin)
-    end
+    leave(window, origin)
   end
   local function submit()
     local question = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buffer, 0, -1, false), '\n'))
@@ -312,27 +324,55 @@ function M.ask(question, opts)
   end)
 end
 
+-- The signal of ctrl+c. ish stops the model that it started when it gets one,
+-- and a harder signal would leave that model at work.
+local INTERRUPT = 2
+
 -- Run *argv* for *question*, show the answer in a split, and call
--- *after* with the exit code once it is shown.
+-- *after* with the exit code once it is shown. The command ends when a person
+-- stops it, closes the answer, or leaves Neovim. A stopped one calls nothing.
 answer = function(question, argv, after)
   local buffer = open(question)
   local started = vim.uv.now()
+  local process
+  local running, stopped = true, false
+  local function stop()
+    if running and not stopped then
+      stopped = true
+      if process then
+        pcall(process.kill, process, INTERRUPT)
+      end
+    end
+  end
   local function waiting()
-    if vim.api.nvim_buf_is_valid(buffer) then
+    if vim.api.nvim_buf_is_valid(buffer) and not stopped then
       local seconds = math.floor((vim.uv.now() - started) / 1000)
-      fill(buffer, { heading(question), '', ('Waiting for the answer, %d s.'):format(seconds) })
+      fill(buffer, { heading(question), '', ('Waiting for the answer, %d s. ctrl+c stops it.'):format(seconds) })
     end
   end
   waiting()
+  vim.keymap.set('n', '<C-c>', function()
+    stop()
+    fill(buffer, { heading(question), '', 'Stopped.' })
+  end, { buffer = buffer, nowait = true, desc = 'Stop the answer' })
+  local group = vim.api.nvim_create_augroup('IshAnswer' .. buffer, { clear = true })
+  vim.api.nvim_create_autocmd('BufWipeout', { group = group, buffer = buffer, callback = stop })
+  vim.api.nvim_create_autocmd('VimLeavePre', { group = group, callback = stop })
   local timer = vim.uv.new_timer()
   timer:start(TICK_MS, TICK_MS, vim.schedule_wrap(waiting))
 
-  vim.system(argv, { text = true }, function(result)
+  process = vim.system(argv, { text = true }, function(result)
+    running = false
     vim.schedule(function()
       timer:stop()
       timer:close()
+      pcall(vim.api.nvim_del_augroup_by_id, group)
       -- A buffer closed while the question ran wants no answer.
       if not vim.api.nvim_buf_is_valid(buffer) then
+        return
+      end
+      pcall(vim.keymap.del, 'n', '<C-c>', { buffer = buffer })
+      if stopped then
         return
       end
       -- An answer that the documents do not cover exits with 2 and still
