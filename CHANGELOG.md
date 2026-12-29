@@ -8,6 +8,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- In the picker and the chat of the terminal, the window shows dimmed behind the keys on
+  F1, the settings on F2, and each list. Before, the terminal went blank behind them.
+  Under `ansi-dark` and `ansi-light`, the text of the window goes dim, and its borders
+  and its marked row keep their colors.
+
 ## 0.31.0 - 2026-12-28
 
 ### Added
