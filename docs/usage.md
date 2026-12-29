@@ -1290,7 +1290,8 @@ helps:
   filters of the query, because a filter of the settings stays. On a server, the box does
   not judge a name, because this machine does not know the names there.
 - No index: the text of [A tree with no index](#a-tree-with-no-index).
-  `ctrl+y` copies the command that it names. The picker builds no index.
+  `ctrl+y` copies the command that it names. The picker builds no index. The
+  preview stays empty. In a window too small for both, the box takes its place.
 - A search that failed: the reason, in the color of an error, in place of
   the results of the query before. An embedder that does not answer is one.
 

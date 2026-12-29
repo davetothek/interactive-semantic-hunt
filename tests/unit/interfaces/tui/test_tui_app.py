@@ -2142,20 +2142,20 @@ class TestUpdateNotice:
 class TestATreeWithNoIndex:
     """The picker builds no index, and says how to make one."""
 
-    def test_the_pane_shows_the_shared_text(self) -> None:
+    def test_the_box_of_the_results_alone_shows_the_shared_text(self) -> None:
         from ish.application.freshness import no_index
 
         session = FakeSession(chunks=[])
         session.missing = no_index(Path("/tree"))
         app = IshApp(session, Path("."))
+        text = f"{session.missing}\n\nctrl+y copies the command."
 
         async def body():
             async with app.run_test() as pilot:
-                for _ in range(50):
-                    if preview_text(app) == session.missing:
-                        break
-                    await pilot.pause(0.01)
-                assert preview_text(app) == session.missing
+                await _until(lambda: "no index" in status_text(app))
+                await pilot.pause()
+                assert empty_text(app) == text
+                assert preview_text(app) == ""
                 assert app._index_ready is False
 
         run(body())

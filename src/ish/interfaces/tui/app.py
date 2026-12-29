@@ -166,10 +166,14 @@ class PickList(ResultList):
         self.said = said
         self.refresh()
 
+    def said_at(self, width: int) -> list[Content]:
+        """Return the lines of the text of an empty list *width* cells wide."""
+        return self.said.wrap(max(1, width - 2))
+
     def render_line(self, y: int) -> Strip:
         """Draw a line of the text of an empty list, a cell from each border."""
         width = self.scrollable_content_region.width
-        lines = self.said.wrap(max(1, width - 2)) if not self.option_count else []
+        lines = self.said_at(width) if not self.option_count else []
         if y >= len(lines):
             return super().render_line(y)
         style = self.get_visual_style("option-list--option")
@@ -443,7 +447,6 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self.take_theme()
         self.follow_focus()
         self.query_one("#search-box").border_title = "Search"
-        self.query_one("#preview-pane").set_class(not self._preview_shown, "hidden")
         self.query_one(ResultList).border_title = "Results"
         self.query_one("#filters").display = False
         self._fit(self.size.width)
@@ -499,6 +502,35 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """Make the list taller or shorter while the preview stands below it."""
         if not self._wide:
             self.action_side(-5 if change > 0 else 5)
+
+    def lay_panes(self) -> None:
+        """Give the preview its share, and hide it where the results need that."""
+        super().lay_panes()
+        self._show_preview()
+
+    def _show_preview(self) -> None:
+        """Show the preview while the person wants it and the results leave it room."""
+        shown = self._preview_shown and not self._needs_the_preview()
+        self.query_one(self.SECOND).set_class(not shown, "hidden")
+
+    def _needs_the_preview(self) -> bool:
+        """Return True when the text of a tree with no index needs that place too.
+
+        The preview is empty then, and the box of the results cuts a long text.
+        """
+        if not self._missing or self._current_results:
+            return False
+        # The panes get their new size late, after a resize of the window. The
+        # lines around them keep their height, so these tell the room at once.
+        around = self.query("#status, #search-box, #keys")
+        width = self.size.width
+        height = self.size.height - sum(each.outer_size.height for each in around)
+        if self._wide:
+            width -= int(width * self.side_percent / 100)
+        else:
+            height -= int(height * self.stack_percent / 100)
+        # The box has a border of one cell on each side.
+        return len(self.query_one(PickList).said_at(width - 2)) > height - 2
 
     def edges(self) -> list[Edge]:
         """Return the border between the results and the preview."""
@@ -793,11 +825,14 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         """Say that the tree has no index, and how to make one."""
         self._state = Content.styled(index_words(Index.NO_INDEX), "$warning")
         self.show_status()
-        self._say(str(missing))
         self._missing = str(missing)
         self._show_missing()
-        if self.arrived:
-            # A query that came along can hide the text of the preview.
+        listed = bool(self._current_results)
+        if not listed:
+            self._say("")
+        if self.arrived or listed:
+            # A person who came with a query waits for its results, and a list
+            # that shows hides the text of the box. So say it in a notice too.
             self.notify(plain(str(missing)), severity="warning", markup=False)
 
     def _show_missing(self) -> None:
@@ -808,6 +843,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         key = self.shared_keys(normal=self.modes.normal)[Shared.COPY]
         step = copies_the_command(key) if command_in(self._missing) else ""
         self.query_one(PickList).say(reason(self._missing, step))
+        self._show_preview()
 
     def _on_index_error(self, error: str) -> None:
         """Called if background indexing fails."""
@@ -1290,8 +1326,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
     def action_toggle_preview(self) -> None:
         """Hide the preview, so the list takes every row, or show it again."""
         self._preview_shown = not self._preview_shown
-        pane = self.query_one("#preview-pane")
-        pane.set_class(not self._preview_shown, "hidden")
+        self._show_preview()
         self.show_keys()
 
     def redraw_preview(self) -> None:

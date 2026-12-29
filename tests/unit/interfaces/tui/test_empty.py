@@ -15,6 +15,7 @@ from ish.application.freshness import no_index
 from ish.application.ports.chunk_source import ChunkSourceError
 from ish.application.ports.embedder import EmbedderFailed
 from ish.application.ports.language_model import LanguageModelError
+from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
 from ish.interfaces.conversation import CHAT_HINTS, MORE_ASKS, RETRY_ASKS
@@ -435,6 +436,67 @@ class TestATreeWithNoIndex:
             assert copies == []
 
         self.missing(script, text)
+
+    @staticmethod
+    def shows(app: IshApp) -> bool:
+        """Return True when the box shows each word of its text."""
+        return " ".join(drawn(app)).split() == empty_text(app).split()
+
+    @staticmethod
+    def pane(app: IshApp) -> Any:
+        return app.query_one("#preview-pane")
+
+    @pytest.mark.parametrize("size", [(140, 40), (120, 10), (80, 24), (80, 12), (40, 14)])
+    def test_the_whole_text_shows_in_every_window(self, size: tuple[int, int]) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            await pilot.resize_terminal(*size)
+            await _until(lambda: self.shows(app))
+            assert preview_text(app) == ""
+            await pilot.press("alt+p")
+            await pilot.pause()
+            assert not self.pane(app).display
+            assert self.shows(app)
+
+        self.missing(script)
+
+    def test_the_preview_gives_its_place_only_while_the_text_needs_it(self) -> None:
+        async def script(app: IshApp, pilot: Any, _copies: list[str]) -> None:
+            assert self.pane(app).display
+            await pilot.resize_terminal(80, 12)
+            await _until(lambda: not self.pane(app).display)
+            await pilot.resize_terminal(80, 24)
+            await _until(lambda: self.pane(app).display)
+            # The smallest list that the keys and the drag of the border give.
+            app.share(100)
+            await pilot.pause()
+            assert not self.pane(app).display
+            assert self.shows(app)
+            app.share(50)
+            await pilot.pause()
+            assert self.pane(app).display
+
+        self.missing(script)
+
+    def test_a_list_from_before_stays_and_a_notice_says_the_text(self) -> None:
+        """The index went away after the picker listed what it held."""
+
+        class Gone(FakeSession):
+            def chunks(self, query: str = "") -> list[Chunk]:
+                return self._chunks
+
+        session = Gone()
+        session.missing = MISSING
+
+        async def body() -> None:
+            app = IshApp(session, Path("."), debounce_ms=0)
+            async with app.run_test(size=(80, 12)) as pilot:
+                await _until(lambda: MISSING in told(app))
+                await pilot.pause()
+                assert names(app) == ["alpha", "beta"]
+                assert "alpha" in preview_text(app)
+                assert self.pane(app).display
+
+        asyncio.run(body())
 
     def test_the_normal_mode_names_its_own_key(self, monkeypatch: Any) -> None:
         async def script(app: IshApp, pilot: Any, copies: list[str]) -> None:
