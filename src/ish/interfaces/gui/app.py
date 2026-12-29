@@ -409,7 +409,8 @@ class Window:
         self.show_scheme(self.scheme)
         self.show_code_style(self.code_style)
         self._dark = ui.dark_mode(theme.dark_of(self.mode, self.desktop_dark))
-        ui.query(".nicegui-content").classes("p-0")
+        # The views fill the page. A gap would show above them, below the anchor.
+        ui.query(".nicegui-content").classes("p-0 gap-0")
         # An element that no view draws again. A handler that awaits, and
         # then draws, runs in its slot: the element that took the click
         # can be gone by then.

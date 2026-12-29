@@ -616,8 +616,6 @@ body {{ background: var(--ish-background); color: var(--ish-text); }}
 .ish-panel {{ background: var(--ish-panel); border: 1px solid var(--ish-border); }}
 .ish-muted {{ color: var(--ish-muted); }}
 .ish-credit {{ padding: 6px 16px; flex: 0 0 auto; overflow-wrap: anywhere; }}
-/* The status line covers the last 16px of a view, so a credit ends above it. */
-.ish-main .ish-credit {{ padding-bottom: 22px; }}
 .ish-said {{ white-space: pre-wrap; overflow-wrap: anywhere; }}
 .ish-hit {{ color: var(--ish-warning); }}
 .{CODE_CLASS} {{ background: var(--ish-panel); max-width: 100%; }}

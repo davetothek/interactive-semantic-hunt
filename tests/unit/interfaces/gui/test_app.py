@@ -3122,6 +3122,23 @@ def window_body(user: User) -> Body:
     return Body(element.props["classes"])
 
 
+class TestThePageFillsTheWindow:
+    def test_no_gap_stands_above_the_places(self, tmp_path: Path) -> None:
+        """The empty anchor took the gap of the page, a strip of 16 px at the top."""
+
+        async def test(user: User, window: app.Window) -> None:
+            with user as client:
+                content = [
+                    e.props["classes"]
+                    for e in client.elements.values()
+                    if isinstance(e, QueryElement)
+                    and e.props["selector"] == ".nicegui-content"
+                ]
+            assert [set(classes) for classes in content] == [{"p-0", "gap-0"}]
+
+        simulate(FakeSession(), test, tmp_path)
+
+
 class TestViewsAndSidebar:
     """What the window last showed is state, and the config file keeps none of it."""
 

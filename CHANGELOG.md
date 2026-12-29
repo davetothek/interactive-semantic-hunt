@@ -18,6 +18,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   wrote a traceback of the web server.
 - In the window, a search that fails clears the results of the query before, and says
   why it failed in their place.
+- In the window, no empty strip stands above the views, and the status line no longer
+  covers the end of a view.
 
 ## 0.31.0 - 2026-12-28
 
