@@ -10,6 +10,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The window draws the dark mode of the scheme `gruvbox` in its hard background
+  everywhere: the page, the chat, the preview, and each card. A line divides them. The
+  open chat in the list, the fields, and a block of code in an answer are one step
+  lighter.
 - `ish` starts faster. `ish --version` takes less than half the time, and a search
   or `ish list` about 40 ms less. A command loads a parser, a language model, or the
   picker only when it uses one.
