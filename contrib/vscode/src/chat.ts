@@ -1407,6 +1407,8 @@ ${PAGE_KEYS_SCRIPT}
   const help = document.getElementById("help");
   const notice = document.getElementById("notice");
   const toast = document.getElementById("toast");
+  // Whether the notice tells the person to wait, until the reply is there.
+  let held = false;
   let toastTimer;
   let helping = false;
   function showHelp(on) {
@@ -1495,7 +1497,7 @@ ${PAGE_KEYS_SCRIPT}
     const text = question.value.trim();
     if (busy) {
       // An answer costs time and money, so a follow-up never ends one.
-      if (text === "") { stop(); } else { say(WAIT); }
+      if (text === "") { stop(); } else { held = true; say(WAIT); }
       return;
     }
     if (text === "") { return; }
@@ -1826,12 +1828,14 @@ ${PAGE_KEYS_SCRIPT}
   function atEnd() {
     return turns.scrollTop !== placed && turns.scrollHeight - turns.scrollTop - turns.clientHeight < 40;
   }
-  // Put the last question at the top. The scroll stops at the end of the
-  // turns, so a short reply shows whole.
+  // Put the last question at the top. Of a question taller than a third of
+  // the pane, show the end in that third, so the start of the answer shows.
+  // The scroll stops at the end of the turns, so a short reply shows whole.
   function showReply() {
     const asked = Array.from(list.querySelectorAll(":scope > .question")).at(-1);
     if (asked === undefined) { return; }
-    turns.scrollTop = asked.offsetTop - 8;
+    const end = asked.offsetTop + asked.offsetHeight;
+    turns.scrollTop = Math.max(asked.offsetTop - 8, end - turns.clientHeight / 3);
     const below = turns.scrollHeight - turns.scrollTop - turns.clientHeight;
     placed = below > 1 ? turns.scrollTop : null;
   }
@@ -1917,9 +1921,10 @@ ${PAGE_KEYS_SCRIPT}
     document.getElementById("head").hidden = !data.title;
     if (document.body) { document.body.classList.toggle("remote", data.server === true); }
     document.getElementById("chips").innerHTML = data.chips ?? "";
-    notice.textContent = data.notice ?? "";
     commands = data.commands ?? [];
     busy = data.busy === true;
+    held = held && busy;
+    notice.textContent = held ? WAIT : data.notice ?? "";
     send.innerHTML = busy ? STOP : SEND;
     send.title = busy ? "Stop" : "Ask";
     send.setAttribute("aria-label", send.title);

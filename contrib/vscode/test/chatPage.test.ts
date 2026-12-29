@@ -410,6 +410,19 @@ test("Enter with a follow-up while an answer runs keeps the text and the answer,
   assert.deepEqual(page.sent.at(-1), { type: "ask", text: "and then?", editing: false });
 });
 
+test("the line that says to wait stays as the view is drawn again, until the reply is there", () => {
+  const page = answering();
+  page.type("and then?");
+  page.press("Enter");
+  page.reply({ type: "turns", html: "", busy: true, notice: "" });
+  assert.equal(page.element("notice").textContent, "Wait for the reply to finish.");
+  page.reply({ type: "turns", html: "", busy: false, notice: "Stopped. The last answer stays." });
+  assert.equal(page.element("notice").textContent, "Stopped. The last answer stays.");
+  // The next answer starts with no such line.
+  page.reply({ type: "turns", html: "", busy: true, notice: "" });
+  assert.equal(page.element("notice").textContent, "");
+});
+
 test("the Stop button stops the answer with a follow-up in the field, and Enter in an empty field does", () => {
   const page = answering();
   page.type("and then?");
@@ -422,8 +435,11 @@ test("the Stop button stops the answer with a follow-up in the field, and Enter 
   assert.equal(page.sent.length, 3);
 });
 
-/** The page with *height* pixels of turns in a pane of 400, whose last question is at *asked*. */
-function scrolling(height: number, asked: number, at: number) {
+/**
+ * The page with *height* pixels of turns in a pane of 400. The last
+ * question is at *asked* and takes *tall* pixels.
+ */
+function scrolling(height: number, asked: number, at: number, tall = 40) {
   const page = started();
   let top = at;
   const turns = Object.defineProperty(
@@ -432,7 +448,9 @@ function scrolling(height: number, asked: number, at: number) {
     // A browser stops at the end.
     { get: () => top, set: (to: number) => void (top = Math.max(0, Math.min(to, turns.scrollHeight - 400))) },
   ) as Element & { scrollHeight: number; clientHeight: number; scrollTop: number };
-  Object.assign(page.element("list"), { querySelectorAll: () => [{ offsetTop: 20 }, { offsetTop: asked }] });
+  Object.assign(page.element("list"), {
+    querySelectorAll: () => [{ offsetTop: 20, offsetHeight: 40 }, { offsetTop: asked, offsetHeight: tall }],
+  });
   /** Show the turns, which then take *next* pixels. */
   const show = (next: number, data: Record<string, unknown>) => {
     Object.defineProperty(page.element("list"), "innerHTML", {
@@ -465,6 +483,22 @@ test("a short reply shows whole", () => {
   const { turns, show } = scrolling(500, 460, 100);
   show(700, { scroll: "reply" });
   assert.equal(turns.scrollTop, 300);
+});
+
+test("a reply to a question taller than a third of the pane shows the start of the answer", () => {
+  // The question ends at 1060, a third of the pane above the answer.
+  const { turns, show } = scrolling(1100, 460, 700, 600);
+  show(2500, { scroll: "reply" });
+  assert.ok(Math.abs(turns.scrollTop - (1060 - 400 / 3)) < 1, `${turns.scrollTop}`);
+  const placed = turns.scrollTop;
+  show(2500, {});
+  assert.equal(turns.scrollTop, placed);
+});
+
+test("a short reply to a tall question shows whole", () => {
+  const { turns, show } = scrolling(1100, 460, 700, 600);
+  show(1200, { scroll: "reply" });
+  assert.equal(turns.scrollTop, 800);
 });
 
 test("a reply leaves a person who scrolled where they are, and a question shows the end", () => {

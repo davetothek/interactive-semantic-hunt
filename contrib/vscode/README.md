@@ -258,7 +258,8 @@ When the answer is there, the line names each step that ran, such as
 
 While the answer runs, you can write the next question. `Enter` then keeps
 the text in the field and says `Wait for the reply to finish.` A long
-answer shows from its question, and a short one shows whole. When you
+answer shows from its question, and a short one shows whole. Of a long
+question, only the end shows above the answer. When you
 scrolled away from the end, the view stays where you are.
 
 While the answer runs, the button of the text box is a Stop button.

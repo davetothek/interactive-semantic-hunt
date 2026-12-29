@@ -15,15 +15,17 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
   this` start that new chat, so their text goes to the side that you chose. The
   history then lists the chats of that side. Before, a change of the side in the
   Search view took the chat away.
-- When an answer arrives, the Chat view shows it from its question. A short answer
+- When an answer arrives, the Chat view shows it from its question. Of a question
+  taller than a third of the view, only the end shows above the answer. A short answer
   shows whole, and a view that you scrolled stays where it is. Before, the view went
   to the sources at the end.
 
 ### Fixed
 
 - `Enter` with a follow-up in the field no longer stops the answer that runs. The text
-  stays in the field, and the view says `Wait for the reply to finish.` The Stop
-  button stops the answer, and `Enter` in an empty field does too.
+  stays in the field, and the view says `Wait for the reply to finish.` until the
+  reply is there. The Stop button stops the answer, and `Enter` in an empty field
+  does too.
 - `Copy` in the Chat view says `Copied the answer` for two seconds, over the answer.
   Before, a line stayed above the field and took height from the answer.
 - With ish missing, a search no longer opens the dialog of the install at each pause
