@@ -1151,7 +1151,7 @@ stored index, set the option in
 | `--forget` | Remove the stored index of every tree at or under the path, and stop. The vectors stay. ish refuses it for a path of `ish watch` |
 | `--sweep` | Delete the vectors no index of the path's repository references, and stop |
 | `--no-cache` | Index in memory only, leaving nothing on disk |
-| `--tui-theme NAME` | Theme for the picker and the chat: `ish-paper`, `ish-ink`, or a theme of Textual (default: `ansi-light` or `ansi-dark`, after the terminal) |
+| `--tui-theme NAME` | Theme for the picker and the chat: `ish-paper`, `ish-ink`, or a theme of Textual (default: `ish-paper` or `ish-ink`, after the background of the terminal. See [Theme the picker](#theme-the-picker)) |
 | `--tui-kind-style text\|nerd\|none` | How the picker shows the kind of a result (default `text`) |
 | `--tui-kinds KIND=TAG ...` | The tag of a kind in the picker, such as `function=λ` |
 | `--keymap standard\|vim` | Keys of the picker and the chat. `vim` adds a normal mode on Esc (default `standard`) |
@@ -1314,19 +1314,28 @@ or Option in iTerm2.
 
 ## Theme the picker
 
-The picker and the chat of `ish chat` ask the terminal for its background,
-and take `ansi-light` on a light one and `ansi-dark` on a dark one. Both
-paint with the colors of the terminal, so they match the scheme it
-already has. A terminal that does not answer is read from `COLORFGBG`,
-and else taken as dark.
-
 Two themes are ish's own: `ish-paper`, light, and `ish-ink`, dark. They
 take the colors of the GUI scheme `ish`, Paper and Ink, from the one
 palette both read. They paint their own background, so they
-look the same in every terminal. They are not the default, because a
-terminal that does not answer for its background leaves the light or dark
-choice to a guess, and the ANSI themes follow the colors of the terminal
-whichever way the guess goes.
+look the same in every terminal.
+
+The picker and the chat of `ish chat` ask the terminal for its background
+before they draw. They start in `ish-paper` on a light one and in
+`ish-ink` on a dark one.
+
+In three cases they start in `ansi-light` or `ansi-dark`, which paint with
+the colors of the terminal, so each text reads there:
+
+- The terminal does not answer in 0.1 seconds. Then light or dark is a
+  guess: ish reads `COLORFGBG`, and else takes a dark terminal. A slow
+  connection and the console of Windows give no answer.
+- The terminal shows fewer than 256 colors, as `TERM` and `COLORTERM` say.
+- `NO_COLOR` is set. Then the picker draws in monochrome.
+
+To go back to the colors of the terminal, press `ctrl+t` until the picker
+names `ansi-dark` or `ansi-light`, or choose one on F2. The next picker and
+chat then start in it. `tui_theme = "ansi-dark"` in your config file does
+the same.
 
 Each theme keeps the highlighted row of a list readable: the result list
 of the picker, the sources and the commands of the chat, the settings on

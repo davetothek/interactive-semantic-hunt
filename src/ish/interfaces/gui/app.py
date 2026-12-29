@@ -409,7 +409,8 @@ class Window:
         self.show_scheme(self.scheme)
         self.show_code_style(self.code_style)
         self._dark = ui.dark_mode(theme.dark_of(self.mode, self.desktop_dark))
-        ui.query(".nicegui-content").classes("p-0")
+        # The views fill the page. A gap would show above them, below the anchor.
+        ui.query(".nicegui-content").classes("p-0 gap-0")
         # An element that no view draws again. A handler that awaits, and
         # then draws, runs in its slot: the element that took the click
         # can be gone by then.
@@ -427,7 +428,12 @@ class Window:
                     .mark("views") as self.tabs
                 ):
                     for name, icon, label in VIEWS:
-                        ui.tab(name, label=label, icon=icon).mark(f"view-{name}")
+                        tab = ui.tab(name, label=label, icon=icon)
+                        tab.mark(f"view-{name}")
+                        if name == "chat":
+                            # The panel gives the question the focus only as
+                            # it shows, so a click while it shows does too.
+                            tab.on("click", self.chat_view.focus_question)
                 ui.space()
                 self.toggle = (
                     ui.button(
@@ -1311,13 +1317,12 @@ class Window:
         """Show Chat, and switch the size of the question, as ``ctrl+g`` does."""
         self.tabs.set_value("chat")
         self.chat_view.toggle_large()
-        self.chat_view.question.run_method("focus")
+        self.chat_view.focus_question()
 
     def _new_chat(self) -> None:
         """Show Chat, and start a chat again, as ``ctrl+n`` in Chat does."""
         self.tabs.set_value("chat")
-        self.chat_view.new_chat()
-        self.chat_view.question.run_method("focus")
+        self.chat_view.start_chat()
 
     async def _search_for(self, query: str) -> None:
         """Show Search, and search *query* again, as a click on a recent one does."""
@@ -1864,6 +1869,17 @@ def _listens() -> bool:
     return Server.instance.started
 
 
+def _still_serves(_record: logging.LogRecord) -> bool:
+    """Return True unless a second ctrl+c ended the server of the window at once.
+
+    The server then cancels each task that runs, and logs a traceback for it.
+    """
+    from nicegui.server import Server
+
+    server = getattr(Server, "instance", None)
+    return server is None or not server.force_exit
+
+
 def run(
     session: Any, *, config_path: Path, native: bool, port: int | None = None
 ) -> None:
@@ -1907,6 +1923,8 @@ def run(
             await announce(port, _listens)
 
         served.on_startup(say)
+    errors = logging.getLogger("uvicorn.error")
+    errors.addFilter(_still_serves)
     try:
         ui.run(
             window.build,
@@ -1921,4 +1939,5 @@ def run(
             window_size=(1280, 800) if native else None,
         )
     finally:
+        errors.removeFilter(_still_serves)
         end_guard()

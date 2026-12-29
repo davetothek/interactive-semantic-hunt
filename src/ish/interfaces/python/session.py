@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
 from ish.application.freshness import REFRESHING, Freshness, not_refreshed
 from ish.domain.chunk import Chunk
@@ -23,6 +22,7 @@ from ish.domain.stop import Stop
 from ish.settings import Settings
 
 if TYPE_CHECKING:
+    from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.chat import Reading, Turn
     from ish.application.preview import Whole
     from ish.interfaces.copies import Opening
@@ -155,12 +155,12 @@ class Session(Protocol):
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
-        on_step: AnswerCallback | None = None,
+        on_step: "AnswerCallback | None" = None,
         brief: bool = False,
         turns: int | None = None,
         reading: "Reading | None" = None,
-        on_block: Callable[[AnswerBlock], None] | None = None,
-    ) -> Answer:
+        on_block: "Callable[[AnswerBlock], None] | None" = None,
+    ) -> "Answer":
         """Answer *question* from the chunks a search of the tree finds."""
         ...
 

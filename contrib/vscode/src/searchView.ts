@@ -29,8 +29,11 @@ import type { Completion } from "./server";
 import type { KeymapName } from "./keymap";
 import type { Mode } from "./source";
 
-/** What a search of a tree reads: the sides, or why there is none. */
-export type Reading = Sides & { refused?: string; unchosen?: boolean };
+/**
+ * What a search of a tree reads: the sides, or why there is none.
+ * *missing* says that ish is not on this machine.
+ */
+export type Reading = Sides & { refused?: string; unchosen?: boolean; missing?: boolean };
 
 /** What the view asks of the extension. */
 export interface SearchHost extends OpenHost {
@@ -60,6 +63,8 @@ export interface SearchHost extends OpenHost {
   ask(query: string): void;
   /** Refresh the index of *root*, as the command of a refresh does. */
   refresh(root: string): void;
+  /** Open the dialog that installs ish. */
+  install(): void;
 }
 
 /** What the view says before the first query. */
@@ -249,6 +254,9 @@ export class SearchView implements vscode.WebviewViewProvider {
       case "complete":
         void this.complete(message.text ?? "");
         return;
+      case "install":
+        this.host.install();
+        return;
       case "facet":
         this.facet = message.name ?? "";
         this.selected = orderOf(this.listing, this.facet)[0] ?? -1;
@@ -336,7 +344,7 @@ export class SearchView implements vscode.WebviewViewProvider {
       // Ask again at the next search: the person may set up a side since.
       this.chosen = undefined;
       this.busy = false;
-      this.fill(text, root, [], [{ text: reading.refused, level: "error" }]);
+      this.fill(text, root, [], [{ text: reading.refused, level: "error", install: reading.missing }]);
       return;
     }
     this.reads = { local: reading.local !== undefined, remote: reading.remote !== undefined };

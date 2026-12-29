@@ -12,8 +12,10 @@ import functools
 import gc
 import inspect
 import json
+import logging
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -28,6 +30,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import uvicorn
 from nicegui import ui
 from nicegui.elements.query import QueryElement
 from nicegui.testing.user import User
@@ -3121,6 +3124,23 @@ def window_body(user: User) -> Body:
     return Body(element.props["classes"])
 
 
+class TestThePageFillsTheWindow:
+    def test_no_gap_stands_above_the_places(self, tmp_path: Path) -> None:
+        """The empty anchor took the gap of the page, a strip of 16 px at the top."""
+
+        async def test(user: User, window: app.Window) -> None:
+            with user as client:
+                content = [
+                    e.props["classes"]
+                    for e in client.elements.values()
+                    if isinstance(e, QueryElement)
+                    and e.props["selector"] == ".nicegui-content"
+                ]
+            assert [set(classes) for classes in content] == [{"p-0", "gap-0"}]
+
+        simulate(FakeSession(), test, tmp_path)
+
+
 class TestViewsAndSidebar:
     """What the window last showed is state, and the config file keeps none of it."""
 
@@ -3613,6 +3633,23 @@ class TestDaemonCard:
             assert manager.calls == []
 
         simulate(FakeSession(), test, home, service_manager=manager)
+
+    def test_a_long_reason_beside_the_switch_wraps_in_the_card(
+        self, home: Path
+    ) -> None:
+        """A path in it ran over the card beside this one."""
+
+        async def test(user: User, window: app.Window) -> None:
+            card = await self.shown(user, window)
+            assert "ish-wrap-switch" in card.login.classes
+
+        simulate(FakeSession(), test, home)
+        sheet = theme.css()
+        assert ".q-toggle.ish-wrap-switch { max-width: 100%; }" in sheet
+        assert (
+            ".q-toggle.ish-wrap-switch .q-toggle__label "
+            "{ overflow-wrap: anywhere; min-width: 0; }"
+        ) in sheet
 
     def test_a_service_that_cannot_be_read_says_so(self, home: Path) -> None:
         class Broken(FakeService):
@@ -4673,6 +4710,60 @@ class TestRun:
         assert len(inspect.signature(hook).parameters) == 0
         hook()
         assert closed == ["closed"]
+
+    @pytest.mark.parametrize("presses", [1, 2])
+    def test_ctrl_c_writes_no_traceback(
+        self, tmp_path: Path, monkeypatch, caplog, presses: int
+    ) -> None:
+        """A second ctrl+c wrote the traceback of a cancelled task of the server."""
+        from nicegui import native
+        from nicegui.server import Server
+        from starlette.applications import Starlette
+
+        def serve(_root, **options) -> None:
+            where = {name: options[name] for name in ("host", "port")}
+            # The records go to the log of the test, as no config takes them.
+            server = uvicorn.Server(
+                uvicorn.Config(Starlette(), lifespan="on", log_config=None, **where)
+            )
+            monkeypatch.setattr(Server, "instance", server, raising=False)
+            started = server.startup
+
+            async def interrupted(sockets=None) -> None:
+                await started(sockets)
+                for _ in range(presses):
+                    signal.raise_signal(signal.SIGINT)
+
+            monkeypatch.setattr(server, "startup", interrupted)
+            server.run()
+
+        monkeypatch.setattr(app.ui, "run", serve)
+        port = native.find_open_port()
+        caplog.set_level(logging.INFO, "uvicorn.error")
+        with pytest.raises(KeyboardInterrupt):
+            app.run(FakeSession(), config_path=tmp_path / "c", native=False, port=port)
+        assert "Started server process" in caplog.text
+        assert "Traceback" not in caplog.text
+
+    def test_an_error_of_a_server_that_runs_still_shows(
+        self, tmp_path: Path, monkeypatch, caplog
+    ) -> None:
+        from nicegui.server import Server
+
+        server = SimpleNamespace(force_exit=False)
+        monkeypatch.setattr(Server, "instance", server, raising=False)
+        errors = logging.getLogger("uvicorn.error")
+
+        def fail(_root, **_options) -> None:
+            errors.error("a request failed")
+            server.force_exit = True
+            errors.error("a task was cancelled")
+
+        monkeypatch.setattr(app.ui, "run", fail)
+        app.run(FakeSession(), config_path=tmp_path / "c", native=False, port=8456)
+        errors.error("after the window")
+        said = [r.getMessage() for r in caplog.records if r.name == errors.name]
+        assert said == ["a request failed", "after the window"]
 
     @pytest.mark.parametrize("native", [True, False])
     def test_a_child_process_runs_no_module_of_the_tree(

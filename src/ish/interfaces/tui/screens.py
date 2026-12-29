@@ -37,10 +37,16 @@ from ish.interfaces.plain import plain, plain_line
 from ish.interfaces.tui.theme import ReadableList
 from ish.interfaces.worker import in_thread
 
+# The style of a box over the window. A veil dims the window behind it. A
+# color of the terminal has no value that a veil can mix, so an ANSI theme
+# gets none, and the window draws its own text dim.
 SCREEN_CSS = """
 {name} {{
     align: center middle;
     background: $background 60%;
+}}
+{name}:ansi {{
+    background: transparent;
 }}
 {name} > Vertical {{
     width: 72;

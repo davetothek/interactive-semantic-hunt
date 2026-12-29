@@ -156,11 +156,37 @@ local function token_for(base)
   return nil
 end
 
-local function jump(line)
-  if line then
-    pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
-    vim.cmd("normal! zz")
+-- The rows that stay in view above the first line of a result.
+local ABOVE = 3
+
+local function press(keys)
+  vim.cmd.normal({ args = { keys }, bang = true })
+end
+
+-- Put the cursor on *line* of this window, a few lines below the top, so the
+-- result shows from its first line. The end of a file leaves no empty rows. A
+-- closed fold at the line opens.
+local function reveal(line)
+  local last = vim.api.nvim_buf_line_count(0)
+  local here = { scope = "local", win = 0 }
+  local margin = vim.api.nvim_get_option_value("scrolloff", here)
+  line = math.max(1, math.min(math.floor(tonumber(line) or 1), last))
+  pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
+  press("zv")
+  -- `zt` keeps `scrolloff` rows above the cursor.
+  vim.api.nvim_set_option_value("scrolloff", ABOVE, here)
+  press("zt")
+  local view = vim.fn.winsaveview()
+  -- Neovim measures the last screen of the file, so a fold and a line that
+  -- wraps count as the rows they take.
+  pcall(vim.api.nvim_win_set_cursor, 0, { last, 0 })
+  press("zb")
+  local lowest = vim.fn.line("w0")
+  if view.topline > lowest then
+    view.topline, view.topfill, view.skipcol = lowest, 0, 0
   end
+  vim.fn.winrestview(view)
+  vim.api.nvim_set_option_value("scrolloff", margin, here)
 end
 
 local function show(base, line, text)
@@ -182,7 +208,9 @@ local function show(base, line, text)
     vim.bo[buffer].filetype = filetype
   end
   vim.api.nvim_set_current_buf(buffer)
-  jump(line)
+  if line then
+    reveal(line)
+  end
 end
 
 --- Return the link the cursor points at, or nil when it points at none.
@@ -395,9 +423,9 @@ function M.copy_buffer(path, name)
 end
 
 --- Open the regular file at *path* in this window, or in a split or a
---- tab, and put the cursor on a line. This is the one function that
---- opens a name that a link, a model, or a server gave, for the links and
---- for the list. *opts* may hold `line` and `how`: `edit`, `split`,
+--- tab, and show it from a line, which gets the cursor. This is the one
+--- function that opens a name that a link, a model, or a server gave, for the
+--- links and for the list. *opts* may hold `line` and `how`: `edit`, `split`,
 --- `vsplit`, or `tabedit`. With `copy` set, *path* is a private copy that
 --- ish wrote of a source of a server, and `name` is the name of that
 --- source. A copy opens in the buffer of `copy_buffer`, and never in
@@ -460,10 +488,7 @@ function M.open_local(path, opts)
   then
     pcall(vim.api.nvim_buf_delete, temporary, {})
   end
-  local line = math.max(1, math.min(math.floor(tonumber(opts.line) or 1), vim.api.nvim_buf_line_count(buffer)))
-  pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
-  -- A result in a closed fold must be in view.
-  vim.cmd.normal({ args = { "zv" }, bang = true })
+  reveal(opts.line)
   return buffer
 end
 

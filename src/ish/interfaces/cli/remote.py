@@ -541,6 +541,7 @@ def mcp(settings: Settings) -> int:
     Import the server here, so a search of a server loads none of it.
     Keep stdout for the protocol. Return an exit code.
     """
+    from ish import bootstrap
     from ish.interfaces.mcp.remote import RemoteTools
     from ish.interfaces.mcp.server import (
         AGENT_INSTRUCTIONS,
@@ -554,6 +555,9 @@ def mcp(settings: Settings) -> int:
     from ish.programs import parent_watched
 
     try:
+        # An editor can wait for hours before its first question, and an
+        # update of ish can move a module in that time.
+        bootstrap.load_readers()
         tools = RemoteTools(settings)
     except Exception as exc:
         return _failed(exc)

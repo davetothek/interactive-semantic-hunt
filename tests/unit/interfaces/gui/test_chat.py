@@ -1141,6 +1141,95 @@ class TestAClickOnTheOpenChat:
         simulate(session, test, tmp_path)
 
 
+class TestTheQuestionTakesTheFocus:
+    """What a person typed after a click on Chat, or on a kept chat, went nowhere."""
+
+    def test_each_time_the_view_shows(self, tmp_path: Path) -> None:
+        """Quasar gives the focus to such a field as its panel shows, every time.
+
+        The rail, the palette, and alt+enter of Search all show the panel, and the
+        query of Search takes the focus the same way.
+        """
+
+        async def test(user: User, window: app.Window) -> None:
+            assert window.chat_view.question.props["autofocus"] is True
+            assert window.search_view.query.props["autofocus"] is True
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_after_a_click_on_chat_while_chat_shows(self, tmp_path: Path) -> None:
+        """No panel shows anew then, so the focus stayed on the tab."""
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            focused: list[str] = []
+            window.chat_view.question.run_method = lambda name, *_a: focused.append(
+                name
+            )
+            user.find(marker="view-chat").click()
+            assert window.tabs.value == "chat"
+            assert focused == ["focus"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    @pytest.mark.parametrize("way", ["button", "ctrl+n", "ctrl+n in the question"])
+    def test_after_each_way_to_a_new_chat(self, tmp_path: Path, way: str) -> None:
+        """The button kept the focus, and ctrl+n outside a field gave it to nothing."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            window.tabs.set_value("chat")
+            await sent(window, "what resets?")
+            assert view.turns
+            focused: list[str] = []
+            view.question.run_method = lambda name, *_a: focused.append(name)
+            if way == "button":
+                user.find(marker="new-chat").click()
+            elif way == "ctrl+n":
+                press(user, "n", ctrl=True)
+            else:
+                user.find(marker="question").trigger("keydown.ctrl.n.prevent")
+            assert view.turns == []
+            assert focused == ["focus"]
+
+        simulate(session, test, tmp_path)
+
+    def test_after_a_click_on_a_kept_chat(self, tmp_path: Path) -> None:
+        session, store = kept_chats(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            await user.should_see("first?", marker="kept-chat")
+            with user:
+                view.new_chat()
+            focused: list[str] = []
+            view.question.run_method = lambda name, *_a: focused.append(name)
+            user.find(marker="kept-chat").click()
+            assert [t.question for t in view.turns] == ["first?"]
+            assert focused == ["focus"]
+
+        simulate(session, test, tmp_path)
+
+    def test_a_late_answer_leaves_the_focus(self, tmp_path: Path) -> None:
+        """It shows the chat again on its own, while the person can be elsewhere."""
+        session, store = kept_chats(tmp_path)
+
+        async def test(user: User, window: app.Window) -> None:
+            view = window.chat_view
+            await sent(window, "first?")
+            [kept] = store.chats()
+            focused: list[str] = []
+            view.question.run_method = lambda name, *_a: focused.append(name)
+            with user:
+                view.resume(kept)
+            assert focused == []
+
+        simulate(session, test, tmp_path)
+
+
 class TestTheTipOfAChip:
     """A hover over a chip showed a tip that widened the chat sideways.
 

@@ -15,6 +15,10 @@ paths:
   `adapters/authenticator`, `FILE_SOURCES` in `adapters/file_source`, and
   `SERVICE_MANAGERS` in `adapters/service_manager`, and wires adapters into
   use cases. It does not hold a registry itself.
+- `PARSERS`, `LANGUAGE_MODELS`, and `SERVICE_MANAGERS` name each backend as
+  `module:name`, through `adapters/_deferred.py`. A search then imports no parser,
+  no language model, and one service manager. `load_readers()` loads what a search
+  leaves out, for a program that stays open.
 - `build_files()` is the one place that builds a file source. Every
   reader of a file in a session goes through the `Files` it returns.
 - Code of a package comes only from the packages that `extensions` names,
