@@ -163,14 +163,14 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/freshness.py` | `freshness_of()`, the one decision of how old an index is and what a read says of it, the texts about the age and the state of an index, for every interface, `no_daemon()`, why no daemon answers, `old_service()`, and `ago()`, a span of time as text |
 | Application | `src/ish/application/starting.py` | `DaemonStarter`: start the daemon through its service, or else as a process of its own, unless the option `daemon` is `never` |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
-| Application | `src/ish/application/ranking.py` | The one ranking policy every store runs |
+| Application | `src/ish/application/ranking.py` | The one ranking policy every store runs, and `reorder()`, the last order of a search from the type, the words, and the name of each candidate |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
 | Application | `src/ish/application/grepable.py` | `Grepable`: paths the index leaves out, and what they hold, for a model to grep |
 | Application | `src/ish/application/categories.py` | `type:` — code, doc, test, config, and the types a rule names |
 | Application | `src/ish/application/globs.py` | A glob of a path, and the labels the globs of `path_labels` give |
 | Application | `src/ish/application/languages.py` | Resolve a spelling to a registered language |
 | Application | `src/ish/application/progress.py` | `Progress`, what an index run reports |
-| Application | `src/ish/application/preview.py` | Read the source a chunk points at |
+| Application | `src/ish/application/preview.py` | Read the source a chunk points at, and the texts of the best candidates of a search |
 | Application | `src/ish/application/answer.py` | Answer use case: search, read, fit the budget, ask the model |
 | Application | `src/ish/application/grounding.py` | Check that each claim of an answer rests on the words of a source, by the words themselves and by a second model |
 | Application | `src/ish/application/asking.py` | `ask()`, the one answer path of both sessions: the width of the search, the plan of a chat, and the use case |
@@ -1375,6 +1375,32 @@ something broke. This is that record, so a rule is never argued from taste.
   with 10,000, once. Hence `WORDS_VERSION` apart from the schema and the
   chunking stamp. An older release opens the index. The rows that it
   writes after that keep its words until their file changes.
+
+- A test repeats the words of the code that it tests, so it ranked above
+  that code. 170 questions, each written from the source with no search
+  result in view, nomic-embed-text. The first result was right, before and
+  with `reorder()`: 40 % and 60 % of 90 over this repository, 45 % and 52 %
+  of 40 over httpx, 30 % and 45 % of 40 over LevelDB, which chose no value.
+  MRR 0.485 to 0.668, 0.520 to 0.636, and 0.412 to 0.548. The 20 older
+  queries went from 55 % to 80 %. By kind, over all 170: behavior 14 % to
+  38 %, names 70 % to 100 %, tests 50 % to 55 %, and questions that a guide
+  answers 64 % to 45 %. Of three parts, on 45 questions held back: the
+  names alone 47 %, with the types 53 %, with the words in place of the
+  types 49 %, all three 64 %. 50 to 200 texts read, 100 to 400 candidates,
+  and a gain of 0.05 to 0.1 for the words gave the same within two
+  questions. Hence `reorder()`.
+- An exact name alone was not enough. A query of one name reads no text, so
+  `parse_config` lost the lift of the lexical half for `parse_config_file`.
+  165 names of the three trees, each cut by its last word: the symbol was
+  first for 143 with no `reorder()`, and for 155 with a gain for a symbol
+  that holds every word. Hence `PART_GAIN`.
+- With 400 candidates and four times as many for each half, a name over 7
+  indexes of 12,600 chunks built 11,222 chunks for one search. With 200 and
+  a slice of at most 400, a fake embedder, warm, median of 15, with no step
+  and with it: a name 5.0 and 24.9 ms, prose 2.2 and 25.9 ms, a name in a
+  sentence 4.8 and 41.6 ms. A query of 5,300 different words took 2.3 s in
+  the step, and takes 35 ms with the first 64 words alone. Hence
+  `MAX_FUSION_WIDTH` and `READ_WORDS`.
 
 ### Latency
 

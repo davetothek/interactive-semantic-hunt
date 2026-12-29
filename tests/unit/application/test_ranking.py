@@ -1,5 +1,6 @@
 """Test the ranking helpers shared by the vector store adapters."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,12 +8,16 @@ import pytest
 from ish.application.ranking import (
     LEXICAL_WEIGHT,
     MIN_FUSION_WIDTH,
+    READ,
+    READ_CHARS,
+    READ_WORDS,
     SEMANTIC_WEIGHT,
     fuse_rankings,
     fusion_width,
     identifiers_in,
     is_code_like,
     rank,
+    reorder,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -189,3 +194,260 @@ class TestRank:
     def test_the_fusion_width_grows_with_the_page(self) -> None:
         assert fusion_width(1) == MIN_FUSION_WIDTH
         assert fusion_width(100) == 400
+
+    def test_a_wide_page_offers_no_more_than_itself(self) -> None:
+        """Each chunk of a slice is built, once for each index."""
+        assert fusion_width(200) == 400
+        assert fusion_width(5000) == 5000
+
+
+class TestReorder:
+    """The last order of the candidates, from their types, texts, and names."""
+
+    def _order(
+        self,
+        query: str,
+        scores: dict[str, float],
+        *,
+        kinds: dict[str, str] | None = None,
+        texts: dict[str, str] | None = None,
+        limit: int = 10,
+    ) -> list[str]:
+        self.read: list[str] = []
+
+        def texts_of(chunks, most):
+            self.read += [c.symbol for c in chunks]
+            return {c: (texts or {}).get(c.symbol, "")[:most] for c in chunks}
+
+        found = reorder(
+            query,
+            [Match(chunk(symbol), score) for symbol, score in scores.items()],
+            limit,
+            kind_of=lambda c: (kinds or {}).get(c.symbol, "code"),
+            texts_of=texts_of,
+        )
+        assert all(match.score == scores[match.chunk.symbol] for match in found)
+        return [str(match.chunk.symbol) for match in found]
+
+    def test_code_stands_above_the_test_that_repeats_its_words(self) -> None:
+        order = self._order(
+            "load the settings",
+            {"two": 0.74, "three": 0.73, "one": 0.71},
+            kinds={"two": "test", "three": "doc"},
+        )
+        assert order == ["one", "three", "two"]
+
+    def test_a_much_better_test_stays_first(self) -> None:
+        order = self._order(
+            "load the settings", {"two": 0.8, "one": 0.7}, kinds={"two": "test"}
+        )
+        assert order == ["two", "one"]
+
+    @pytest.mark.parametrize("word", ["test", "Tests", "tested", "testing"])
+    def test_a_query_for_a_test_puts_the_test_first(self, word: str) -> None:
+        order = self._order(
+            f"how is the load {word}",
+            {"one": 0.74, "two": 0.71},
+            kinds={"two": "test"},
+        )
+        assert order == ["two", "one"]
+
+    def test_the_words_of_the_text_decide_between_near_scores(self) -> None:
+        order = self._order(
+            "retry after a timeout",
+            {"one": 0.72, "two": 0.70},
+            texts={"one": "return the page", "two": "on timeout: retries += 1"},
+        )
+        assert order == ["two", "one"]
+
+    def test_a_word_counts_where_a_word_starts(self) -> None:
+        """The letters of "art" are in "start", and say nothing about art."""
+        order = self._order(
+            "the art page",
+            {"one": 0.72, "two": 0.70},
+            texts={"one": "start start start", "two": "show art_page"},
+        )
+        assert order == ["two", "one"]
+
+    def test_a_word_of_a_script_with_no_spaces_counts_anywhere(self) -> None:
+        order = self._order(
+            "\u8a2d\u5b9a \u4fdd\u5b58",
+            {"one": 0.72, "two": 0.70},
+            texts={"one": "x", "two": "\u65b0\u3057\u3044\u8a2d\u5b9a\u3092"},
+        )
+        assert order == ["two", "one"]
+
+    def test_filler_words_alone_keep_the_order(self) -> None:
+        scores = {"one": 0.72, "two": 0.70}
+        assert self._order("how is it", scores, texts={"two": "how is it"}) == [
+            "one",
+            "two",
+        ]
+
+    @pytest.mark.parametrize("query", ["load", "Box.load", "Box::load"])
+    def test_a_name_finds_the_chunk_of_that_name(self, query: str) -> None:
+        order = self._order(query, {"_load": 0.8, "loader": 0.78, "Box.load": 0.6})
+        assert order[0] == "Box.load"
+
+    @pytest.mark.parametrize("query", ["load_all", "Box.load", "Box::load", "HTTP"])
+    def test_a_query_of_one_name_reads_no_text(self, query: str) -> None:
+        self._order(query, {"_load": 0.8, "Box.load": 0.6})
+        assert self.read == []
+
+    def test_a_plain_word_alone_reads_the_texts(self) -> None:
+        """The word can be a name or a subject."""
+        order = self._order(
+            "retry", {"one": 0.72, "two": 0.70}, texts={"two": "retry the page"}
+        )
+        assert order == ["two", "one"]
+
+    def test_a_name_in_a_sentence_lifts_its_chunk(self) -> None:
+        order = self._order(
+            "what does load_all do", {"load": 0.75, "Box::load_all": 0.70}
+        )
+        assert order == ["Box::load_all", "load"]
+
+    def test_the_name_itself_lifts_a_chunk_past_its_words(self) -> None:
+        """Both symbols hold the words of the name, and one is the name."""
+        order = self._order(
+            "what does load_all do", {"load_all_pages": 0.72, "load_all": 0.70}
+        )
+        assert order == ["load_all", "load_all_pages"]
+
+    @pytest.mark.parametrize(
+        ("query", "symbol"),
+        [
+            ("parse_config", "parse_config_file"),
+            ("parse_config", "_parse_config"),
+            ("HTTP", "HTTPServer"),
+            ("Box.parse_config", "Box.parse_config_file"),
+        ],
+    )
+    def test_a_name_lifts_a_symbol_that_holds_it(self, query: str, symbol: str) -> None:
+        order = self._order(
+            query, {"other": 0.70, "more": 0.698, "third": 0.697, symbol: 0.69}
+        )
+        assert order[0] == symbol
+
+    def test_a_part_of_a_name_says_more_than_its_words(self) -> None:
+        order = self._order("parse_config", {"other": 0.8, "parse_config_file": 0.65})
+        assert order[0] == "parse_config_file"
+
+    def test_the_whole_name_stands_above_a_part(self) -> None:
+        order = self._order(
+            "parse_config", {"parse_config_file": 0.9, "parse_config": 0.5}
+        )
+        assert order == ["parse_config", "parse_config_file"]
+
+    def test_a_name_that_only_the_words_found_comes_first(self) -> None:
+        """The lexical half gives a chunk far from the query a score of 0."""
+        order = self._order("parse_config", {"a": 0.9, "b": 0.8, "parse_config": 0.0})
+        assert order[0] == "parse_config"
+
+    def test_a_question_with_no_spaces_is_no_name(self) -> None:
+        self._order("\u8a2d\u5b9a\u3092\u4fdd\u5b58", {"one": 0.72})
+        assert self.read == ["one"]
+
+    @pytest.mark.parametrize(
+        ("query", "text"),
+        [
+            ("where are queries merged", "merge the queries"),
+            ("where are queries merged", "merge the query"),
+            ("which entries", "entries"),
+            ("find the bytes", "readBytes"),
+            ("find the readBytes call", "x = read(bytes)"),
+        ],
+    )
+    def test_the_forms_of_a_word_count(self, query: str, text: str) -> None:
+        order = self._order(query, {"one": 0.72, "two": 0.70}, texts={"two": text})
+        assert order == ["two", "one"]
+
+    def test_the_name_of_the_file_counts(self) -> None:
+        here = Match(replace(chunk("one"), path=Path("retry.py")), 0.70)
+        there = Match(chunk("two"), 0.72)
+        found = reorder(
+            "how a retry works",
+            [there, here],
+            5,
+            kind_of=lambda _c: "code",
+            texts_of=lambda _c, _most: {},
+        )
+        assert found == [here, there]
+
+    def test_a_rare_word_says_more_than_a_common_one(self) -> None:
+        order = self._order(
+            "page timeout",
+            {"one": 0.71, "two": 0.70, "three": 0.60, "four": 0.60},
+            texts={"one": "page", "two": "timeout", "three": "page", "four": "page"},
+        )
+        assert order[:2] == ["two", "one"]
+
+    def test_a_short_text_says_more_than_a_long_one(self) -> None:
+        order = self._order(
+            "the timeout value",
+            {"one": 0.71, "two": 0.70},
+            texts={"one": "timeout " + "x " * 500, "two": "timeout"},
+        )
+        assert order == ["two", "one"]
+
+    def test_only_the_start_of_a_text_is_read(self) -> None:
+        order = self._order(
+            "the timeout value",
+            {"one": 0.71, "two": 0.70},
+            texts={"two": " " * READ_CHARS + "timeout"},
+        )
+        assert order == ["one", "two"]
+
+    def test_only_the_first_words_of_a_long_query_count(self) -> None:
+        """A pasted log holds thousands of words, and each takes a pass."""
+        words = [
+            f"zz{chr(97 + at // 26)}{chr(97 + at % 26)}" for at in range(READ_WORDS)
+        ]
+        order = self._order(
+            " ".join([*words, "timeout"]),
+            {"one": 0.71, "two": 0.70},
+            texts={"two": "timeout"},
+        )
+        assert order == ["one", "two"]
+
+    def test_a_plain_word_of_a_sentence_is_no_name(self) -> None:
+        order = self._order("where we load pages", {"one": 0.72, "load": 0.55})
+        assert order == ["one", "load"]
+
+    def test_a_heading_gains_nothing_from_its_name(self) -> None:
+        order = self._order(
+            "Install",
+            {"Guide > Install": 0.7, "Install": 0.69},
+            kinds={"Guide > Install": "doc"},
+        )
+        assert order == ["Install", "Guide > Install"]
+
+    def test_only_the_best_candidates_are_read(self) -> None:
+        scores = {f"c{at}": 0.9 - at / 1000 for at in range(READ + 5)}
+        order = self._order(
+            "find the word", scores, texts={f"c{READ + 1}": "word"}, limit=READ + 5
+        )
+        assert len(self.read) == READ
+        assert order == list(scores)
+
+    def test_a_named_chunk_below_the_best_still_comes_up(self) -> None:
+        scores = {f"c{at}": 0.9 - at / 1000 for at in range(READ + 5)}
+        order = self._order("deep", scores | {"deep": 0.7})
+        assert order[0] == "deep"
+
+    def test_the_limit_is_applied(self) -> None:
+        assert self._order("a page", {"one": 0.8, "two": 0.7}, limit=1) == ["one"]
+
+    def test_no_candidate_gives_no_result(self) -> None:
+        assert self._order("find a page", {}) == []
+
+    def test_a_chunk_with_no_name_is_a_candidate_too(self) -> None:
+        nameless = Match(replace(chunk("x"), symbol=None), 0.7)
+        kept = reorder(
+            "load_all",
+            [nameless],
+            5,
+            kind_of=lambda _c: "code",
+            texts_of=lambda _c, _most: {},
+        )
+        assert kept == [nameless]

@@ -19,8 +19,16 @@ An embedding backend must be reachable: Ollama with `nomic-embed-text`, or
 whatever `.ish/config.toml` selects. The script fails with the backend's own
 message when it is not. Never fill in a number by hand.
 
-The first run over a tree builds its index. On this repository that costs
-about 90 seconds. Later runs reuse it.
+The script builds no index, and stops when the tree has none. Build it
+first, and again after a change of the files:
+
+```
+uv run ish index --here .
+```
+
+A first index of this repository holds about 20,000 chunks. On a machine
+with no GPU it takes more than an hour. A worktree of a clone that has an index reuses
+the vectors of that clone, and embeds only what differs.
 
 ## Procedure
 
@@ -58,6 +66,19 @@ evidence** when the result justifies a rule.
 `queries.toml` beside this file holds the queries for this repository. Each
 entry names the query, its category, and the chunk that answers it by path
 suffix and, when it matters, by a substring of the symbol.
+
+Three more sets are in `sets/`. Each question was written from the source
+alone, with no search result in view. A question can have several answers.
+
+| set | tree | use |
+|---|---|---|
+| `sets/ish.toml` | this repository at release 0.31.0 | to choose a value |
+| `sets/httpx.toml` | httpx at commit e347fb5 | to choose a value |
+| `sets/leveldb.toml` | LevelDB at commit 2946558 | to test a value that the others chose |
+
+A value that LevelDB chose has no fair test left. Clone the two trees outside
+this repository, index each one, and run the script with `--root` and
+`--queries`.
 
 Add a query when a defect in ranking is found: the query that exposed it, and
 the chunk it should have found. Do not remove a query because it fails.

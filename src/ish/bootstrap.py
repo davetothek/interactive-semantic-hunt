@@ -77,7 +77,7 @@ from ish.application.ports.vector_store import (
     VectorReader,
     VectorStore,
 )
-from ish.application.preview import Reader, read_lines
+from ish.application.preview import Reader, read_lines, texts_for_ranking
 from ish.application.progress import Progress, ProgressCallback
 from ish.application.ranking import rank
 from ish.application.scan import Scan
@@ -1697,6 +1697,7 @@ def build_search(
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
     on_change: Callable[[], None] = lambda: None,
     attempts: Attempts | None = None,
+    reading: Files | None = None,
 ) -> Search:
     """Wire the full search use case for one scanned tree.
 
@@ -1716,6 +1717,9 @@ def build_search(
     *on_unread* gets the error of each index that the search leaves out.
     *on_change* is called after an index run that changed the index, before
     the search closes. *attempts* says which files such a run leaves.
+    A search reads the text of its best candidates through *reading*, which is
+    *files* when the caller gives none. A server over HTTP gives files that
+    judge each path again.
 
     The includes of an index run stay in the tree of the index that it
     writes, and in the sources. That index can belong to a tree above
@@ -1807,6 +1811,12 @@ def build_search(
         hybrid=not settings.no_hybrid,
         keep=keep,
         scope=_both(inside, served),
+        kind_of=build_vocabulary(settings).categorize,
+        texts_of=partial(
+            texts_for_ranking,
+            encodings=settings.encodings,
+            files=reading or files,
+        ),
     )
 
 

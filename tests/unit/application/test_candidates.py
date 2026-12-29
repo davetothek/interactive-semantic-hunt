@@ -55,6 +55,11 @@ class TestCandidates:
         )
         assert _names(candidates(index, "q", 10)) == ["a", "b", "c", "d"]
 
+    def test_the_order_of_the_search_stays(self) -> None:
+        """A search puts code above a test that has the higher score."""
+        index = Index(("the_code", "code", 0.7), ("a_test", "test", 0.74))
+        assert _names(candidates(index, "q", 10)) == ["the_code", "a_test"]
+
     def test_a_chunk_found_twice_is_kept_once_with_its_score(self) -> None:
         index = Index(("a", "doc", 0.9), ("b", "code", 0.5))
         assert candidates(index, "q", 5) == [

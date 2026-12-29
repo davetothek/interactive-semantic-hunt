@@ -38,6 +38,7 @@ from ish.application.answer import READ_BEFORE, Answer, Reason, SourceNumbers
 from ish.application.filters import Filters, parse_query, parse_under
 from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
+from ish.application.ranking import fuse_rankings
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stop import Stop, Stopped
@@ -857,17 +858,20 @@ def merged(
     """Return the results of several searches as one list, and *carry* after it.
 
     Keep each chunk once, with its best score, and the best *limit* of
-    them by score. The searches read one index with one model, so their
-    scores compare. Add each chunk of *carry* that is not there, with a
-    score of 0, so a rerank still sees it.
+    them by their places in the results, because the order of a search is
+    not the order of its scores. Add each chunk of *carry* that is not
+    there, with a score of 0, so a rerank still sees it.
     """
     best: dict[Chunk, float] = {}
     for found in results:
         for chunk, score in found:
             if chunk not in best or score > best[chunk]:
                 best[chunk] = score
-    ranked = sorted(best.items(), key=lambda pair: pair[1], reverse=True)[:limit]
-    kept = [Match(chunk, score) for chunk, score in ranked]
+    # The list with no weight decides between chunks with equal places.
+    by_score = sorted(best, key=lambda chunk: -best[chunk])
+    places = [([match.chunk for match in found], 1.0) for found in results]
+    fused = fuse_rankings([(by_score, 0.0), *places], limit)
+    kept = [Match(chunk, best[chunk]) for chunk in fused]
     present = {match.chunk for match in kept}
     kept.extend(Match(chunk, 0.0) for chunk in carry if chunk not in present)
     return kept
