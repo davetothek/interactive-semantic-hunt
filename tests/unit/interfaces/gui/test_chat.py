@@ -2970,6 +2970,38 @@ class TestTheListOfTheCommands:
             assert window.labels == []
             assert window.filter_words() == ""
 
+    def test_the_labels_that_came_later_follow_label(self, tmp_path: Path) -> None:
+        """The window stays open while another process refreshes a source."""
+        session = FakeSession()
+        labels = ["hwe"]
+        asked: list[str] = []
+
+        def entries(kind: str) -> list[dict]:
+            asked.append(kind)
+            return [{"name": name, "chunks": 1} for name in labels]
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            await asyncio.sleep(0.1)
+            session.entries = entries  # type: ignore[method-assign]
+            view = window.chat_view
+
+            async def offered(line: str, expected: list[str]) -> None:
+                view.question.set_value(line)
+                for _ in range(100):
+                    if slash_labels(window) == expected:
+                        break
+                    await asyncio.sleep(0.02)
+                assert slash_labels(window) == expected
+
+            await offered("/label ", ["hwe"])
+            labels.append("clutch")
+            await offered("/label h", ["hwe"])
+            assert asked == ["labels"]
+            view.question.set_value("")
+            await offered("/label ", ["hwe", "clutch"])
+            assert asked == ["labels", "labels"]
+
         simulate(session, test, tmp_path)
 
     def test_a_list_of_values_that_fails_offers_none(self, tmp_path: Path) -> None:

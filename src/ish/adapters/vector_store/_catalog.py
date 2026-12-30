@@ -20,6 +20,7 @@ from ish.adapters.vector_store.sqlite import (
     MATRIX_SUFFIXES,
     SHARED_PREFIX,
     SqliteVectorStore,
+    chunk_paths,
     holds_below,
     holds_chunk,
     read_checked,
@@ -205,6 +206,10 @@ class IndexCatalog:
     ) -> bool:
         """Return True when the index of *tree* read *folder* or a file below it."""
         return holds_below(self.path_for(tree), folder, passes)
+
+    def chunk_paths(self, tree: Path) -> frozenset[str]:
+        """Return the text of each path with a chunk in the index of *tree*."""
+        return chunk_paths(self.path_for(tree))
 
     def writing(
         self,

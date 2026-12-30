@@ -409,9 +409,11 @@ labels = ["sys", "specs"]
 - A label narrows the results of a search and nothing else. It does
   not decide what ish indexes, so a change of a label needs no new
   index.
-- A label applies to the whole source. A directory inside a named
-  directory has the labels of both entries, and the name of the inner
-  one.
+- A label of an entry applies to the whole source. A directory inside a
+  named directory has the labels of both entries, and the name of the
+  inner one.
+- A source of a package of `extensions` can bring labels of its own for each
+  file, which join yours.
 - A directory with no entry has no label. So `label:specs` leaves it out, and
   `label:-old` keeps it.
 - A label is one word of letters, digits, `.`, `_`, and `-`, that starts

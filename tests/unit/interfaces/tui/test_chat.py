@@ -2783,6 +2783,21 @@ def slashed(app: ChatApp) -> list[str]:
     return [s.label for s in app._slash]
 
 
+class Relabeled(Session):
+    """A session whose labels change, and that counts each list of them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.labels = ["hwe"]
+        self.listed = 0
+
+    def listing(self, kind: str) -> list[dict]:
+        if kind != "labels":
+            return super().listing(kind)
+        self.listed += 1
+        return [{"name": name, "chunks": 1} for name in self.labels]
+
+
 class TestTheListOfTheCommands:
     """A / at the start of the question lists the commands, over the field."""
 
@@ -2886,6 +2901,80 @@ class TestTheListOfTheCommands:
                 await pilot.press("enter")
                 await pilot.pause()
                 assert app.conversation.chat.filters.type == ("code",)
+
+        run(body)
+
+    def test_the_labels_that_came_later_follow_label(self) -> None:
+        """The chat stays open while another process refreshes a source."""
+
+        async def body() -> None:
+            session = Relabeled()
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await app.workers.wait_for_complete()
+                session.labels.append("clutch")
+                field = app.query_one("#question", QuestionField)
+                for line in ("/label ", "/label c"):
+                    field.value = line
+                    await pilot.pause()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                assert slashed(app) == ["clutch"]
+                # One question for one command, whatever number of keys it has.
+                assert session.listed == 2
+
+        run(body)
+
+    def test_the_filters_that_open_again_hold_the_labels_that_came_later(self) -> None:
+        async def body() -> None:
+            session = Relabeled()
+            app = ChatApp(session)
+            async with app.run_test() as pilot:
+                await app.workers.wait_for_complete()
+                session.labels.append("clutch")
+                app.action_filters()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                listed = app.query_one("#labels", SelectionList)
+                shown = [
+                    listed.get_option_at_index(i).value
+                    for i in range(listed.option_count)
+                ]
+                assert shown == ["hwe", "clutch"]
+                app.action_filters()
+                assert session.listed == 2
+
+        run(body)
+
+    def test_the_filters_drop_a_label_that_the_tree_no_longer_has(self) -> None:
+        """A label stays while it is ticked, or when only the command line gave it."""
+
+        async def body() -> None:
+            session = Relabeled()
+            session.labels = ["hwe", "draft", "old"]
+            app = ChatApp(session, narrowing={"label": ("specs",)})
+            async with app.run_test() as pilot:
+                listed = app.query_one("#labels", SelectionList)
+
+                async def reopened() -> list[str]:
+                    box = app.query_one("#filters-box", Collapsible)
+                    for _ in range(1 if box.collapsed else 2):
+                        app.action_filters()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    return [
+                        listed.get_option_at_index(i).value
+                        for i in range(listed.option_count)
+                    ]
+
+                assert await reopened() == ["specs", "hwe", "draft", "old"]
+                listed.deselect("specs")
+                listed.select("old")
+                session.labels = ["hwe"]
+                assert await reopened() == ["specs", "hwe", "old"]
+                assert listed.selected == ["old"]
+                listed.deselect("old")
+                assert await reopened() == ["specs", "hwe"]
 
         run(body)
 

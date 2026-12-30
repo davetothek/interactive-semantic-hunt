@@ -2452,7 +2452,9 @@ class Ish:
         adds a space, several grow it as far as they agree. A word that
         fits nothing is left alone, so the key is never destructive.
         """
-        return completion.complete(text, self.settings, self.path, self._served)
+        return completion.complete(
+            text, self.settings, self.path, self._served, self._labels_given
+        )
 
     def candidates(self, text: str) -> list[str]:
         """Return what the last word of *text* could still become.
@@ -2460,7 +2462,9 @@ class Ish:
         Empty when one answer fits or none does. A picker shows these
         beside the query when a completion could not choose.
         """
-        return completion.candidates(text, self.settings, self.path, self._served)
+        return completion.candidates(
+            text, self.settings, self.path, self._served, self._labels_given
+        )
 
     def values(self, key: str) -> list[str]:
         """Return every value that the filter *key*, such as ``lang:``, takes.
@@ -2468,7 +2472,16 @@ class Ish:
         The folders of ``under:`` come from the disk, so do not call this where
         a person waits for a key.
         """
-        return completion.values(key, self.settings, self.path, self._served)
+        return completion.values(
+            key, self.settings, self.path, self._served, self._labels_given
+        )
+
+    def _labels_given(self) -> frozenset[str]:
+        """Return each label that a source of this session gives to an indexed file.
+
+        Ask the open sources, so a key costs no new one.
+        """
+        return bootstrap.given_labels(self._given, self.files)
 
     @_one_listing
     def status(self) -> dict[str, object]:
@@ -2911,7 +2924,9 @@ class Ish:
     def _labels_listed(self, held: Mapping[Path, int]) -> list[dict[str, object]]:
         """Return each label, with the chunks that hold it, sorted by name.
 
-        *held* counts the chunks of each file.
+        *held* counts the chunks of each file. A label of the configuration shows
+        with no chunk too. A label that a source alone gives shows only for a file of
+        *held*, as in ``bootstrap.given_labels()``.
         """
         labels_of = bootstrap.build_labels(self.settings, self.files)
         counts = dict.fromkeys(completion.labels(self.settings), 0)

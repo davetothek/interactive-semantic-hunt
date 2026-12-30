@@ -7,6 +7,7 @@ from ish.interfaces.nothing import (
     EMPTY_INDEX,
     Nothing,
     beside_results,
+    kept_values,
     nothing_found,
     to_search,
     typing_filter,
@@ -423,3 +424,27 @@ class TestBesideTheResults:
             raise AssertionError("the names were read")
 
         assert beside_results(filters, never) is None
+
+
+class TestTheValuesThatAWindowKeeps:
+    """A window asks for the values of a filter at each key, and stays open."""
+
+    def test_a_list_is_read_once(self) -> None:
+        read: list[str] = []
+        kept: dict = {}
+
+        def values(key: str) -> list[str]:
+            read.append(key)
+            return offered(key)
+
+        for key in ("under:", "type:", "under:"):
+            assert kept_values(kept, key, values) == NAMES[key]
+        assert read == ["under:", "type:"]
+
+    def test_the_labels_are_read_each_time(self) -> None:
+        """A refresh of another process can bring a new label to a source."""
+        names = [["draft"], ["draft", "board"]]
+        kept: dict = {}
+        found = [kept_values(kept, "label:", lambda _key: names.pop(0)) for _ in "ab"]
+        assert found == [["draft"], ["draft", "board"]]
+        assert kept == {}

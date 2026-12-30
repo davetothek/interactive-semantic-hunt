@@ -110,6 +110,7 @@ from ish.interfaces.conversation import (
     read_kept,
     retried_question,
     standing,
+    starts_values,
     stopped_text,
     suggestions,
     without_sources,
@@ -1149,6 +1150,8 @@ class ChatView:
         self._values: dict[str, list[str]] = {}
         self._asked: set[str] = set()
         self._closed_for: str | None = None
+        # The text of the field that the list of the commands saw last.
+        self._slash_line = ""
         # The row of each kept chat as the list shows it, by the id of the chat.
         self._rows: dict[str, Any] = {}
         # The settings that hold the keymap options, as the window has them.
@@ -1779,7 +1782,7 @@ class ChatView:
         """List the commands, or the values of one, that *line* starts.
 
         Esc closes the list until the text changes. Ask for the values of
-        a command the first time the line names it.
+        a command as ``_want_values()`` says.
         """
         if line != self._closed_for:
             self._closed_for = None
@@ -1951,7 +1954,14 @@ class ChatView:
             ui.notify(NO_ANSWER, type="warning")
 
     def _want_values(self, line: str) -> None:
-        """Ask for the values that *line* needs, once for the side the window reads."""
+        """Ask for the values that *line* needs, once for the side the window reads.
+
+        Ask for the labels again each time ``/label`` starts, because a refresh of
+        another process can bring new ones while the window stays open.
+        """
+        seen, self._slash_line = self._slash_line, line
+        if starts_values(line, seen, "/label"):
+            self._asked.discard(LABELS)
         for kind, start in (
             (MODELS, "/model "),
             (TYPES, "/type "),

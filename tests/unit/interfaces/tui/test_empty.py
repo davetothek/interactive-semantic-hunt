@@ -244,7 +244,7 @@ class TestALabelThatLeavesOutNothing:
             await typed(pilot, "alpha label:-nope ")
 
         play(session, script)
-        assert session.read == []
+        assert session.read == ["label:"]
         assert set(session.on_loop) == {False}
 
 
@@ -320,6 +320,24 @@ class TestAFilterWordHalfTyped:
                 await typed(pilot, f"alpha {query}")
             assert session.read == ["under:", "type:"]
             assert not any(session.on_loop)
+
+        play(session, script)
+
+    def test_a_label_that_came_later_is_a_known_one(self) -> None:
+        """The picker stays open while another process refreshes a source."""
+        session = Named()
+        labels: list[str] = []
+        read = session.values
+        session.values = lambda key: [*labels] if key == "label:" else read(key)
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, "alpha")
+            labels.append("draft")
+            await typed(pilot, "alpha label:clutch")
+            assert empty_text(app).startswith("No label has the name clutch.")
+            labels.append("clutch")
+            await typed(pilot, "alpha label:clutch ")
+            assert empty_text(app).startswith("No results for alpha with label:clutch.")
 
         play(session, script)
 

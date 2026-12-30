@@ -1,14 +1,23 @@
-"""What a label filter asks of the labels of a file.
+"""What a label is, and what a label filter asks of the labels of a file.
 
 A filter holds groups, and a group holds labels joined by commas. A ``-``
 before a label leaves out each file with that label. A label starts with a
 letter, a digit, or ``_``, so a ``-`` is never a part of its name.
 """
 
+import re
 from collections.abc import Callable, Iterable, Sequence
 
 # What stands before a label that a filter leaves out.
 EXCEPT = "-"
+
+# A label is one word that a query can name after a colon and between commas.
+_LABEL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def is_label(text: str) -> bool:
+    """Return True when *text* can be the label of a file, for the ``label`` filter."""
+    return _LABEL.fullmatch(text) is not None
 
 
 def label_of(word: str) -> str:

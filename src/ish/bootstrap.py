@@ -50,6 +50,7 @@ from ish.application.categories import DOC, Categorizer, compile_categories
 from ish.application.files import (
     Confined,
     Files,
+    LabelsGiven,
     Served,
     Within,
     find_served,
@@ -2182,6 +2183,10 @@ def build_labels(
     *files* names the sources and gives the labels of each one. Without
     it, a file has only the labels of ``path_labels``, matched against
     the whole path.
+
+    Build it for one search or one list. A source answers it once, on the first
+    file that it holds, so a later search sees the labels that a refresh of
+    another process brought.
     """
     by_path = path_labels(
         settings.path_labels, None if files is None else files.name_of
@@ -2189,11 +2194,21 @@ def build_labels(
     if files is None:
         return by_path
     by_source = files.labels_of
+    given: LabelsGiven = {}
 
     def labels_of(path: Path) -> frozenset[str]:
-        return by_path(path) | by_source(path)
+        return by_path(path) | by_source(path, given)
 
     return labels_of
+
+
+def given_labels(settings: Settings, files: Files) -> frozenset[str]:
+    """Return each label that a source of *files* gives itself to an indexed file.
+
+    A completion and a notice about an unknown label ask here. It opens no search, so
+    a person who types waits for no model.
+    """
+    return files.labels_given(catalog(settings).chunk_paths)
 
 
 def shown_by(files: Files | None, root: Path | None) -> Callable[[Path], str]:

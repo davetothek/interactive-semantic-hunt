@@ -1,7 +1,8 @@
 """Installed packages that a test makes, for what ish loads from one."""
 
 import importlib
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ish.adapters import _extensions
@@ -40,6 +41,41 @@ class WikiSource:
 
     def read(self, path, stamp=None):
         return b"def watchdog():\\n    pass\\n"
+
+    def prepare(self, paths, stamps=None):
+        pass
+
+    def prefetch(self, paths, stamps=None):
+        pass
+"""
+
+
+# A source that knows what each page is about. It reads its labels from a file,
+# so a test can change them as a refresh of another process does.
+MANUAL = """
+import json
+from pathlib import Path
+
+from ish.domain.stamp import FileStamp
+
+asked = []
+PAGES = ("brakes/Pads.md", "engine/Belt.md", "engine/Pump.md")
+
+
+class ManualSource:
+    def __init__(self, url, revision):
+        self.url = url
+
+    def labels(self):
+        asked.append(self.url)
+        held = Path(__file__).with_name("labels.json").read_text()
+        return json.loads(held).get(self.url, {})
+
+    def listing(self):
+        return {page: FileStamp(1, 40) for page in PAGES}
+
+    def read(self, path, stamp=None):
+        return f"# {Path(path).stem}\\n\\nHow to change it.\\n".encode()
 
     def prepare(self, paths, stamps=None):
         pass
@@ -97,6 +133,19 @@ class Packages:
             },
             {"ish_wiki_parser": PARSER, "ish_wiki_source": SOURCE},
         )
+
+    def install_manual(self, labels: Mapping[str, Mapping[str, Sequence[str]]]) -> None:
+        """Install ``ish-manual``, whose source gives *labels* of the tree of a URL."""
+        self.install(
+            "ish-manual",
+            {"ish.file_sources": {"manual": "ish_manual_source:ManualSource"}},
+            {"ish_manual_source": MANUAL},
+        )
+        self.label_manual(labels)
+
+    def label_manual(self, labels: Mapping[str, Mapping[str, Sequence[str]]]) -> None:
+        """Change what the source of ``ish-manual`` gives, as a refresh does."""
+        (self.directory / "labels.json").write_text(json.dumps(labels))
 
 
 def forget_packages() -> None:

@@ -200,6 +200,37 @@ class WikiSource:
   source](configuration.md#the-credit-of-a-source). Leave it out when no text
   asks for one. ish reads it once in a process, so send no request for it.
   A credit that fails counts as none, and the texts still show.
+- A source can also have the method `labels()`. It gives the
+  [labels](configuration.md#labels) of each file that has one, by the path that
+  `listing()` gives. A person then narrows a search with `label:brakes`, and
+  writes no rule for the files:
+
+  ```python
+  from collections.abc import Mapping, Sequence
+
+
+  def labels(self) -> Mapping[str, Sequence[str]]:
+      return {
+          "chassis/pads.wiki": ["brakes"],
+          "archive/drums.wiki": ["brakes", "old"],
+      }
+  ```
+
+  - The labels join the ones that the user gives in `labels` and `path_labels`.
+  - A label is one word of at most 64 letters, digits, `.`, `_`, and `-`, that
+    starts with a letter, a digit, or `_`. ish leaves out any other label, with
+    one warning that counts them.
+  - ish takes the first 1,000 different labels of a source. It takes no label
+    from an answer with more than 2,000,000 files and labels together.
+  - ish calls `labels()` for each search with a label and for each list of
+    labels, maybe for each key that a person types. So answer from this machine,
+    such as from a file that `listing()` wrote, and send no request.
+  - Give the labels as they are now. Another process can refresh the tree while
+    a window stays open.
+  - A list or a completion names a label only when the index holds a text of a
+    file that has it. So a file that `exclude` leaves out shows no label.
+  - A search with no label never calls `labels()`. Labels that fail count as
+    none, with one warning, and ish asks again after a minute.
 - A source can also have the member `web_original`: `True` when each file is
   the text of a web page, such as a page of a wiki. The page is then the
   original. Each interface opens it in the browser, and a preview shows the text

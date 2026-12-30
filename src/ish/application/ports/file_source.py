@@ -8,9 +8,10 @@ each file into memory, and a preview reads it again from the source.
 
 A source can also give the credit that its texts ask for, the
 ``Credited`` port. And a source can say that the original of each file is
-a web page, the ``WebOriginal`` port. A source whose listing costs many
-requests can keep it for the next source, the ``Keeping`` port. Most
-sources do none of these, so a source needs no such member.
+a web page, the ``WebOriginal`` port. A source that knows what its files are
+about can give each file its labels, the ``Labeled`` port. A source whose
+listing costs many requests can keep it for the next source, the ``Keeping``
+port. Most sources do none of these, so a source needs no such member.
 
 A source follows a branch or stays at one revision. A listing settles
 the revision, and the reads after it use that revision.
@@ -117,6 +118,28 @@ class WebOriginal(Protocol):
 
         ish reads it when it shows or opens a result, so give it without a
         request to the server.
+        """
+        ...
+
+
+@runtime_checkable
+class Labeled(Protocol):
+    """Contract for a source that knows what each of its files is about.
+
+    A person then narrows a search to the chapter of a manual with ``label:``,
+    and writes no rule for its files.
+    """
+
+    def labels(self) -> Mapping[str, Sequence[str]]:
+        """Return the labels of each file that has one, by its POSIX path in the tree.
+
+        Name each file as ``listing()`` names it. A label is one word, as
+        ``is_label()`` of the domain says.
+
+        ish calls it for a search with a label filter and for a list of labels,
+        maybe for each key that a person types. So answer from this machine, and
+        ask no server. Give the labels as they are now: another process can
+        refresh the tree while this one stays open.
         """
         ...
 

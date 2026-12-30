@@ -115,6 +115,9 @@ class FakeCatalog:
     ) -> bool:
         raise AssertionError("no rule of a tree asks this")
 
+    def chunk_paths(self, tree: Path) -> frozenset[str]:
+        raise AssertionError("no rule of a tree asks this")
+
     def path_for(self, root: Path) -> Path:
         return self.directory / f"{root.name}.db"
 

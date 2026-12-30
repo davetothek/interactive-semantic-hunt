@@ -2,19 +2,24 @@
 
 import sys
 import threading
+from collections.abc import Sequence
 from types import MappingProxyType
 from typing import Any
 
 import pytest
 
-from ish.adapters.file_source import FILE_SOURCES, available_sources
+from ish.adapters.file_source import FILE_SOURCES, _guarded, available_sources
 from ish.adapters.file_source._guarded import (
+    LABEL_CHARS,
+    LABELS_REST,
+    RESERVED,
     GuardedSource,
     describe_kinds,
     extension_sources,
 )
 from ish.adapters.file_source._silence import SourceTimeout
-from ish.application.ports.file_source import FileSource, FileSourceError
+from ish.application.named_sources import may_be_of_a_package
+from ish.application.ports.file_source import FileSource, FileSourceError, Labeled
 from ish.domain.stamp import FileStamp
 from tests.unit.packages import SOURCE, Packages
 
@@ -143,6 +148,10 @@ class TestTheKinds:
         source = extension_sources(("ish-other", "ish-wiki"))["wiki"](URL, "")
         assert list(source.listing()) == ["pages/Other.py"]
         assert "claim the kind 'wiki'" in caplog.text
+
+    def test_a_kind_that_no_package_can_give_names_no_package(self) -> None:
+        """A completion asks for no package where the scheme rules one out."""
+        assert not any(may_be_of_a_package(f"{kind}://h/hw") for kind in RESERVED)
 
 
 class TestTheReport:
@@ -527,3 +536,248 @@ class TestTheOriginalOfAPackage:
         assert source.web_original is False
         assert source.read("a.wiki") == b"text"
         assert source.web_original is True
+
+
+def labeled(answer: Any) -> tuple[GuardedSource, Inner, Entry]:
+    """Return a guarded source that gives the labels *answer*, and what it holds.
+
+    An answer that is an error is raised. The calls of the inner source say how
+    often ish asked for the labels.
+    """
+
+    class Labels(Inner):
+        def labels(self) -> Any:
+            return self._answer("labels")
+
+    inner = Labels()
+    inner.answers = {"labels": answer, "read": b"text"}
+    entry: Any = Entry(lambda url, revision: inner)
+    return GuardedSource(entry, URL), inner, entry
+
+
+class Chapter(str):
+    """A text that writes itself in another way, as a member of an enum does."""
+
+    def __str__(self) -> str:
+        return f"Chapter.{self.upper()}"
+
+
+class NoEnd(Sequence):
+    """A sequence that gives a wrong length and has no end."""
+
+    read = 0
+
+    def __len__(self) -> int:
+        return 1
+
+    def __getitem__(self, index: Any) -> Any:
+        self.read += 1
+        assert self.read < 100, "ish read past its bound"
+        return "brakes"
+
+
+class Broken(dict):
+    """A mapping that fails when somebody reads it."""
+
+    def items(self):
+        raise KeyError("no such row")
+
+
+class TestTheLabelsOfAPackage:
+    """A source can say what each of its files is about."""
+
+    def test_the_labels_come_as_the_package_gives_them(self) -> None:
+        source, inner, entry = labeled({"a.wiki": ["brakes", "old"], "b.wiki": ()})
+        assert source.labels() == {"a.wiki": ("brakes", "old")}
+        assert isinstance(source, Labeled)
+        assert (entry.loads, inner.calls) == (1, [("labels",)])
+
+    def test_each_question_reaches_the_package(self) -> None:
+        """A refresh of another process can bring new labels at any time."""
+        source, inner, _entry = labeled({"a.wiki": ["draft"]})
+        assert source.labels() == {"a.wiki": ("draft",)}
+        inner.answers["labels"] = {"a.wiki": ["brakes"]}
+        assert source.labels() == {"a.wiki": ("brakes",)}
+
+    def test_a_source_with_no_such_member_gives_none(self, caplog) -> None:
+        source, _inner = guarded()
+        assert source.labels() == {}
+        assert caplog.records == []
+
+    @pytest.mark.parametrize(
+        ("answer", "said"),
+        [
+            (TimeoutError("slow"), "TimeoutError: slow"),
+            (RuntimeError("no"), "RuntimeError: no"),
+            (Broken(), "no such row"),
+            (["brakes"], "gave labels of the type list"),
+            (None, "gave labels of the type NoneType"),
+        ],
+    )
+    def test_labels_that_fail_warn_once_and_every_text_still_reads(
+        self, caplog, answer: Any, said: str
+    ) -> None:
+        """A person types a key while the package waits, so ask it once."""
+        source, inner, _entry = labeled(answer)
+        assert [source.labels() for _ in range(3)] == [{}, {}, {}]
+        assert inner.calls == [("labels",)]
+        assert source.read("a.wiki") == b"text"
+        (record,) = caplog.records
+        assert f"Cannot get the labels of {SHOWN}: " in record.getMessage()
+        assert said in record.getMessage()
+
+    def test_a_member_that_is_no_method_warns_once(self, caplog) -> None:
+        source, inner = guarded()
+        inner.labels = {"a.wiki": ["brakes"]}
+        assert source.labels() == {}
+        (record,) = caplog.records
+        assert "'dict' object is not callable" in record.getMessage()
+
+    def test_the_package_is_asked_again_after_a_rest(self, caplog, monkeypatch) -> None:
+        """A window stays open for days, so no failure can last."""
+        now = [100.0]
+        source, inner, _entry = labeled(ValueError("half written"))
+        monkeypatch.setattr(source._unlabeled, "_clock", lambda: now[0])
+        assert source.labels() == {}
+        inner.answers["labels"] = {"a.wiki": ["brakes"]}
+        now[0] += LABELS_REST - 1
+        assert source.labels() == {}
+        now[0] += 1
+        assert source.labels() == {"a.wiki": ("brakes",)}
+        assert len(caplog.records) == 1
+
+    def test_a_failure_after_a_good_answer_warns_again(
+        self, caplog, monkeypatch
+    ) -> None:
+        """A server is open for days, and its log must say why each label went."""
+        now = [100.0]
+        source, inner, _entry = labeled(ValueError("half written"))
+        monkeypatch.setattr(source._unlabeled, "_clock", lambda: now[0])
+        for answer, given in (
+            (ValueError("half written"), {}),
+            (ValueError("half written"), {}),
+            ({"a.wiki": ["brakes"]}, {"a.wiki": ("brakes",)}),
+            (OSError("no such file"), {}),
+            (OSError("no such file"), {}),
+        ):
+            inner.answers["labels"] = answer
+            assert source.labels() == given
+            now[0] += LABELS_REST
+        first, second = [record.getMessage() for record in caplog.records]
+        assert "half written" in first
+        assert "no such file" in second
+
+    def test_a_wrong_name_after_a_good_answer_warns_again(self, caplog) -> None:
+        source, inner, _entry = labeled({"a.wiki": ["two words"]})
+        for name in ("two words", "two words", "brakes", "a b"):
+            inner.answers["labels"] = {"a.wiki": [name]}
+            source.labels()
+        first, second = [record.getMessage() for record in caplog.records]
+        assert "such as 'two words'" in first
+        assert "such as 'a b'" in second
+
+    def test_a_new_run_asks_the_package_again(self) -> None:
+        source, inner, _entry = labeled(TimeoutError("slow"))
+        assert source.labels() == {}
+        inner.answers["labels"] = {"a.wiki": ["brakes"]}
+        source.prepare([])
+        assert source.labels() == {"a.wiki": ("brakes",)}
+
+    def test_a_package_that_gives_no_source_is_imported_once(self, caplog) -> None:
+        entry: Any = Entry(ImportError("no module"))
+        source = GuardedSource(entry, URL)
+        assert [source.labels() for _ in range(3)] == [{}, {}, {}]
+        assert entry.loads == 1
+        (record,) = caplog.records
+        assert "ImportError: no module" in record.getMessage()
+
+    def test_a_server_that_is_silent_still_gives_its_labels(self) -> None:
+        """The labels come from this machine, so no silence of the server counts."""
+        source, inner, _entry = labeled({"a.wiki": ["brakes"]})
+        inner.answers["read"] = TimeoutError("slow")
+        with pytest.raises(SourceTimeout):
+            source.read("a.wiki")
+        assert source.labels() == {"a.wiki": ("brakes",)}
+
+    def test_what_is_no_label_is_left_out_with_one_warning(self, caplog) -> None:
+        long = "x" * (LABEL_CHARS + 1)
+        source, _inner, _entry = labeled(
+            {
+                "a.wiki": ["two words", "brakes", 7],
+                "b.wiki": ["two words", long, long[1:]],
+                "c.wiki": "brakes",
+                "d.wiki": {"brakes"},
+                3: ["brakes"],
+            }
+        )
+        expected = {"a.wiki": ("brakes",), "b.wiki": (long[1:],)}
+        assert (source.labels(), source.labels()) == (expected, expected)
+        (record,) = caplog.records
+        assert record.getMessage() == (
+            f"ish leaves out 6 of the labels that the 'wiki' source of {SHOWN} gives, "
+            "such as 'two words'. A label is one word of at most 64 letters, digits, "
+            "'_', '.', and '-'. ish takes the first 1000 different labels of a source."
+        )
+
+    @pytest.mark.parametrize(
+        ("answer", "shown"),
+        [
+            ({"a.wiki": [7]}, "a label of the type int"),
+            ({"a.wiki": "brakes"}, "labels of the type str"),
+            ({7: ["brakes"]}, "a path of the type int"),
+            ({"a.wiki": ["https://me:secret@h/x"]}, "'https://h/x"),
+            # A cut before the "@" would leave no sign of a password.
+            (
+                {"a.wiki": [f"https://me:{'secret' * 12}@h/x"]},
+                "a label of 87 characters",
+            ),
+            ({"a.wiki": [f"https://{'secret' * 12}@h/x"]}, "a label of 84 characters"),
+        ],
+    )
+    def test_the_warning_shows_the_first_one_with_no_secret(
+        self, caplog, answer: Any, shown: str
+    ) -> None:
+        source, _inner, _entry = labeled(answer)
+        assert source.labels() == {}
+        (record,) = caplog.records
+        assert f"such as {shown}" in record.getMessage()
+        assert "secret" not in record.getMessage()
+
+    def test_a_label_past_the_bound_is_left_out(self, caplog, monkeypatch) -> None:
+        monkeypatch.setattr(_guarded, "MOST_LABELS", 2)
+        source, _inner, _entry = labeled(
+            {"a.wiki": ["one", "two", "three"], "b.wiki": ["one", "four"]}
+        )
+        assert source.labels() == {"a.wiki": ("one", "two"), "b.wiki": ("one",)}
+        (record,) = caplog.records
+        assert "leaves out 2 of the labels" in record.getMessage()
+        assert "such as 'three'" in record.getMessage()
+
+    def test_a_source_that_gives_too_much_counts_as_none(
+        self, caplog, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(_guarded, "MOST_LABELED", 5)
+        source, inner, _entry = labeled({"a.wiki": ["one", "two"], "b.wiki": ["one"]})
+        assert source.labels() == {"a.wiki": ("one", "two"), "b.wiki": ("one",)}
+        inner.answers["labels"] = {"a.wiki": ["one", "two"], "b.wiki": ["one", "two"]}
+        assert source.labels() == {}
+        (record,) = caplog.records
+        assert "gave more than 5 files and labels" in record.getMessage()
+
+    @pytest.mark.parametrize("labels", [NoEnd(), range(10**12)])
+    def test_no_label_past_the_bound_is_read(
+        self, caplog, monkeypatch, labels: Sequence[Any]
+    ) -> None:
+        """A person waits for the answer, so one file must not pass the bound."""
+        monkeypatch.setattr(_guarded, "MOST_LABELED", 5)
+        source, _inner, _entry = labeled({"a.wiki": labels})
+        assert source.labels() == {}
+        (record,) = caplog.records
+        assert "gave more than 5 files and labels" in record.getMessage()
+
+    def test_a_label_of_an_enum_is_its_value(self) -> None:
+        """A list shows the text of a label, and a search compares its value."""
+        source, _inner, _entry = labeled({Chapter("a.wiki"): [Chapter("brakes")]})
+        assert str(source.labels()) == "{'a.wiki': ('brakes',)}"
+        ((path, (label,)),) = source.labels().items()
+        assert f"{path} {label}" == "a.wiki brakes"

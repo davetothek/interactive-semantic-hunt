@@ -205,6 +205,19 @@ def holds_below(
         return True
 
 
+def chunk_paths(index_path: Path) -> frozenset[str]:
+    """Return the text of each path with a chunk in the index at *index_path*.
+
+    Open the file read-only, and return none for an index that cannot be read.
+    """
+    try:
+        with contextlib.closing(read_only(index_path)) as db:
+            rows = db.execute("SELECT DISTINCT path FROM chunks").fetchall()
+    except sqlite3.Error:
+        return frozenset()
+    return frozenset(str(path) for (path,) in rows)
+
+
 def _window_hashes(db: sqlite3.Connection) -> list[tuple[str]]:
     """Return the hashes of every window of an index, and none for an older index."""
     made = db.execute(

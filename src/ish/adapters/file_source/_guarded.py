@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import cache, partial
+from itertools import islice
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,7 @@ from ish.adapters.file_source._names import is_name
 from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.application.ports.file_source import FileSource, FileSourceError
 from ish.domain.address import shown_url, words_of
+from ish.domain.labels import is_label
 from ish.domain.stamp import FileStamp
 from ish.domain.text import storable
 
@@ -40,6 +42,20 @@ RESERVED = frozenset({"svn", "git", "confluence", "http", "https"})
 
 # The index holds an integer of 64 bits.
 _MOST = 2**63 - 1
+
+# A person types a label, and each list of labels shows it on one line.
+LABEL_CHARS = 64
+# The different labels that ish takes from one source. A person reads the whole
+# list in a window, and a model reads it in a reply.
+MOST_LABELS = 1_000
+# The files and labels that ish reads in one answer of ``labels()``, each one
+# counted. A person can wait for such an answer at each key. The largest public
+# tree tried lists 526,157 files, so two labels for each file still fit.
+MOST_LABELED = 2_000_000
+# How many seconds ish leaves ``labels()`` alone after it failed. A failure can
+# take long, and the next key would wait for it again. A window that stays open
+# still gets the labels soon after the package gives them again.
+LABELS_REST = 60
 
 
 @cache
@@ -131,6 +147,9 @@ class GuardedSource:
         self._source: FileSource | None = None
         self._lock = Lock()
         self._silence = Silence(f"the other files of {self._shown}")
+        # The rest of ``labels()``. It is no silence of the server, because the
+        # labels come from this machine.
+        self._unlabeled = Silence(f"the labels of {self._shown}", seconds=LABELS_REST)
         # What the package answered for each optional member, by its name. And
         # each member that a warning said the package does not give.
         self._answers: dict[str, Any] = {}
@@ -189,6 +208,64 @@ class GuardedSource:
             self._answers[member] = given
         return given
 
+    def labels(self) -> Mapping[str, tuple[str, ...]]:
+        """Return the labels that the package gives its files, or none.
+
+        Ask the package each time, because a refresh of another process can
+        bring new labels.
+
+        Labels that fail take no search away. So count a failure as no label, and
+        leave the package alone for ``LABELS_REST`` seconds. Log the first
+        failure, and the first one after each good answer.
+        """
+        try:
+            with self._unlabeled.guard():
+                source = self._built()
+                with self._errors():
+                    ask = getattr(source, "labels", None)
+                    given = {} if ask is None else ask()
+                if not isinstance(given, Mapping):
+                    raise self._bad(f"labels of the type {type(given).__name__}")
+                found = self._valid_labels(given)
+            self._warned.discard("labels")
+            return found
+        except FileSourceError as exc:
+            self._unlabeled.begin(str(exc))
+            if "labels" not in self._warned:
+                self._warned.add("labels")
+                log.warning("Cannot get the labels of %s: %s", self._shown, exc)
+            return {}
+
+    def _valid_labels(
+        self, given: Mapping[object, object]
+    ) -> dict[str, tuple[str, ...]]:
+        """Return what *given* holds of paths and labels that ish can use.
+
+        Leave out the rest, with one warning that counts it. An answer with
+        nothing to leave out lets the next warning come. Raise
+        ``FileSourceError`` when *given* holds too much.
+        """
+        taken = _LabelsTaken()
+        with self._errors():
+            for path, labels in given.items():
+                taken.add(path, labels)
+        if not taken.wrong:
+            self._warned.discard("names of labels")
+        elif "names of labels" not in self._warned:
+            self._warned.add("names of labels")
+            log.warning(
+                "ish leaves out %d of the labels that the %r source of %s gives, such "
+                "as %s. A label is one word of at most %d letters, digits, '_', '.', "
+                "and '-'. ish takes the first %d different labels of a source.",
+                taken.wrong,
+                self._entry.name,
+                self._shown,
+                taken.first,
+                LABEL_CHARS,
+                MOST_LABELS,
+            )
+        return taken.files
+
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each file with its stamp, or fail when one entry is damaged."""
         source = self._built()
@@ -227,6 +304,7 @@ class GuardedSource:
         End a silence first, so a new run asks the server again.
         """
         self._silence.end()
+        self._unlabeled.end()
         source = self._built()
         with self._call():
             source.prepare(paths, stamps)
@@ -306,6 +384,99 @@ class GuardedSource:
         return FileSourceError(
             f"The {self._entry.name!r} source of {self._shown} gave {what}"
         )
+
+
+class _LabelsTaken:
+    """What ish takes of the labels that a package gives, and what it leaves out.
+
+    *wrong* counts what it leaves out. A label counts once there, whatever number
+    of files has it. *first* shows the first one, for a message.
+    """
+
+    def __init__(self) -> None:
+        """Start with no file."""
+        self.files: dict[str, tuple[str, ...]] = {}
+        self.wrong = 0
+        self.first = ""
+        self._read = 0
+        # Each different label, or "" for one that ish leaves out, so ish judges
+        # each one once.
+        self._judged: dict[str, str] = {}
+        self._different = 0
+
+    def add(self, path: object, labels: object) -> None:
+        """Take the *labels* of the file at *path* that ish can use.
+
+        Raise ``FileSourceError`` past ``MOST_LABELED`` files and labels. Read no
+        label past it, because a sequence can have no end, or give a wrong length.
+        """
+        self._read += 1
+        given: tuple[object, ...] = ()
+        # A text is a sequence too, with one label for each letter.
+        if isinstance(labels, Sequence) and not isinstance(labels, str):
+            given = tuple(islice(labels, MOST_LABELED + 1 - self._read))
+            self._read += len(given)
+        else:
+            self._leave("labels of the type", labels)
+        if self._read > MOST_LABELED:
+            raise FileSourceError(
+                f"the package gave more than {MOST_LABELED} files and labels"
+            )
+        if not isinstance(path, str):
+            self._leave("a path of the type", path)
+            return
+        kept = tuple([label for each in given if (label := self._taken(each))])
+        if kept:
+            self.files[_plain(path)] = kept
+
+    def _taken(self, label: object) -> str:
+        """Return *label* when ish takes it, or count it and return ""."""
+        if not isinstance(label, str):
+            self._leave("a label of the type", label)
+            return ""
+        text = _plain(label)
+        known = self._judged.get(text)
+        return self._judge(text) if known is None else known
+
+    def _judge(self, label: str) -> str:
+        """Return what ``_taken()`` does for a *label* that no file gave before."""
+        takes = (
+            self._different < MOST_LABELS
+            and len(label) <= LABEL_CHARS
+            and is_label(label)
+        )
+        self._judged[label] = label if takes else ""
+        if takes:
+            self._different += 1
+        else:
+            self.wrong += 1
+            self.first = self.first or _shown_label(label)
+        return self._judged[label]
+
+    def _leave(self, what: str, given: object) -> None:
+        """Count *given*, a thing of a wrong type, which a message shows as *what*."""
+        self.wrong += 1
+        self.first = self.first or f"{what} {type(given).__name__}"
+
+
+def _plain(text: str) -> str:
+    """Return the value of *text* as a ``str`` and no class below it.
+
+    A member of an enum can be a text whose value is ``brakes``, and it writes
+    itself as ``Chapter.BRAKES``. A list then shows a name that no search finds.
+    """
+    return text if type(text) is str else str.__str__(text)
+
+
+def _shown_label(label: str) -> str:
+    """Return *label*, which ish leaves out, as a message shows it.
+
+    Show no text of a label that is too long. A part of it can hold a password of
+    a URL and not the "@" after it, and ``words_of()`` then finds no password.
+    """
+    if len(label) > LABEL_CHARS:
+        return f"a label of {len(label)} characters"
+    return words_of(repr(label))
 
 
 def _is_path(path: object) -> bool:

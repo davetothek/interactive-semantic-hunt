@@ -32,6 +32,22 @@ class Nothing:
     step: str = ""
 
 
+def kept_values(
+    kept: dict[str, Sequence[str]], key: str, read: Offered
+) -> Sequence[str]:
+    """Return each value of the filter *key*, and keep the list in *kept*.
+
+    A window asks at each key that a person types, and a read of the folders walks
+    the tree. So read each list once, but read the labels each time. A refresh of
+    another process can bring a source new labels while the window stays open.
+    """
+    if key == "label:":
+        return read(key)
+    if key not in kept:
+        kept[key] = read(key)
+    return kept[key]
+
+
 def typing_filter(query: str, offered: Offered) -> bool:
     """Return True while the last word of *query* is a filter word half typed.
 

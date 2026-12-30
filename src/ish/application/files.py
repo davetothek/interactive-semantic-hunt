@@ -33,7 +33,12 @@ from ish.application.beneath import (
     open_regular,
     real_path,
 )
-from ish.application.ports.file_source import Credited, FileSource, WebOriginal
+from ish.application.ports.file_source import (
+    Credited,
+    FileSource,
+    Labeled,
+    WebOriginal,
+)
 from ish.application.ports.parser import MAX_FILE_BYTES
 from ish.domain.address import credit_text
 from ish.domain.stamp import FileStamp
@@ -42,6 +47,9 @@ log = logging.getLogger(__name__)
 
 # The stamp an index holds for a file of a source, or None for none.
 Indexed = Callable[[Path], FileStamp | None]
+
+# What the sources answered in one question about labels, by the root of each.
+LabelsGiven = dict[Path, Mapping[str, Sequence[str]]]
 
 # The bytes at the start of a file past the bound of a read that the read
 # keeps. The one chunk of such a file shows less than this.
@@ -196,6 +204,14 @@ class Files:
         self._labels = {
             root: frozenset(given) for root, given in (labels or {}).items()
         }
+        # Each source that can give labels itself, with its root and the start
+        # of the path of each of its files. A filter compares the text of a path,
+        # because it can judge each file of a large tree.
+        self._labeled = [
+            (root, f"{root.as_posix()}/", source)
+            for root, source in self._mounts.items()
+            if isinstance(source, Labeled)
+        ]
         self._credits = dict(credits or {})
         names = {root: root.relative_to(self._base).as_posix() for root in self._mounts}
         self._names = names | self._places
@@ -321,16 +337,53 @@ class Files:
             return path
         return self.locate(path)
 
-    def labels_of(self, path: Path) -> frozenset[str]:
-        """Return the labels of *path*: those of every root that holds it.
+    def labels_of(self, path: Path, given: LabelsGiven | None = None) -> frozenset[str]:
+        """Return the labels of *path*: those of every root that holds it, and its own.
 
-        A place inside another place has the labels of both.
+        A place inside another place has the labels of both. The source that
+        holds *path* can give the file labels of its own. That question can
+        import a package.
+
+        Give each call of one question the same *given*, which is empty at
+        first, so each source answers once for all paths. Keep it no longer than
+        the question, because a refresh of another process can bring new labels.
         """
         found: frozenset[str] = frozenset()
         for root, labels in self._labels.items():
             if path == root or root in path.parents:
                 found |= labels
+        whole = path.as_posix()
+        for root, top, source in self._labeled:
+            if whole.startswith(top):
+                given = {} if given is None else given
+                if root not in given:
+                    given[root] = source.labels()
+                found = found.union(given[root].get(whole[len(top) :], ()))
         return found
+
+    def labels_given(self, held: Callable[[Path], Collection[str]]) -> frozenset[str]:
+        """Return each label that a source gives to a file of *held* itself.
+
+        *held* gives the text of each path that the index of a root holds. The label
+        of another file finds nothing. An option can also keep that file out of the
+        index, and a client of a server then learns nothing of its subject.
+
+        The question can import a package. It reads no index for a source with no
+        label.
+        """
+        found: set[str] = set()
+        for root, _top, source in self._labeled:
+            answer = source.labels()
+            if not answer:
+                continue
+            # The index holds a path as the platform writes it.
+            paths, top = held(root), os.path.join(root, "")
+            for path, labels in answer.items():
+                if not found.issuperset(labels) and (
+                    top + path.replace("/", os.sep) in paths
+                ):
+                    found.update(labels)
+        return frozenset(found)
 
     def credit_of(self, path: Path) -> str:
         """Return the credit that a text of *path* asks for, or "" for none.

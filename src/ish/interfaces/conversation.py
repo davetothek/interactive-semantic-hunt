@@ -426,6 +426,16 @@ def suggestions(
     ]
 
 
+def starts_values(line: str, before: str, command: str) -> bool:
+    """Return True when *line* now asks for a value of *command*.
+
+    *before* is the text that the field held at the last key. A window that stays
+    open reads the labels again here, once for each command that a person types.
+    """
+    start = f"{command} "
+    return line.startswith(start) and not before.startswith(start)
+
+
 def first_mark(line: str) -> int:
     """Return the line that a new list of *line* marks: the first command, or none.
 
