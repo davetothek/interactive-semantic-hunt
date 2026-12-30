@@ -68,7 +68,7 @@ class FailedFile:
     """The failures of one tree, in a file beside its kept list."""
 
     def __init__(self, directory: Path, tree: Tree, now: Callable[[], float]) -> None:
-        self._file = OwnFile(directory, tree, ".failed.json")
+        self._file = OwnFile(directory, tree, ".failed")
         self._now = now
 
     def load(self) -> dict[str, Failure]:

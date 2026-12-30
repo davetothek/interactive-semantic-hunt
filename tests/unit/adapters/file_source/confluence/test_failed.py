@@ -14,6 +14,7 @@ from ish.adapters.file_source.confluence._failed import (
 )
 from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS
 from ish.adapters.file_source.confluence._pages import stamp_of
+from ish.adapters.parser import PARSERS
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.confluence.fake_wiki import (
@@ -215,7 +216,16 @@ class TestARead:
                 assert number == FIRST
 
     def kept(self, world: World) -> list[Path]:
-        return list(world.folder.glob("*.failed.json"))
+        return list(world.folder.glob("*.failed"))
+
+    def test_no_parser_reads_a_kept_file(self, world: World) -> None:
+        """``cache_dir`` can be a folder of a tree that ish indexes."""
+        self.run(world, FIRST)
+        read = {suffix for each in PARSERS.values() for suffix in each.build().suffixes}
+        assert ".json" in read
+        kept = [file.suffix for file in world.folder.iterdir()]
+        assert len(kept) == 2
+        assert read.isdisjoint(kept)
 
     def test_one_that_failed_before_spoils_no_batch(self, world: World) -> None:
         """A page that is slow makes each batch slow that holds it."""

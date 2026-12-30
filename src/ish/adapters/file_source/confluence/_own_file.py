@@ -28,9 +28,13 @@ DIRECTORY_MODE = 0o700
 
 
 class OwnFile:
-    """One JSON object about one tree, in a directory that only the user can enter."""
+    """One JSON object about one tree, in a directory that only the user can enter.
 
-    def __init__(self, directory: Path, tree: Tree, suffix: str = ".json") -> None:
+    No parser reads a file with a *suffix* of ish's own. ``cache_dir`` can be a
+    folder of a tree, and the titles of a wiki do not belong in its index.
+    """
+
+    def __init__(self, directory: Path, tree: Tree, suffix: str = ".kept") -> None:
         self._tree = tree.address
         name = hashlib.sha256(tree.address.encode()).hexdigest()[:32]
         self.path = directory / f"{name}{suffix}"
