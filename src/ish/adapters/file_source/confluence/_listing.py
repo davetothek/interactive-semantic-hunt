@@ -127,8 +127,13 @@ class Lister:
         with _usable(self._tree):
             # Make each path now, because two pages above each other have none.
             pages.listing()
+        fresh = frozenset(
+            number
+            for number in pages.numbers()
+            if before is None or pages.held[number].version != before.version(number)
+        )
         now = self._now()
-        return Kept(pages, total, int(now), now, unfound=unfound)
+        return Kept(pages, total, int(now), now, unfound=unfound, fresh=fresh)
 
     def _still_there(self, before: Kept, pages: Pages) -> frozenset[str]:
         """Add the pages of *before* to *pages* that it lacks and the wiki has.
@@ -205,6 +210,10 @@ class Lister:
         page of the answer is one that ish knows, and when the wiki counts the
         known pages and the new ones. Otherwise the result has no total. It
         has none either when a known page is not in the tree by this answer.
+
+        Somebody can save a page while ish reads a whole list, after the part
+        with that page. So after such a list, ish knows only the pages that it
+        gave with no new version. Somebody saved them before the list began.
         """
         part = self._get(
             "content/search",
@@ -214,16 +223,15 @@ class Lister:
         )
         total = part.count("totalSize")
         pages, given = kept.pages.copy(), part.each("results")
-        changed: list[bool] = []
-        left = False
+        known = left = False
         with _usable(self._tree):
             for page in given:
+                number = page.number()
                 try:
-                    changed.append(pages.add(page))
+                    known = not pages.add(page) and number not in kept.fresh
                 except Outside:
-                    number = page.number()
                     left |= number in pages and number not in kept.unfound
-        reaches = len(given) >= total or changed[-1:] == [False]
+        reaches = len(given) >= total or known
         new = len(pages) - len(kept.pages)
         fits = kept.total is not None and total == kept.total + new and not left
         try:
@@ -237,6 +245,7 @@ class Lister:
             pages=pages,
             total=total if reaches and fits else None,
             asked=self._now(),
+            fresh=frozenset(),
         )
 
 

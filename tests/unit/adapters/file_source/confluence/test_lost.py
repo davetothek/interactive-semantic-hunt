@@ -46,8 +46,10 @@ def large(tmp_path: Path) -> World:
 
 
 def rows(world: World) -> list[dict]:
-    """Return each page of the kept file."""
-    return json.loads(world.file.read_bytes())["pages"]
+    """Return each page of the kept file, with no mark."""
+    names = ("id", "title", "parent", "version")
+    held = json.loads(world.file.read_bytes())["pages"]
+    return [{name: row[name] for name in names} for row in held]
 
 
 class TestAFewLostPages:

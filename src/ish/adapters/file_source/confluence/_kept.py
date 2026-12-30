@@ -50,6 +50,8 @@ class Kept:
         unfound: The number of each page that the wiki has and that its
             search did not give to the last whole list.
         tried: When a whole list after that one failed, in seconds, or 0.
+        fresh: The number of each page that is new in the last whole list, or
+            has a new version there. Empty after the first question.
     """
 
     pages: Pages
@@ -58,6 +60,12 @@ class Kept:
     asked: float
     unfound: frozenset[str] = frozenset()
     tried: int = 0
+    fresh: frozenset[str] = frozenset()
+
+    def version(self, number: str) -> int | None:
+        """Return the version of page *number*, or None for no such page."""
+        page = self.pages.held.get(number)
+        return None if page is None else page.version
 
 
 class KeptFile:
@@ -94,7 +102,7 @@ class KeptFile:
         held = Reply(_http.decoded(data), "the kept file")
         if held.count("format") != FORMAT or held.text("tree") != self._tree.address:
             return None
-        pages, unfound = Pages(self._tree), set[str]()
+        pages, unfound, fresh = Pages(self._tree), set[str](), set[str]()
         for row in held.each("pages"):
             version = row.count("version") if "version" in row else None
             page = Page(version, row.text("title"), row.text("parent"))
@@ -103,6 +111,8 @@ class KeptFile:
             pages.put(row.number(), page)
             if "unfound" in row:
                 unfound.add(row.number())
+            if "fresh" in row:
+                fresh.add(row.number())
         for number, page in pages.held.items():
             if page.parent and page.parent not in pages.held:
                 raise PathError(f"page {number} has an unknown page above it")
@@ -116,6 +126,7 @@ class KeptFile:
             asked,
             unfound=frozenset(unfound),
             tried=held.count("tried") if "tried" in held else 0,
+            fresh=frozenset(fresh),
         )
 
     def save(self, kept: Kept, before: Kept | None = None) -> None:
@@ -144,6 +155,7 @@ class KeptFile:
             {"id": number, "title": page.title, "parent": page.parent}
             | ({} if page.version is None else {"version": page.version})
             | ({"unfound": True} if number in kept.unfound else {})
+            | ({"fresh": True} if number in kept.fresh else {})
             for number, page in kept.pages.held.items()
         ]
         held = {

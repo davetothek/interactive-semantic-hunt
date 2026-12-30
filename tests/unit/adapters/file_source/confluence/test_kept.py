@@ -251,8 +251,61 @@ class TestTheTable:
         )
         world.after(0)
         assert world.wiki.asked == ["search 0"] * 2
+        # The first question shows fewer pages than the count, and each is new.
+        world.after(AGAIN_SECONDS)
         world.wiki.edit(12347)
         assert world.after(AGAIN_SECONDS)[FLASH] == 2
+        assert world.wiki.asked == ["newest"]
+
+
+class TestAnEditWhileAWholeListIsRead:
+    """Verify it arrives with the next whole list at the latest.
+
+    The list holds the old version of a page that it read before the edit. More
+    than 25 later edits hide that page from the next question.
+    """
+
+    @staticmethod
+    def edits(world: World) -> None:
+        """Edit pages of a part that ish has, and then pages of later parts."""
+
+        def answer(words: str) -> None:
+            if words == "search 10" and world.wiki.pages["20001"].versions[1:] == []:
+                for number in (20001, 20002, *range(20010, 20041)):
+                    world.wiki.edit(number)
+
+        world.wiki.most = 10
+        world.wiki.instead = answer
+
+    def test_of_a_tree_that_ish_knows(self, large: World) -> None:
+        self.edits(large)
+        listed = large.after(WHOLE_SECONDS)
+        assert listed["Page 20001 (20001).md"] == 1
+        assert listed["Page 20040 (20040).md"] == 2
+        large.after(QUIET_SECONDS)
+        listed = large.after(AGAIN_SECONDS)
+        assert large.wiki.asked[0] == "search 0"
+        assert listed["Page 20001 (20001).md"] == 2
+
+    def test_of_a_tree_that_is_new(self, tmp_path: Path) -> None:
+        world = World(tmp_path)
+        for number in range(20001, 20041):
+            world.wiki.add(number, f"Page {number}", parent=12345)
+        self.edits(world)
+        assert world.after(0)["Page 20001 (20001).md"] == 1
+        assert world.after(AGAIN_SECONDS)["Page 20001 (20001).md"] == 2
+
+    def test_a_quiet_wiki_needs_no_second_list(self, large: World) -> None:
+        large.after(AGAIN_SECONDS)
+        for passed in (AGAIN_SECONDS, WHOLE_SECONDS, AGAIN_SECONDS, AGAIN_SECONDS):
+            large.wiki.edit(20001)
+            large.after(passed)
+        assert large.wiki.asked == ["newest"]
+
+    def test_a_question_that_shows_each_page_needs_none_either(
+        self, world: World
+    ) -> None:
+        world.after(AGAIN_SECONDS)
         assert world.wiki.asked == ["newest"]
 
 
@@ -460,6 +513,7 @@ class TestTheFile:
         assert "Flash the board" in held
 
     def test_no_change_writes_no_list(self, world: World) -> None:
+        world.after(QUIET_SECONDS)
         before = world.file.stat()
         world.after(QUIET_SECONDS)
         after = world.file.stat()
@@ -619,6 +673,7 @@ class TestADamagedFile:
         for saved in (
             Kept(pages, 1, listed=1000, asked=2000.5, unfound=frozenset({"12347"})),
             Kept(pages, None, listed=1000, asked=2000.5, tried=1500),
+            Kept(pages, 1, listed=1000, asked=2000.5, fresh=frozenset({"12347"})),
         ):
             file.save(saved)
             kept = file.load()
