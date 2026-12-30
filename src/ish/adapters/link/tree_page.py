@@ -26,14 +26,15 @@ _NUMBER = re.compile(r"\(([0-9]+)\)\Z")
 def page_template(url: str, kind: str, revision: str = "") -> str:
     """Return the template of the page of a file of the tree at *url*, or "".
 
-    *kind* is ``svn``, ``git``, or the kind of an extension, whose pages
-    this function does not know. Subversion over HTTP shows a file at
-    its own URL. For git, know GitHub, GitLab, Bitbucket, Gerrit with
-    Gitiles, and Gitea or Forgejo, by the name of the host. Return ""
-    for a host this function does not know, and for a Gitea or Forgejo
-    tree with no revision, whose default branch a URL cannot name.
+    *kind* is ``svn``, ``git``, ``confluence``, or the kind of an extension,
+    whose pages this function does not know. Subversion over HTTP shows a
+    file at its own URL. A page of a Confluence wiki has its number in its
+    address, below the text before ``/spaces/``. For git, know GitHub, GitLab,
+    Bitbucket, Gerrit with Gitiles, and Gitea or Forgejo, by the name of the
+    host. Return "" for a host this function does not know, and for a Gitea or
+    Forgejo tree with no revision, whose default branch a URL cannot name.
     """
-    if kind not in ("svn", "git"):
+    if kind not in ("svn", "git", "confluence"):
         return ""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
@@ -42,6 +43,10 @@ def page_template(url: str, kind: str, revision: str = "") -> str:
         peg = f"?p={revision}" if revision.isdigit() else ""
         return f"{url.rstrip('/')}/{{path}}{peg}"
     host = parts.netloc.rpartition("@")[2]
+    if kind == "confluence":
+        context, spaces, _tree = parts.path.partition("/spaces/")
+        page = "/pages/viewpage.action?pageId={number}"
+        return f"{parts.scheme}://{host}{context}{page}" if spaces else ""
     name = host.lower()
     repository = parts.path.rstrip("/").removesuffix(".git")
     site = f"{parts.scheme}://{host}"
