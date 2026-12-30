@@ -2845,6 +2845,7 @@ class TestATreeBesideAnIndexedPlace:
             link=lambda chunk: "",
             kind_of=lambda chunk: "doc",
             credit_of=lambda path: "",
+            page_of=lambda chunk: "",
         )
         slide = Chunk(
             Path("/d/a.pptx"), "", "slide", "pptx", "Goals", 40, 52, SlideRange(3, 3)

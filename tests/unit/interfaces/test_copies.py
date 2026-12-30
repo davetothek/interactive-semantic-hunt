@@ -213,6 +213,42 @@ class TestAWholeFileOfAServer:
         assert not (whole.document or part.document or here.document)
 
 
+class TestAWebPage:
+    """A result of a wiki opens the page, and not a copy of the text ish read."""
+
+    PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
+    NOTES = Chunk(Path("Notes (12345).md"), "", "section", "markdown", "Boot", 3, 9)
+
+    @pytest.mark.parametrize("remote", [True, False])
+    @pytest.mark.parametrize("chunk", [NOTES, DECK])
+    def test_the_page_opens_with_no_file_and_no_read(
+        self, chunk: Chunk, remote: bool, runtime: Path
+    ) -> None:
+        def read() -> Whole:
+            raise AssertionError("a page needs no text of ish")
+
+        found = opening(
+            chunk,
+            documents=DOCUMENTS,
+            remote=remote,
+            text=lambda: str(read()),
+            whole=read,
+            page=self.PAGE,
+        )
+        assert found == Opening(address=self.PAGE)
+        assert found.file is None
+        assert list(runtime.iterdir()) == []
+
+    @pytest.mark.parametrize("page", ["", "calc:///x", "file:///etc/passwd"])
+    def test_an_address_that_no_browser_opens_leaves_the_copy(self, page: str) -> None:
+        found = opening(
+            self.NOTES, documents=DOCUMENTS, remote=True, text="# Boot", page=page
+        )
+        assert found.address == ""
+        assert found.file is not None
+        assert found.file.read_text() == "# Boot"
+
+
 class TestAServerDoesNotChooseWhereACopyGoes:
     """A copy took its name from the path of the server, with each character.
 

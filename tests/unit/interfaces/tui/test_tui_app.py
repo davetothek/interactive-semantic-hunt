@@ -923,6 +923,9 @@ class TestStaleWorkIsDropped:
         def credit_of(self, path):
             return ""
 
+        def page_of(self, chunk):
+            return ""
+
         def kind_of(self, chunk):
             return "code"
 
@@ -1062,6 +1065,9 @@ class TestQuittingIsImmediate:
             self.settings = Settings()
 
         def credit_of(self, path):
+            return ""
+
+        def page_of(self, chunk):
             return ""
 
         def kind_of(self, chunk):
@@ -1211,6 +1217,9 @@ class TestTypingBeforeTheIndexOpens:
             self._chunks = [chunk("alpha"), chunk("beta", line=5)]
 
         def credit_of(self, path):
+            return ""
+
+        def page_of(self, chunk):
             return ""
 
         def kind_of(self, chunk):
@@ -1816,6 +1825,9 @@ class TestPaintBeforeTheScan:
             self.release = threading.Event()
 
         def credit_of(self, path):
+            return ""
+
+        def page_of(self, chunk):
             return ""
 
         def kind_of(self, chunk):

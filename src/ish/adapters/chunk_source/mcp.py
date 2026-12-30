@@ -23,6 +23,7 @@ from ish.application.ports.chunk_source import (
     Found,
     Sources,
     credit_in,
+    page_in,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
@@ -93,6 +94,7 @@ class McpChunkSource:
         self._links: dict[Chunk, str] = {}
         self._types: dict[Chunk, str] = {}
         self._credits: dict[Path, str] = {}
+        self._pages: dict[Path, str] = {}
 
     @property
     def version(self) -> str:
@@ -238,16 +240,24 @@ class McpChunkSource:
         """
         return self._credits.get(path, "")
 
+    def page_of(self, path: Path) -> str:
+        """Return the web page the server gave as the original of *path*, or "".
+
+        A server of an older release gives none.
+        """
+        return self._pages.get(path, "")
+
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*, or an empty text."""
         return self._types.get(chunk, "")
 
     def _chunk(self, entry: Mapping[str, Any]) -> Chunk:
-        """Return the chunk *entry* describes, and keep its link, type, and credit.
+        """Return the chunk *entry* describes, and keep what the entry says of it.
 
-        The text stays empty. A chunk is the place of a text, and the
-        text travels beside it. Keep a place that is not lines, such as
-        a slide. Its lines then come from the lines of the entry.
+        Keep its link, its type, its credit, and its web page. The text stays
+        empty. A chunk is the place of a text, and the text travels beside it.
+        Keep a place that is not lines, such as a slide. Its lines then come
+        from the lines of the entry.
         """
         location = entry["location"]
         symbol = entry["symbol"]
@@ -270,6 +280,7 @@ class McpChunkSource:
         self._links[chunk] = link if link.lower().startswith(WEB_LINKS) else ""
         self._types[chunk] = str(entry["type"])
         self._credits[chunk.path] = credit_in(entry)
+        self._pages[chunk.path] = page_in(entry)
         return chunk
 
 
@@ -310,6 +321,9 @@ def _entries(sent: Any, count: int) -> tuple[Mapping[str, Any], ...] | None:
         credit = credit_in(entry)
         if credit:
             kept["credit"] = credit
+        page = page_in(entry)
+        if page:
+            kept["page"] = page
         lines = entry.get("lines")
         if isinstance(lines, list) and [type(n) for n in lines] == [int, int]:
             kept["lines"] = lines

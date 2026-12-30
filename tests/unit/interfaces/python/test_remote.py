@@ -22,6 +22,7 @@ from ish.application.ports.language_model import (
 )
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
+from ish.interfaces.copies import Opening
 from ish.interfaces.python import api as session_api
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reach
@@ -88,6 +89,9 @@ class Server:
 
     def credit_of(self, path):
         return getattr(self, "credits", {}).get(path, "")
+
+    def page_of(self, path):
+        return getattr(self, "pages", {}).get(path, "")
 
     def kind_of(self, chunk):
         return "doc"
@@ -983,3 +987,57 @@ class TestTheCreditOfAServer:
         told = {"about": "x", "sources": sources}
         server.read = lambda tool, given: json.dumps(told)
         assert RemoteIsh(_settings()).about() == told
+
+
+class TestAWebPageOfAServer:
+    """A server says that the original of a file is a web page."""
+
+    PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
+    TEXT = "# Boot\n\nHold the button.\n"
+
+    @pytest.fixture()
+    def pages(self, server: Server, tmp_path: Path, monkeypatch) -> Server:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        server.pages = {GAIN.path: self.PAGE}
+        return server
+
+    def test_the_page_opens_and_the_server_sends_no_file(self, pages: Server) -> None:
+        remote = RemoteIsh(_settings())
+        assert remote.page_of(GAIN) == self.PAGE
+        assert remote.opening(GAIN, "sent") == Opening(address=self.PAGE)
+        assert pages.reads == []
+        # An editor client previews the text, so a copy of the chunk still comes.
+        part = remote.part(replace(GAIN, text="Hold the button."))
+        assert part.file is not None
+        assert (part.address, part.file.read_text()) == ("", "Hold the button.")
+
+    def test_a_page_of_an_older_server_opens_a_copy(self, pages: Server) -> None:
+        """The link of a result names a page that asks for the token of the user."""
+        pages.pages = {}
+        pages.read = lambda tool, given: json.dumps({"text": self.TEXT})
+        remote = RemoteIsh(_settings())
+        found = remote.opening(GAIN)
+        assert remote.link(GAIN).startswith("https://")
+        assert found.address == ""
+        assert found.file is not None
+        assert found.file.read_text() == self.TEXT
+
+    def test_a_result_opens_a_copy_with_the_page_beside_it(self, pages: Server) -> None:
+        """``open_source`` serves the preview of an editor too, which needs the text."""
+        pages.pages = {}
+        sent = {"text": self.TEXT, "page": self.PAGE}
+        pages.read = lambda tool, given: json.dumps(sent)
+        remote = RemoteIsh(_settings())
+        found = remote.open_at(GAIN.path, 1)
+        assert found.file is not None
+        assert found.file.read_text() == self.TEXT
+        assert remote.page_of(GAIN) == self.PAGE
+        assert remote.whole(GAIN).page == self.PAGE
+
+    @pytest.mark.parametrize("page", ["calc:///x", 7, None])
+    def test_a_page_that_no_browser_opens_is_none(self, pages: Server, page) -> None:
+        pages.pages = {}
+        pages.read = lambda tool, given: json.dumps({"text": "x", "page": page})
+        remote = RemoteIsh(_settings())
+        assert remote.whole(GAIN).page == ""
+        assert remote.page_of(GAIN) == ""

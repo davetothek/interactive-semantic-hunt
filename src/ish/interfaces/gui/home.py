@@ -31,6 +31,9 @@ SETUP = "setup"
 # What each button says that opens a source in the editor.
 OPEN_IN_EDITOR = "Open in editor"
 
+# What each button says that opens a source whose original is a web page.
+OPEN_PAGE = "Open the page"
+
 # What each button says that runs a search or a question again after a failure.
 TRY_AGAIN = "Try again"
 

@@ -2610,3 +2610,97 @@ class TestTheOrderOfASearch:
         assert "spec.docx" in found
         assert "app.py" in read
         assert "spec.docx" not in read
+
+
+class TestAWebPage:
+    """A result of a wiki opened as a copy of the text that ish read."""
+
+    @staticmethod
+    def chunk(ish: Ish, name: str = "Flash the board (12345).md"):
+        return next(c for c in ish.chunks() if c.path.name == name)
+
+    def test_the_page_opens_and_nothing_reads_the_text(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from ish.interfaces.copies import Opening
+        from tests.unit.interfaces.tree_world import PAGE, make_wiki
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        world = make_wiki(tmp_path, monkeypatch)
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = self.chunk(ish)
+            world.source.reads.clear()
+            assert ish.link(chunk) == ish.page_of(chunk) == PAGE
+            assert ish.opening(chunk) == Opening(address=PAGE)
+            assert world.source.reads == []
+            # The preview and the source view show the text that ish read.
+            assert "Hold the boot button." in ish.preview(chunk)
+            assert "Kick it." in str(ish.whole(chunk).text)
+
+    def test_a_file_with_no_page_opens_a_copy(self, tmp_path, monkeypatch) -> None:
+        from tests.unit.interfaces.tree_world import make_wiki
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        world = make_wiki(tmp_path, monkeypatch)
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = self.chunk(ish, "guide.md")
+            assert ish.page_of(chunk) == ""
+            assert ish.opening(chunk).file is not None
+
+    def test_a_source_that_says_nothing_opens_a_copy(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A git host shows a page of each file too, and no result opens there."""
+        from tests.unit.interfaces.tree_world import make_world
+
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        world = make_world(tmp_path, monkeypatch, link="https://web.example.com/{path}")
+        with Ish(world.project, settings=world.settings) as ish:
+            chunk = self.chunk(ish, "guide.md")
+            assert ish.link(chunk) == "https://web.example.com/docs/guide.md"
+            assert ish.page_of(chunk) == ""
+            assert ish.opening(chunk).file is not None
+
+    def test_a_source_with_no_address_is_not_asked(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The question can import a package, and with no address it is needless."""
+        from tests.unit.interfaces.tree_world import WikiSource, make_wiki
+
+        world = make_wiki(tmp_path, monkeypatch, link="")
+        asked: list[str] = []
+
+        def answer(_source: WikiSource) -> bool:
+            asked.append("web_original")
+            return True
+
+        monkeypatch.setattr(WikiSource, "web_original", property(answer))
+        settings = replace(world.settings, link_base="https://docs.example.com")
+        with Ish(world.project, settings=settings) as ish:
+            assert ish.page_of(self.chunk(ish)).startswith("https://wiki.example.com/")
+            assert asked == ["web_original"]
+        monkeypatch.setattr(bootstrap, "page_template", lambda *_given: "")
+        with Ish(world.project, settings=settings) as ish:
+            assert ish.page_of(self.chunk(ish)) == ""
+            assert asked == ["web_original"]
+
+    def test_a_whole_file_brings_its_page(self, tmp_path: Path, monkeypatch) -> None:
+        from tests.unit.interfaces.tree_world import PAGE, PAGE_FILE, make_wiki
+
+        world = make_wiki(tmp_path, monkeypatch)
+        with Ish(world.project, settings=world.settings) as ish:
+            assert ish.whole_file(f"specs/{PAGE_FILE}").page == PAGE
+            assert ish.whole_file("specs/docs/guide.md").page == ""
+
+    def test_a_kept_source_opens_its_page(self, tmp_path: Path, monkeypatch) -> None:
+        from ish.interfaces.conversation import kept_opening, read_kept
+        from ish.interfaces.copies import Opening
+        from tests.unit.interfaces.tree_world import PAGE, make_wiki
+
+        world = make_wiki(tmp_path, monkeypatch)
+        with Ish(world.project, settings=world.settings) as ish:
+            held = self.chunk(ish)
+            # A kept chat names a path and lines alone.
+            kept = Chunk(held.path, "", "", "", None, held.start_line, held.end_line)
+            found = kept_opening(ish, read_kept(ish, kept, since=0.0))
+        assert found == Opening(address=PAGE)

@@ -10,7 +10,9 @@ import { test } from "node:test";
 import type { Conversation, Filters, Turn } from "../src/chat";
 import type { Mode } from "../src/source";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
-import { clipboard, documents, FakeQuickPick, quickPicks, shown, ViewColumn, warningAnswers } from "./fake_vscode";
+import {
+  browsed, clipboard, documents, FakeQuickPick, quickPicks, shown, ViewColumn, warningAnswers,
+} from "./fake_vscode";
 import type { ChatCommand, ToolReply } from "../src/server";
 import { LISTED } from "./fake_commands";
 
@@ -1023,6 +1025,30 @@ test("a source of the server opens as a result of a search does, and never its p
   });
   assert.deepEqual(documents.map(({ uri }) => uri), [{ fsPath: "/run/ish/a.py" }]);
   assert.deepEqual(host.marked, [{ start: 12, end: 30, local: false }]);
+});
+
+test("the cited sources of one web page open the page once", async () => {
+  const host = new Host();
+  const { ask, send } = open(host);
+  const page = "https://wiki.example.com/pages/viewpage.action?pageId=12345";
+  const cited = (n: number, start: number) => ({
+    n, path: "hw/Start (12345).md", symbol: "Start", type: "doc", url: page, page,
+    location: { kind: "lines", start, end: start + 3 },
+  });
+  host.answers.push(() => ({
+    text: JSON.stringify({ chat: "c1", text: "It resets [1] [2].", cited: [cited(1, 1), cited(2, 9)], searched: [] }),
+  }));
+  await ask("why?");
+  documents.length = 0;
+  browsed.length = 0;
+  send({ type: "openCited", turn: 0 });
+  await settle();
+  assert.deepEqual(browsed, [page]);
+  assert.deepEqual(documents, []);
+  // Each source still opens when a person asks for it.
+  send({ type: "open", turn: 0, n: 2 });
+  await settle();
+  assert.deepEqual(browsed, [page, page]);
 });
 
 /** The box fills the page was told to make. */

@@ -647,3 +647,40 @@ class TestTheCreditOfATextOfAServer:
         credit, entry = self._asked(given)
         assert credit == ""
         assert "credit" not in entry
+
+
+class TestTheWebPageOfAServer:
+    """A server gives the page that is the original of a file, and an older one none."""
+
+    PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
+
+    def _asked(self, given: dict) -> tuple[str, dict]:
+        """Return the page of the file, and its entry of a search."""
+        entry = TestTheCreditOfATextOfAServer.ENTRY | {"url": self.PAGE} | given
+        reply = json.dumps({"sources": [entry], "terms": []})
+        found = Reply("one", {"results": ["one"], "entries": [entry]})
+        running = Running(
+            [
+                Tool("sources", "Answer.", {"type": "object"}, lambda _a: reply),
+                Tool("search_code", "Answer.", {"type": "object"}, lambda _a: found),
+            ]
+        )
+        try:
+            source = _source(running)
+            assert source.page_of(Path("wiki/a.md")) == ""
+            source.sources("kick", 5)
+            (listed,) = source.search("kick", 5, "text").entries or ()
+            return source.page_of(Path("wiki/a.md")), dict(listed)
+        finally:
+            running.close()
+
+    def test_it_comes_with_a_text_and_with_a_result(self) -> None:
+        page, entry = self._asked({"page": self.PAGE})
+        assert page == entry["page"] == self.PAGE
+
+    @pytest.mark.parametrize("given", [{}, {"page": 7}, {"page": "calc:///x"}])
+    def test_a_link_alone_and_another_scheme_give_none(self, given: dict) -> None:
+        page, entry = self._asked(given)
+        assert page == ""
+        assert "page" not in entry
+        assert entry["url"] == self.PAGE

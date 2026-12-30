@@ -373,6 +373,8 @@ local function row(line, entry, paint, options)
     name = result.name,
     -- Whom the text comes from, when its source asks for a credit.
     credit = type(entry) == 'table' and entry.path == result.path and type(entry.credit) == 'string' and entry.credit or nil,
+    -- The web page that is the original, which opens in the browser.
+    page = type(entry) == 'table' and entry.path == result.path and require('utils.ish_link').page_of(entry.page) or nil,
     -- The file of this machine. The path of a server names no file here.
     abs = not result.server and (is_absolute(result.path) and result.path or (base .. '/' .. result.path)) or nil,
     -- A result of a server stays in the tree of the server.
@@ -687,6 +689,7 @@ local function resolve(place, done, look)
         note = type(reply.note) == 'string' and reply.note or '',
         credit = type(reply.credit) == 'string' and reply.credit or nil,
         document = reply.document == true,
+        page = require('utils.ish_link').page_of(reply.page),
       }
       why = nil
     elseif why and why:find('Unknown tool', 1, true) then
@@ -762,6 +765,12 @@ local function warn(message)
   vim.notify('ish: ' .. message, vim.log.levels.WARN)
 end
 
+-- Return the address of the web page that is the original of *place*, or nil.
+-- The entry of the result names it, or else the reply of `open_source`.
+local function page_of(place)
+  return place.page or (place.server and place.copy and place.copy.page) or nil
+end
+
 -- Open the file of *place* in this window, or in a new split or tab, and
 -- put the cursor on its line. `open_local` of `ish_link` does it, the one
 -- function that every opener of the client shares. Return the buffer, or
@@ -803,7 +812,9 @@ local SLOW_MS = 1000
 -- server gave no source, and then call *finish*. The source of a result of
 -- a server arrives later, and Neovim takes keys while it waits. A person
 -- who goes on to other work keeps the window and the buffer as they are.
-local function with_sources(entries, each, finish)
+-- *read* gets the source of a place, and is `resolve` by default.
+local function with_sources(entries, each, finish, read)
+  read = read or resolve
   last_action = last_action + 1
   local action = last_action
   local places = {}
@@ -821,7 +832,7 @@ local function with_sources(entries, each, finish)
       return finish and finish()
     end
     local waited, answered = false, false
-    resolve(place, function(why)
+    read(place, function(why)
       answered = true
       if action ~= last_action then
         return
@@ -847,15 +858,31 @@ local function with_sources(entries, each, finish)
 end
 
 -- Open each result of *entries* the way *how* says: `edit`, `split`,
--- `vsplit`, or `tabedit`. Mark the lines of each result that opened.
+-- `vsplit`, or `tabedit`. Mark the lines of each result that opened. A
+-- result whose original is a web page opens that page in the browser, once
+-- for each page, with no call to a server when the entry names the page.
 local function open_places(entries, how)
   mark.clear()
+  local browsed = {}
   with_sources(entries, function(place, why)
+    local page = page_of(place)
+    if page then
+      if not browsed[page] then
+        browsed[page] = true
+        require('utils.ish_link').open_page(page)
+      end
+      return
+    end
     local buffer = open_one(place, how, why)
     if buffer then
       local source = file_of(place)
       mark.place(buffer, source.first, source.last, place.words, place.server)
     end
+  end, nil, function(place, done)
+    if place.page then
+      return done()
+    end
+    return resolve(place, done)
   end)
 end
 

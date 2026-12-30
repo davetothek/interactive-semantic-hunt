@@ -16,7 +16,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import cache, partial
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ish.adapters._extensions import NotLoaded, already_given, entry_points, shown
 from ish.adapters.file_source._names import is_name
@@ -131,10 +131,10 @@ class GuardedSource:
         self._source: FileSource | None = None
         self._lock = Lock()
         self._silence = Silence(f"the other files of {self._shown}")
-        # What the package answered for its credit, "" for a failure, or None
-        # before it answered. And whether a warning said that it gives none.
-        self._credit: str | None = None
-        self._warned = False
+        # What the package answered for each optional member, by its name. And
+        # each member that a warning said the package does not give.
+        self._answers: dict[str, Any] = {}
+        self._warned: set[str] = set()
 
     @property
     def url(self) -> str:
@@ -145,31 +145,43 @@ class GuardedSource:
     def credit(self) -> str:
         """Return the credit that the package gives, or "" for none.
 
-        The member is optional. Build the source when no call built it, which
-        imports the package. A read of a text has built it already. The text
-        is the one of the package: ``Files.credit_of()`` cleans it.
+        The text is the one of the package: ``Files.credit_of()`` cleans it.
+        """
+        return self._optional("credit", "")
 
-        A credit that fails takes no text away. So log it once, count it as
-        none, and start no silence after a timeout. Ask again only when the
+    @property
+    def web_original(self) -> bool:
+        """Return what the package says of its originals, or False for nothing."""
+        return self._optional("web_original", False)
+
+    def _optional[T: (str, bool)](self, member: str, without: T) -> T:
+        """Return the optional *member* of the source, or *without* it.
+
+        Build the source when no call built it, which imports the package. A
+        read of a text has built it already.
+
+        A member that fails takes no text away. So log it once, count it as
+        *without*, and start no silence after a timeout. Ask again only when the
         package gave no source to ask.
         """
-        if self._credit is not None:
-            return self._credit
-        answer: str | None = None
+        if member in self._answers:
+            return self._answers[member]
+        asked, given = False, without
         try:
             source = self._built()
-            answer = ""
+            asked = True
             with self._errors():
-                given = getattr(source, "credit", "")
-            if not isinstance(given, str):
-                raise self._bad(f"a credit of the type {type(given).__name__}")
-            answer = given
+                answer = getattr(source, member, without)
+            if not isinstance(answer, type(without)):
+                raise self._bad(f"a {member} of the type {type(answer).__name__}")
+            given = answer
         except FileSourceError as exc:
-            if not self._warned:
-                self._warned = True
-                log.warning("Cannot get the credit of %s: %s", self._shown, exc)
-        self._credit = answer
-        return answer or ""
+            if member not in self._warned:
+                self._warned.add(member)
+                log.warning("Cannot get the %s of %s: %s", member, self._shown, exc)
+        if asked:
+            self._answers[member] = given
+        return given
 
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each file with its stamp, or fail when one entry is damaged."""

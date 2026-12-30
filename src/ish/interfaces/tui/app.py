@@ -31,7 +31,7 @@ from ish.domain.match import Match
 from ish.domain.text import split_lines
 from ish.interfaces import updates
 from ish.interfaces.conversation import model_failed, no_model
-from ish.interfaces.editor import Started, start
+from ish.interfaces.editor import start
 from ish.interfaces.format import (
     credit_lines,
     display_path,
@@ -76,6 +76,7 @@ from ish.interfaces.tui.frame import (
     ModalInput,
     ResultList,
     Run,
+    Start,
     StatusLine,
     bottom_of,
     left_of,
@@ -308,7 +309,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         environ: Mapping[str, str] | None = None,
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
-        open_default: Callable[[list[str] | None, Path], Started | None] = start,
+        open_default: Start = start,
         refresher: Refresher | Refresh | None = None,
         places: Places | None = None,
         carried: Carried = NOTHING,
@@ -699,7 +700,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         other = "flat list" if self.grouped else "group by file"
         show_on_border(results, Hint("^g", other, "group"))
         shared = shared_hints(
-            self.shared_keys(normal=self.modes.normal), self.SHARED_ACTIONS
+            self.shared_keys(normal=self.modes.normal),
+            self.SHARED_ACTIONS,
+            page=self.opens_page,
         )
         if self._goes_back():
             asks = self.SHARED_ACTIONS[Shared.ASK]
@@ -995,6 +998,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         self._show_rows(marked)
         if not results:
             self._say("")
+            self.mark_page("")
 
     def _tag(self, chunk: Chunk) -> str:
         """Return the kind column of *chunk*, in the kind style of the settings."""
@@ -1073,7 +1077,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         return self._rows[row]
 
     def _update_preview(self, index: int) -> None:
-        """Show the highlighted chunk in its file, with its lines marked."""
+        """Show the highlighted chunk in its file, with its lines marked.
+
+        The key bar says when the open of the chunk opens a web page.
+        """
         pane = self._pane()
         if (
             pane is None
@@ -1084,6 +1091,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             return
 
         chunk, _ = self._current_results[index]
+        self.mark_page(self.session.page_of(chunk))
         around = self._around(chunk)
         _marked, lit = marks_of(
             around.text,

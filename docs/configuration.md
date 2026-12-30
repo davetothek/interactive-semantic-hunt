@@ -472,7 +472,7 @@ the file. ish works out the page for these hosts:
 | a host with `gitea` or `forgejo` in its name, or `codeberg.org` | `/src/branch/REV/PATH#L40-L52`, only with a `revision` |
 
 REV is the `revision`, or `HEAD` without one. Give any other host a
-`link`, a template with `{path}`, `{start}`, and `{end}`:
+`link`, a template with `{path}` or `{number}`, `{start}`, and `{end}`:
 
 ```toml
 [[sources]]
@@ -480,6 +480,12 @@ name = "firmware"
 url = "https://git.example.com/hw/firmware.git"
 link = "https://git.example.com/hw/firmware/view/main/{path}#L{start}"
 ```
+
+`{number}` is the number in round brackets at the end of the name of a file,
+such as `12345` for `Start page (12345).md`. It serves a source whose pages have
+a number in their address, such as
+`https://wiki.example.com/pages/viewpage.action?pageId={number}`. With such a
+template, a file with no number in its name has no link.
 
 A tree on a host ish does not know, and with no `link`, has no link. Its
 results show the path alone. A file that has no lines, such as a slide,

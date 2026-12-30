@@ -380,6 +380,17 @@ test("a source with a credit shows it once below the sources, and Copy takes it 
   assert.equal(copyOf("See [1] [2].", read.cited), `See [1] [2].\n\nCredit: ${credit}\n`);
 });
 
+test("the card of a source whose original is a web page says that it opens the page", () => {
+  const page = "https://wiki.example.com/pages/viewpage.action?pageId=12345";
+  const wiki = { n: 1, path: "wiki/a.md", type: "doc", symbol: "A", url: "", location: null };
+  const card = (more: object): string => {
+    const read = parseReply(JSON.stringify({ chat: "c1", text: "See [1].", cited: [{ ...wiki, ...more }] }));
+    return turnsHtml([{ question: "q", html: "<p>a [1]</p>", cited: read.cited, searched: [] }]);
+  };
+  assert.ok(card({ page }).includes('data-cite="1">Open the page</a>'));
+  assert.ok(card({}).includes('data-cite="1">Open</a>'));
+});
+
 test("a source with no credit changes neither the page nor the copy", () => {
   const read = parseReply(TEXT);
   assert.equal(read.cited[0].credit, undefined);

@@ -298,6 +298,9 @@ BAR_LABELS = {
     Shared.KEYS: "keys",
 }
 
+# What a key bar says of the key that opens a result whose original is a web page.
+PAGE_BAR = "open page"
+
 # What the list of keys says of each shared action.
 HELP_LABELS = {
     Shared.OPEN: "open the highlighted result or source",

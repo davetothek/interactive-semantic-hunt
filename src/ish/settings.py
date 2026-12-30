@@ -550,8 +550,9 @@ class Settings:
             "A file takes a [[sources]] table with name, url or path, "
             "revision, link, labels, include, exclude, credit, and [[sources.paths]] "
             "tables of match with labels or type, "
-            "a template of the web page of a file with {path}, {start}, and "
-            "{end}.",
+            "a template of the web page of a file with {path} or {number}, "
+            "{start}, and {end}. {number} is the number in round brackets at "
+            "the end of a file name.",
             tree=False,
             scope="index",
             table=("name:labels", "url|path", "revision", "link"),

@@ -130,6 +130,7 @@ class RemoteTools:
             self._remote.kind_of,
             copy=self._copy,
             credit_of=self._remote.credit_of,
+            page_of=self._remote.page_of,
         )
         reply["server"] = {"host": self.host, "version": self._remote.version}
         return json.dumps(noted(reply, answer.note), ensure_ascii=False)
@@ -153,6 +154,7 @@ class RemoteTools:
             self._remote.text_of,
             copy=self._copy,
             credit_of=self._remote.credit_of,
+            page_of=self._remote.page_of,
             extra={"server": {"host": self.host, "version": self._remote.version}},
         )
 
@@ -196,8 +198,10 @@ class RemoteTools:
         ``copies.opening()`` decides what the copy holds, as it does for
         the picker and the window. ``document`` says that the copy holds
         the text of a document, which is plain text under any name. ``credit``
-        is the credit that the text asks for, when it asks for one. Raise
-        ``ValueError`` with the reason when nothing opens.
+        is the credit that the text asks for, when it asks for one. ``page`` is
+        the address of the web page that is the original, when it is one. A
+        client opens that page, and still previews the copy, so the reply holds
+        both. Raise ``ValueError`` with the reason when nothing opens.
         """
         _text(arguments, "file")
         # A file name can start or end with a space, so keep each one.
@@ -228,6 +232,9 @@ class RemoteTools:
             "note": found.note,
             "document": found.document,
         }
+        page = self._remote.page_of(Chunk(Path(path), "", "", "", None, line, last))
+        if page:
+            opened["page"] = page
         credit = self._remote.credit_of(Path(path))
         return json.dumps(credited(opened, credit), ensure_ascii=False)
 

@@ -194,6 +194,9 @@ it. The rule is the one of the terminal picker and the window:
 
 - A text file opens whole, at the first line of the result.
 - A document, such as a PDF or a Word file, opens as the text of its result.
+- A source whose original is a web page opens that page in the browser. The
+  preview and the quickfix list hold the text that ish read. On a machine with no
+  desktop, a notice shows the address.
 - A file over 4 MB, or a file that the server does not give, opens as the
   text of its result. The title of the preview and a notice say why.
 
@@ -796,6 +799,13 @@ gives it as `credit` beside the text: in each entry of `_meta`, in each source
 of `ask`, `chat`, and `sources`, in each source of `about` and `list`, and in
 `read_file` and `open_source`. The text shape of `search_code` and
 `list_chunks` ends with it as a line that starts with `Credit:`.
+
+A source whose original is a web page has its address as `page`: in each entry
+of `_meta`, in each source of `ask`, `chat`, and `sources`, and in `read_file` and
+`open_source`. A client opens that page in the browser. It opens no page for `url`
+alone, because that address can ask for the token of the user. `open_source`
+still writes the copy, which a client shows as the preview. A source with no `page`
+opens as a file or a copy, and an older server sends no `page`.
 
 A server over HTTP also offers `read_file`, which gives the whole text of
 one file that its index holds. A client opens a source of the server

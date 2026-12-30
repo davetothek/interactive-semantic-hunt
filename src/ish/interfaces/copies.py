@@ -1,4 +1,4 @@
-"""Where a source opens: its file, its own program, or a copy of its text.
+"""Where a source opens: its file, its program, its web page, or a copy of its text.
 
 A text file opens whole, at the first line of the chunk. A file of this
 machine, such as source code, opens itself, and never as a copy. A
@@ -16,8 +16,14 @@ text does not read, the copy holds the text of the chunk alone, and the
 opening says why. A document of such a tree opens as the text of its
 chunk.
 
-The page that the server links to asks for the token of the user, and a
-browser does not hold it, so no interface opens that page for a source.
+A file can also be the text of a web page, such as a page of a wiki. The
+page is then the original, so it opens in the browser, and no copy of the
+text does. The file source says so, and ``Session.page_of()`` gives the
+address.
+
+Any other page that a server links to asks for the token of the user, and a
+browser does not hold it. So no interface opens the link of a source because
+it has one.
 
 Each interface that opens a source asks ``opening`` where it goes, so
 the CLI, the TUI, the window, and the MCP server agree.
@@ -31,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ish.application.preview import Whole
+from ish.domain.address import web_address
 from ish.domain.chunk import Chunk
 from ish.domain.text import split_lines
 from ish.runtime import runtime_dir
@@ -60,8 +67,9 @@ class Opening:
     """Where a source opens.
 
     *file* opens at *line* in an editor, or in its own program when
-    *own_program* is set. With no *file*, *missing* says why nothing
-    opens. *note* is one line that an interface shows beside the file,
+    *own_program* is set. With an *address*, the original is a web page,
+    which opens in the browser, and there is no file. With neither, *missing*
+    says why nothing opens. *note* is one line that an interface shows beside the file,
     such as why a copy holds the lines of the chunk alone. *lines* are
     the first and the last line of the chunk in a copy, and None for a
     file of this machine. *document* says that the copy holds the text of
@@ -75,6 +83,7 @@ class Opening:
     note: str = ""
     lines: tuple[int, int] | None = None
     document: bool = False
+    address: str = ""
 
 
 def opening(
@@ -85,10 +94,14 @@ def opening(
     text: str | Callable[[], str | None] | None = None,
     whole: Callable[[], Whole] | None = None,
     origin: str = "",
+    page: str = "",
 ) -> Opening:
     """Return where *chunk* opens.
 
-    *remote* says that the file of the chunk is not on this machine.
+    *page* is the address of the web page that is the original of the file,
+    or "" for none. It opens in the browser, so nothing reads a text and
+    nothing writes a copy. ``web_address()`` decides whether a browser may
+    get it. *remote* says that the file of the chunk is not on this machine.
     *whole* reads the whole text of its file. *text* is the text of the
     chunk, or a function that reads it, which runs only when the whole
     text does not open. *documents* names each language whose parser
@@ -96,6 +109,9 @@ def opening(
     server that holds the file, for ``copy_of()``. When neither opens,
     say why the whole text did not open too.
     """
+    address = web_address(page)
+    if address:
+        return Opening(address=address)
     document = chunk.is_document(documents)
     if not remote:
         if document:

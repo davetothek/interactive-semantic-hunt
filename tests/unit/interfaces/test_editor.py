@@ -310,6 +310,88 @@ class TestStartedFailure:
         assert editor._last_lines(Closed()) == ""  # type: ignore[arg-type]
 
 
+class TestAWebPage:
+    """The original of a result can be a web page, which only a browser opens."""
+
+    PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
+    SCREEN = {"DISPLAY": ":0"}
+
+    def plan(self, platform: str, environ: dict[str, str], **given) -> editor.Launch:
+        given = {"terminal": True, "editor": "code {file}"} | given
+        found = Opening(address=self.PAGE)
+        return editor.launch(found, environ=environ, platform=platform, **given)
+
+    @pytest.mark.parametrize("terminal", [True, False])
+    @pytest.mark.parametrize(
+        ("platform", "environ", "words"),
+        [
+            ("linux", SCREEN, ["xdg-open", PAGE]),
+            ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, ["xdg-open", PAGE]),
+            # A screen that ssh carries to the machine of the person.
+            ("linux", SCREEN | {"SSH_CONNECTION": "x"}, ["xdg-open", PAGE]),
+            ("darwin", {}, ["open", PAGE]),
+            ("win32", {}, None),
+        ],
+    )
+    def test_the_browser_of_the_desktop_opens_it(
+        self, platform, environ, words, terminal
+    ) -> None:
+        """No editor opens a page, whatever the settings and the shell name."""
+        plan = self.plan(platform, environ | {"EDITOR": "vi"}, terminal=terminal)
+        assert plan == editor.Launch(words, address=self.PAGE)
+        assert plan.foreground is False
+        assert plan.target == self.PAGE
+
+    @pytest.mark.parametrize(
+        ("platform", "environ"),
+        [
+            ("linux", {"BROWSER": "w3m", "EDITOR": "vi"}),
+            ("linux", {"SSH_CONNECTION": "x"}),
+            ("darwin", {"SSH_CONNECTION": "x"}),
+            ("win32", {"SSH_CONNECTION": "x"}),
+        ],
+    )
+    def test_with_no_desktop_the_message_holds_the_address(
+        self, platform, environ
+    ) -> None:
+        """A browser of the text terminal would draw over the picker."""
+        plan = self.plan(platform, environ)
+        assert plan.words is None
+        assert plan.target is None
+        assert plan.refusal == f"{editor.NO_DESKTOP} {self.PAGE}"
+
+    def test_the_process_gives_the_desktop_by_default(self, monkeypatch) -> None:
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+        found = Opening(address=self.PAGE)
+        monkeypatch.setenv("DISPLAY", ":0")
+        with_one = editor.launch(found, editor="", terminal=False, platform="linux")
+        assert with_one.target == self.PAGE
+        monkeypatch.delenv("DISPLAY")
+        without = editor.launch(found, editor="", terminal=False, platform="linux")
+        assert without.target is None
+
+    def test_a_file_is_the_target_and_a_reason_alone_is_the_refusal(self) -> None:
+        plan = editor.launch(
+            Opening(FILE, 3), editor="", terminal=True, environ={"EDITOR": "vi"}
+        )
+        assert plan.target == FILE
+        gone = editor.launch(Opening(missing="Gone."), editor="", terminal=True)
+        assert (gone.target, gone.refusal) == (None, "Gone.")
+
+    def test_the_line_names_the_page_and_the_browser(self) -> None:
+        said = f"Opened {self.PAGE} in the browser."
+        assert editor.opened_line(self.PAGE, ["xdg-open", self.PAGE]) == said
+        assert editor.opened_line(self.PAGE, None) == said
+
+    def test_a_browser_that_fails_leaves_the_address(self) -> None:
+        started = editor.start(program(3, "no browser found\n"), self.PAGE)
+        assert started is not None
+        said = started.failure(10)
+        assert "ended with code 3. Reason: no browser found." in said
+        assert said.endswith(f"{editor.PAGE_HINT} {self.PAGE}")
+        assert "editor setting" not in said
+
+
 class TestTheRuleOfOpen:
     """Each class of source opens by one rule, on a terminal and in a window.
 

@@ -54,11 +54,12 @@ _LINK_START = re.compile(r"(?:https?:)?[/\\\s]*", re.IGNORECASE)
 class NamedSource:
     """One source: its name, and its URL with the revision and the page, or its path.
 
-    *link* is a template of the web page of a file, with ``{path}``,
-    ``{start}``, and ``{end}``, or "" to let ish work it out. *path* is
-    a directory on this machine, for a source with no URL. *labels*
-    name what the source holds, for the ``label:`` filter. *kinds* names
-    the kinds of the extensions, which the scheme of the URL can name.
+    *link* is a template of the web page of a file, or "" to let ish work
+    it out. It holds ``{path}`` or ``{number}``, and may hold ``{start}``
+    and ``{end}``. *path* is a directory on this machine, for a source
+    with no URL. *labels* name what the source holds, for the ``label:``
+    filter. *kinds* names the kinds of the extensions, which the scheme of
+    the URL can name.
     """
 
     name: str

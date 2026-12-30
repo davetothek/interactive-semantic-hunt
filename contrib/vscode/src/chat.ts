@@ -12,7 +12,7 @@ import {
 import {
   barsHtml, contextAttribute, type KeyGroup, keyCard, PARTS_CSS, PARTS_SCRIPT, rowActions, TOAST_HTML,
 } from "./parts";
-import { creditLine, lineSpan, whereOf } from "./results";
+import { creditLine, lineSpan, pageOf, whereOf } from "./results";
 import { ACCENT_CSS } from "./style";
 import { EDIT_KEYS, editingScript, MODE_HTML, PAGE_KEYS_SCRIPT, VIM_CSS } from "./vim";
 import { KEYS, isFilterWord, lastWord, offerPlace, takeCandidate } from "./completion";
@@ -40,6 +40,8 @@ export interface Cited {
   lines?: [number, number];
   /** Whom the text comes from and its license, when the source asks for a credit. */
   credit?: string;
+  /** The address of the web page that is the original, which opens in the browser. */
+  page?: string;
 }
 
 /**
@@ -525,6 +527,10 @@ function citedOf(value: unknown): Cited | undefined {
   };
   if (typeof entry.credit === "string" && entry.credit !== "") {
     cited.credit = entry.credit;
+  }
+  const page = pageOf(entry.page);
+  if (page !== undefined) {
+    cited.page = page;
   }
   const where = whereOf(entry);
   if (where.startLine !== undefined) {
@@ -1041,7 +1047,8 @@ function cardsHtml(turn: Turn, index: number): string {
         `<div class="card-head"><span class="chip on">${source.n}</span>` +
         `<span class="card-name">${escapeHtml(nameOf(source))}</span>` +
         `<span class="dim">${escapeHtml(shortLabel(source))}</span><span class="spacer"></span>` +
-        `<a class="open" href="#" data-turn="${index}" data-cite="${source.n}">Open</a></div>` +
+        `<a class="open" href="#" data-turn="${index}" data-cite="${source.n}">` +
+        `${source.page === undefined ? "Open" : "Open the page"}</a></div>` +
         `${text}</div>`
       );
     })

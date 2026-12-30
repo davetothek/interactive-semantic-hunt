@@ -33,7 +33,7 @@ from ish.application.beneath import (
     open_regular,
     real_path,
 )
-from ish.application.ports.file_source import Credited, FileSource
+from ish.application.ports.file_source import Credited, FileSource, WebOriginal
 from ish.application.ports.parser import MAX_FILE_BYTES
 from ish.domain.address import credit_text
 from ish.domain.stamp import FileStamp
@@ -354,6 +354,16 @@ class Files:
         if not holding:
             return ""
         return credit_text(self._credits[max(holding, key=lambda r: len(r.parts))])
+
+    def web_original(self, path: Path) -> bool:
+        """Return True when the original of *path* is a web page, not a file.
+
+        Only a source on a server can say so, for each of its files. Asking a
+        source of a package can import that package.
+        """
+        mount = self.mount_of(path)
+        source = None if mount is None else self._mounts[mount]
+        return isinstance(source, WebOriginal) and source.web_original
 
     def _place_of(self, path: Path) -> Path | None:
         """Return the innermost place on the disk that holds *path*, or None."""
