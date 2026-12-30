@@ -94,6 +94,11 @@ def number_in(path: str) -> str:
     return found[1] if found else ""
 
 
+def title_in(path: str) -> str:
+    """Return the title of the page that *path* names, as the path shows it."""
+    return _NUMBER.sub("", path.rpartition("/")[2])
+
+
 def cleaned(title: str) -> str:
     """Return *title* as one name of a path, or "" when it leaves nothing."""
     text = " ".join(_UNSEEN.sub("", storable(title)).split())

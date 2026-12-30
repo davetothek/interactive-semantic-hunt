@@ -4,8 +4,10 @@ A page holds the number of the page above it, not its title. So a new title
 of one page moves each page below it, with no request for any of them.
 """
 
+import re
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import NamedTuple
 
 from ish.adapters.file_source._requests import TooLarge, megabytes
@@ -23,6 +25,13 @@ from ish.adapters.file_source.confluence._paths import (
 from ish.adapters.file_source.confluence._storage import CONVERTER
 from ish.domain.stamp import FileStamp
 
+# A page, by its number and its version.
+Edition = tuple[str, int]
+
+# The number of a page and its version, as ``stamp_of()`` writes them.
+_VERSION = re.compile(r"([1-9][0-9]*)\.([0-9]+)")
+_WITHOUT_TEXT = " without text"
+
 
 def stamp_of(number: str, version: int) -> FileStamp:
     """Return the stamp of page *number* at *version*.
@@ -31,6 +40,26 @@ def stamp_of(number: str, version: int) -> FileStamp:
     title of a page above it changes its path, not its text.
     """
     return FileStamp(version, CONVERTER, f"{number}.{version}")
+
+
+def edition_of(stamp: FileStamp | None) -> Edition | None:
+    """Return the page and the version that *stamp* names, or None for none."""
+    found = _VERSION.fullmatch(stamp.version) if stamp is not None else None
+    return (found[1], int(found[2])) if found else None
+
+
+def stamp_without_text(stamp: FileStamp) -> FileStamp:
+    """Return the stamp of a page that gives no text at the version of *stamp*.
+
+    It differs from *stamp*, so a run reads the page again when it has a text.
+    It names no edition, so no request asks for it.
+    """
+    return replace(stamp, version=f"{stamp.version}{_WITHOUT_TEXT}")
+
+
+def is_without_text(stamp: FileStamp | None) -> bool:
+    """Return True for a stamp that ``stamp_without_text()`` made."""
+    return stamp is not None and stamp.version.endswith(_WITHOUT_TEXT)
 
 
 def version_of(page: Reply) -> int:

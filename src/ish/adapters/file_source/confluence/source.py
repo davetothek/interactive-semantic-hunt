@@ -7,7 +7,8 @@ version moved.
 
 A run names the pages that it reads next, so one request gets 25 of them. A
 page that such a request does not give is read alone. So one page never
-stops the others, not even one whose text always comes too late.
+stops the others, not even one whose text always comes too late. A page that
+fails for a while gets a note in the place of its text, as ``_failed.py`` says.
 
 A read can name a page by its path alone, such as one of a client of a
 server over HTTP. The token can read more than the tree, so such a read
@@ -15,7 +16,6 @@ gives a page only when it is in the tree, at that path.
 """
 
 import logging
-import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -37,28 +37,33 @@ from ish.adapters.file_source.confluence._api import (
     Unsigned,
     Wiki,
 )
+from ish.adapters.file_source.confluence._failed import FailedFile
 from ish.adapters.file_source.confluence._kept import KeptFile
-from ish.adapters.file_source.confluence._listing import Lister, top_of
-from ish.adapters.file_source.confluence._pages import is_in, parents_of, version_of
-from ish.adapters.file_source.confluence._paths import PathError, number_in, path_of
+from ish.adapters.file_source.confluence._listing import (
+    WHOLE_SECONDS,
+    Lister,
+    top_of,
+)
+from ish.adapters.file_source.confluence._pages import (
+    Edition,
+    edition_of,
+    is_in,
+    is_without_text,
+    parents_of,
+    version_of,
+)
+from ish.adapters.file_source.confluence._paths import (
+    PathError,
+    number_in,
+    path_of,
+    title_in,
+)
 from ish.adapters.file_source.confluence._storage import markdown, without_text
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import shown_url, words_of
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
-
-# The number of a page and its version, as ``stamp_of()`` writes them.
-_VERSION = re.compile(r"([1-9][0-9]*)\.([0-9]+)")
-
-# A page, by its number and its version.
-Edition = tuple[str, int]
-
-
-def _edition(stamp: FileStamp | None) -> Edition | None:
-    """Return the page and the version that *stamp* names, or None for none."""
-    found = _VERSION.fullmatch(stamp.version) if stamp is not None else None
-    return (found[1], int(found[2])) if found else None
 
 
 class Late(FileSourceError, TimeoutError):
@@ -104,7 +109,7 @@ class ConfluenceSource:
         # The pages that a run reads next, in their order, and the place of each.
         self._queue: list[Edition] = []
         self._places: dict[Edition, int] = {}
-        # The pages that a batch did not give.
+        # The pages that a batch did not give, and those that failed before.
         self._alone: set[Edition] = set()
         # False once the wiki refuses the query of a batch.
         self._batches = True
@@ -142,9 +147,19 @@ class ConfluenceSource:
             self._get, self._tree, file=file, clock=self._clock, now=self._now
         )
 
+    @cached_property
+    def _failed(self) -> FailedFile | None:
+        folder = self._directory
+        return None if folder is None else FailedFile(folder, self._tree, self._now)
+
     def listing(self) -> Mapping[str, FileStamp]:
-        """Return each page with a stamp made from its version."""
+        """Return each page with a stamp made from its version.
+
+        Leave out a page that the wiki lists and says to be gone for a while.
+        """
         listed = self._lister.listing()
+        if self._failed is not None:
+            listed = self._failed.applied(listed)
         self._listed = listed
         log.info("Listed %d pages of %s", len(listed), self._shown)
         return listed
@@ -170,10 +185,11 @@ class ConfluenceSource:
         """
         self._silence.end()
         queue = self._editions(paths, stamps)
+        failed = set() if self._failed is None else self._failed.editions()
         with self._lock:
             self._queue = queue
             self._places = {edition: place for place, edition in enumerate(queue)}
-            self._alone.clear()
+            self._alone = failed
             self._bad.clear()
             self._gives, self._late = False, 0
 
@@ -212,15 +228,19 @@ class ConfluenceSource:
         page is in the tree.
         """
         stamps, listed = stamps or {}, self._listed or {}
-        found = (_edition(stamps.get(path) or listed.get(path)) for path in paths)
+        found = (edition_of(stamps.get(path) or listed.get(path)) for path in paths)
         return list(dict.fromkeys(edition for edition in found if edition is not None))
 
     def _read(self, path: str, stamp: FileStamp | None) -> bytes:
-        edition = _edition(stamp)
-        if edition is None and self._listed is not None:
-            edition = _edition(self._listed.get(path))
-            if edition is None:
+        named = is_without_text(stamp) or edition_of(stamp) is not None
+        if not named and self._listed is not None:
+            stamp = self._listed.get(path)
+            if stamp is None:
                 raise self._missing(path)
+        if is_without_text(stamp):
+            reason = "has a text that the wiki does not give"
+            return without_text(title_in(path), reason).encode()
+        edition = edition_of(stamp)
         if edition is None:
             return self._newest(path)
         with self._lock:
@@ -233,21 +253,34 @@ class ConfluenceSource:
             made = self._fetch(batch, limits.KEPT_BYTES)
             if edition in made:
                 return made[edition]
-        number, version = edition
         try:
-            page, storage = self._page(path, number, expand="version")
-            newest = number, version_of(page)
-            data = self._made(newest, page.title(), storage)
+            data = self._one(path, edition)
         except (SourceTimeout, Unsigned):
             raise
         except OSError as exc:
-            self._no_text_of(number, exc)
+            self._no_text_of(path, edition, exc)
             raise
+        self._keep(edition, data)
+        return data
+
+    def _one(self, path: str, edition: Edition) -> bytes:
+        """Return the text of the page of *edition*, with a request for it alone.
+
+        Ask for the newest version, which is the one of *edition* unless
+        somebody saved the page since.
+        """
+        number, version = edition
+        with self._lock:
+            failed = edition in self._alone
+        page, storage = self._page(path, number, expand="version")
+        newest = number, version_of(page)
+        data = self._made(newest, page.title(), storage)
         self._gave_a_text()
         if newest != edition:
             page, storage = self._older(number, version)
-            return self._text(edition, page, storage)
-        self._keep(edition, data)
+            data = self._made(edition, page.title(), storage)
+        if failed and self._failed is not None:
+            self._failed.forget(number)
         return data
 
     def _gave_a_text(self) -> None:
@@ -256,28 +289,45 @@ class ConfluenceSource:
             self._bad.clear()
             self._gives = True
 
-    def _no_text_of(self, number: str, exc: OSError) -> None:
-        """Note that page *number* gave *exc*. Begin a silence when no page has a text.
+    def _no_text_of(self, path: str, edition: Edition, exc: OSError) -> None:
+        """Note that *edition* gave *exc*. Begin a silence when no page has a text.
 
         A run knows the other pages of the list. So ask for the text of two of
         them, unless the wiki gave a text a moment ago. A search knows only
         the pages that it reads, so wait there for ``BAD`` of them. Count each
         page once, because a client of a server chooses what it reads.
+
+        When another page has a text, keep the failure of a page of the list.
         """
+        listed = self._listed or {}
         with self._lock:
-            self._bad.add(number)
+            self._bad.add(edition[0])
             count = len(self._bad)
             sure = self._gives and count % limits.BAD
-        gives = sure or self._gives_another() if self._listed else count < limits.BAD
+        gives = sure or self._gives_another() if listed else count < limits.BAD
         if not gives:
             self._silence.begin(
                 f"{self._tree.site} lists its pages, and gives the text of none. "
                 f"The last error: {exc}"
             )
+        elif self._failed is not None and edition_of(listed.get(path)) == edition:
+            gone = isinstance(exc, FileNotFoundError)
+            if self._failed.note(edition, gone=gone):
+                log.warning(
+                    "%s lists %s and gives no text of it: %s. ish %s, and asks again "
+                    "in %g hours.",
+                    self._tree.site,
+                    path,
+                    "it has no such page that the token of git can read"
+                    if gone
+                    else exc,
+                    "leaves it out" if gone else "puts a note in the place of its text",
+                    WHOLE_SECONDS / 3600,
+                )
 
     def _gives_another(self) -> bool:
         """Return True when the first or the last other page has a text now."""
-        found = [_edition(stamp) for stamp in (self._listed or {}).values()]
+        found = [edition_of(stamp) for stamp in (self._listed or {}).values()]
         others = [each[0] for each in found if each and each[0] not in self._bad]
         for number in dict.fromkeys(others[:1] + others[-1:]):
             try:

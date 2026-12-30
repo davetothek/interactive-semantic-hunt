@@ -339,6 +339,140 @@ class TestARefresh:
         assert TOKEN not in said + caplog.text
 
 
+class TestAPageThatHasNoText:
+    """Verify a page that the wiki lists and never gives ends to cost a request.
+
+    Until then the index can be incomplete, and each refresh asks again.
+    """
+
+    @staticmethod
+    def fails(world: World, answer: Exception | bytes | None) -> None:
+        """Give *answer* for the text of page 12347, or the real one for None."""
+
+        def drop(words: str, given: dict) -> None:
+            if words.startswith("batch"):
+                given["results"] = [
+                    page for page in given["results"] if page["id"] != "12347"
+                ]
+
+        world.wiki.instead = lambda words: answer if words == "page 12347" else None
+        world.wiki.change = drop if answer else lambda words, given: None
+
+    @staticmethod
+    def passes(world: World, seconds: float, step: float = 60) -> int:
+        """Refresh each *step* for so long. Return how often ish asked for the page."""
+        asked = 0
+        for _ in range(int(seconds / step)):
+            world.refresh(after=step)
+            asked += world.wiki.count("page 12347")
+        return asked
+
+    def text(self, world: World) -> str:
+        """Return the text of the page that the index holds."""
+        with world.session() as ish:
+            (chunk,) = [c for c in ish.chunks() if c.path == world.root / FLASH]
+            world.wiki.asked.clear()
+            text = ish.text_of(chunk)
+        assert text is not None
+        return text
+
+    @staticmethod
+    def is_whole(world: World) -> bool:
+        """Return True when a pass over the tree reached its end."""
+        catalog = bootstrap.catalog(world.settings)
+        return catalog.checked(catalog.path_for(world.root)) is not None
+
+    @pytest.mark.parametrize("answer", [refusal(500), b"{}", TimeoutError("late")])
+    def test_it_gets_a_note_after_a_while(
+        self, world: World, caplog, answer: Exception | bytes
+    ) -> None:
+        self.fails(world, answer)
+        world.refresh()
+        assert world.indexed() == HANDBOOK - {FLASH}
+        assert not self.is_whole(world)
+        with caplog.at_level(logging.WARNING, logger="ish"):
+            assert self.passes(world, AGAIN_SECONDS + 60) == AGAIN_SECONDS / 60
+        assert world.indexed() == HANDBOOK
+        assert self.is_whole(world)
+        (said,) = {r.getMessage() for r in caplog.records if FLASH in r.getMessage()}
+        assert said.startswith(f"{SITE} lists {FLASH} and gives no text of it: ")
+        assert self.passes(world, WHOLE_SECONDS / 2) == 0
+        assert self.text(world) == (
+            "# Flash the board\n\n"
+            "**Note: This page has a text that the wiki does not give, so its text "
+            "is only on the wiki page.**\n"
+        )
+        assert world.wiki.asked == []
+
+    @pytest.mark.parametrize("code", [403, 404])
+    def test_one_that_is_gone_leaves_the_index(
+        self, world: World, caplog, code: int
+    ) -> None:
+        world.refresh()
+        assert world.indexed() == HANDBOOK
+        world.wiki.edit(12347, "<p>New.</p>")
+        self.fails(world, refusal(code))
+        assert self.passes(world, AGAIN_SECONDS) > 1
+        assert world.indexed() == HANDBOOK
+        with caplog.at_level(logging.WARNING, logger="ish"):
+            self.passes(world, 180)
+        (said,) = {r.getMessage() for r in caplog.records if FLASH in r.getMessage()}
+        assert "it has no such page that the token of git can read. ish leaves" in said
+        assert world.indexed() == HANDBOOK - {FLASH}
+        assert self.is_whole(world)
+        assert self.passes(world, WHOLE_SECONDS / 2) == 0
+
+    def test_a_new_version_gives_its_text(self, world: World) -> None:
+        self.fails(world, refusal(500))
+        self.passes(world, AGAIN_SECONDS + 180)
+        assert "**Note:" in self.text(world)
+        self.fails(world, None)
+        world.wiki.edit(12347, "<p>Hold the button twice.</p>")
+        assert world.refresh() == [FLASH]
+        assert "Hold the button twice." in self.text(world)
+
+    @pytest.mark.parametrize("code", [404, 500])
+    def test_ish_asks_again_after_six_hours(self, world: World, code: int) -> None:
+        self.fails(world, refusal(code))
+        self.passes(world, AGAIN_SECONDS + 180)
+        kept = world.indexed()
+        assert self.passes(world, WHOLE_SECONDS + 1800, step=900) == 1
+        assert world.indexed() == kept
+        self.fails(world, None)
+        self.passes(world, WHOLE_SECONDS + 1800, step=900)
+        assert world.indexed() == HANDBOOK
+        assert "Hold the button." in self.text(world)
+
+    def test_a_short_failure_leaves_no_trace(self, world: World) -> None:
+        """The next one, a day later, is not the end of a long one."""
+        self.fails(world, refusal(500))
+        world.refresh()
+        self.fails(world, None)
+        world.refresh()
+        assert world.indexed() == HANDBOOK
+        world.wiki.edit(12347, "<p>Two.</p>")
+        self.fails(world, refusal(500))
+        world.refresh(after=24 * 3600)
+        assert world.refresh(after=60) == [FLASH]
+        assert world.embedder.texts == []
+        self.fails(world, None)
+        world.refresh()
+        assert "Two." in self.text(world)
+
+    def test_a_wiki_that_gives_no_text_at_all_changes_nothing(
+        self, world: World
+    ) -> None:
+        """The rights of the token are gone, or the wiki is damaged."""
+        world.refresh()
+        for number in (12345, 12346, 12347, 12348):
+            world.wiki.edit(number, f"<p>New {number}.</p>")
+        world.wiki.instead = lambda words: (
+            refusal(403) if words.startswith(("page", "batch")) else None
+        )
+        self.passes(world, AGAIN_SECONDS * 2)
+        assert world.indexed() == HANDBOOK
+
+
 class TestAResult:
     """Verify a result shows the text that ish read, and opens the page."""
 
