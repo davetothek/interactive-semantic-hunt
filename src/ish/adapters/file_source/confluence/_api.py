@@ -46,7 +46,13 @@ _PAGE = re.compile(r"[1-9][0-9]{0,18}")
 _MOST = 2**63 - 1
 
 # The statuses of a server that has too much to do, or that does not run now.
-_BUSY = frozenset({429, 502, 503, 504})
+_BUSY = frozenset({429, 502, 503})
+# The status of a gateway that got no answer of the wiki in time.
+_LATE = 504
+
+
+class Busy(SourceTimeout):
+    """The wiki answered that it takes no request now."""
 
 
 class Unsigned(FileSourceError):
@@ -145,7 +151,8 @@ class Wiki:
 
         Raise ``Answered`` for a status that is no success, ``TooLarge`` for
         an answer past its limit, ``Unsigned`` for a token that does not serve,
-        and ``SourceTimeout`` for a wiki that is silent or has too much to do.
+        and ``SourceTimeout`` for no answer in time. That is a ``Busy`` when
+        the wiki has too much to do.
         """
         token = self._signed()
         address = f"{self._site}/rest/api/{place}"
@@ -202,7 +209,9 @@ class Wiki:
             return self._unsigned(f"{self._site} redirects ish to {place}.")
         phrase = http.client.responses.get(exc.code, "")
         said = f"{address} answered {exc.code} {phrase}".rstrip()
-        return SourceTimeout(said) if exc.code in _BUSY else Answered(said, exc.code)
+        if exc.code in _BUSY:
+            return Busy(said)
+        return SourceTimeout(said) if exc.code == _LATE else Answered(said, exc.code)
 
     def _unsigned(self, reason: str) -> Unsigned:
         """Return an error with *reason*, and with the command that saves a token.

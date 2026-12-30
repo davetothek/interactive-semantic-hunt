@@ -17,7 +17,7 @@ from ish.adapters.file_source._credentials import git_credentials
 from ish.adapters.file_source._requests import Answered, TooLarge
 from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.confluence import _limits as limits
-from ish.adapters.file_source.confluence._api import Reply, Wiki
+from ish.adapters.file_source.confluence._api import Busy, Reply, Wiki
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import words_of
 from tests.unit.adapters.file_source.confluence.fake_wiki import (
@@ -231,11 +231,13 @@ class TestARefusal:
         assert said.startswith(f"{SITE} redirects ish to {place}. ")
         assert said.endswith(COMMAND)
 
-    @pytest.mark.parametrize("code", [429, 503])
+    @pytest.mark.parametrize("code", [429, 502, 503, 504])
     def test_a_wiki_that_is_busy_counts_as_silent(self, code: int) -> None:
         error = error_of(refusal(code, TOKEN))
         assert isinstance(error, SourceTimeout)
         assert f"answered {code}" in str(error)
+        # A gateway that waited too long for one answer can give the next one.
+        assert isinstance(error, Busy) == (code != 504)
 
     @pytest.mark.parametrize(
         ("code", "said"),

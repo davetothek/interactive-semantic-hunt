@@ -238,10 +238,9 @@ class TestABatchThatFails:
         read(source, FIRST + 1)
         assert wiki.asked[-1] == batch(FIRST + 1, FIRST + 2)
 
-    @pytest.mark.parametrize("answer", [TimeoutError("late"), refusal(429)])
-    def test_a_silent_wiki_gets_no_second_request(self, wiki, answer) -> None:
+    def test_a_wiki_that_is_busy_gets_no_second_request(self, wiki) -> None:
         source = prepared(wiki, FIRST, FIRST + 1, FIRST + 2)
-        wiki.instead = lambda words: answer
+        wiki.instead = lambda words: refusal(429)
         for number in range(FIRST, FIRST + 3):
             with pytest.raises(SourceTimeout):
                 source.read(path(number))

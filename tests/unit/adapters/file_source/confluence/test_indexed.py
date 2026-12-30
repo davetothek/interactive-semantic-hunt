@@ -243,6 +243,42 @@ class TestARefresh:
             world.refresh(after=WHOLE_SECONDS)
         assert world.indexed() == HANDBOOK
 
+    @pytest.mark.parametrize(
+        ("small", "asked"),
+        [
+            # The wiki lists its pages, and then sends nothing more.
+            (False, ["page 12345 bare"]),
+            # It still answers a small question.
+            (
+                True,
+                ["page 12345 bare", "page 12345", "page 12345 bare", "page 12346"],
+            ),
+        ],
+    )
+    def test_a_wiki_that_sends_no_text_in_time(
+        self, world: World, caplog, small: bool, asked: list[str]
+    ) -> None:
+        """Each page would wait for its whole timeout, one after another."""
+
+        def answer(words: str) -> Exception | None:
+            answers = words == "newest" or (small and "bare" in words)
+            return None if answers else TimeoutError("late")
+
+        world.refresh()
+        for number in (12345, 12346, 12347, 12348):
+            world.wiki.edit(number, f"<p>New {number}.</p>")
+        world.wiki.instead = answer
+        with caplog.at_level(logging.WARNING, logger="ish"):
+            world.refresh()
+        assert world.wiki.asked == [
+            "newest",
+            "batch 12345 12347 12346 12348",
+            *asked,
+        ]
+        assert world.indexed() == HANDBOOK
+        (warning,) = [record.getMessage() for record in caplog.records]
+        assert f"no more of the other files of {TREE}" in warning
+
     def test_a_new_start_of_the_machine_loses_no_list(self, world: World) -> None:
         """The system clears the runtime directory then.
 

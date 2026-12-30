@@ -18,6 +18,7 @@ from ish.adapters.file_source.confluence.source import ConfluenceSource
 from ish.application.ports.file_source import FileSourceError
 from tests.unit.adapters.file_source.confluence.fake_wiki import (
     SITE,
+    SPACE,
     TREE,
     Answer,
     FakeWiki,
@@ -197,6 +198,82 @@ class TestAPageThatFailsBesideOthers:
             with pytest.raises(FileSourceError, match="500"):
                 source.read("Handbook (12345).md")
         assert wiki.asked == ["search 0", "page 12345"]
+
+
+LATE = [TimeoutError("late"), refusal(504)]
+
+
+class TestASlowPage:
+    """Verify a page whose text comes too late stops no other page.
+
+    A batch with it is late too, so its other pages are read alone.
+    """
+
+    @pytest.mark.parametrize("answer", LATE)
+    def test_the_other_pages_of_its_batch(self, wiki, answer) -> None:
+        source = prepared(wiki, *NUMBERS)
+        wiki.instead = texts(answer, 20010)
+        read(source, *NUMBERS[:10])
+        (error,) = fails(source, 20010)
+        assert isinstance(error, TimeoutError)
+        assert not isinstance(error, SourceTimeout)
+        read(source, *NUMBERS[11:])
+        assert wiki.asked == [
+            batch(*NUMBERS[:25]),
+            "page 12345 bare",
+            *(f"page {number}" for number in NUMBERS[:11]),
+            "page 12345 bare",
+            *(f"page {number}" for number in NUMBERS[11:25]),
+            batch(*NUMBERS[25:50]),
+            batch(*NUMBERS[50:]),
+        ]
+
+    def test_it_can_be_the_first_one(self, wiki) -> None:
+        source = prepared(wiki, *NUMBERS)
+        wiki.instead = texts(TimeoutError("late"), FIRST)
+        fails(source, FIRST)
+        read(source, *NUMBERS[1:])
+
+    def test_a_space_has_a_small_question_too(self, wiki) -> None:
+        source = opened(wiki, SPACE)
+        paths = list(source.listing())
+        source.prepare(paths)
+        wiki.instead = texts(TimeoutError("late"), FIRST)
+        for name in paths:
+            if str(FIRST) not in name:
+                source.read(name)
+        assert wiki.asked[2] == "space DEMO"
+
+    def test_any_answer_to_the_small_question_is_a_sign_of_life(self, wiki) -> None:
+        def answer(words: str) -> Answer:
+            return refusal(500) if "bare" in words else late(words)
+
+        late = texts(TimeoutError("late"), 20010)
+        source = prepared(wiki, *NUMBERS)
+        wiki.instead = answer
+        read(source, *NUMBERS[:10], *NUMBERS[11:])
+
+    @pytest.mark.parametrize("answer", LATE)
+    def test_a_wiki_that_is_silent_ends_the_run(self, wiki, answer) -> None:
+        source = prepared(wiki, *NUMBERS)
+        wiki.instead = lambda words: answer
+        assert all(isinstance(each, SourceTimeout) for each in fails(source, *NUMBERS))
+        assert wiki.asked == [batch(*NUMBERS[:25]), "page 12345 bare"]
+
+    def test_three_late_answers_end_the_run(self, wiki) -> None:
+        """Each one holds the run for minutes, and the next run goes on."""
+        source = prepared(wiki, *NUMBERS)
+        wiki.instead = texts(TimeoutError("late"), 20010, 20030)
+        read(source, *NUMBERS[:10])
+        fails(source, 20010)
+        read(source, *NUMBERS[11:25])
+        assert all(
+            isinstance(each, SourceTimeout) for each in fails(source, *NUMBERS[25:])
+        )
+        assert wiki.asked[-1] == batch(*NUMBERS[25:50])
+        assert wiki.count("page 12345 bare") == limits.LATE - 1
+        source.prepare([path(number) for number in NUMBERS[25:]])
+        read(source, *NUMBERS[25:30], *NUMBERS[31:])
 
 
 class TestASearchThatGetsNoText:

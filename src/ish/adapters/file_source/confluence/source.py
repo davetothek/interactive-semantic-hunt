@@ -7,7 +7,7 @@ version moved.
 
 A run names the pages that it reads next, so one request gets 25 of them. A
 page that such a request does not give is read alone. So one page never
-stops the others.
+stops the others, not even one whose text always comes too late.
 
 A read can name a page by its path alone, such as one of a client of a
 server over HTTP. The token can read more than the tree, so such a read
@@ -30,6 +30,7 @@ from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree, tree_of
 from ish.adapters.file_source.confluence._api import (
+    Busy,
     Credentials,
     Opener,
     Reply,
@@ -37,7 +38,7 @@ from ish.adapters.file_source.confluence._api import (
     Wiki,
 )
 from ish.adapters.file_source.confluence._kept import KeptFile
-from ish.adapters.file_source.confluence._listing import Lister
+from ish.adapters.file_source.confluence._listing import Lister, top_of
 from ish.adapters.file_source.confluence._pages import is_in, parents_of, version_of
 from ish.adapters.file_source.confluence._paths import PathError, number_in, path_of
 from ish.adapters.file_source.confluence._storage import markdown, without_text
@@ -58,6 +59,10 @@ def _edition(stamp: FileStamp | None) -> Edition | None:
     """Return the page and the version that *stamp* names, or None for none."""
     found = _VERSION.fullmatch(stamp.version) if stamp is not None else None
     return (found[1], int(found[2])) if found else None
+
+
+class Late(FileSourceError, TimeoutError):
+    """The text of some pages came too late, and the wiki answers other requests."""
 
 
 class ConfluenceSource:
@@ -107,6 +112,8 @@ class ConfluenceSource:
         self._bad: set[str] = set()
         # True once the wiki gave a text in this run.
         self._gives = False
+        # How many answers of this run came too late.
+        self._late = 0
         # Guard the kept texts and the pages of a run. No request runs under it.
         self._lock = Lock()
 
@@ -168,7 +175,7 @@ class ConfluenceSource:
             self._places = {edition: place for place, edition in enumerate(queue)}
             self._alone.clear()
             self._bad.clear()
-            self._gives = False
+            self._gives, self._late = False, 0
 
     def prefetch(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
@@ -338,7 +345,7 @@ class ConfluenceSource:
         that *batch* does not name.
         """
         numbers = ", ".join(number for number, _ in batch)
-        answer = self._get(
+        answer = self._get_text(
             "content/search",
             cql=f"id in ({numbers})",
             expand="version,body.storage",
@@ -410,23 +417,58 @@ class ConfluenceSource:
         """
         place = f"content/{number}"
         try:
-            page = self._get(place, expand=f"{expand},body.storage", **query)
+            page = self._get_text(place, expand=f"{expand},body.storage", **query)
             return page, page.inner("body").inner("storage").text("value")
         except TooLarge:
             return self._get(place, expand=expand, **query), None
 
     def _get(self, place: str, **query: str | int) -> Reply:
-        """Ask the wiki, or fail at once in a silence.
+        """Ask the wiki, or fail at once in a silence."""
+        with self._silence.guard():
+            return self._send(place, **query)
+
+    def _send(self, place: str, **query: str | int) -> Reply:
+        """Ask the wiki, also in a silence.
 
         A token that the wiki refuses serves no other request either, so begin
         a silence. Its reason leaves out the command that saves a token.
         """
+        try:
+            return self._wiki.get(place, **query)
+        except Unsigned as exc:
+            self._silence.begin(exc.reason.rstrip("."))
+            raise
+
+    def _get_text(self, place: str, **query: str | int) -> Reply:
+        """Ask for the text of some pages. Raise ``Late`` for a page that is slow.
+
+        A run goes on past such a page when the wiki still answers a small
+        question. A person who searches does not wait for that, so there each
+        late answer begins a silence.
+        """
         with self._silence.guard():
             try:
-                return self._wiki.get(place, **query)
-            except Unsigned as exc:
-                self._silence.begin(exc.reason.rstrip("."))
+                return self._send(place, **query)
+            except Busy:
                 raise
+            except SourceTimeout as exc:
+                if self._listed is None or not self._answers():
+                    raise
+                raise Late(str(exc)) from None
+
+    def _answers(self) -> bool:
+        """Return True when the wiki answers a small question after a late answer."""
+        with self._lock:
+            self._late += 1
+            if self._late >= limits.LATE:
+                return False
+        try:
+            top_of(self._send, self._tree)
+        except SourceTimeout:
+            return False
+        except FileSourceError as exc:
+            log.debug("The wiki answers, with an error: %s", exc)
+        return True
 
     def _text(self, edition: Edition, page: Reply, storage: str | None) -> bytes:
         """Return *page* as Markdown, and keep it for the next read of *edition*."""

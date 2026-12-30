@@ -400,6 +400,13 @@ def _round(get: Get, tree: Tree, clock: Callable[[], float], end: float) -> _Rou
         start += len(pages)
 
 
+def top_of(get: Get, tree: Tree) -> Reply:
+    """Return the top of *tree*, with no text. It is the smallest question of all."""
+    if tree.root:
+        return get(f"content/{tree.root}", expand="version")
+    return get(f"space/{quote(tree.space, safe='')}/content/page", limit=1)
+
+
 def _ask_for_the_top(get: Get, tree: Tree) -> None:
     """Ask for the top of *tree* by itself, because the search did not find it.
 
@@ -410,13 +417,10 @@ def _ask_for_the_top(get: Get, tree: Tree) -> None:
     """
     if tree.root:
         top, missing = f"page {tree.root}", f"page {tree.root}, which is there"
-        place, query = f"content/{tree.root}", {"expand": "version"}
     else:
         top, missing = f"space {tree.space}", f"the pages of the space {tree.space}"
-        place = f"space/{quote(tree.space, safe='')}/content/page"
-        query = {"limit": 1}
     try:
-        reply = get(place, **query)
+        reply = top_of(get, tree)
     except Answered as exc:
         if exc.status not in (403, 404):
             raise
