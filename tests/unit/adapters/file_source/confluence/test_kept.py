@@ -587,16 +587,21 @@ class TestTheFile:
         assert world.after(QUIET_SECONDS)[FLASH] == 2
         assert world.file.read_bytes() == before
 
+    @pytest.mark.parametrize("edited", [True, False])
     def test_a_disk_that_is_full_leaves_the_file_of_before(
-        self, world: World, monkeypatch
+        self, world: World, monkeypatch, edited: bool
     ) -> None:
         def full(*given: object) -> None:
             raise OSError("No space left on device")
 
+        world.after(QUIET_SECONDS)
         before = world.file.read_bytes()
-        world.wiki.edit(12347)
+        if edited:
+            world.wiki.edit(12347)
         monkeypatch.setattr(os, "replace", full)
-        assert world.after(QUIET_SECONDS)[FLASH] == 2
+        # With no edit, only the time of the file changes.
+        monkeypatch.setattr(os, "utime", full)
+        assert world.after(QUIET_SECONDS)[FLASH] == 1 + edited
         assert world.file.read_bytes() == before
 
 
