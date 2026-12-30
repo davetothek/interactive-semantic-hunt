@@ -377,7 +377,17 @@ class TestTheFile:
             assert set(world.after(1)) == HANDBOOK
             assert world.wiki.asked == ["search 0"]
 
-    def test_a_directory_of_another_user_is_not_read(
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="Windows has no user ID")
+    def test_a_file_of_another_user_is_not_read(
+        self, world: World, monkeypatch
+    ) -> None:
+        """It could name pages outside the tree, which the token can read."""
+        other = os.getuid() + 1
+        monkeypatch.setattr(os, "getuid", lambda: other)
+        assert set(world.after(1)) == HANDBOOK
+        assert world.wiki.asked == ["search 0"]
+
+    def test_a_directory_of_another_user_gets_no_file(
         self, world: World, monkeypatch
     ) -> None:
         """Any user can make a directory below the temporary one first."""
@@ -386,9 +396,9 @@ class TestTheFile:
             raise PermissionError("Operation not permitted")
 
         before = world.file.read_bytes()
+        world.wiki.edit(12347)
         monkeypatch.setattr(Path, "chmod", refuse)
-        assert set(world.after(1)) == HANDBOOK
-        assert world.wiki.asked == ["search 0"]
+        assert world.after(QUIET_SECONDS)[FLASH] == 2
         assert world.file.read_bytes() == before
 
     def test_a_disk_that_is_full_leaves_the_file_of_before(

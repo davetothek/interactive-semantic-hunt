@@ -61,16 +61,22 @@ class KeptFile:
         self._path = directory / f"{name}.json"
 
     def load(self) -> Kept | None:
-        """Return the kept list, or None for a file that is not there or not valid."""
+        """Return the kept list, or None for a file that is not there or not valid.
+
+        A list names the pages that ish reads with the token. So a file of
+        another user is not valid. Any user can make the directory first when it
+        is below the temporary one.
+        """
         try:
-            self._close_to_others()
             with self._path.open("rb") as handle:
-                asked = os.fstat(handle.fileno()).st_mtime
+                status = os.fstat(handle.fileno())
+                if hasattr(os, "getuid") and status.st_uid != os.getuid():
+                    return None
                 data = handle.read()
         except OSError:
             return None
         try:
-            return self._read(data, asked)
+            return self._read(data, status.st_mtime)
         except (_http.NotJson, FileSourceError, PathError) as exc:
             log.info("The kept list of %s is not valid: %s", self._tree.address, exc)
             return None
@@ -132,7 +138,9 @@ class KeptFile:
             held["total"] = kept.total
         folder = self._path.parent
         folder.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
-        self._close_to_others()
+        # Only its owner can change the mode, so this fails for the directory of
+        # another user.
+        folder.chmod(DIRECTORY_MODE)
         # The file gets the mode 0600.
         handle, part = tempfile.mkstemp(dir=folder, suffix=".part")
         try:
@@ -144,11 +152,3 @@ class KeptFile:
             with contextlib.suppress(OSError):
                 os.unlink(part)
             raise
-
-    def _close_to_others(self) -> None:
-        """Let the user alone enter the directory.
-
-        Only its owner can change the mode. So a directory that another user
-        made fails here, and ish reads no list that this user did not write.
-        """
-        self._path.parent.chmod(DIRECTORY_MODE)
