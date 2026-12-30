@@ -22,20 +22,16 @@ password or a token.
 """
 
 import base64
-import http.client
-import os
-import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
-from ish import programs
-from ish.adapters import _http
-from ish.adapters._http import REDIRECTS, open_without_redirects
-from ish.adapters.file_source._silence import SourceTimeout
+from ish.adapters._http import REDIRECTS
+from ish.adapters.file_source._connections import CONNECTIONS
+from ish.adapters.file_source._credentials import git_credentials
+from ish.adapters.file_source._requests import Answered, failures
 from ish.adapters.file_source.git import _limits as limits
-from ish.adapters.file_source.git._connections import BODY_SECONDS, Connections
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import shown_url, words_of
 
@@ -52,70 +48,6 @@ _PORTS = {"http": 80, "https": 443}
 # The most redirects one download follows. A longer chain is most likely
 # a loop.
 MOST_REDIRECTS = 5
-
-
-def _open(request: urllib.request.Request, timeout: float, limit: int) -> bytes:
-    with open_without_redirects(request, timeout) as answer:
-        return _http.read_within(answer, limit, BODY_SECONDS)
-
-
-# The connections that every repository of this process shares, by origin.
-CONNECTIONS = Connections(_open)
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=CONNECTIONS.forget)
-
-
-def git_credentials(url: str) -> tuple[str, str] | None:
-    """Return the user name and the password git keeps for *url*, or None.
-
-    A user name in *url* chooses the login, as it does for git.
-
-    git reads the config of the repository it runs in, and that config
-    can name a helper or a program that asks for a password. So git runs
-    outside every tree, and only the config of the user and of the system
-    apply.
-    """
-    parts = urlsplit(url)
-    signed, _at, host = parts.netloc.rpartition("@")
-    user = unquote(signed.partition(":")[0])
-    if "\n" in user or "\0" in user:
-        # Each line of the question is one field, and git refuses such a
-        # name in a URL.
-        return None
-    asked = f"protocol={parts.scheme}\nhost={host}\npath={parts.path.lstrip('/')}\n" + (
-        f"username={user}\n\n" if user else "\n"
-    )
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
-    try:
-        done = programs.run(
-            ["git", "credential", "fill"],
-            input=asked.encode(),
-            capture_output=True,
-            timeout=60,
-            env=environment,
-            cwd=programs.outside_every_tree(),
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if done.returncode != 0:
-        return None
-    fields = dict(
-        line.partition("=")[::2]
-        for line in done.stdout.decode("utf-8", "replace").splitlines()
-    )
-    return fields.get("username", ""), fields.get("password", "")
-
-
-class Answered(FileSourceError):
-    """A server answered a request with a status that is no success.
-
-    ``status`` is the code of the answer.
-    """
-
-    def __init__(self, message: str, status: int) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 class HttpGit:
@@ -233,45 +165,10 @@ class HttpGit:
         sent = {"User-Agent": AGENT, **headers}
         if signed and self._authorization is not None:
             sent["Authorization"] = self._authorization
-        try:
+        with failures(lambda: self._named(url), limit):
             address = _without_user(url)
             request = urllib.request.Request(address, data=body, headers=sent)
             return self._opener(request, REQUEST_SECONDS, limit)
-        except urllib.error.HTTPError:
-            raise
-        except _http.TooLarge:
-            raise limits.TooLarge(
-                f"{self._named(url)} sent an answer of more than "
-                f"{limits.megabytes(limit)}, the most that ish reads of it"
-            ) from None
-        except OSError as exc:
-            # RemoteDisconnected is an OSError and an HTTPException. It is
-            # a lost connection, so it comes here first. urllib puts the
-            # error of a connect in a URLError.
-            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-            slow = isinstance(cause, TimeoutError)
-            made = SourceTimeout if slow else FileSourceError
-            raise made(
-                f"Cannot reach {self._named(url)}: {words_of(str(exc))}"
-            ) from None
-        except http.client.InvalidURL:
-            # The client refuses the address before it sends a byte, such
-            # as a port that is not a number. The server said nothing.
-            raise FileSourceError(
-                f"{self._named(url)} is not a valid address"
-            ) from None
-        except http.client.HTTPException as exc:
-            # An answer that breaks off raises IncompleteRead, which is no
-            # OSError. Name the type alone, as its text can quote the body.
-            raise FileSourceError(
-                f"{self._named(url)} sent a broken answer: {type(exc).__name__}"
-            ) from None
-        except ValueError:
-            # The text of the error can quote a header, and a header can
-            # hold a token, so name only the address.
-            raise FileSourceError(
-                f"Cannot reach {self._named(url)}: the request is not valid"
-            ) from None
 
     def _named(self, url: str) -> str:
         """Return the repository for its own address, and the origin for another."""

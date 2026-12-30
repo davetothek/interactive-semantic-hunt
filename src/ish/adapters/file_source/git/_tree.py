@@ -6,6 +6,7 @@ from collections.abc import Iterator, Mapping
 from functools import lru_cache
 
 from ish.adapters.file_source._names import is_name
+from ish.adapters.file_source._requests import TooLarge, megabytes
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import TREE, GitObject
 from ish.application.ports.file_source import FileSourceError
@@ -40,18 +41,18 @@ def read_tree(url: str, objects: Mapping[str, GitObject], top: str) -> dict[str,
             count += 1
             size += sys.getsizeof(path)
             if count > limits.TREE_ENTRIES:
-                raise limits.TooLarge(
+                raise TooLarge(
                     f"{url} sent a tree of more than {limits.TREE_ENTRIES} entries, "
                     f"the most that ish lists"
                 )
             if size > limits.PATH_BYTES:
-                raise limits.TooLarge(
+                raise TooLarge(
                     f"{url} sent a tree whose paths take more than "
-                    f"{limits.megabytes(limits.PATH_BYTES)}, the most that ish lists"
+                    f"{megabytes(limits.PATH_BYTES)}, the most that ish lists"
                 )
             if kind == _FOLDER:
                 if len(open_folders) > limits.TREE_DEPTH:
-                    raise limits.TooLarge(
+                    raise TooLarge(
                         f"{url} sent a tree of more than {limits.TREE_DEPTH} folders "
                         f"one inside another, the most that ish lists"
                     )

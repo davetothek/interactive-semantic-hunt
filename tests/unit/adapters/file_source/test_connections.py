@@ -1,4 +1,4 @@
-"""Test the connections that the git source keeps open across requests."""
+"""Test the connections that the file sources keep open across requests."""
 
 import http.client
 import io
@@ -10,15 +10,23 @@ import warnings
 from collections.abc import Callable
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ish.adapters import _http
-from ish.adapters.file_source.git import _connections as pool
+from ish.adapters.file_source import _connections as pool
+from ish.adapters.file_source._connections import Connections
 from ish.adapters.file_source.git import _transport as transport
-from ish.adapters.file_source.git._connections import Connections
-from tests.unit.adapters.slow_server import BODIES, HEADS, LIMIT, LONG, slow_server
+from tests.unit.adapters.slow_server import (
+    BODIES,
+    HEADS,
+    LIMIT,
+    LONG,
+    send_slowly,
+    slow_server,
+)
 
 URL = "https://git.example.invalid/hw/specs.git/info/refs"
 
@@ -491,6 +499,14 @@ class TestUrllibStillServes:
         monkeypatch.setenv("http_proxy", "http://proxy.example.invalid:3128")
         assert not pool._proxied("http", "git.example.invalid")
 
+    def test_the_opener_reads_a_url(self, tmp_path: Path) -> None:
+        page = tmp_path / "page"
+        page.write_bytes(b"content")
+        request = urllib.request.Request(page.as_uri())
+        assert pool._open(request, 5, 7) == b"content"
+        with pytest.raises(_http.TooLarge):
+            pool._open(request, 5, 6)
+
 
 class TestTheConnectionsConnectThroughTheKeptAddresses:
     def test_https_checks_the_certificate_of_the_host(self) -> None:
@@ -505,11 +521,6 @@ class TestTheConnectionsConnectThroughTheKeptAddresses:
         made_ = pool._connect("http", "127.0.0.1", 8080, 5)
         assert not isinstance(made_, http.client.HTTPSConnection)
         assert made_._create_connection == _http.ADDRESSES.connect
-
-    def test_the_transport_sends_through_the_pool(self) -> None:
-        assert isinstance(transport.CONNECTIONS, Connections)
-        made_ = transport.HttpGit("https://git.example.invalid/r")
-        assert made_._opener is transport.CONNECTIONS
 
 
 Answer = Callable[[BaseHTTPRequestHandler], None]
@@ -571,6 +582,16 @@ def short(body: bytes, declared: int) -> Answer:
     return answer
 
 
+def slow(at_once: bytes, slowly: bytes) -> Answer:
+    """Answer with raw bytes, the last of them a byte at a time."""
+
+    def answer(handler: BaseHTTPRequestHandler) -> None:
+        send_slowly(handler.connection, at_once, slowly)
+        handler.close_connection = True
+
+    return answer
+
+
 class LocalServer:
     """An HTTP/1.1 server on this machine that counts the connections it accepts."""
 
@@ -603,13 +624,19 @@ class LocalServer:
         self.http.daemon_threads = True
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.connections = Connections(
-            transport._open, schedule=lambda seconds, action: None
+            pool._open, schedule=lambda seconds, action: None
         )
 
-    def ask(self, path: str, limit: int = 1 << 20, body: bytes | None = None):
+    def ask(
+        self,
+        path: str,
+        limit: int = 1 << 20,
+        body: bytes | None = None,
+        body_seconds: float | None = None,
+    ):
         port = self.http.server_address[1]
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", body)
-        return self.connections(request, 5, limit)
+        return self.connections(request, 5, limit, body_seconds=body_seconds)
 
     def close(self) -> None:
         for kept in self.connections._idle.values():
@@ -683,7 +710,7 @@ class TestARealServer:
         port = server.http.server_address[1]
         request = urllib.request.Request(f"http://127.0.0.1:{port}/s")
         with pytest.raises(ConnectionError):
-            transport._open(request, 5, 100)
+            pool._open(request, 5, 100)
 
     def test_a_connection_the_server_closed_is_sent_again(self, local) -> None:
         server = local({"/one": sized(b"one", then_close=True), "/two": sized(b"two")})
@@ -699,7 +726,7 @@ class TestASlowPartOfAnAnswer:
     @staticmethod
     def ask(url: str, timeout: float) -> None:
         """Ask *url*, and check that no connection stays after the error."""
-        connections = Connections(transport._open)
+        connections = Connections(pool._open)
         with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
             connections(urllib.request.Request(url), timeout, 1000)
         assert connections._idle == {}
@@ -714,6 +741,29 @@ class TestASlowPartOfAnAnswer:
         monkeypatch.setattr(pool, "BODY_SECONDS", LIMIT)
         with slow_server(*BODIES[part]) as url:
             self.ask(url, LONG)
+
+    @pytest.mark.parametrize("part", BODIES)
+    @pytest.mark.parametrize("proxied", [False, True], ids=["new", "urllib"])
+    def test_a_request_can_set_the_limit_of_its_body(
+        self, part: str, proxied: bool
+    ) -> None:
+        connections = Connections(pool._open, proxied=lambda scheme, netloc: proxied)
+        with slow_server(*BODIES[part]) as url:
+            with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
+                connections(urllib.request.Request(url), LONG, 1000, body_seconds=LIMIT)
+        assert connections._idle == {}
+
+    @pytest.mark.parametrize("part", BODIES)
+    def test_a_request_on_a_kept_connection_can_set_the_limit_of_its_body(
+        self, local, part: str
+    ) -> None:
+        server = local({"/fast": sized(b"fast"), "/slow": slow(*BODIES[part])})
+        assert server.ask("/fast") == b"fast"
+        with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
+            server.ask("/slow", body_seconds=LIMIT)
+        assert server.served == ["/fast", "/slow"]
+        assert len(server.accepted) == 1
+        assert not any(server.connections._idle.values())
 
     def test_each_request_of_a_kept_connection_has_a_new_deadline(
         self, local, monkeypatch

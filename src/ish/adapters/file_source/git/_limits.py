@@ -8,8 +8,6 @@ limit shortens a listing, because the index drops a file that a listing
 leaves out.
 """
 
-from ish.application.ports.file_source import FileSourceError
-
 # The largest object of a pack, and the largest object of Git LFS. It
 # keeps one file from filling the memory.
 OBJECT_BYTES = 512 * 1024 * 1024
@@ -41,12 +39,3 @@ TREE_ENTRIES = 2_000_000
 PATH_BYTES = 256 * 1024 * 1024
 # The most folders one inside another. git stops at the same depth.
 TREE_DEPTH = 2048
-
-
-class TooLarge(FileSourceError):
-    """A server sent more than a limit of this module allows."""
-
-
-def megabytes(size: int) -> str:
-    """Return *size* in MB, for a message that names a limit."""
-    return f"{size / 2**20:g} MB"

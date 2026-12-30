@@ -1,4 +1,4 @@
-"""Keep the connections to a git server open across requests.
+"""Keep the connections to a server open across requests.
 
 urllib opens a new connection for each request, and each request over
 https makes a new TLS handshake. On one server, 21 s of 45 s of fetches
@@ -12,6 +12,7 @@ through urllib too.
 """
 
 import http.client
+import os
 import threading
 import time
 import urllib.error
@@ -22,10 +23,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ish.adapters import _http
+from ish.adapters._http import open_without_redirects
 
 # Open a request with a timeout, and return its answer of at most a number
-# of bytes. Raise ``_http.TooLarge`` for a longer one.
-Fallback = Callable[[urllib.request.Request, float, int], bytes]
+# of bytes. Raise ``_http.TooLarge`` for a longer one. A request with its own
+# time for the body gives it as ``body_seconds``.
+Fallback = Callable[..., bytes]
 # Make a connection that is not open yet, from a scheme, a host, a port,
 # and a timeout.
 Connect = Callable[[str, str, int, float], http.client.HTTPConnection]
@@ -120,26 +123,32 @@ class Connections:
         self._lock = threading.Lock()
 
     def __call__(
-        self, request: urllib.request.Request, timeout: float, limit: int
+        self,
+        request: urllib.request.Request,
+        timeout: float,
+        limit: int,
+        *,
+        body_seconds: float | None = None,
     ) -> bytes:
         """Return the body of the answer to *request*, of at most *limit* bytes.
 
         Raise ``_http.TooLarge`` for a longer body. Raise
         ``urllib.error.HTTPError`` for a status that is not 2xx, with its
-        headers and a body to read. Follow no redirect.
+        headers and a body to read. Follow no redirect. The body has
+        ``body_seconds`` to arrive, or ``BODY_SECONDS`` with no value.
         """
         parts = urlsplit(request.full_url)
         try:
             port = parts.port
         except ValueError:
-            return self._fallback(request, timeout, limit)
+            return self._through_urllib(request, timeout, limit, body_seconds)
         if (
             parts.scheme not in _PORTS
             or not parts.hostname
             or parts.username is not None
             or self._proxied(parts.scheme, parts.netloc)
         ):
-            return self._fallback(request, timeout, limit)
+            return self._through_urllib(request, timeout, limit, body_seconds)
         origin = (parts.scheme, parts.hostname, port or _PORTS[parts.scheme])
         kept = self._take(origin)
         if kept is not None:
@@ -148,16 +157,28 @@ class Connections:
             except (ConnectionResetError, BrokenPipeError):
                 # The server closed the kept connection while it was idle.
                 # RemoteDisconnected is a ConnectionResetError. Each request
-                # of the git source is a fetch: a GET of the refs or of an
-                # object of Git LFS, or a POST of upload-pack or of a batch
-                # of Git LFS. None changes the server, so send it again on a
-                # new connection, once.
+                # of a file source only reads, such as a GET, or a POST of
+                # upload-pack or of a batch of Git LFS. None changes the
+                # server, so send it again on a new connection, once.
                 pass
             else:
-                return self._answer(origin, kept, response, request, limit)
+                return self._answer(
+                    origin, kept, response, request, limit, body_seconds
+                )
         connection = self._connect(*origin, timeout)
         response = _ask(connection, request, timeout)
-        return self._answer(origin, connection, response, request, limit)
+        return self._answer(origin, connection, response, request, limit, body_seconds)
+
+    def _through_urllib(
+        self,
+        request: urllib.request.Request,
+        timeout: float,
+        limit: int,
+        body_seconds: float | None,
+    ) -> bytes:
+        """Send *request* through the fallback, with the time of its body."""
+        own = {} if body_seconds is None else {"body_seconds": body_seconds}
+        return self._fallback(request, timeout, limit, **own)
 
     def forget(self) -> None:
         """Drop every idle connection and the lock, in the child of a fork.
@@ -180,12 +201,14 @@ class Connections:
         response: http.client.HTTPResponse,
         request: urllib.request.Request,
         limit: int,
+        body_seconds: float | None,
     ) -> bytes:
         """Read the body of *response*, and keep *connection* when it is free again."""
         ok = 200 <= response.status < 300
         try:
             if ok:
-                data = _http.read_within(response, limit, BODY_SECONDS)
+                seconds = BODY_SECONDS if body_seconds is None else body_seconds
+                data = _http.read_within(response, limit, seconds)
             else:
                 data = _http.read_error(response, ERROR_SECONDS)
         except BaseException:
@@ -284,3 +307,21 @@ def _ask(
     except BaseException:
         connection.close()
         raise
+
+
+def _open(
+    request: urllib.request.Request,
+    timeout: float,
+    limit: int,
+    *,
+    body_seconds: float | None = None,
+) -> bytes:
+    with open_without_redirects(request, timeout) as answer:
+        seconds = BODY_SECONDS if body_seconds is None else body_seconds
+        return _http.read_within(answer, limit, seconds)
+
+
+# The connections that every source of this process shares, by origin.
+CONNECTIONS = Connections(_open)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=CONNECTIONS.forget)

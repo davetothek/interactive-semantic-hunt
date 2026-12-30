@@ -22,6 +22,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import Event, Lock
 
+from ish.adapters.file_source._requests import Answered, TooLarge
 from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.adapters.file_source.git import _lfs as lfs
 from ish.adapters.file_source.git import _limits as limits
@@ -33,7 +34,7 @@ from ish.adapters.file_source.git._pack import (
     GitObject,
     read_pack,
 )
-from ish.adapters.file_source.git._transport import Answered, HttpGit
+from ish.adapters.file_source.git._transport import HttpGit
 from ish.adapters.file_source.git._tree import read_tree
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import shown_url, words_of
@@ -341,7 +342,7 @@ class GitSource:
                 self._pending.update(waits)
             try:
                 self._fetch_ids(waits)
-            except limits.TooLarge as exc:
+            except TooLarge as exc:
                 log.debug("Cannot prefetch a file of %s: %s", self._shown, exc)
             return [oid for oid in missing if oid not in waits]
         finally:
@@ -503,7 +504,7 @@ class GitSource:
             ids = list(waits)
             try:
                 return self._fetch([f"want {oid}" for oid in ids])
-            except limits.TooLarge as exc:
+            except TooLarge as exc:
                 with self._lock:
                     if len(ids) == 1:
                         self._large.update(ids)

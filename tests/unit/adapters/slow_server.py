@@ -29,6 +29,21 @@ BODIES = {
 }
 
 
+def send_slowly(connection: socket.socket, at_once: bytes, slowly: bytes) -> None:
+    """Send *at_once*, then *slowly* a byte at a time, until the client leaves."""
+    end = time.monotonic() + SECONDS
+    try:
+        connection.sendall(at_once)
+        for each in slowly:
+            if time.monotonic() > end:
+                break
+            connection.sendall(bytes([each]))
+            time.sleep(STEP)
+    except OSError:
+        # The client left.
+        return
+
+
 @contextmanager
 def slow_server(at_once: bytes, slowly: bytes) -> Iterator[str]:
     """Answer one request, and give the URL to ask."""
@@ -38,17 +53,7 @@ def slow_server(at_once: bytes, slowly: bytes) -> Iterator[str]:
         connection, _peer = listener.accept()
         with connection:
             connection.recv(65536)
-            end = time.monotonic() + SECONDS
-            try:
-                connection.sendall(at_once)
-                for each in slowly:
-                    if time.monotonic() > end:
-                        break
-                    connection.sendall(bytes([each]))
-                    time.sleep(STEP)
-            except OSError:
-                # The client left.
-                return
+            send_slowly(connection, at_once, slowly)
 
     thread = threading.Thread(target=answer, daemon=True)
     thread.start()

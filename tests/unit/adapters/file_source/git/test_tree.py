@@ -6,6 +6,7 @@ import tracemalloc
 
 import pytest
 
+from ish.adapters.file_source._requests import TooLarge
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import BLOB, TREE, GitObject, object_id
 from ish.adapters.file_source.git._tree import read_tree
@@ -158,7 +159,7 @@ class TestATreePastALimit:
     def test_a_tree_past_the_depth_fails(self) -> None:
         trees = Trees()
         top = trees.nested(limits.TREE_DEPTH + 1)
-        with pytest.raises(limits.TooLarge) as caught:
+        with pytest.raises(TooLarge) as caught:
             read_tree(URL, trees.objects, top)
         assert str(caught.value) == (
             f"{URL} sent a tree of more than 2048 folders one inside another, the "
@@ -171,7 +172,7 @@ class TestATreePastALimit:
         tree = trees.add((FILE, "a.md", BLOB_ID))
         for _ in range(60):
             tree = trees.add((FOLDER, "x", tree), (FOLDER, "y", tree))
-        with pytest.raises(limits.TooLarge, match="a tree of more than 1000 entries"):
+        with pytest.raises(TooLarge, match="a tree of more than 1000 entries"):
             read_tree(URL, trees.objects, tree)
 
     def test_a_tree_at_the_limit_of_entries_is_listed(self, monkeypatch) -> None:
@@ -180,7 +181,7 @@ class TestATreePastALimit:
         monkeypatch.setattr(limits, "TREE_ENTRIES", 10)
         assert len(read_tree(URL, trees.objects, top)) == 10
         monkeypatch.setattr(limits, "TREE_ENTRIES", 9)
-        with pytest.raises(limits.TooLarge):
+        with pytest.raises(TooLarge):
             read_tree(URL, trees.objects, top)
 
     def test_long_paths_stop_at_the_limit(self, monkeypatch) -> None:
@@ -188,7 +189,7 @@ class TestATreePastALimit:
         trees = Trees()
         name = "a" * 2**19
         top = trees.add((FILE, name, BLOB_ID), (FILE, f"b{name}", BLOB_ID))
-        with pytest.raises(limits.TooLarge, match="whose paths take more than 1 MB"):
+        with pytest.raises(TooLarge, match="whose paths take more than 1 MB"):
             read_tree(URL, trees.objects, top)
 
     def test_a_path_counts_as_the_bytes_it_takes(self, monkeypatch) -> None:
@@ -198,7 +199,7 @@ class TestATreePastALimit:
         plain = trees.add((FILE, "a" * 2**19, BLOB_ID))
         assert len(read_tree(URL, trees.objects, plain)) == 1
         wide = trees.add((FILE, "\U0001f600" + "a" * 2**19, BLOB_ID))
-        with pytest.raises(limits.TooLarge, match="whose paths take more than 1 MB"):
+        with pytest.raises(TooLarge, match="whose paths take more than 1 MB"):
             read_tree(URL, trees.objects, wide)
 
     def test_a_small_answer_makes_no_listing_of_a_gigabyte(self) -> None:

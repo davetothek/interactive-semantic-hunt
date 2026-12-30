@@ -1,22 +1,22 @@
-"""Test one request of the git protocol over HTTP, and the credential git keeps."""
+"""Test one request of the git protocol over HTTP."""
 
 import base64
 import http.client
 import io
-import subprocess
 import traceback
 import urllib.error
 import urllib.request
 from email.message import Message
-from pathlib import Path
 
 import pytest
 
 from ish.adapters import _http
+from ish.adapters.file_source._connections import Connections
+from ish.adapters.file_source._requests import TooLarge
 from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.git import _transport as transport
-from ish.adapters.file_source.git._limits import PACK_BYTES, TooLarge
-from ish.adapters.file_source.git._transport import Answered, HttpGit, git_credentials
+from ish.adapters.file_source.git._limits import PACK_BYTES
+from ish.adapters.file_source.git._transport import Answered, HttpGit
 from ish.application.ports.file_source import FileSourceError
 
 URL = "https://git.example.invalid/hw/specs.git"
@@ -75,13 +75,10 @@ class TestRequests:
         )
         assert sent.get_header("Accept") == "application/x-git-upload-pack-result"
 
-    def test_the_opener_reads_a_url(self, tmp_path: Path) -> None:
-        page = tmp_path / "page"
-        page.write_bytes(b"content")
-        request = urllib.request.Request(page.as_uri())
-        assert transport._open(request, 5, 7) == b"content"
-        with pytest.raises(_http.TooLarge):
-            transport._open(request, 5, 6)
+    def test_the_transport_sends_through_the_pool(self) -> None:
+        assert isinstance(transport.CONNECTIONS, Connections)
+        made_ = transport.HttpGit("https://git.example.invalid/r")
+        assert made_._opener is transport.CONNECTIONS
 
 
 class TestAnAnswerPastItsLimit:
@@ -750,113 +747,3 @@ class TestARedirectKeepsTheCredential:
                 server.shutdown()
                 server.server_close()
         assert reached == [("/lfs/o", "Bearer t"), ("/bucket/o", None)]
-
-
-class TestGitCredentials:
-    """Verify ish asks git for the credential it keeps, and never prompts."""
-
-    @pytest.fixture(autouse=True)
-    def no_user_config(self, monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "none"))
-        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-        for name in ("GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_COUNT"):
-            monkeypatch.delenv(name, raising=False)
-
-    def test_a_helper_gives_the_credential(self, monkeypatch) -> None:
-        helper = "!f() { cat >/dev/null; echo username=user; echo password=s=cret; }; f"
-        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-        monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
-        monkeypatch.setenv("GIT_CONFIG_VALUE_0", helper)
-        assert git_credentials(URL) == ("user", "s=cret")
-
-    @pytest.mark.parametrize(
-        ("user", "password"), [("me", "first"), ("me%40corp.invalid", "second")]
-    )
-    def test_the_user_name_of_the_url_chooses_the_login(
-        self, monkeypatch, tmp_path: Path, user: str, password: str
-    ) -> None:
-        """git got the user name as a part of the host, and found no login."""
-        kept = tmp_path / "kept"
-        kept.write_text(
-            "https://me:first@git.example.invalid\n"
-            "https://me%40corp.invalid:second@git.example.invalid\n"
-        )
-        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-        monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
-        monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"store --file={kept}")
-        found = git_credentials(URL.replace("https://", f"https://{user}@"))
-        assert found is not None
-        assert found[1] == password
-
-    @pytest.mark.parametrize("end", ["%0A", "%00"])
-    def test_a_user_name_adds_no_field_to_the_question(self, monkeypatch, end) -> None:
-        def runs(*args, **kwargs):
-            raise AssertionError("git got the question")
-
-        monkeypatch.setattr(transport.programs, "run", runs)
-        url = URL.replace("https://", f"https://me{end}host=other.invalid@")
-        assert git_credentials(url) is None
-
-    def test_no_helper_gives_none(self) -> None:
-        assert git_credentials(URL) is None
-
-    def test_no_git_gives_none(self, monkeypatch) -> None:
-        monkeypatch.setenv("PATH", "")
-        assert git_credentials(URL) is None
-
-    def test_a_helper_that_hangs_gives_none(self, monkeypatch) -> None:
-        def hangs(*args, **kwargs):
-            raise subprocess.TimeoutExpired("git", 60)
-
-        monkeypatch.setattr(transport.subprocess, "run", hangs)
-        assert git_credentials(URL) is None
-
-
-class TestTheRepositoryOfTheWorkingDirectory:
-    """git asked for a credential reads the config of the repository it runs in.
-
-    That config comes with the tree, and it can name a program as the
-    credential helper or as the program that asks for a password. Only
-    the helper of the user answers.
-    """
-
-    @pytest.fixture()
-    def marker(self, tmp_path: Path, monkeypatch) -> Path:
-        """Run in a repository whose config names a program that writes this file."""
-        marker = tmp_path / "program-ran"
-        program = tmp_path / "program"
-        program.write_text(f"#!/bin/sh\necho ran > '{marker}'\n")
-        program.chmod(0o755)
-        tree = tmp_path / "tree"
-        tree.mkdir()
-        for words in (
-            ["init", "-q"],
-            ["config", "credential.helper", f"!{program}"],
-            ["config", "core.askPass", str(program)],
-        ):
-            subprocess.run(["git", "-C", str(tree), *words], check=True)
-        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-        for name in ("GIT_ASKPASS", "SSH_ASKPASS"):
-            monkeypatch.delenv(name, raising=False)
-        monkeypatch.chdir(tree)
-        return marker
-
-    def test_no_program_of_the_tree_runs(self, marker: Path) -> None:
-        subprocess.run(
-            ["git", "credential", "fill"],
-            input=b"protocol=https\nhost=git.example.invalid\n\n",
-            capture_output=True,
-        )
-        assert marker.exists()
-        marker.unlink()
-
-        assert git_credentials(URL) is None
-        assert not marker.exists()
-
-    def test_the_helper_of_the_user_answers(self, marker: Path, tmp_path) -> None:
-        (tmp_path / "gitconfig").write_text(
-            '[credential]\n\thelper = "!echo username=user; echo password=secret; :"\n'
-        )
-        assert git_credentials(URL) == ("user", "secret")
-        assert not marker.exists()

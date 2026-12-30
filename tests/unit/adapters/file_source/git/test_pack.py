@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from ish.adapters.file_source._requests import TooLarge
 from ish.adapters.file_source.git import _limits as limits
 from ish.adapters.file_source.git._pack import (
     BLOB,
@@ -286,7 +287,7 @@ class TestAPackThatExpands:
     def test_an_object_past_the_limit_fails_before_it_is_made(self) -> None:
         size = limits.OBJECT_BYTES + 1
         pack = pack_of_entries([header(BLOB, size) + zlib.compress(b"x")])
-        with pytest.raises(limits.TooLarge) as caught:
+        with pytest.raises(TooLarge) as caught:
             read_pack(pack)
         assert str(caught.value) == (
             f"The git pack holds an object of {size} bytes, more than the 512 MB "
@@ -297,7 +298,7 @@ class TestAPackThatExpands:
         monkeypatch.setattr(limits, "PACK_BYTES", 2**20)
         half = bytes(2**19)
         assert len(read_pack(pack_of_objects([(BLOB, half), (BLOB, half)]))) == 1
-        with pytest.raises(limits.TooLarge, match="hold more than 1 MB, the most"):
+        with pytest.raises(TooLarge, match="hold more than 1 MB, the most"):
             read_pack(pack_of_objects([(BLOB, half), (BLOB, half), (BLOB, b"x")]))
 
     def test_a_chain_of_deltas_shares_the_limit(self, monkeypatch) -> None:
@@ -314,7 +315,7 @@ class TestAPackThatExpands:
                 break
         assert len(read_pack(pack_of_entries(entries))) == len(entries)
         monkeypatch.setattr(limits, "PACK_BYTES", 2**16)
-        with pytest.raises(limits.TooLarge, match="the most that ish reads in one"):
+        with pytest.raises(TooLarge, match="the most that ish reads in one"):
             read_pack(pack_of_entries(entries))
 
     def test_a_delta_that_makes_more_than_it_declares_stops_early(self) -> None:
@@ -337,7 +338,7 @@ class TestAPackThatExpands:
 
         oid = bytes.fromhex(blob_id(base))
         assert len(read_pack(deltas(60, 40))) == 3
-        with pytest.raises(limits.TooLarge) as caught:
+        with pytest.raises(TooLarge) as caught:
             read_pack(deltas(60, 41))
         assert str(caught.value) == (
             "The deltas of the git pack hold more than 100 instructions, the most "
@@ -347,7 +348,7 @@ class TestAPackThatExpands:
     def test_a_pack_of_too_many_objects_fails_before_it_is_read(self) -> None:
         count = limits.PACK_OBJECTS + 1
         pack = b"PACK" + (2).to_bytes(4, "big") + count.to_bytes(4, "big")
-        with pytest.raises(limits.TooLarge, match=f"holds {count} objects, more than"):
+        with pytest.raises(TooLarge, match=f"holds {count} objects, more than"):
             read_pack(pack)
 
     def test_a_size_that_never_ends_fails(self) -> None:

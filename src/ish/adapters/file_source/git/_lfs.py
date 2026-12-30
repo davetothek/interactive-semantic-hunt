@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
+from ish.adapters.file_source._requests import TooLarge
 from ish.adapters.file_source.git import _limits as limits
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.address import shown_url, words_of
@@ -132,7 +133,7 @@ def _object(url: str, pointer: Pointer, entry: object, send: Send) -> bytes:
     }
     try:
         data = send(href, None, named, pointer.size)
-    except limits.TooLarge:
+    except TooLarge:
         raise FileSourceError(f"{url} sent an object longer than its pointer") from None
     if len(data) != pointer.size or hashlib.sha256(data).hexdigest() != pointer.oid:
         raise FileSourceError(
