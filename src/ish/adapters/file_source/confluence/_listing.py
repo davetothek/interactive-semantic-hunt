@@ -16,7 +16,7 @@ follows an address that the server gives, so the token stays at one site.
 """
 
 import logging
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from urllib.parse import quote
@@ -116,7 +116,8 @@ class Lister:
         *before* is the last list, which tells the pages that this one lacks.
         """
         pages, total = _whole_list(self._get, self._tree, self._clock)
-        unfound = self._still_there(before, pages) if before else frozenset()
+        if before:
+            self._add_the_lost(before, pages)
         with _usable(self._tree):
             # Make each path now, because two pages above each other have none.
             pages.listing()
@@ -126,38 +127,31 @@ class Lister:
             if before is None or pages.held[number].version != before.version(number)
         )
         now = self._now()
-        return Kept(pages, total, int(now), now, unfound=unfound, fresh=fresh)
+        return Kept(pages, total, int(now), now, fresh=fresh)
 
-    def _still_there(self, before: Kept, pages: Pages) -> frozenset[str]:
+    def _add_the_lost(self, before: Kept, pages: Pages) -> None:
         """Add the pages of *before* to *pages* that it lacks and the wiki has.
 
         The search reads an index of its own. While the wiki builds that
         index again, a list lacks pages that are there, and its count agrees.
         So a page leaves only when the wiki itself says that it is gone.
 
-        When many pages are lost, ask for some of them, evenly over the list,
-        and raise ``FileSourceError`` when one of these is still there. A page
-        that the search did not give to the last list either is none of them.
-        Ask for each such page alone. Return the number of each page added.
+        Ask for each lost page, however many somebody deleted. Raise
+        ``FileSourceError`` when more than ``LOST`` of them are still there.
         """
-        gone = [number for number in before.pages.numbers() if number not in pages]
-        lost = [number for number in gone if number not in before.unfound]
-        known = [number for number in gone if number in before.unfound]
-        there: set[str] = set()
-        for number in [*_some(lost, limits.LOST), *known]:
-            page = self._page(number)
-            if page is None:
+        there = 0
+        for number in before.pages.numbers():
+            if number in pages or (page := self._page(number)) is None:
                 continue
-            if len(lost) > limits.LOST and number not in before.unfound:
+            there += 1
+            if there > limits.LOST:
                 raise FileSourceError(
-                    f"The search of {self._tree.site} lacks {len(lost)} pages that it "
-                    f"listed before, and page {number} is still there. Its index is "
+                    f"The search of {self._tree.site} lacks more than {limits.LOST} "
+                    f"pages that are still there, such as page {number}. Its index is "
                     f"not whole, so ish keeps the pages that its own index has."
                 )
             with _usable(self._tree):
                 pages.add(page)
-            there.add(number)
-        return frozenset(there)
 
     def _page(self, number: str) -> Reply | None:
         """Return page *number* when it is a page of the tree now, or None.
@@ -222,7 +216,7 @@ class Lister:
                 try:
                     known = not pages.add(page) and number not in kept.fresh
                 except Outside:
-                    left |= number in pages and number not in kept.unfound
+                    left |= number in pages
         reaches = len(given) >= total or known
         new = len(pages) - len(kept.pages)
         fits = kept.total is not None and total == kept.total + new and not left
@@ -326,13 +320,6 @@ def _tell_the_gap(tree: Tree, listed: _Round) -> None:
         len(listed),
         len(listed),
     )
-
-
-def _some(numbers: Sequence[str], most: int) -> Sequence[str]:
-    """Return *numbers*, or *most* of them: the first, the last, and some between."""
-    if len(numbers) <= most:
-        return numbers
-    return [numbers[n * (len(numbers) - 1) // (most - 1)] for n in range(most)]
 
 
 @contextmanager

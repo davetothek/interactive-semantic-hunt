@@ -34,8 +34,6 @@ class Kept:
             list to know.
         listed: When the last whole list ended or failed, in seconds.
         asked: When ish last asked the wiki, in seconds.
-        unfound: The number of each page that the wiki has and that its
-            search did not give to the last whole list.
         fresh: The number of each page that is new in the last whole list, or
             has a new version there. Empty after the first question.
     """
@@ -44,7 +42,6 @@ class Kept:
     total: int | None
     listed: int
     asked: float
-    unfound: frozenset[str] = frozenset()
     fresh: frozenset[str] = frozenset()
 
     def version(self, number: str) -> int | None:
@@ -73,15 +70,13 @@ class KeptFile:
 
     def _read(self, held: Reply, asked: float) -> Kept:
         """Return the list that *held* holds."""
-        pages, unfound, fresh = Pages(self._tree), set[str](), set[str]()
+        pages, fresh = Pages(self._tree), set[str]()
         for row in held.each("pages"):
             version = row.count("version") if "version" in row else None
             page = Page(version, row.text("title"), row.text("parent"))
             if page.title != cleaned(page.title):
                 raise PathError(f"page {row.number()} has a title that is no name")
             pages.put(row.number(), page)
-            if "unfound" in row:
-                unfound.add(row.number())
             if "fresh" in row:
                 fresh.add(row.number())
         for number, page in pages.held.items():
@@ -90,14 +85,7 @@ class KeptFile:
         # Make each path now, because a page above itself has none.
         pages.listing()
         total = held.count("total") if "total" in held else None
-        return Kept(
-            pages,
-            total,
-            held.count("listed"),
-            asked,
-            unfound=frozenset(unfound),
-            fresh=frozenset(fresh),
-        )
+        return Kept(pages, total, held.count("listed"), asked, frozenset(fresh))
 
     def save(self, kept: Kept, before: Kept | None = None) -> None:
         """Keep *kept* for the next source.
@@ -122,7 +110,6 @@ def _rows(kept: Kept) -> dict[str, object]:
     rows = [
         {"id": number, "title": page.title, "parent": page.parent}
         | ({} if page.version is None else {"version": page.version})
-        | ({"unfound": True} if number in kept.unfound else {})
         | ({"fresh": True} if number in kept.fresh else {})
         for number, page in kept.pages.held.items()
     ]

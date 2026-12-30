@@ -334,10 +334,9 @@ class TestAPageThatIsNotBelowTheRoot:
                 outside(12348)(words, answer)
 
         world.wiki.change = change
-        assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
-        assert world.wiki.asked == ["newest", "search 0", "page 12348 bare"]
-        assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
-        assert world.wiki.asked == ["newest"]
+        for _ in range(2):
+            assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
+            assert world.wiki.asked == ["newest", "search 0", "page 12348 bare"]
 
     def test_the_last_page_of_an_answer_can_be_one(self, large: World) -> None:
         """The last page of the tree tells whether ish knows the changes."""
@@ -675,7 +674,6 @@ class TestADamagedFile:
         file = KeptFile(tmp_path, tree)
         assert file.load() is None
         for saved in (
-            Kept(pages, 1, listed=1000, asked=2000.5, unfound=frozenset({"12347"})),
             Kept(pages, None, listed=1000, asked=2000.5),
             Kept(pages, 1, listed=1000, asked=2000.5, fresh=frozenset({"12347"})),
         ):

@@ -18,8 +18,8 @@ BODY_SECONDS = 120.0
 PART = 200
 # How many pages one question about changes asks for.
 NEWEST = 25
-# How many of the pages that a new list lacks ish asks for, one by one. A page
-# that the last list lacked too comes on top of these.
+# How many of the pages that a new list lacks can still be on the wiki. With
+# more of them, the search is not whole.
 LOST = 20
 # How many pages of one list can be at a place that is not in the tree.
 OUTSIDE = 20
