@@ -497,3 +497,25 @@ class TestTheOriginalOfAPackage:
         inner.credit, inner.web_original = 7, True
         assert (source.credit, source.web_original) == ("", True)
         assert len(caplog.records) == 1
+
+    def test_a_package_that_gives_no_source_is_built_once_for_the_question(
+        self, caplog
+    ) -> None:
+        """Each result of a search asks, and each new try would import it again."""
+        entry: Any = Entry(ImportError("no module"))
+        source = GuardedSource(entry, URL)
+        assert [source.web_original for _ in range(3)] == [False] * 3
+        assert entry.loads == 1
+        (record,) = caplog.records
+        assert "Cannot get the web_original of" in record.getMessage()
+
+    def test_a_read_that_builds_the_source_brings_the_answer(self) -> None:
+        entry: Any = Entry(ImportError("no module"))
+        source = GuardedSource(entry, URL)
+        assert source.web_original is False
+        inner = Inner()
+        inner.web_original, inner.answers = True, {"read": b"text"}
+        entry.made = lambda url, revision: inner
+        assert source.web_original is False
+        assert source.read("a.wiki") == b"text"
+        assert source.web_original is True

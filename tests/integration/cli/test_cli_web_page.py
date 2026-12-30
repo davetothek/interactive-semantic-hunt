@@ -6,6 +6,7 @@ Each interface then opens the page, and its previews show the text that ish
 read. The example source is a wiki.
 """
 
+import importlib
 import json
 import sys
 from collections.abc import Iterator
@@ -25,7 +26,7 @@ from tests.config_files import of_the_user
 from tests.integration.cli.conftest import Served
 from tests.integration.cli.test_cli_ask import FakeEmbedder, FakeModel, _model
 from tests.unit.interfaces.mcp.test_mcp_http import TOKEN, Running
-from tests.unit.packages import SOURCE, Packages
+from tests.unit.packages import SOURCE, Packages, forget_packages
 
 QUESTION = "what does the watchdog do"
 NAME = "pages/Watchdog (12345).py"
@@ -225,3 +226,30 @@ class TestAPackageThatSaysNothing:
         assert found.address == ""
         assert found.file is not None
         assert found.file.read_text() == TEXT
+
+
+class TestABrokenPackage:
+    """A source whose package no longer loads takes no time of each result."""
+
+    @pytest.mark.parametrize("shape", ["plain", "grep"])
+    def test_the_searches_of_a_session_import_it_once(
+        self, wiki: Settings, packages: Packages, tree: Path, shape: str
+    ) -> None:
+        log = tree.parent / "imports"
+        (packages.directory / "ish_wiki_source.py").write_text(
+            f"open({str(log)!r}, 'a').write('x')\nraise RuntimeError('broken')\n"
+        )
+        forget_packages()
+        sys.modules.pop("ish_wiki_source", None)
+        importlib.invalidate_caches()
+        tools = IshTools(wiki, tree)
+        try:
+            replies = [
+                tools.search({"query": "watchdog", "format": shape}) for _ in range(2)
+            ]
+        finally:
+            tools.close()
+        assert log.read_text() == "x"
+        for reply in replies:
+            assert _entry(reply)["url"] == PAGE
+            assert "page" not in _entry(reply)

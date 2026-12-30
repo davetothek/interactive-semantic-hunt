@@ -213,5 +213,6 @@ class WikiSource:
   `link = "https://wiki.example.com/pages/viewpage.action?pageId={number}"`.
 - ish imports the source when it first lists or reads a tree of that kind, or
   when it lists the sources by name. A search that shows no text imports
-  nothing.
+  nothing when the `sources` entry has no `link`. With a `link`, the
+  `search_code` tool asks for `web_original`, which imports the source once.
 - A chunk links to a page only when the `sources` entry has a `link`.

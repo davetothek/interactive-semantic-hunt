@@ -151,7 +151,13 @@ class GuardedSource:
 
     @property
     def web_original(self) -> bool:
-        """Return what the package says of its originals, or False for nothing."""
+        """Return what the package says of its originals, or False for nothing.
+
+        A search asks it for each result. So a package that gave no source
+        counts as False, with no new try, until another call builds the source.
+        """
+        if self._source is None and "web_original" in self._warned:
+            return False
         return self._optional("web_original", False)
 
     def _optional[T: (str, bool)](self, member: str, without: T) -> T:
