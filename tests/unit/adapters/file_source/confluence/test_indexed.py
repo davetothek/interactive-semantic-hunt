@@ -5,7 +5,7 @@ import logging
 import shutil
 import traceback
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -21,8 +21,10 @@ from ish.adapters.file_source.confluence._listing import (
 from ish.application.attempts import Attempts
 from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.indexer import Attempt
+from ish.domain.chunk import Chunk
 from ish.interfaces.editor import launch
 from ish.interfaces.python.api import Ish
+from ish.interfaces.python.session import Reread
 from ish.runtime import runtime_dir
 from ish.settings import Settings
 from tests.config_files import of_the_user
@@ -501,3 +503,67 @@ class TestAResult:
             chunk = ish.search("button", 1)[0].chunk
             text = ish.text_of(chunk)
         assert text.splitlines() == ["# Flash the board", "", "Hold the button."]
+
+
+class TestASourceOfAKeptChat:
+    """Verify it is read again with one request, and that a failure says why."""
+
+    @staticmethod
+    def again(world: World, chunk: Chunk) -> Reread:
+        """Read *chunk* again in a session of its own, long after the last refresh."""
+        world.now += WHOLE_SECONDS
+        world.wiki.asked.clear()
+        with world.session() as ish:
+            return ish.reread(chunk)
+
+    @pytest.fixture()
+    def chunk(self, world: World) -> Chunk:
+        world.refresh()
+        with world.session() as ish:
+            return ish.search("button", 1)[0].chunk
+
+    def test_it_asks_for_no_list(self, world: World, chunk: Chunk) -> None:
+        again = self.again(world, chunk)
+        assert again.text == "# Flash the board\n\nHold the button.\n"
+        assert again.changed is None
+        assert world.wiki.asked == ["page 12347"]
+
+    @pytest.mark.parametrize(
+        ("answer", "said"),
+        [
+            (refusal(401), "refused the token that git keeps for it"),
+            (refusal(503), "answered 503"),
+            (TimeoutError("late"), f"Cannot reach {SITE}"),
+        ],
+    )
+    def test_a_wiki_that_does_not_answer_says_so(
+        self, world: World, chunk: Chunk, answer: Exception, said: str
+    ) -> None:
+        world.wiki.instead = lambda words: answer
+        again = self.again(world, chunk)
+        assert again.text is None
+        assert again.reason.startswith(f"Cannot read wiki/{FLASH}: ")
+        assert said in again.reason
+        assert world.wiki.asked == ["page 12347"]
+
+    def test_a_page_that_is_gone_says_so(self, world: World, chunk: Chunk) -> None:
+        world.wiki.remove(12347)
+        again = self.again(world, chunk)
+        assert again.reason == f"wiki/{FLASH} is gone from the tree."
+        assert world.wiki.count("search") + world.wiki.count("newest") == 0
+
+    def test_a_page_that_the_index_does_not_hold(self, world: World) -> None:
+        """The page got a new title, so the kept chat names an old path."""
+        world.refresh()
+        old = Chunk(world.root / "Old (12348).md", "", "", "", None, 1, 3)
+        assert (
+            self.again(world, old).reason
+            == "wiki/Old (12348).md is gone from the tree."
+        )
+        assert world.wiki.count("search") + world.wiki.count("newest") == 0
+        new = replace(old, path=world.root / "Watchdog (12348).md")
+        assert "It resets the chip." in (self.again(world, new).text or "")
+
+    def test_lines_past_the_end_say_so(self, world: World, chunk: Chunk) -> None:
+        past = replace(chunk, start_line=40, end_line=42)
+        assert self.again(world, past).reason == f"wiki/{FLASH} has no lines 40-42 now."

@@ -25,6 +25,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   program of `GIT_ASKPASS`, `SSH_ASKPASS`, or `core.askPass`, and ish sent what a person
   typed. ish now asks the credential helpers of git alone, and says at once when none of
   them has a login.
+- A source of a kept chat is read again with no list of its tree. ish listed the whole
+  tree of a git or svn server first. When the server does not answer, or a file cannot
+  be opened, ish now says so. It said that the file has no such lines.
 - On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
   uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
 
