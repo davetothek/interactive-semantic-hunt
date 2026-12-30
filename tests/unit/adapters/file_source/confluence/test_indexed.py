@@ -1,5 +1,6 @@
 """Index a wiki through the composition root, and open a result of it."""
 
+import contextlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,11 @@ import pytest
 from ish import bootstrap
 from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.file_source.confluence import ConfluenceSource
-from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS, QUIET_SECONDS
+from ish.adapters.file_source.confluence._listing import (
+    AGAIN_SECONDS,
+    QUIET_SECONDS,
+    WHOLE_SECONDS,
+)
 from ish.application.attempts import Attempts
 from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.indexer import Attempt
@@ -177,6 +182,51 @@ class TestARefresh:
         world.wiki.instead = lambda words: answer
         with pytest.raises(FileSourceError):
             world.refresh()
+        assert world.indexed() == HANDBOOK
+
+    @pytest.mark.parametrize(
+        ("lost", "refused"),
+        [
+            # The wiki builds its search index again, and lost a part of it.
+            ({12346, 12347, 12348}, ""),
+            ({12345, 12346, 12347, 12348}, ""),
+            # The token lost its rights, or the page at the top is gone.
+            ({12345, 12346, 12347, 12348}, "page"),
+            # The answer about a lost page does not tell.
+            ({12348}, "page 12348"),
+        ],
+    )
+    def test_a_short_list_prunes_nothing(
+        self, world: World, lost: set[int], refused: str
+    ) -> None:
+        world.refresh()
+        world.wiki.lost = lost
+        code = 403 if refused == "page" else 500
+        world.wiki.instead = lambda words: (
+            refusal(code) if refused and words.startswith(refused) else None
+        )
+        fails = refused or 12345 in lost
+        with pytest.raises(FileSourceError) if fails else contextlib.nullcontext():
+            assert world.refresh(after=AGAIN_SECONDS) == []
+        assert world.indexed() == HANDBOOK
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            # The count moves in each list, or a page is never in its answer.
+            lambda wiki, answer: answer.update(totalSize=len(wiki.asked)),
+            lambda wiki, answer: answer["results"].pop(len(wiki.asked) % 3),
+        ],
+    )
+    def test_a_list_that_is_never_whole_prunes_nothing(
+        self, world: World, change
+    ) -> None:
+        world.refresh()
+        world.wiki.change = lambda words, answer: (
+            change(world.wiki, answer) if "search" in words else None
+        )
+        with pytest.raises(FileSourceError, match="ish needs the whole list"):
+            world.refresh(after=WHOLE_SECONDS)
         assert world.indexed() == HANDBOOK
 
     def test_no_text_and_no_token_stays_on_this_machine(self, world: World) -> None:

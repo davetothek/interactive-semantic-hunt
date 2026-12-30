@@ -25,7 +25,7 @@ from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree
 from ish.adapters.file_source.confluence._api import Reply
 from ish.adapters.file_source.confluence._kept import Kept, KeptFile
-from ish.adapters.file_source.confluence._pages import Pages
+from ish.adapters.file_source.confluence._pages import Pages, is_in
 from ish.adapters.file_source.confluence._paths import PathError
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
@@ -81,18 +81,66 @@ class Lister:
         kept = None if self._file is None else self._file.load()
         newer = None if kept is None else self._with_one_question(kept)
         if newer is None:
-            newer = self._whole()
+            newer = self._whole(kept)
         with _usable(self._tree):
             listed = newer.pages.listing()
         if self._file is not None and newer is not kept:
             self._file.save(newer, kept)
         return listed
 
-    def _whole(self) -> Kept:
-        """Return the whole list, as the wiki gives it now."""
+    def _whole(self, before: Kept | None) -> Kept:
+        """Return the whole list, as the wiki gives it now.
+
+        *before* is the last list, which tells the pages that this one lacks.
+        """
         pages, total = _whole_list(self._get, self._tree, self._clock)
+        if before is not None:
+            self._look_for_lost(before.pages, pages)
         now = self._now()
         return Kept(pages, total, int(now), now)
+
+    def _look_for_lost(self, before: Pages, pages: Pages) -> None:
+        """Ask the wiki for the pages of *before* that *pages* lacks.
+
+        The search reads an index of its own. While the wiki builds that
+        index again, a list lacks pages that are there, and its count agrees.
+        So a page leaves only when the wiki itself says that it is gone.
+
+        Add a page that is still there to *pages*. When many are lost, ask for
+        some of them, evenly over the list, and raise ``FileSourceError`` when
+        one of these is still there.
+        """
+        lost = [number for number in before.numbers() if number not in pages]
+        few = len(lost) <= limits.LOST
+        asked = lost
+        if not few:
+            asked = [lost[n * len(lost) // limits.LOST] for n in range(limits.LOST)]
+        for number in asked:
+            page = self._still_there(number)
+            if page is None:
+                continue
+            if not few:
+                raise FileSourceError(
+                    f"The search of {self._tree.site} lacks {len(lost)} pages that it "
+                    f"listed before, and page {number} is still there. Its index is "
+                    f"not whole, so ish keeps the pages that its own index has."
+                )
+            with _usable(self._tree):
+                pages.add(page)
+
+    def _still_there(self, number: str) -> Reply | None:
+        """Return page *number* when it is a page of the tree now, or None.
+
+        Raise ``FileSourceError`` for an answer that does not tell.
+        """
+        try:
+            page = self._get(f"content/{number}", expand="version,ancestors,space")
+        except Answered as exc:
+            if exc.status not in (403, 404):
+                raise
+            return None
+        with _usable(self._tree):
+            return page if is_in(self._tree, page) else None
 
     def _with_one_question(self, kept: Kept) -> Kept | None:
         """Return *kept* as it is now, or None when it takes a whole list.

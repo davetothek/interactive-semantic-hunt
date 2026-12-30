@@ -74,6 +74,7 @@ class FakeWiki:
             words of a request. None gives the real one.
         change: Change the real answer to the request of some words.
         most: The most pages of one part of a listing.
+        lost: The pages that the search index lacks, while the wiki has them.
     """
 
     site: str = SITE
@@ -83,6 +84,7 @@ class FakeWiki:
     instead: Callable[[str], Answer] = lambda words: None
     change: Callable[[str, dict[str, Any]], object] = lambda words, answer: None
     most: int = 200
+    lost: set[int] = field(default_factory=set)
     saves: int = 0
 
     def add(
@@ -178,6 +180,7 @@ class FakeWiki:
         else:
             raise AssertionError(f"the source asked for {cql}")
         held = [page for page in held if page.status == "current"]
+        held = [page for page in held if int(page.number) not in self.lost]
         if query["cql"].endswith(_NEWEST):
             held.sort(key=lambda page: page.saved, reverse=True)
         start = int(query.get("start", 0))
