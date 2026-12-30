@@ -32,7 +32,14 @@ def git_credentials(url: str) -> tuple[str, str] | None:
     asked = f"protocol={parts.scheme}\nhost={host}\npath={parts.path.lstrip('/')}\n" + (
         f"username={user}\n\n" if user else "\n"
     )
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    environment = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GCM_INTERACTIVE": "never",
+        # An empty name stops the program that asks in a window. git then reads
+        # neither core.askPass nor SSH_ASKPASS, which a desktop sets.
+        "GIT_ASKPASS": "",
+    }
     try:
         done = programs.run(
             ["git", "credential", "fill"],

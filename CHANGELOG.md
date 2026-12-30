@@ -21,6 +21,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A source on a git server opens no window that asks for a password. git started the
+  program of `GIT_ASKPASS`, `SSH_ASKPASS`, or `core.askPass`, and ish sent what a person
+  typed. ish now asks the credential helpers of git alone, and says at once when none of
+  them has a login.
 - On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
   uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
 
