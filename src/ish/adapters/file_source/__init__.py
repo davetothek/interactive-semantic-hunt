@@ -32,6 +32,7 @@ source of this table. See ``_guarded.py``.
 
 from collections.abc import Callable, Sequence
 
+from ish.adapters.file_source.confluence import ConfluenceSource
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSource
@@ -39,6 +40,7 @@ from ish.application.ports.file_source import FileSource
 FILE_SOURCES: dict[str, Callable[[str, str], FileSource]] = {
     "svn": SvnSource,
     "git": GitSource,
+    "confluence": ConfluenceSource,
 }
 """Every source that ish has built in, by its kind."""
 

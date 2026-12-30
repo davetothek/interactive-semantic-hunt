@@ -115,6 +115,14 @@ class TestTheKinds:
         (record,) = caplog.records
         assert f"the kind '{kind}', which ish reads itself" in record.getMessage()
 
+    def test_a_package_replaces_no_wiki_that_ish_reads(
+        self, packages: Packages, caplog
+    ) -> None:
+        packages.install("ish-wiki", {GROUP: {"confluence": "x:y"}})
+        assert extension_sources(("ish-wiki",)) == {}
+        assert available_sources(("ish-wiki",)) == FILE_SOURCES
+        assert "kind 'confluence', which ish reads itself" in caplog.text
+
     @pytest.mark.parametrize("kind", ["Wiki", "1wiki", "wi+ki", "wi_ki"])
     def test_a_name_that_no_scheme_can_give_is_skipped(
         self, packages: Packages, caplog, kind: str
