@@ -678,6 +678,19 @@ git gives the token to no git server. A port comes last, as in
 
 There are two ways to give git the token. Write the host of your wiki in each command.
 
+!!! warning "The settings of git then hold the address of your wiki"
+    `git config --global` writes the host of the wiki to the settings file of git. Some users
+    share this file, for example in a public repository of dotfiles. To keep the host out of it,
+    put these settings in a file that you do not share. First, tell git to read that file:
+
+    ```sh
+    mkdir -p ~/.config/git
+    git config --global --add include.path '~/.config/git/private.conf'
+    ```
+
+    Then write `git config --file ~/.config/git/private.conf` in place of
+    `git config --global` in each command below.
+
 **Save the token one time.** For this, git needs a helper that keeps it. This command sets
 the helper `store` for this host alone:
 
