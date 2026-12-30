@@ -325,6 +325,79 @@ class TestAFailure:
         assert "Cannot warm the backend: The file is no TOML." in caplog.text
 
 
+class TestAModelThatStaysLoaded:
+    """Each tree asks for its model in each round, and most of them share one."""
+
+    @pytest.fixture()
+    def asked(self, monkeypatch) -> list[str]:
+        """Return the model of each request that only wakes it."""
+        asked: list[str] = []
+
+        def post(_host, _path, payload, **_named):
+            if any(WARM_QUERY in text for text in payload["input"]):
+                asked.append(payload["model"])
+            return {"embeddings": [[1.0, 2.0] for _text in payload["input"]]}
+
+        monkeypatch.setitem(bootstrap.EMBEDDERS, "ollama", ollama.OllamaEmbedder)
+        monkeypatch.setattr(ollama, "post", post)
+        return asked
+
+    @staticmethod
+    def trees(tmp_path: Path, *models: str, alike: bool = False) -> list[Path]:
+        """Make a tree for each of *models*, each with an option of its own.
+
+        With *alike*, the trees of one model have the same settings.
+        """
+        made = []
+        for number, model in enumerate(models):
+            tree = tmp_path / f"tree{number}"
+            (tree / ".ish").mkdir(parents=True)
+            limit = 10 if alike else 10 + number
+            text = f'model = "{model}"\nlimit = {limit}\n'
+            (tree / ".ish" / "config.toml").write_text(text)
+            made.append(tree)
+        return made
+
+    @pytest.mark.parametrize("alike", [True, False])
+    def test_the_trees_of_one_model_wake_it_each_two_minutes(
+        self, tmp_path: Path, asked: list[str], alike: bool
+    ) -> None:
+        """Ollama unloads it after 5 minutes, and a search then waits for it."""
+        now = [1000.0]
+        made = InProcess(clock=lambda: now[0])
+        trees = self.trees(tmp_path, "one", "one", "one", alike=alike)
+        count = []
+        for _round in range(9):
+            for tree in trees:
+                made._warm(tree)
+            count.append(len(asked))
+            now[0] += 30
+        assert count == [1, 1, 1, 1, 2, 2, 2, 2, 3]
+
+    def test_each_model_has_its_own_time(
+        self, tmp_path: Path, asked: list[str]
+    ) -> None:
+        made = InProcess(clock=lambda: 1000.0)
+        for tree in self.trees(tmp_path, "one", "two", "one", "two"):
+            made._warm(tree)
+        assert asked == ["one", "two"]
+
+    def test_a_model_that_gave_no_answer_is_asked_in_the_next_round(
+        self, tmp_path: Path, asked: list[str], monkeypatch
+    ) -> None:
+        def down(*_given, **_named):
+            raise OSError("no answer")
+
+        (tree,) = self.trees(tmp_path, "one")
+        made = InProcess(clock=lambda: 1000.0)
+        with monkeypatch.context() as broken:
+            broken.setattr(ollama.OllamaEmbedder, "embed_query", down)
+            made._warm(tree)
+        assert asked == []
+        made._warm(tree)
+        assert asked == ["one"]
+
+
 def test_a_source_gets_a_plan_before_its_first_index(tree: Path) -> None:
     """Its directory comes with the index, so the disk does not know it yet."""
     config = user_config_path()
