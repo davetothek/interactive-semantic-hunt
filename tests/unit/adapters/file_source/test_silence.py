@@ -217,7 +217,7 @@ class SilentSvn:
 
 
 class SilentWiki:
-    """Serve the pages of a wiki, and stop at each read of a page when *silent*."""
+    """Serve the pages of a wiki, and stop at each read of a text when *silent*."""
 
     kind, url = "confluence", TREE
 
@@ -245,7 +245,7 @@ class SilentWiki:
         )
 
     def __call__(self, request, timeout: float, limit: int, **named) -> bytes:
-        if self.silent and "/content/search?" not in request.full_url:
+        if self.silent and "body.storage" in request.full_url:
             self.waits += 1
             raise TimeoutError("timed out")
         return self.wiki(request, timeout, limit, **named)

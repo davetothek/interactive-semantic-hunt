@@ -130,7 +130,18 @@ class TestARefresh:
         assert set(world.refresh()) == HANDBOOK
         assert world.indexed() == HANDBOOK
         assert world.wiki.count("search") == 1
-        assert world.wiki.count("page") == 4
+        assert world.wiki.count("batch") == 1
+        assert world.wiki.count("page") == 0
+
+    def test_a_batch_that_lacks_a_page_costs_no_other_page(self, world: World) -> None:
+        def change(words: str, answer: dict) -> None:
+            if words.startswith("batch"):
+                del answer["results"][1]
+
+        world.wiki.change = change
+        assert set(world.refresh()) == HANDBOOK
+        assert world.indexed() == HANDBOOK
+        assert world.wiki.count("page") == 1
 
     def test_one_with_no_change_reads_and_parses_nothing(self, world: World) -> None:
         world.refresh()

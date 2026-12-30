@@ -5,6 +5,10 @@ pages, and ``_storage.py`` turns the text of one page into Markdown. A page
 has a new version for each edit, so a refresh reads only the pages whose
 version moved.
 
+A run names the pages that it reads next, so one request gets 25 of them. A
+page that such a request does not give is read alone. So one page never
+stops the others.
+
 A read can name a page by its path alone, such as one of a client of a
 server over HTTP. The token can read more than the tree, so such a read
 gives a page only when it is in the tree, at that path.
@@ -86,7 +90,14 @@ class ConfluenceSource:
         # The texts of pages, the least recently read first.
         self._kept: OrderedDict[Edition, bytes] = OrderedDict()
         self._held = 0
-        # Guard the kept texts. No request runs under it.
+        # The pages that a run reads next, in their order, and the place of each.
+        self._queue: list[Edition] = []
+        self._places: dict[Edition, int] = {}
+        # The pages that a batch did not give.
+        self._alone: set[Edition] = set()
+        # False once the wiki refuses the query of a batch.
+        self._batches = True
+        # Guard the kept texts and the pages of a run. No request runs under it.
         self._lock = Lock()
 
     @property
@@ -136,16 +147,54 @@ class ConfluenceSource:
     def prepare(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
     ) -> None:
-        """End a silence, so a new run asks the wiki again.
+        """Note the pages that the next reads ask for, and end a silence.
 
-        Fetch nothing. One request reads one page.
+        Fetch nothing. The first read of a page gets the ones after it too.
         """
         self._silence.end()
+        queue = self._editions(paths, stamps)
+        with self._lock:
+            self._queue = queue
+            self._places = {edition: place for place, edition in enumerate(queue)}
+            self._alone.clear()
 
     def prefetch(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
     ) -> None:
-        """Do nothing. One request reads one page, so a read costs the same."""
+        """Get the pages at *paths* that ish does not hold, 25 in one request.
+
+        Stop when the memory for the texts is full, or when the wiki is
+        silent. Leave one single page to its read.
+        """
+        with self._lock:
+            wanted = [
+                edition
+                for edition in self._editions(paths, stamps)
+                if edition not in self._kept
+            ]
+        room = limits.KEPT_BYTES
+        for start in range(0, len(wanted), limits.BATCH):
+            batch = wanted[start : start + limits.BATCH]
+            if len(batch) == 1 or not self._batches or room < 0:
+                return
+            try:
+                made = self._fetch(batch, room)
+            except SourceTimeout as exc:
+                log.debug("Cannot get pages before their read: %s", exc)
+                return
+            room -= sum(map(len, made.values()))
+
+    def _editions(
+        self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None
+    ) -> list[Edition]:
+        """Return the page and the version that a read of each path asks for.
+
+        Leave out a path with no version. Its read has to make sure that the
+        page is in the tree.
+        """
+        stamps, listed = stamps or {}, self._listed or {}
+        found = (_edition(stamps.get(path) or listed.get(path)) for path in paths)
+        return list(dict.fromkeys(edition for edition in found if edition is not None))
 
     def _read(self, path: str, stamp: FileStamp | None) -> bytes:
         edition = _edition(stamp)
@@ -160,11 +209,85 @@ class ConfluenceSource:
             if kept is not None:
                 self._kept.move_to_end(edition)
                 return kept
+            batch = self._batch_from(edition)
+        if len(batch) > 1:
+            made = self._fetch(batch, limits.KEPT_BYTES)
+            if edition in made:
+                return made[edition]
         number, version = edition
         page, storage = self._page(path, number, expand="version")
         if version_of(page) != version:
             page, storage = self._older(number, version)
         return self._text(edition, page, storage)
+
+    def _batch_from(self, edition: Edition) -> list[Edition]:
+        """Return *edition* and the pages that a run reads after it, at most 25.
+
+        Leave out each page that ish holds or that it reads alone. Return no
+        page when *edition* is such a page. Hold ``_lock`` for the call.
+        """
+        place = self._places.get(edition)
+        if place is None or edition in self._alone or not self._batches:
+            return []
+        return [
+            later
+            for later in self._queue[place : place + limits.BATCH]
+            if later not in self._kept and later not in self._alone
+        ]
+
+    def _fetch(self, batch: list[Edition], room: int) -> dict[Edition, bytes]:
+        """Read the pages of *batch* in one request, and return their texts.
+
+        Keep each text while all of them take at most *room* bytes. The
+        result can then have one text more, and no other. Read each page alone
+        later that the answer lacks, that has another version, or that is
+        damaged. After any error but a silence, read all of them alone.
+        """
+        with self._lock:
+            self._alone.update(batch)
+        try:
+            pages = self._pages(batch)
+        except SourceTimeout:
+            raise
+        except FileSourceError as exc:
+            if isinstance(exc, Answered) and exc.status == 400:
+                self._batches = False
+            log.info("ish reads %d pages one by one: %s", len(batch), exc)
+            return {}
+        made: dict[Edition, bytes] = {}
+        for edition in batch:
+            if edition not in pages:
+                continue
+            page, storage = pages[edition]
+            data = made[edition] = self._made(edition, page.title(), storage)
+            room -= len(data)
+            if room < 0:
+                break
+            self._keep(edition, data)
+        return made
+
+    def _pages(self, batch: list[Edition]) -> dict[Edition, tuple[Reply, str]]:
+        """Return each page of an answer about *batch* that has no damage.
+
+        The version of a page is the one of now. So a page can have a version
+        that *batch* does not name.
+        """
+        numbers = ", ".join(number for number, _ in batch)
+        answer = self._get(
+            "content/search",
+            cql=f"id in ({numbers})",
+            expand="version,body.storage",
+            limit=limits.BATCH,
+        )
+        pages: dict[Edition, tuple[Reply, str]] = {}
+        for page in answer.each("results"):
+            try:
+                edition = page.number(), version_of(page)
+                page.title()
+                pages[edition] = page, page.inner("body").inner("storage").text("value")
+            except FileSourceError as exc:
+                log.debug("ish reads one page of a batch alone: %s", exc)
+        return pages
 
     def _newest(self, path: str) -> bytes:
         """Return the newest text of the page that *path* names.
@@ -234,18 +357,25 @@ class ConfluenceSource:
 
     def _text(self, edition: Edition, page: Reply, storage: str | None) -> bytes:
         """Return *page* as Markdown, and keep it for the next read of *edition*."""
+        data = self._made(edition, page.title(), storage)
+        self._keep(edition, data)
+        return data
+
+    def _made(self, edition: Edition, title: str, storage: str | None) -> bytes:
+        """Return the page of *edition* as Markdown. With no *storage*, say why."""
         if storage is None:
             most = megabytes(limits.ANSWER_BYTES)
-            text = without_text(page.title(), f"is larger than {most}")
-        else:
-            text = markdown(page.title(), storage, self._tree.page(edition[0]))
-        data = text.encode()
+            return without_text(title, f"is larger than {most}").encode()
+        return markdown(title, storage, self._tree.page(edition[0])).encode()
+
+    def _keep(self, edition: Edition, data: bytes) -> None:
+        """Keep *data*, and drop the texts that nobody read for the longest time."""
         with self._lock:
+            self._alone.discard(edition)
             self._held += len(data) - len(self._kept.pop(edition, b""))
             self._kept[edition] = data
             while self._held > limits.KEPT_BYTES:
                 self._held -= len(self._kept.popitem(last=False)[1])
-        return data
 
     def _missing(self, path: str) -> FileNotFoundError:
         return FileNotFoundError(f"{words_of(path)} is not in {self._shown}")

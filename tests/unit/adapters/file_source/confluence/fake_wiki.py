@@ -29,6 +29,7 @@ Answer = bytes | Exception | None
 
 _BELOW = re.compile(r"\(ancestor = (\d+) or id = \1\) and type = page")
 _IN_SPACE = re.compile(r'space = "([^"]+)" and type = page')
+_BY_NUMBER = re.compile(r"id in \((\d+(?:, \d+)*)\)")
 _NEWEST = " order by lastmodified desc"
 
 
@@ -69,7 +70,8 @@ class FakeWiki:
     Attributes:
         asked: Each request in a few words, such as ``search 0`` for the
             part of a listing from its start, ``newest`` for the pages that
-            somebody saved last, or ``page 12347``.
+            somebody saved last, ``batch 12346 12347`` for the texts of
+            these pages, or ``page 12347``.
         instead: Return what to answer in place of the real answer, from the
             words of a request. None gives the real one.
         change: Change the real answer to the request of some words.
@@ -156,6 +158,10 @@ class FakeWiki:
     ) -> tuple[str, Callable[[], dict[str, Any]]]:
         """Return the words of a request, and what makes its answer."""
         if place == "/content/search":
+            if batch := _BY_NUMBER.fullmatch(query["cql"]):
+                numbers = batch[1].split(", ")
+                assert len(numbers) <= int(query["limit"])
+                return " ".join(["batch", *numbers]), lambda: self._search(query)
             newest = query["cql"].endswith(_NEWEST)
             words = "newest" if newest else f"search {query.get('start', 0)}"
             return words, lambda: self._search(query)
@@ -177,6 +183,9 @@ class FakeWiki:
             held = [p for p in self.pages.values() if below[1] in self._chain(p)]
         elif space := _IN_SPACE.fullmatch(cql):
             held = [p for p in self.pages.values() if p.space == space[1]]
+        elif batch := _BY_NUMBER.fullmatch(cql):
+            numbers = batch[1].split(", ")
+            held = [p for p in self.pages.values() if p.number in numbers]
         else:
             raise AssertionError(f"the source asked for {cql}")
         held = [page for page in held if page.status == "current"]
