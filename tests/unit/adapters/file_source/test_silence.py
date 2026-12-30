@@ -12,11 +12,13 @@ import pytest
 from ish import bootstrap
 from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.file_source._silence import SILENT_SECONDS, Silence, SourceTimeout
+from ish.adapters.file_source.confluence import ConfluenceSource
 from ish.adapters.file_source.git import GitSource
 from ish.adapters.file_source.svn import SvnSource
 from ish.application.ports.file_source import FileSourceError
 from ish.settings import Settings
 from tests.config_files import of_the_user
+from tests.unit.adapters.file_source.confluence.fake_wiki import TREE, FakeWiki, keeps
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 
 WAIT_SECONDS = 10
@@ -214,7 +216,37 @@ class SilentSvn:
         return subprocess.CompletedProcess(argv, 0, answers[argv[2]].encode(), b"")
 
 
-@pytest.mark.parametrize("make", [SilentGit, SilentSvn])
+class SilentWiki:
+    """Serve the pages of a wiki, and stop at each read of a page when *silent*."""
+
+    kind, url = "confluence", TREE
+
+    def __init__(self, folder: Path) -> None:
+        self.wiki = FakeWiki()
+        self.silent = False
+        self.waits = 0
+
+    def write(self, files: dict[str, str]) -> None:
+        # The first file is the page at the top of the tree.
+        for number, text in enumerate(files.values(), start=12345):
+            title, _, body = text.removeprefix("# ").partition("\n\n")
+            if str(number) in self.wiki.pages:
+                self.wiki.edit(number, f"<p>{body}</p>")
+            else:
+                above = 12345 if number > 12345 else 0
+                self.wiki.add(number, title, f"<p>{body}</p>", above)
+
+    def source(self, url: str, revision: str) -> ConfluenceSource:
+        return ConfluenceSource(url, revision, credentials=keeps, opener=self)
+
+    def __call__(self, request, timeout: float, limit: int, **named) -> bytes:
+        if self.silent and "/content/search?" not in request.full_url:
+            self.waits += 1
+            raise TimeoutError("timed out")
+        return self.wiki(request, timeout, limit, **named)
+
+
+@pytest.mark.parametrize("make", [SilentGit, SilentSvn, SilentWiki])
 class TestARefreshOfASilentServer:
     """A server listed its tree and then sent nothing more.
 
@@ -230,7 +262,7 @@ class TestARefreshOfASilentServer:
         project.mkdir()
         (project / "one.py").write_text("def one():\n    pass\n")
 
-        def run(server: SilentGit | SilentSvn) -> int:
+        def run(server: SilentGit | SilentSvn | SilentWiki) -> int:
             monkeypatch.setitem(FILE_SOURCES, server.kind, server.source)
             settings = replace(
                 Settings(),

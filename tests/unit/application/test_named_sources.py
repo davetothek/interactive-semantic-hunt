@@ -95,6 +95,33 @@ class TestKind:
         assert (tree.kind, tree.address) == (kind, address)
 
 
+class TestAWiki:
+    """Verify the prefix ``confluence+`` names a Confluence wiki."""
+
+    PAGE = "https://wiki.example.com/spaces/DEMO/pages/12345/Handbook"
+    SPACE = "https://wiki.example.com/spaces/DEMO"
+
+    @pytest.mark.parametrize("address", [PAGE, SPACE])
+    @pytest.mark.parametrize("prefix", ["confluence+", "Confluence+"])
+    @pytest.mark.parametrize("kinds", [(), frozenset({"wiki"})])
+    def test_the_prefix_names_the_kind(self, address, prefix, kinds) -> None:
+        (tree,) = parse_sources([f"hw/wiki:hw={prefix}{address}"], kinds)
+        assert (tree.kind, tree.address) == ("confluence", address)
+        assert (tree.revision, tree.link) == ("", "")
+
+    def test_a_query_reads_as_a_revision(self) -> None:
+        """An entry is one text, and "=" divides it. So the source refuses both."""
+        page = "https://wiki.example.com/pages/viewpage.action?pageId"
+        (tree,) = parse_sources([f"wiki=confluence+{page}=12345"])
+        assert (tree.address, tree.revision) == (page, "12345")
+
+    def test_a_token_in_the_url_fails(self) -> None:
+        url = "confluence+https://me:secret@wiki.example.com/spaces/DEMO"
+        with pytest.raises(ValueError, match="a personal access token") as caught:
+            parse_sources([f"wiki={url}"])
+        assert "secret" not in str(caught.value)
+
+
 class TestAKindOfAnExtension:
     """Verify the scheme of a URL also names a kind that an extension gives."""
 

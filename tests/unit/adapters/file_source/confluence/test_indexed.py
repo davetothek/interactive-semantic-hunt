@@ -1,0 +1,206 @@
+"""Index a wiki through the composition root, and open a result of it."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from ish import bootstrap
+from ish.adapters.file_source import FILE_SOURCES
+from ish.adapters.file_source.confluence import ConfluenceSource
+from ish.application.attempts import Attempts
+from ish.application.ports.file_source import FileSourceError
+from ish.application.ports.indexer import Attempt
+from ish.interfaces.editor import launch
+from ish.interfaces.python.api import Ish
+from ish.settings import Settings
+from tests.config_files import of_the_user
+from tests.unit.adapters.file_source.confluence.fake_wiki import (
+    HANDBOOK,
+    SITE,
+    TOKEN,
+    TREE,
+    FakeWiki,
+    handbook,
+    keeps,
+    refusal,
+)
+
+FLASH = "Install guide/Flash the board (12347).md"
+
+
+class Embedder:
+    """Embed a text by the words of the tests that it holds."""
+
+    model_name = "stub"
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.texts += texts
+        return [self.embed_query(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return [1.0, float("button" in text), float("chip" in text)]
+
+
+@dataclass
+class World:
+    """A wiki, the settings that name it, and the directories of a run."""
+
+    wiki: FakeWiki
+    settings: Settings
+    embedder: Embedder
+    data: Path
+    project: Path
+
+    @property
+    def root(self) -> Path:
+        (root,) = bootstrap.source_roots(self.settings)
+        return root
+
+    def refresh(self) -> list[str]:
+        """Refresh the index of the wiki, and return each path that it parsed."""
+        told: list[Attempt | None] = []
+        self.wiki.asked.clear()
+        self.embedder.texts.clear()
+        bootstrap.refresh_index(
+            self.settings,
+            self.root,
+            None,
+            lambda _step: None,
+            create=True,
+            attempts=Attempts(tell=told.append),
+        )
+        return [each.path.relative_to(self.root).as_posix() for each in told if each]
+
+    def indexed(self) -> set[str]:
+        """Return the path of each page that the index holds."""
+        with self.session() as ish:
+            paths = [chunk.path for chunk in ish.chunks()]
+        return {p.relative_to(self.root).as_posix() for p in paths if self.holds(p)}
+
+    def holds(self, path: Path) -> bool:
+        return self.root in path.parents
+
+    def session(self) -> Ish:
+        return Ish(self.project, settings=self.settings)
+
+
+@pytest.fixture()
+def world(tmp_path: Path, monkeypatch) -> Iterator[World]:
+    wiki, embedder = handbook(), Embedder()
+    monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+    monkeypatch.setitem(
+        FILE_SOURCES,
+        "confluence",
+        lambda url, revision: ConfluenceSource(
+            url, revision, credentials=keeps, opener=wiki
+        ),
+    )
+    project = tmp_path / "project"
+    project.mkdir()
+    data = tmp_path / "data"
+    settings = of_the_user(
+        Settings(git=False, cache_dir=str(data), sources=(f"wiki=confluence+{TREE}",))
+    )
+    yield World(wiki, settings, embedder, data, project)
+
+
+class TestARefresh:
+    """Verify a refresh reads the pages whose version moved, and no other."""
+
+    def test_the_first_one_reads_each_page(self, world: World) -> None:
+        assert set(world.refresh()) == HANDBOOK
+        assert world.indexed() == HANDBOOK
+        assert world.wiki.count("search") == 1
+        assert world.wiki.count("page") == 4
+
+    def test_one_with_no_change_reads_and_parses_nothing(self, world: World) -> None:
+        world.refresh()
+        assert world.refresh() == []
+        assert world.wiki.asked == ["search 0"]
+        assert world.embedder.texts == []
+
+    def test_an_edit_reads_one_page(self, world: World) -> None:
+        world.refresh()
+        world.wiki.edit(12347, "<p>Hold the button twice.</p>")
+        assert world.refresh() == [FLASH]
+        assert world.wiki.asked == ["search 0", "page 12347"]
+        assert len(world.embedder.texts) == 1
+        assert "Hold the button twice." in world.embedder.texts[0]
+
+    def test_a_page_that_is_gone_leaves_the_index(self, world: World) -> None:
+        world.refresh()
+        world.wiki.remove(12348)
+        assert world.refresh() == []
+        assert world.indexed() == HANDBOOK - {"Watchdog (12348).md"}
+
+    def test_a_page_that_moves_out_of_the_tree_leaves_the_index(
+        self, world: World
+    ) -> None:
+        world.refresh()
+        world.wiki.pages["12346"].parent = "12000"
+        assert world.refresh() == []
+        assert world.indexed() == {"Handbook (12345).md", "Watchdog (12348).md"}
+
+    def test_a_new_title_of_a_parent_embeds_no_page_below_it(
+        self, world: World
+    ) -> None:
+        world.refresh()
+        world.wiki.edit(12346, title="Set up")
+        moved = {"Set up (12346).md", "Set up/Flash the board (12347).md"}
+        assert set(world.refresh()) == moved
+        assert not any("Flash the board" in text for text in world.embedder.texts)
+        assert moved < world.indexed()
+
+    @pytest.mark.parametrize("answer", [refusal(401), refusal(403), TimeoutError("x")])
+    def test_a_wiki_that_refuses_leaves_the_index_as_it_is(
+        self, world: World, answer: Exception
+    ) -> None:
+        world.refresh()
+        world.wiki.instead = lambda words: answer
+        with pytest.raises(FileSourceError):
+            world.refresh()
+        assert world.indexed() == HANDBOOK
+
+    def test_no_text_and_no_token_stays_on_this_machine(self, world: World) -> None:
+        world.refresh()
+        files = [path for path in world.data.rglob("*") if path.is_file()]
+        assert files
+        for path in files:
+            held = path.read_bytes()
+            assert TOKEN.encode() not in held
+            assert b"Hold the button" not in held
+
+
+class TestAResult:
+    """Verify a result shows the text that ish read, and opens the page."""
+
+    PAGE = f"{SITE}/pages/viewpage.action?pageId=12347"
+
+    def test_it_links_to_its_page_and_opens_it(self, world: World) -> None:
+        world.refresh()
+        with world.session() as ish:
+            chunk = ish.search("button", 1)[0].chunk
+            assert chunk.path == world.root / FLASH
+            assert ish.link(chunk) == ish.page_of(chunk) == self.PAGE
+            opening = ish.opening(chunk)
+        assert opening.address == self.PAGE
+        assert opening.file is None
+        opened = launch(
+            opening, editor="", terminal=False, environ={}, platform="darwin"
+        )
+        assert opened.address == self.PAGE
+        assert self.PAGE in (opened.words or [])
+
+    def test_its_text_is_the_one_that_the_index_holds(self, world: World) -> None:
+        """An edit after the refresh moved the lines of the page."""
+        world.refresh()
+        world.wiki.edit(12347, "<p>New.</p><p>Hold the button.</p>")
+        with world.session() as ish:
+            chunk = ish.search("button", 1)[0].chunk
+            text = ish.text_of(chunk)
+        assert text.splitlines() == ["# Flash the board", "", "Hold the button."]
