@@ -111,6 +111,8 @@ class ConfluenceSource:
         self._places: dict[Edition, int] = {}
         # The pages that a batch did not give, and those that failed before.
         self._alone: set[Edition] = set()
+        # The pages that failed before the last listing.
+        self._failing: frozenset[Edition] = frozenset()
         # False once the wiki refuses the query of a batch.
         self._batches = True
         # The pages that gave no text since the last one that did.
@@ -159,6 +161,7 @@ class ConfluenceSource:
         """
         listed = self._lister.listing()
         if self._failed is not None:
+            self._failing = frozenset(self._failed.editions())
             listed = self._failed.applied(listed)
         self._listed = listed
         log.info("Listed %d pages of %s", len(listed), self._shown)
@@ -185,11 +188,10 @@ class ConfluenceSource:
         """
         self._silence.end()
         queue = self._editions(paths, stamps)
-        failed = set() if self._failed is None else self._failed.editions()
         with self._lock:
             self._queue = queue
             self._places = {edition: place for place, edition in enumerate(queue)}
-            self._alone = failed
+            self._alone = set(self._failing)
             self._bad.clear()
             self._gives, self._late = False, 0
 

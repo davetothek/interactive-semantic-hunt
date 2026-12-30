@@ -11,8 +11,10 @@ from ish.adapters.file_source.confluence._address import tree_of
 from ish.adapters.file_source.confluence._failed import FailedFile, Failure
 from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS, WHOLE_SECONDS
 from ish.adapters.file_source.confluence._pages import stamp_of
+from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.confluence.fake_wiki import (
+    SITE,
     SPACE,
     TREE,
     Answer,
@@ -265,3 +267,12 @@ class TestARead:
         with pytest.raises(OSError, match="500"):
             source.read(FLASH)
         source.prepare([FLASH])
+
+    def test_a_search_with_a_wrong_address_still_prepares_its_reads(
+        self, world: World
+    ) -> None:
+        """A person changed the address, and the index of before is still there."""
+        source = world.source(f"{SITE}/no-tree")
+        source.prepare([FLASH], {FLASH: stamp_of("12347", 1)})
+        with pytest.raises(FileSourceError):
+            source.listing()
