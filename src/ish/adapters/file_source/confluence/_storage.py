@@ -131,10 +131,9 @@ def markdown(title: str, storage: str, address: str) -> str:
 
     Never raise an error for the content of a page.
     """
-    head = f"# {_line(title)[:MAX_TITLE].rstrip() or 'no title'}"
     if len(storage) > MAX_CHARS:
-        reason = f"holds more than {MAX_CHARS:,} characters"
-        return f"{head}\n\n{_note(reason, 'its text is only on the wiki page')}\n"
+        return without_text(title, f"holds more than {MAX_CHARS:,} characters")
+    head = _head(title)
     storage = _UNSEEN.sub("", _LINE_BREAK.sub(" ", storable(storage)))
     try:
         return _converted(head, storage, address)
@@ -144,6 +143,19 @@ def markdown(title: str, storage: str, address: str) -> str:
         reason = str(exc)
     start = f"{head}\n\n{_note(reason, 'its text has no structure here')}\n\n"
     return start + _bare(storage)[: MAX_CHARS - len(start) - 1].rstrip() + "\n"
+
+
+def without_text(title: str, reason: str) -> str:
+    """Return the text of a page that is too large to convert: its *title*, and why.
+
+    *reason* follows "This page".
+    """
+    note = _note(reason, "its text is only on the wiki page")
+    return f"{_head(title)}\n\n{note}\n"
+
+
+def _head(title: str) -> str:
+    return f"# {_line(title)[:MAX_TITLE].rstrip() or 'no title'}"
 
 
 def _note(reason: str, result: str) -> str:

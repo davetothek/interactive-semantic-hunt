@@ -68,6 +68,7 @@ class FakeWiki:
             part of a listing from its start, or ``page 12347``.
         instead: Return what to answer in place of the real answer, from the
             words of a request. None gives the real one.
+        change: Change the real answer to the request of some words.
         most: The most pages of one part of a listing.
     """
 
@@ -76,6 +77,7 @@ class FakeWiki:
     asked: list[str] = field(default_factory=list)
     requests: list[urllib.request.Request] = field(default_factory=list)
     instead: Callable[[str], Answer] = lambda words: None
+    change: Callable[[str, dict[str, Any]], object] = lambda words, answer: None
     most: int = 200
 
     def add(
@@ -124,7 +126,9 @@ class FakeWiki:
         if given is None:
             if request.get_header("Authorization") != f"Bearer {TOKEN}":
                 raise refusal(401)
-            given = json.dumps(answer()).encode()
+            real = answer()
+            self.change(words, real)
+            given = json.dumps(real).encode()
         if len(given) > limit:
             raise _http.TooLarge(limit)
         return given
