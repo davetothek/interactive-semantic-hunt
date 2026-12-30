@@ -45,8 +45,20 @@ Opener = Callable[..., bytes]
 _PAGE = re.compile(r"[1-9][0-9]{0,18}")
 _MOST = 2**63 - 1
 
-# The statuses of a server that has too much to do.
-_BUSY = frozenset({429, 503})
+# The statuses of a server that has too much to do, or that does not run now.
+_BUSY = frozenset({429, 502, 503, 504})
+
+
+class Unsigned(FileSourceError):
+    """The wiki takes no request, because the token is missing or refused.
+
+    *reason* is one sentence that says so. The text of the error also holds
+    the command that saves a token.
+    """
+
+    def __init__(self, reason: str, advice: str) -> None:
+        super().__init__(f"{reason} {advice}")
+        self.reason = reason
 
 
 class Reply:
@@ -132,8 +144,8 @@ class Wiki:
         """Return the answer to a GET of *place* with *query*.
 
         Raise ``Answered`` for a status that is no success, ``TooLarge`` for
-        an answer past its limit, and ``SourceTimeout`` for a wiki that is
-        silent or that has too much to do.
+        an answer past its limit, ``Unsigned`` for a token that does not serve,
+        and ``SourceTimeout`` for a wiki that is silent or has too much to do.
         """
         token = self._signed()
         address = f"{self._site}/rest/api/{place}"
@@ -192,19 +204,20 @@ class Wiki:
         said = f"{address} answered {exc.code} {phrase}".rstrip()
         return SourceTimeout(said) if exc.code in _BUSY else Answered(said, exc.code)
 
-    def _unsigned(self, reason: str) -> FileSourceError:
+    def _unsigned(self, reason: str) -> Unsigned:
         """Return an error with *reason*, and with the command that saves a token.
 
         The command comes last, so a person can copy all of the end. A
         report of a refresh cuts a long error, so the text before it is short.
         """
-        return FileSourceError(
-            f"{reason} Make a personal access token in your wiki profile. git saves "
+        return Unsigned(
+            reason,
+            f"Make a personal access token in your wiki profile. git saves "
             f"it only when 'git config --get-all credential.helper' shows a helper. "
             f"In bash or zsh, run: "
             f"printf 'Token: '; read -rs TOKEN; printf 'protocol=https\\n"
             f"host={self._keeper}\\nusername={USER}\\npassword=%s\\n\\n' "
-            f'"$TOKEN" | git credential approve; unset TOKEN'
+            f'"$TOKEN" | git credential approve; unset TOKEN',
         )
 
 

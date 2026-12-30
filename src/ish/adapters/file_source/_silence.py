@@ -29,9 +29,10 @@ class SourceTimeout(FileSourceError, TimeoutError):
 class Silence:
     """Fail each request to a server at once after one that timed out.
 
-    A silence ends after ``SILENT_SECONDS``, or at ``end()``, whichever
-    is first. Any number of threads can ask at one time. A request that
-    waits already ends at its own timeout.
+    A source can begin a silence for another reason too. A silence ends after
+    ``SILENT_SECONDS``, or at ``end()``, whichever is first. Any number of
+    threads can ask at one time. A request that waits already ends at its own
+    timeout.
     """
 
     def __init__(self, files: str, clock: Callable[[], float] = time.monotonic) -> None:
@@ -40,7 +41,7 @@ class Silence:
         self._clock = clock
         self._since: float | None = None
         self._warned = False
-        # The text of the last timeout, which each later error repeats.
+        # Why the last silence began, which each later error repeats.
         self._reason = ""
         self._lock = Lock()
 
@@ -65,8 +66,19 @@ class Silence:
                 self._reason = str(exc)
             raise
 
+    def begin(self, reason: str) -> None:
+        """Start a silence for *reason*, the words of no timeout.
+
+        A server can answer each request, and give no file. Each later request
+        then fails as after a timeout. Do nothing during a silence.
+        """
+        with self._lock:
+            if not self._is_silent():
+                self._since, self._warned = self._clock(), False
+                self._reason = reason
+
     def warn(self) -> None:
-        """Log the timeout once in a silence, not once for each file."""
+        """Log the reason once in a silence, not once for each file."""
         with self._lock:
             if self._warned:
                 return

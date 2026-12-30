@@ -29,7 +29,13 @@ from ish.adapters.file_source._requests import Answered, TooLarge, megabytes
 from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree, tree_of
-from ish.adapters.file_source.confluence._api import Credentials, Opener, Reply, Wiki
+from ish.adapters.file_source.confluence._api import (
+    Credentials,
+    Opener,
+    Reply,
+    Unsigned,
+    Wiki,
+)
 from ish.adapters.file_source.confluence._kept import KeptFile
 from ish.adapters.file_source.confluence._listing import Lister
 from ish.adapters.file_source.confluence._pages import is_in, parents_of, version_of
@@ -97,6 +103,10 @@ class ConfluenceSource:
         self._alone: set[Edition] = set()
         # False once the wiki refuses the query of a batch.
         self._batches = True
+        # The pages that gave no text since the last one that did.
+        self._bad: set[str] = set()
+        # True once the wiki gave a text in this run.
+        self._gives = False
         # Guard the kept texts and the pages of a run. No request runs under it.
         self._lock = Lock()
 
@@ -157,6 +167,8 @@ class ConfluenceSource:
             self._queue = queue
             self._places = {edition: place for place, edition in enumerate(queue)}
             self._alone.clear()
+            self._bad.clear()
+            self._gives = False
 
     def prefetch(
         self, paths: Sequence[str], stamps: Mapping[str, FileStamp] | None = None
@@ -164,7 +176,7 @@ class ConfluenceSource:
         """Get the pages at *paths* that ish does not hold, 25 in one request.
 
         Stop when the memory for the texts is full, or when the wiki is
-        silent. Leave one single page to its read.
+        silent or refuses the token. Leave one single page to its read.
         """
         with self._lock:
             wanted = [
@@ -179,7 +191,7 @@ class ConfluenceSource:
                 return
             try:
                 made = self._fetch(batch, room)
-            except SourceTimeout as exc:
+            except FileSourceError as exc:
                 log.debug("Cannot get pages before their read: %s", exc)
                 return
             room -= sum(map(len, made.values()))
@@ -215,10 +227,61 @@ class ConfluenceSource:
             if edition in made:
                 return made[edition]
         number, version = edition
-        page, storage = self._page(path, number, expand="version")
-        if version_of(page) != version:
+        try:
+            page, storage = self._page(path, number, expand="version")
+            newest = number, version_of(page)
+            data = self._made(newest, page.title(), storage)
+        except (SourceTimeout, Unsigned):
+            raise
+        except OSError as exc:
+            self._no_text_of(number, exc)
+            raise
+        self._gave_a_text()
+        if newest != edition:
             page, storage = self._older(number, version)
-        return self._text(edition, page, storage)
+            return self._text(edition, page, storage)
+        self._keep(edition, data)
+        return data
+
+    def _gave_a_text(self) -> None:
+        """Note that the wiki gives texts now."""
+        with self._lock:
+            self._bad.clear()
+            self._gives = True
+
+    def _no_text_of(self, number: str, exc: OSError) -> None:
+        """Note that page *number* gave *exc*. Begin a silence when no page has a text.
+
+        A run knows the other pages of the list. So ask for the text of two of
+        them, unless the wiki gave a text a moment ago. A search knows only
+        the pages that it reads, so wait there for ``BAD`` of them. Count each
+        page once, because a client of a server chooses what it reads.
+        """
+        with self._lock:
+            self._bad.add(number)
+            count = len(self._bad)
+            sure = self._gives and count % limits.BAD
+        gives = sure or self._gives_another() if self._listed else count < limits.BAD
+        if not gives:
+            self._silence.begin(
+                f"{self._tree.site} lists its pages, and gives the text of none. "
+                f"The last error: {exc}"
+            )
+
+    def _gives_another(self) -> bool:
+        """Return True when the first or the last other page has a text now."""
+        found = [_edition(stamp) for stamp in (self._listed or {}).values()]
+        others = [each[0] for each in found if each and each[0] not in self._bad]
+        for number in dict.fromkeys(others[:1] + others[-1:]):
+            try:
+                page, storage = self._content(number, "version")
+                self._text((number, version_of(page)), page, storage)
+            except OSError as exc:
+                log.debug("Page %s has no text either: %s", number, exc)
+            else:
+                self._gave_a_text()
+                return True
+        return False
 
     def _batch_from(self, edition: Edition) -> list[Edition]:
         """Return *edition* and the pages that a run reads after it, at most 25.
@@ -241,13 +304,14 @@ class ConfluenceSource:
         Keep each text while all of them take at most *room* bytes. The
         result can then have one text more, and no other. Read each page alone
         later that the answer lacks, that has another version, or that is
-        damaged. After any error but a silence, read all of them alone.
+        damaged. After any error but a silence and a refused token, read all of
+        them alone.
         """
         with self._lock:
             self._alone.update(batch)
         try:
             pages = self._pages(batch)
-        except SourceTimeout:
+        except (SourceTimeout, Unsigned):
             raise
         except FileSourceError as exc:
             if isinstance(exc, Answered) and exc.status == 400:
@@ -258,6 +322,7 @@ class ConfluenceSource:
         for edition in batch:
             if edition not in pages:
                 continue
+            self._gave_a_text()
             page, storage = pages[edition]
             data = made[edition] = self._made(edition, page.title(), storage)
             room -= len(data)
@@ -351,9 +416,17 @@ class ConfluenceSource:
             return self._get(place, expand=expand, **query), None
 
     def _get(self, place: str, **query: str | int) -> Reply:
-        """Ask the wiki, or fail at once in a silence."""
+        """Ask the wiki, or fail at once in a silence.
+
+        A token that the wiki refuses serves no other request either, so begin
+        a silence. Its reason leaves out the command that saves a token.
+        """
         with self._silence.guard():
-            return self._wiki.get(place, **query)
+            try:
+                return self._wiki.get(place, **query)
+            except Unsigned as exc:
+                self._silence.begin(exc.reason.rstrip("."))
+                raise
 
     def _text(self, edition: Edition, page: Reply, storage: str | None) -> bytes:
         """Return *page* as Markdown, and keep it for the next read of *edition*."""

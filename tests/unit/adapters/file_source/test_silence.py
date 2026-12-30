@@ -65,6 +65,26 @@ class TestSilence:
         with pytest.raises(SourceTimeout, match="no answer in 600 s"), silence.guard():
             pytest.fail("the request was sent")
 
+    def test_a_caller_can_begin_one_with_a_reason_of_its_own(
+        self, silence, clock, caplog
+    ) -> None:
+        """A server can answer each request, and give nothing."""
+        silence.begin("it refused the token")
+        silence.begin("another reason")
+        with pytest.raises(SourceTimeout, match="it refused the token"):
+            with silence.guard():
+                pytest.fail("the request was sent")
+        silence.warn()
+        silence.warn()
+        (record,) = caplog.records
+        assert record.getMessage().startswith("it refused the token. ish reads no more")
+        clock.now += SILENT_SECONDS
+        assert ask(silence)
+        silence.begin("another reason")
+        assert silence.caused("another reason")
+        silence.end()
+        assert ask(silence)
+
     def test_another_failure_starts_no_silence(self, silence) -> None:
         assert ask(silence, FileSourceError("404"))
         assert ask(silence)

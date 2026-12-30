@@ -29,6 +29,8 @@ HIDDEN = 5
 # How many pages one request reads. 25 pages with their texts take a server
 # about as long as one part of a listing.
 BATCH = 25
+# How many pages with no text make ish look whether the wiki still gives one.
+BAD = 10
 # How long one listing may take, with the second try. At 200 pages in 4 s, it
 # ends at about 360,000 pages.
 LISTING_SECONDS = 2 * 60 * 60.0
