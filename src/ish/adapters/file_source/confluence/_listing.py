@@ -5,19 +5,26 @@ gives a list in parts, and a page that somebody saves or moves meanwhile
 can fall between two of them. So count the pages, and compare the count with
 the one that each part gives.
 
+A refresh asks for the listing every 30 seconds, and the whole list of a
+large tree takes most of a minute. So ``Lister`` keeps the last list, and asks
+one question: which pages did somebody save last? Each answer also counts the
+pages of the tree. The count shows a page that is gone, or that came from
+another place, which no page of the answer does.
+
 ish asks for the next part by the number of the pages that it has. It never
 follows an address that the server gives, so the token stays at one site.
 """
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import quote
 
 from ish.adapters.file_source._requests import Answered
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree
 from ish.adapters.file_source.confluence._api import Reply
+from ish.adapters.file_source.confluence._kept import Kept, KeptFile
 from ish.adapters.file_source.confluence._pages import Pages
 from ish.adapters.file_source.confluence._paths import PathError
 from ish.application.ports.file_source import FileSourceError
@@ -25,6 +32,120 @@ from ish.domain.stamp import FileStamp
 
 Get = Callable[..., Reply]
 """Ask the wiki for a place, with a query. See ``Wiki.get()``."""
+
+QUIET_SECONDS = 120.0
+"""How long after a question a listing gives the kept list with no request."""
+
+AGAIN_SECONDS = 15 * 60.0
+"""How long after a whole list ish reads the next one, when it needs one.
+
+Until then, a listing gives the kept list with the changes that ish knows."""
+
+WHOLE_SECONDS = 6 * 60 * 60.0
+"""How old the last whole list can be.
+
+A page that moved in the tree can change neither the count nor the time of
+an edit. The same holds for a page that came while another one went."""
+
+
+class Lister:
+    """Give the listing of one tree, with as few requests as it can."""
+
+    def __init__(
+        self,
+        get: Get,
+        tree: Tree,
+        *,
+        file: KeptFile | None,
+        clock: Callable[[], float],
+        now: Callable[[], float],
+    ) -> None:
+        """List *tree* through *get*.
+
+        *file* keeps the list. With None, each listing is a whole one. *clock*
+        measures how long a list takes, and *now* is the time that another
+        process can read too.
+        """
+        self._get = get
+        self._tree = tree
+        self._file = file
+        self._clock = clock
+        self._now = now
+
+    def listing(self) -> Mapping[str, FileStamp]:
+        """Return the path and the stamp of each page of the tree.
+
+        Raise ``FileSourceError`` when the wiki does not answer, or gives no
+        whole list. The kept list then stays, and the next call asks again.
+        """
+        kept = None if self._file is None else self._file.load()
+        newer = None if kept is None else self._with_one_question(kept)
+        if newer is None:
+            newer = self._whole()
+        with _usable(self._tree):
+            listed = newer.pages.listing()
+        if self._file is not None and newer is not kept:
+            self._file.save(newer, kept)
+        return listed
+
+    def _whole(self) -> Kept:
+        """Return the whole list, as the wiki gives it now."""
+        pages, total = _whole_list(self._get, self._tree, self._clock)
+        now = self._now()
+        return Kept(pages, total, int(now), now)
+
+    def _with_one_question(self, kept: Kept) -> Kept | None:
+        """Return *kept* as it is now, or None when it takes a whole list.
+
+        Send no request after a question of a moment ago, and else one.
+        """
+        now = self._now()
+        age = now - kept.listed
+        ahead = max(kept.asked, kept.listed) - now
+        if age >= WHOLE_SECONDS or ahead > QUIET_SECONDS:
+            return None
+        if now - kept.asked < QUIET_SECONDS:
+            return kept
+        if age < AGAIN_SECONDS:
+            return self._changed(kept)
+        if kept.total is None:
+            return None
+        newer = self._changed(kept)
+        return None if newer.total is None else newer
+
+    def _changed(self, kept: Kept) -> Kept:
+        """Ask for the pages that somebody saved last, and add them to *kept*.
+
+        Look at each page of the answer, because the search index can add an
+        older edit after a newer one. The changes are all there when the last
+        page of the answer is one that ish knows, and when the wiki counts the
+        known pages and the new ones. Otherwise the result has no total.
+        """
+        part = self._get(
+            "content/search",
+            cql=f"{_query(self._tree)} order by lastmodified desc",
+            expand="version,ancestors",
+            limit=limits.NEWEST,
+        )
+        total = part.count("totalSize")
+        pages = kept.pages.copy()
+        with _usable(self._tree):
+            changed = [pages.add(page) for page in part.each("results")]
+        reaches = len(changed) >= total or changed[-1:] == [False]
+        new = len(pages) - len(kept.pages)
+        fits = kept.total is not None and total == kept.total + new
+        try:
+            pages.listing()
+        except PathError:
+            # A page moved below another one, and the answer lacks the move
+            # of that one. So the two are above each other.
+            pages, fits = kept.pages, False
+        return replace(
+            kept,
+            pages=pages,
+            total=total if reaches and fits else None,
+            asked=self._now(),
+        )
 
 
 @dataclass(slots=True)
@@ -56,10 +177,8 @@ class _Round:
         )
 
 
-def list_pages(
-    get: Get, tree: Tree, clock: Callable[[], float]
-) -> Mapping[str, FileStamp]:
-    """Return the path and the stamp of each page of *tree*.
+def _whole_list(get: Get, tree: Tree, clock: Callable[[], float]) -> tuple[Pages, int]:
+    """Return each page of *tree*, and how many the wiki counts.
 
     Read the list again when the count differs from the pages. Raise
     ``FileSourceError`` when the second list is not whole either.
@@ -77,8 +196,8 @@ def list_pages(
     has_top = tree.root in listed.pages if tree.root else bool(listed.pages)
     if not has_top:
         _ask_for_the_top(get, tree)
-    with _usable(tree):
-        return listed.pages.listing()
+    (total,) = listed.totals
+    return listed.pages, total
 
 
 @contextmanager
@@ -92,12 +211,15 @@ def _usable(tree: Tree) -> Iterator[None]:
         ) from None
 
 
+def _query(tree: Tree) -> str:
+    """Return the query of each page of *tree*."""
+    if tree.root:
+        return f"(ancestor = {tree.root} or id = {tree.root}) and type = page"
+    return f'space = "{tree.space}" and type = page'
+
+
 def _round(get: Get, tree: Tree, clock: Callable[[], float], end: float) -> _Round:
     """Read the whole list once. Raise ``FileSourceError`` for one damaged page."""
-    if tree.root:
-        query = f"(ancestor = {tree.root} or id = {tree.root}) and type = page"
-    else:
-        query = f'space = "{tree.space}" and type = page'
     listed = _Round(Pages(tree))
     start = 0
     while True:
@@ -109,7 +231,7 @@ def _round(get: Get, tree: Tree, clock: Callable[[], float], end: float) -> _Rou
             )
         part = get(
             "content/search",
-            cql=query,
+            cql=_query(tree),
             expand="version,ancestors",
             limit=limits.PART,
             start=start,

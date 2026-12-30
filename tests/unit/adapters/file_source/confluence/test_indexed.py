@@ -9,11 +9,13 @@ import pytest
 from ish import bootstrap
 from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.file_source.confluence import ConfluenceSource
+from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS, QUIET_SECONDS
 from ish.application.attempts import Attempts
 from ish.application.ports.file_source import FileSourceError
 from ish.application.ports.indexer import Attempt
 from ish.interfaces.editor import launch
 from ish.interfaces.python.api import Ish
+from ish.runtime import runtime_dir
 from ish.settings import Settings
 from tests.config_files import of_the_user
 from tests.unit.adapters.file_source.confluence.fake_wiki import (
@@ -55,14 +57,20 @@ class World:
     embedder: Embedder
     data: Path
     project: Path
+    now: float = 1_767_000_000.0
 
     @property
     def root(self) -> Path:
         (root,) = bootstrap.source_roots(self.settings)
         return root
 
-    def refresh(self) -> list[str]:
-        """Refresh the index of the wiki, and return each path that it parsed."""
+    def refresh(self, after: float = QUIET_SECONDS) -> list[str]:
+        """Refresh the index of the wiki, and return each path that it parsed.
+
+        Do it *after* so many seconds, with a source of its own, as the daemon
+        does.
+        """
+        self.now += after
         told: list[Attempt | None] = []
         self.wiki.asked.clear()
         self.embedder.texts.clear()
@@ -93,20 +101,21 @@ class World:
 def world(tmp_path: Path, monkeypatch) -> Iterator[World]:
     wiki, embedder = handbook(), Embedder()
     monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
-    monkeypatch.setitem(
-        FILE_SOURCES,
-        "confluence",
-        lambda url, revision: ConfluenceSource(
-            url, revision, credentials=keeps, opener=wiki
-        ),
-    )
     project = tmp_path / "project"
     project.mkdir()
     data = tmp_path / "data"
     settings = of_the_user(
         Settings(git=False, cache_dir=str(data), sources=(f"wiki=confluence+{TREE}",))
     )
-    yield World(wiki, settings, embedder, data, project)
+    made = World(wiki, settings, embedder, data, project)
+    monkeypatch.setitem(
+        FILE_SOURCES,
+        "confluence",
+        lambda url, revision: ConfluenceSource(
+            url, revision, credentials=keeps, opener=wiki, now=lambda: made.now
+        ),
+    )
+    yield made
 
 
 class TestARefresh:
@@ -121,14 +130,16 @@ class TestARefresh:
     def test_one_with_no_change_reads_and_parses_nothing(self, world: World) -> None:
         world.refresh()
         assert world.refresh() == []
-        assert world.wiki.asked == ["search 0"]
+        assert world.wiki.asked == ["newest"]
+        assert world.refresh(after=30) == []
+        assert world.wiki.asked == []
         assert world.embedder.texts == []
 
     def test_an_edit_reads_one_page(self, world: World) -> None:
         world.refresh()
         world.wiki.edit(12347, "<p>Hold the button twice.</p>")
         assert world.refresh() == [FLASH]
-        assert world.wiki.asked == ["search 0", "page 12347"]
+        assert world.wiki.asked == ["newest", "page 12347"]
         assert len(world.embedder.texts) == 1
         assert "Hold the button twice." in world.embedder.texts[0]
 
@@ -136,14 +147,16 @@ class TestARefresh:
         world.refresh()
         world.wiki.remove(12348)
         assert world.refresh() == []
+        assert world.indexed() == HANDBOOK
+        assert world.refresh(after=AGAIN_SECONDS) == []
         assert world.indexed() == HANDBOOK - {"Watchdog (12348).md"}
 
     def test_a_page_that_moves_out_of_the_tree_leaves_the_index(
         self, world: World
     ) -> None:
         world.refresh()
-        world.wiki.pages["12346"].parent = "12000"
-        assert world.refresh() == []
+        world.wiki.move(12346, 12000)
+        assert world.refresh(after=AGAIN_SECONDS) == []
         assert world.indexed() == {"Handbook (12345).md", "Watchdog (12348).md"}
 
     def test_a_new_title_of_a_parent_embeds_no_page_below_it(
@@ -168,9 +181,11 @@ class TestARefresh:
 
     def test_no_text_and_no_token_stays_on_this_machine(self, world: World) -> None:
         world.refresh()
+        kept = [path for path in runtime_dir().rglob("*") if path.is_file()]
         files = [path for path in world.data.rglob("*") if path.is_file()]
         assert files
-        for path in files:
+        assert kept
+        for path in files + kept:
             held = path.read_bytes()
             assert TOKEN.encode() not in held
             assert b"Hold the button" not in held

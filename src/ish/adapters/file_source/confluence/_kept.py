@@ -1,0 +1,154 @@
+"""Keep the list of the pages of a wiki from one refresh to the next.
+
+Each refresh builds a new source, often in a new process. A whole list of a
+large tree takes most of a minute, so a source reads the list of the one
+before it from a file.
+
+The file says what the wiki listed, and never what an index holds. So several
+indexes of one tree share it, and a file that is gone or damaged costs one
+whole list. It holds no text of a page and no token.
+"""
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from ish.adapters import _http
+from ish.adapters.file_source.confluence._address import Tree
+from ish.adapters.file_source.confluence._api import Reply
+from ish.adapters.file_source.confluence._pages import Page, Pages
+from ish.adapters.file_source.confluence._paths import PathError, cleaned
+from ish.application.ports.file_source import FileSourceError
+
+log = logging.getLogger(__name__)
+
+# The form of the file. A file of another form counts as none.
+FORMAT = 1
+# The user alone enters the directory. The names in it are the trees of a wiki.
+DIRECTORY_MODE = 0o700
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """The pages of a tree, as ish last knew them.
+
+    Attributes:
+        pages: Each page.
+        total: How many pages the search of the wiki counts while it holds
+            these. None when they can lack a change, so ish needs a whole
+            list to know.
+        listed: When the last whole list ended, in seconds.
+        asked: When ish last asked the wiki, in seconds.
+    """
+
+    pages: Pages
+    total: int | None
+    listed: int
+    asked: float
+
+
+class KeptFile:
+    """The kept list of one tree, in a directory that only the user can enter."""
+
+    def __init__(self, directory: Path, tree: Tree) -> None:
+        self._tree = tree
+        name = hashlib.sha256(tree.address.encode()).hexdigest()[:32]
+        self._path = directory / f"{name}.json"
+
+    def load(self) -> Kept | None:
+        """Return the kept list, or None for a file that is not there or not valid."""
+        try:
+            self._close_to_others()
+            with self._path.open("rb") as handle:
+                asked = os.fstat(handle.fileno()).st_mtime
+                data = handle.read()
+        except OSError:
+            return None
+        try:
+            return self._read(data, asked)
+        except (_http.NotJson, FileSourceError, PathError) as exc:
+            log.info("The kept list of %s is not valid: %s", self._tree.address, exc)
+            return None
+
+    def _read(self, data: bytes, asked: float) -> Kept | None:
+        """Return the list that *data* holds, or None for one of another tree."""
+        held = Reply(_http.decoded(data), "the kept file")
+        if held.count("format") != FORMAT or held.text("tree") != self._tree.address:
+            return None
+        pages = Pages(self._tree)
+        for row in held.each("pages"):
+            version = row.count("version") if "version" in row else None
+            page = Page(version, row.text("title"), row.text("parent"))
+            if page.title != cleaned(page.title):
+                raise PathError(f"page {row.number()} has a title that is no name")
+            pages.put(row.number(), page)
+        for number, page in pages.held.items():
+            if page.parent and page.parent not in pages.held:
+                raise PathError(f"page {number} has an unknown page above it")
+        # Make each path now, because a page above itself has none.
+        pages.listing()
+        total = held.count("total") if "total" in held else None
+        return Kept(pages, total, held.count("listed"), asked)
+
+    def save(self, kept: Kept, before: Kept | None = None) -> None:
+        """Keep *kept* for the next source.
+
+        Write only the time of the question when that is all that differs from
+        *before*, the list in the file. A list that ish cannot write costs one
+        whole list.
+        """
+        same = (
+            before is not None
+            and (before.total, before.listed) == (kept.total, kept.listed)
+            and before.pages.held == kept.pages.held
+        )
+        try:
+            if same:
+                os.utime(self._path, (kept.asked, kept.asked))
+            else:
+                self._write(kept)
+        except OSError as exc:
+            log.info("Cannot keep the list of %s: %s", self._tree.address, exc)
+
+    def _write(self, kept: Kept) -> None:
+        """Write *kept* to a new file, then put it in place, so no reader sees half."""
+        rows = [
+            {"id": number, "title": page.title, "parent": page.parent}
+            | ({} if page.version is None else {"version": page.version})
+            for number, page in kept.pages.held.items()
+        ]
+        held = {
+            "format": FORMAT,
+            "tree": self._tree.address,
+            "listed": kept.listed,
+            "pages": rows,
+        }
+        if kept.total is not None:
+            held["total"] = kept.total
+        folder = self._path.parent
+        folder.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+        self._close_to_others()
+        # The file gets the mode 0600.
+        handle, part = tempfile.mkstemp(dir=folder, suffix=".part")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                json.dump(held, out, separators=(",", ":"))
+            os.utime(part, (kept.asked, kept.asked))
+            os.replace(part, self._path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(part)
+            raise
+
+    def _close_to_others(self) -> None:
+        """Let the user alone enter the directory.
+
+        Only its owner can change the mode. So a directory that another user
+        made fails here, and ish reads no list that this user did not write.
+        """
+        self._path.parent.chmod(DIRECTORY_MODE)

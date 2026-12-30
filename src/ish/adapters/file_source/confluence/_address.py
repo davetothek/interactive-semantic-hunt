@@ -44,6 +44,12 @@ class Tree:
     space: str
     root: str = ""
 
+    @property
+    def address(self) -> str:
+        """The address of the tree, the same one for each way to write it."""
+        below = f"/pages/{self.root}" if self.root else ""
+        return f"{self.site}/spaces/{self.space}{below}"
+
     def page(self, number: str) -> str:
         """Return the web address of page *number*."""
         return f"{self.site}/pages/viewpage.action?pageId={number}"

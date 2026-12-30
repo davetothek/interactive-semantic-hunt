@@ -37,6 +37,7 @@ from ish.application.ports.vector_store import StoreBusy
 from ish.application.ranking import rank
 from ish.application.scan import Scan
 from ish.domain.chunk import Chunk
+from ish.runtime import runtime_dir
 from ish.settings import (
     CONFIG_BASENAME,
     CONFIG_DIRNAME,
@@ -3127,6 +3128,26 @@ class TestTreesOnAServer:
         (root,) = bootstrap.build_files(settings).roots
         assert root.name == "lib"
         assert made == [("https://git.example.invalid/hw/lib.git", "v1")]
+
+    def test_a_source_that_keeps_its_listing_gets_a_directory(
+        self, project, monkeypatch
+    ) -> None:
+        """The system clears it, and each process of the user reads it."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        given: list[Path] = []
+
+        class Kept(FakeSource):
+            def keep_in(self, directory: Path) -> None:
+                given.append(directory)
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "git", lambda *_named: Kept())
+        settings = Settings(git=False, sources=("lib=https://git.example.invalid/lib",))
+        for indexed in (False, True):
+            bootstrap.build_files(settings, indexed=indexed)
+        assert given == [runtime_dir() / "listings"] * 2
+        assert not runtime_dir().exists()
 
     def test_a_refresh_reads_the_tree_last_and_a_search_finds_it(
         self, project, server, offline

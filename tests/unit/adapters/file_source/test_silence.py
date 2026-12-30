@@ -223,10 +223,13 @@ class SilentWiki:
 
     def __init__(self, folder: Path) -> None:
         self.wiki = FakeWiki()
+        # Each change comes long after the one before it, so a refresh asks for it.
+        self.now = 0.0
         self.silent = False
         self.waits = 0
 
     def write(self, files: dict[str, str]) -> None:
+        self.now += 3600
         # The first file is the page at the top of the tree.
         for number, text in enumerate(files.values(), start=12345):
             title, _, body = text.removeprefix("# ").partition("\n\n")
@@ -237,7 +240,9 @@ class SilentWiki:
                 self.wiki.add(number, title, f"<p>{body}</p>", above)
 
     def source(self, url: str, revision: str) -> ConfluenceSource:
-        return ConfluenceSource(url, revision, credentials=keeps, opener=self)
+        return ConfluenceSource(
+            url, revision, credentials=keeps, opener=self, now=lambda: self.now
+        )
 
     def __call__(self, request, timeout: float, limit: int, **named) -> bytes:
         if self.silent and "/content/search?" not in request.full_url:

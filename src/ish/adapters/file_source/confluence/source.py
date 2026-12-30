@@ -16,6 +16,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
+from pathlib import Path
 from threading import Lock
 
 from ish.adapters.file_source._connections import CONNECTIONS
@@ -25,7 +26,8 @@ from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree, tree_of
 from ish.adapters.file_source.confluence._api import Credentials, Opener, Reply, Wiki
-from ish.adapters.file_source.confluence._listing import list_pages
+from ish.adapters.file_source.confluence._kept import KeptFile
+from ish.adapters.file_source.confluence._listing import Lister
 from ish.adapters.file_source.confluence._pages import is_in, parents_of, version_of
 from ish.adapters.file_source.confluence._paths import PathError, number_in, path_of
 from ish.adapters.file_source.confluence._storage import markdown, without_text
@@ -62,10 +64,12 @@ class ConfluenceSource:
         credentials: Credentials = git_credentials,
         opener: Opener = CONNECTIONS,
         clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], float] = time.time,
     ) -> None:
         """Read the tree at *url*. A wrong address fails in the first call.
 
         An error here would stop each search that has this source beside it.
+        *clock* measures a wait, and *now* is the time of the kept list.
         """
         self._url = url
         self._revision = revision
@@ -73,6 +77,9 @@ class ConfluenceSource:
         self._credentials = credentials
         self._opener = opener
         self._clock = clock
+        self._now = now
+        # Where the list of the pages stays for the next source, or None.
+        self._directory: Path | None = None
         self._silence = Silence(f"the other files of {self._shown}", clock)
         # The last listing. The reads after it use its versions.
         self._listed: Mapping[str, FileStamp] | None = None
@@ -95,9 +102,21 @@ class ConfluenceSource:
     def _wiki(self) -> Wiki:
         return Wiki(self._tree.site, credentials=self._credentials, opener=self._opener)
 
+    def keep_in(self, directory: Path) -> None:
+        """Keep the list of the pages in *directory*, for the next source."""
+        self._directory = directory
+
+    @cached_property
+    def _lister(self) -> Lister:
+        folder = self._directory
+        file = None if folder is None else KeptFile(folder, self._tree)
+        return Lister(
+            self._get, self._tree, file=file, clock=self._clock, now=self._now
+        )
+
     def listing(self) -> Mapping[str, FileStamp]:
         """Return each page with a stamp made from its version."""
-        listed = list_pages(self._get, self._tree, self._clock)
+        listed = self._lister.listing()
         self._listed = listed
         log.info("Listed %d pages of %s", len(listed), self._shown)
         return listed

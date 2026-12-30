@@ -16,6 +16,8 @@ BODY_SECONDS = 120.0
 
 # How many pages one request of a listing asks for. A server can send fewer.
 PART = 200
+# How many pages one question about changes asks for.
+NEWEST = 25
 # How long one listing may take, with the second try. At 200 pages in 4 s, it
 # ends at about 360,000 pages.
 LISTING_SECONDS = 2 * 60 * 60.0

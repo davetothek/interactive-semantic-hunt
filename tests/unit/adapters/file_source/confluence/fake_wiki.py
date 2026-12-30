@@ -29,6 +29,7 @@ Answer = bytes | Exception | None
 
 _BELOW = re.compile(r"\(ancestor = (\d+) or id = \1\) and type = page")
 _IN_SPACE = re.compile(r'space = "([^"]+)" and type = page')
+_NEWEST = " order by lastmodified desc"
 
 
 def keeps(url: str) -> tuple[str, str]:
@@ -53,6 +54,8 @@ class WikiPage:
     parent: str = ""
     space: str = "DEMO"
     status: str = "current"
+    saved: int = 0
+    """The number of the save that made its newest version, over all pages."""
 
     @property
     def title(self) -> str:
@@ -65,7 +68,8 @@ class FakeWiki:
 
     Attributes:
         asked: Each request in a few words, such as ``search 0`` for the
-            part of a listing from its start, or ``page 12347``.
+            part of a listing from its start, ``newest`` for the pages that
+            somebody saved last, or ``page 12347``.
         instead: Return what to answer in place of the real answer, from the
             words of a request. None gives the real one.
         change: Change the real answer to the request of some words.
@@ -79,19 +83,31 @@ class FakeWiki:
     instead: Callable[[str], Answer] = lambda words: None
     change: Callable[[str, dict[str, Any]], object] = lambda words, answer: None
     most: int = 200
+    saves: int = 0
 
     def add(
         self, number: int, title: str, body: str = "<p>Text.</p>", parent: int = 0
     ) -> None:
         """Add a page below *parent*, or at the top of the space."""
         above = str(parent) if parent else ""
-        self.pages[str(number)] = WikiPage(str(number), [(title, body)], above)
+        page = WikiPage(str(number), [(title, body)], above)
+        self.pages[str(number)] = self._saved(page)
 
     def edit(self, number: int, body: str = "", title: str = "") -> None:
         """Save a new version of a page."""
         page = self.pages[str(number)]
         old_title, old_body = page.versions[-1]
         page.versions.append((title or old_title, body or old_body))
+        self._saved(page)
+
+    def _saved(self, page: WikiPage) -> WikiPage:
+        self.saves += 1
+        page.saved = self.saves
+        return page
+
+    def move(self, number: int, parent: int) -> None:
+        """Put a page below *parent*. The search does not give it as a new one."""
+        self.pages[str(number)].parent = str(parent)
 
     def remove(self, number: int) -> None:
         """Delete a page. The pages below it move up to its parent."""
@@ -138,7 +154,9 @@ class FakeWiki:
     ) -> tuple[str, Callable[[], dict[str, Any]]]:
         """Return the words of a request, and what makes its answer."""
         if place == "/content/search":
-            return f"search {query.get('start', 0)}", lambda: self._search(query)
+            newest = query["cql"].endswith(_NEWEST)
+            words = "newest" if newest else f"search {query.get('start', 0)}"
+            return words, lambda: self._search(query)
         if found := re.fullmatch(r"/content/(\d+)", place):
             words = f"page {found[1]}"
             if "version" in query:
@@ -152,7 +170,7 @@ class FakeWiki:
         raise AssertionError(f"the source asked for {place}")
 
     def _search(self, query: dict[str, str]) -> dict[str, Any]:
-        cql = query["cql"]
+        cql = query["cql"].removesuffix(_NEWEST)
         if below := _BELOW.fullmatch(cql):
             held = [p for p in self.pages.values() if below[1] in self._chain(p)]
         elif space := _IN_SPACE.fullmatch(cql):
@@ -160,6 +178,8 @@ class FakeWiki:
         else:
             raise AssertionError(f"the source asked for {cql}")
         held = [page for page in held if page.status == "current"]
+        if query["cql"].endswith(_NEWEST):
+            held.sort(key=lambda page: page.saved, reverse=True)
         start = int(query.get("start", 0))
         size = min(int(query["limit"]), self.most)
         part = held[start : start + size]

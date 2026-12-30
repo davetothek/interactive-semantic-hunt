@@ -197,6 +197,12 @@ class TestAReadByThePathAlone:
         with pytest.raises(FileNotFoundError):
             opened(wiki).read(FLASH)
 
+    def test_a_page_above_itself_is_not_there(self, wiki) -> None:
+        above = [{"id": "12345", "title": "A"}, {"id": "12347", "title": "B"}]
+        wiki.change = lambda words, answer: answer.update(ancestors=above)
+        with pytest.raises(FileNotFoundError):
+            opened(wiki).read(FLASH)
+
     def test_the_key_of_a_space_can_be_in_other_letters(self, wiki) -> None:
         path = f"DEMO Home/Handbook/{FLASH}"
         assert opened(wiki, f"{SITE}/spaces/demo").read(path) == FLASH_TEXT
