@@ -233,8 +233,8 @@ def select_stores(
 def nests(trees: Sequence[Path]) -> bool:
     """Return True when one of *trees* sits inside another.
 
-    Only then can two indexes hold the same chunk, which is what makes
-    a count of the lot cost a listing of the lot.
+    Only then can two indexes hold a file under one path, which is what
+    makes a count of the lot cost a listing of the lot.
     """
     return any(
         inner != outer and outer in inner.parents for inner in trees for outer in trees

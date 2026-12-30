@@ -31,6 +31,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keeps the files with both labels, as `--label hwe specs` does. The last `--label`
   replaced the ones before it.
 
+### Fixed
+
+- A search above a git submodule shows each place once. When the submodule and the
+  repository around it each had an index with its files, each result of the submodule
+  came twice, so a page of results held as few as half of the places that it can.
+
 ## 0.34.0 - 2026-12-30
 
 ### Added
