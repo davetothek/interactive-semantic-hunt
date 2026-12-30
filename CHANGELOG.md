@@ -28,6 +28,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A search is fast again after a return to a model that you used before. ish keeps the
+  vectors of both models, so nothing in the index changed, and the file that makes a
+  search fast stayed the one of the other model. Each search of a large tree then took
+  2.1 s in place of 0.4 s until a file of the tree changed.
 - The first search after a pause no longer waits for the embedding model. The daemon keeps
   the model of each tree loaded, but it sent one request for a model and then no more when
   all trees had the same settings. Ollama unloads a model after 5 minutes. The daemon now

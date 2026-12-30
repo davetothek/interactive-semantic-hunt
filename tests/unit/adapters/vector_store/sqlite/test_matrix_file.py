@@ -255,6 +255,74 @@ class TestAnIndexRunLeavesTheMatrixFile:
         assert not matrix_path.exists()
 
 
+class TestAModelThatHasItsVectorsAlready:
+    """A person goes back to a model whose vectors the store kept.
+
+    A refresh then finds nothing to write, so the file stayed the one of the
+    other model. Each new process read every blob until a file of the tree
+    changed: 2.1 s a search in place of 0.4 s, on 157,144 rows.
+    """
+
+    @pytest.fixture()
+    def switched(self, saved: Path, db_path: Path) -> Path:
+        """An index with the vectors of two models, and the file of model-a."""
+        store = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
+        store.add_vectors({"h1": TOWARD_G, "h2": TOWARD_F})
+        store.close()
+        self.search(db_path, "model-a")
+        assert self.model_of(saved) == "model-a"
+        return saved
+
+    @staticmethod
+    def search(db_path: Path, model: str) -> None:
+        """Search in a store that writes the file on a miss."""
+        store = SqliteVectorStore(db_path, model_id=model, ranker=rank)
+        store.search(TOWARD_F, limit=1)
+        store.close()
+
+    @staticmethod
+    def refresh(db_path: Path, model: str) -> None:
+        """Open and close the store, as a refresh that finds no change does."""
+        SqliteVectorStore(db_path, model_id=model, ranker=rank).close()
+
+    @staticmethod
+    def model_of(matrix_path: Path) -> str:
+        with matrix_path.open("rb") as handle:
+            return json.loads(handle.read(MATRIX_HEADER_BYTES))["model_id"]
+
+    def test_the_next_refresh_writes_its_file(
+        self, switched: Path, db_path: Path, monkeypatch
+    ) -> None:
+        self.refresh(db_path, "model-b")
+        assert self.model_of(switched) == "model-b"
+        store = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
+        monkeypatch.setattr(store, "_read", None)
+        assert best(store, TOWARD_F) == "g"
+        store.close()
+
+    def test_a_refresh_after_that_writes_nothing(
+        self, switched: Path, db_path: Path
+    ) -> None:
+        self.refresh(db_path, "model-b")
+        before = switched.stat()
+        self.refresh(db_path, "model-b")
+        after = switched.stat()
+        assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+    def test_a_model_that_lacks_a_vector_reads_none(
+        self, switched: Path, db_path: Path, monkeypatch
+    ) -> None:
+        """Its embedder can be down for hours, with a refresh each 30 seconds."""
+        store = SqliteVectorStore(db_path, model_id="model-c", ranker=rank)
+        store.add_vectors({"h1": TOWARD_F})
+        store.close()
+        self.search(db_path, "model-a")
+        store = SqliteVectorStore(db_path, model_id="model-c", ranker=rank)
+        monkeypatch.setattr(store, "_read", None)
+        store.close()
+        assert self.model_of(switched) == "model-a"
+
+
 class TestReading:
     """Verify a later process maps the file and answers from it."""
 
