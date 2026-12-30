@@ -21,6 +21,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The first search after a pause no longer waits for the embedding model. The daemon keeps
+  the model of each tree loaded, but it sent one request for a model and then no more when
+  all trees had the same settings. Ollama unloads a model after 5 minutes. The daemon now
+  sends one small request for each model every 2 minutes.
+- Trees with different settings no longer slow down an index run. Each one woke the
+  embedding model every 30 seconds, and each request took a turn from the run.
 - On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
   uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
 

@@ -15,10 +15,13 @@ lock of the index. On Windows the process ends at once, as a kill ends it.
 """
 
 import argparse
+import itertools
 import json
 import logging
+import math
 import os
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -59,6 +62,10 @@ GRACE_SECONDS = 5
 
 Send = Callable[[lines.Line], None]
 
+# How long a model that answered stays loaded for sure. Ollama unloads an idle
+# model after 5 minutes. Each request takes the slot of an index run.
+WARM_SECONDS = 120.0
+
 
 def settings_of(tree: Path) -> Settings:
     """Return the settings that the daemon keeps *tree* with.
@@ -79,14 +86,23 @@ class InProcess:
     It gives *tell* each parse of a job that asks for names, and None after it.
     """
 
-    def __init__(self, tell: Callable[[Attempt | None], None] = tell_nobody) -> None:
+    def __init__(
+        self,
+        tell: Callable[[Attempt | None], None] = tell_nobody,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._tell = tell
+        self._clock = clock
         self.changed = False
         """Whether a refresh changed an index, or tried to."""
         self._version = version()
         self._embedder: Embedder | None = None
-        # The settings that built it.
-        self._warmed: Settings | None = None
+        # What decides the model that it loads.
+        self._loads: tuple[object, ...] = ()
+        # When each model gave its last answer.
+        self._answered: dict[tuple[object, ...], float] = {}
+        self._wakes = itertools.count(1)
 
     def outdated(self) -> bool:
         """Return True when the disk holds another ish, or another extension."""
@@ -184,6 +200,9 @@ class InProcess:
     def _warm(self, tree: Path) -> None:
         """Keep the model of *tree* loaded, so the next query pays no load.
 
+        Each tree asks in each of its rounds, and most trees share one model.
+        So leave a model alone that answered in the last ``WARM_SECONDS``.
+
         Take the settings of the session of the tree, as a client does. An
         index above the tree that appears can bring another model. Report a
         failure at INFO and leave it. The next query meets the same failure
@@ -194,10 +213,20 @@ class InProcess:
 
         try:
             decided = Ish(tree, settings=settings_of(tree)).settings
-            if self._embedder is None or decided != self._warmed:
+            loads = (
+                decided.embedder,
+                decided.model,
+                bootstrap.context_window(decided),
+                decided.ollama_host,
+            )
+            if self._clock() - self._answered.get(loads, -math.inf) < WARM_SECONDS:
+                return
+            if self._embedder is None or loads != self._loads:
                 self._embedder = bootstrap.build_embedder(decided, for_a_person=False)
-                self._warmed = decided
-            self._embedder.embed_query(WARM_QUERY)
+                self._loads = loads
+            # An embedder sends no request for a query that it knows.
+            self._embedder.embed_query(f"{WARM_QUERY} {next(self._wakes)}")
+            self._answered[loads] = self._clock()
         except Exception as exc:  # noqa: BLE001 - a query reports it
             log.info("Cannot warm the backend: %s", text_of(problem_for_a_person(exc)))
 
