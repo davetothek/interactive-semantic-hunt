@@ -3,13 +3,16 @@
 import json
 import shutil
 import subprocess
+import threading
 import traceback
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
 from ish.adapters import _http
-from ish.adapters.file_source._connections import CONNECTIONS
+from ish.adapters.file_source._connections import CONNECTIONS, Connections
 from ish.adapters.file_source._credentials import git_credentials
 from ish.adapters.file_source._requests import Answered, TooLarge
 from ish.adapters.file_source._silence import SourceTimeout
@@ -244,6 +247,61 @@ class TestARefusal:
     @pytest.mark.parametrize("body", [b"[]", b"1", b'"a"', b"null"])
     def test_an_answer_that_is_no_object(self, body: bytes) -> None:
         assert str(error_of(body)) == f"{SITE} sent a damaged answer"
+
+
+class TestAConnection:
+    """Send a request over a socket, through the connections of every source."""
+
+    @pytest.fixture()
+    def server(self) -> Iterator[HTTPServer]:
+        """Answer each request with the next of ``answers``, and note its headers."""
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            timeout = 20
+
+            def do_GET(self) -> None:
+                made.asked.append((self.path, self.headers["Authorization"]))
+                code, headers, body = made.answers.pop(0)
+                self.send_response(code)
+                for name, value in {**headers, "Content-Length": len(body)}.items():
+                    self.send_header(name, str(value))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args) -> None:
+                return None
+
+        made = HTTPServer(("127.0.0.1", 0), Handler)
+        made.asked, made.answers = [], []
+        thread = threading.Thread(target=made.serve_forever, daemon=True)
+        thread.start()
+        yield made
+        made.shutdown()
+        made.server_close()
+        thread.join(20)
+
+    def test_the_token_reaches_the_wiki_and_no_other_address(self, server) -> None:
+        site = f"http://127.0.0.1:{server.server_port}"
+        server.answers = [
+            (200, {}, b'{"title": "A"}'),
+            (302, {"Location": f"{site}/login"}, b""),
+            (429, {"Retry-After": "9"}, b"slow down"),
+        ]
+        pool = Connections(pytest.fail, schedule=lambda seconds, action: None)
+        wiki = Wiki(site, credentials=keeps, opener=pool)
+        assert wiki.get("content/1", expand="version").title() == "A"
+        with pytest.raises(FileSourceError, match=f"redirects ish to {site}"):
+            wiki.get("content/2")
+        with pytest.raises(SourceTimeout, match="answered 429 Too Many Requests"):
+            wiki.get("content/3")
+        # The server waits for the next request on a connection that stays open.
+        pool.forget()
+        assert server.asked == [
+            ("/rest/api/content/1?expand=version", f"Bearer {TOKEN}"),
+            ("/rest/api/content/2?", f"Bearer {TOKEN}"),
+            ("/rest/api/content/3?", f"Bearer {TOKEN}"),
+        ]
 
 
 def reply(**fields) -> Reply:

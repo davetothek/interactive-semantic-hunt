@@ -66,7 +66,7 @@ class TestThePort:
     def test_a_wrong_address_fails_in_the_first_call(
         self, wiki, url, revision, said
     ) -> None:
-        """An error of the constructor stopped the search of every other tree."""
+        """An error of the constructor would stop the search of every other tree."""
         source = ConfluenceSource(url, revision, credentials=keeps, opener=wiki)
         source.prepare(["a"])
         source.prefetch(["a"])
