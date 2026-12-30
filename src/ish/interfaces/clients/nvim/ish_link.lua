@@ -270,13 +270,24 @@ local function has_desktop()
   return (vim.env.DISPLAY or "") ~= "" or (vim.env.WAYLAND_DISPLAY or "") ~= "" or vim.fn.has("wsl") == 1
 end
 
+-- Give *link* to the program of the system that opens it, and return what
+-- `vim.ui.open` returns. On Windows, Neovim gives a link to `cmd.exe`, which
+-- runs the text after a `&` as a command. A server can write the link, so name
+-- a program there that is no shell.
+local function to_system(link)
+  if vim.fn.has("win32") == 1 then
+    return vim.ui.open(link, { cmd = { "rundll32", "url.dll,FileProtocolHandler" } })
+  end
+  return vim.ui.open(link)
+end
+
 --- Open the web page at *address* in the browser of the desktop. When none
 --- opens, show the address, so that the person can use it. No browser of the
 --- text terminal starts, because it would take the terminal of Neovim.
 function M.open_page(address)
   local why = "this session has no desktop with a browser"
   if has_desktop() then
-    local _, failure = vim.ui.open(address)
+    local _, failure = to_system(address)
     if not failure then
       return
     end
@@ -596,11 +607,11 @@ function M.open(link, page)
   end
   if document then
     -- A browser reads the place, such as `#page=4` of a PDF.
-    vim.ui.open(link)
+    to_system(link)
     return
   end
   if not base:match("^https?://") then
-    vim.ui.open(link)
+    to_system(link)
     return
   end
   local command = { "curl", "--fail", "--silent", "--show-error", "--location", "--netrc-optional" }

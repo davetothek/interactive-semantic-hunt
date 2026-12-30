@@ -19,6 +19,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The `link` of a `[[sources]]` entry takes `{number}`, the number in round brackets at the
   end of the name of a file, such as `12345` for `Start page (12345).md`.
 
+### Fixed
+
+- On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
+  uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
+
 ## 0.33.0 - 2026-12-29
 
 ### Added

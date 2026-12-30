@@ -4133,5 +4133,36 @@ local shown = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script
 check(':checkhealth ish finds the check', { shown:find('ish is not on PATH', 1, true) ~= nil, shown:find('ish doctor', 1, true) ~= nil }, { true, true })
 end)()
 
+-- The program that shows the web page of a result, with the opener of Neovim
+-- itself.
+;(function()
+  local links = require('utils.ish_link')
+  local page = 'https://wiki.example.com/pages/viewpage.action?pageId=12345&version=2'
+  local kept = {
+    open = vim.ui.open, system = vim.system, has = vim.fn.has, notify = vim.notify, defer = vim.defer_fn,
+    path = vim.env.PATH, display = vim.env.DISPLAY, wayland = vim.env.WAYLAND_DISPLAY, ssh = vim.env.SSH_CONNECTION,
+  }
+  local told, browsed, commands = {}, {}, {}
+  vim.notify = function(message) table.insert(told, (message:gsub('^ish: ', ''))) end
+  -- Make this machine the platform *name*, with *ssh* as its session.
+  local function on(name, ssh)
+    vim.fn.has = function(asked) return asked == name and 1 or 0 end
+    vim.env.SSH_CONNECTION = ssh
+    told, browsed, commands = {}, {}, {}
+  end
+
+  -- `cmd.exe` would run the text after a `&` as a command.
+  on('win32')
+  vim.system = function(command) table.insert(commands, command) end
+  for _, link in ipairs({ page, page .. '#page=4', 'mailto://team@example.com?a=1&b=2' }) do
+    links.open(link, link == page)
+    check('no shell of Windows reads ' .. link, table.remove(commands), { 'rundll32', 'url.dll,FileProtocolHandler', link })
+  end
+  vim.system = kept.system
+
+  vim.ui.open, vim.fn.has, vim.notify = kept.open, kept.has, kept.notify
+  vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY, vim.env.SSH_CONNECTION = kept.display, kept.wayland, kept.ssh
+end)()
+
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))
 if failures > 0 then vim.cmd('cq') end
