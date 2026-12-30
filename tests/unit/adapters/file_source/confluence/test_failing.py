@@ -38,6 +38,22 @@ NUMBERS = range(FIRST, FIRST + 60)
 LAST = NUMBERS[-1]
 
 
+@pytest.fixture(autouse=True)
+def any_page(monkeypatch) -> list[int]:
+    """Return a list of the places that ish takes a page of any place from.
+
+    With an empty list, take the last page.
+    """
+    places: list[int] = []
+
+    def take(pages: list[str], count: int) -> list[str]:
+        place = places.pop(0) if places else len(pages) - 1
+        return pages[place : place + count]
+
+    monkeypatch.setattr(source_module, "sample", take)
+    return places
+
+
 @pytest.fixture()
 def wiki() -> FakeWiki:
     """Sixty pages below a root."""
@@ -164,6 +180,19 @@ class TestAPageThatFailsBesideOthers:
         fails(source, FIRST)
         assert wiki.asked[1:] == [f"page {FIRST}", "page 12345", f"page {LAST}"]
         read(source, *NUMBERS[1:])
+
+    def test_three_pages_do_not_stop_each_run(self, wiki, any_page) -> None:
+        """The first page has no text either, and nor has one of any place."""
+        any_page += [len(NUMBERS) - 2, 1]
+        wiki.instead = texts(refusal(500), FIRST, 12345, LAST)
+        source = prepared(wiki, FIRST)
+        fails(source, FIRST)
+        with pytest.raises(SourceTimeout, match="gives the text of none"):
+            source.read(path(NUMBERS[1]))
+        source.prepare([path(FIRST), path(NUMBERS[1])])
+        fails(source, FIRST)
+        assert wiki.asked[-2:] == ["page 12345", f"page {NUMBERS[2]}"]
+        read(source, NUMBERS[1])
 
     def test_a_text_before_it_is_enough(self, wiki) -> None:
         source = prepared(wiki, *NUMBERS)

@@ -21,6 +21,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
+from random import sample
 from threading import Lock
 
 from ish.adapters.file_source._connections import CONNECTIONS
@@ -328,10 +329,20 @@ class ConfluenceSource:
                 )
 
     def _gives_another(self) -> bool:
-        """Return True when the first or the last other page has a text now."""
+        """Return True when one of two other pages has a text now.
+
+        Ask for no page that failed before. Take the first other page, and one
+        of any place. Two pages with no text then do not end each run, because
+        the next one asks for another page.
+        """
         found = [edition_of(stamp) for stamp in (self._listed or {}).values()]
-        others = [each[0] for each in found if each and each[0] not in self._bad]
-        for number in dict.fromkeys(others[:1] + others[-1:]):
+        others = [
+            each[0]
+            for each in found
+            if each and each[0] not in self._bad and each not in self._failing
+        ]
+        first, rest = others[:1], others[1:]
+        for number in first + sample(rest, min(1, len(rest))):
             try:
                 page, storage = self._content(number, "version")
                 self._text((number, version_of(page)), page, storage)

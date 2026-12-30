@@ -13,6 +13,7 @@ import pytest
 from ish import bootstrap
 from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.file_source.confluence import ConfluenceSource
+from ish.adapters.file_source.confluence import source as source_module
 from ish.adapters.file_source.confluence._listing import (
     AGAIN_SECONDS,
     QUIET_SECONDS,
@@ -423,6 +424,32 @@ class TestAPageThatHasNoText:
         assert world.indexed() == HANDBOOK - {FLASH}
         assert self.is_whole(world)
         assert self.passes(world, WHOLE_SECONDS / 2) == 0
+
+    def test_three_of_them_hold_no_other_page_back(
+        self, world: World, monkeypatch
+    ) -> None:
+        """Two of them are the pages that ish asks for when the third one fails."""
+        monkeypatch.setattr(
+            source_module, "sample", lambda pages, count: pages[-count:]
+        )
+        world.wiki.add(12340, "Alpha", parent=12345)
+        world.wiki.add(12349, "Zulu", parent=12345)
+        bad = ("12340", "12345", "12349")
+
+        def drop(words: str, given: dict) -> None:
+            if words.startswith("batch"):
+                given["results"] = [p for p in given["results"] if p["id"] not in bad]
+
+        world.wiki.change = drop
+        world.wiki.instead = lambda words: (
+            refusal(500) if words.removeprefix("page ") in bad else None
+        )
+        self.passes(world, AGAIN_SECONDS + 180)
+        assert self.is_whole(world)
+        assert world.indexed() == HANDBOOK | {"Alpha (12340).md", "Zulu (12349).md"}
+        world.wiki.edit(12347, "<p>Hold the button twice.</p>")
+        world.refresh()
+        assert "Hold the button twice." in self.text(world)
 
     def test_a_new_version_gives_its_text(self, world: World) -> None:
         self.fails(world, refusal(500))
