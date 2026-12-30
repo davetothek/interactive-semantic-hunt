@@ -2,6 +2,8 @@
 
 import gc
 import re
+import sys
+import time
 import tracemalloc
 from pathlib import Path
 
@@ -809,6 +811,13 @@ class TestMacros:
             "**Info: OUT**\n\n[IN]"
         )
 
+    def test_a_macro_with_more_than_one_body_names_itself_once(self) -> None:
+        bodies = rich("a") + rich(f"b{rich('c')}")
+        assert body(macro("info", bodies, title="T")) == ("**Info: T**\n\na\n\nb\n\nc")
+        assert body(macro("jirachart", bodies + plain("d"), jql="%20")) == (
+            "[Jira chart]\n\na\n\nb\n\nc\n\n```jirachart\nd\n```"
+        )
+
     def test_parts_of_a_macro_with_no_macro(self) -> None:
         storage = '<ac:parameter ac:name="a">b</ac:parameter>' + plain("c") + rich("d")
         assert body(storage) == "c\n\nd"
@@ -1017,6 +1026,61 @@ class TestMemoryAfterAPage:
         storage = f"<p>NUMBER {self.LONG}</p>{end}"
         assert body(storage).startswith(NOTE)
         assert kept(storage) < len(self.LONG)
+
+
+def steps(storage: str) -> int:
+    """Return how many instructions of Python it takes to convert *storage*.
+
+    The count is the same on a slow and on a busy machine.
+    """
+    count = 0
+
+    def step(_code: object, _offset: int) -> None:
+        nonlocal count
+        count += 1
+
+    monitoring = sys.monitoring
+    tool, event = monitoring.PROFILER_ID, monitoring.events.INSTRUCTION
+    monitoring.use_tool_id(tool, "steps")
+    try:
+        monitoring.register_callback(tool, event, step)
+        monitoring.set_events(tool, event)
+        markdown("Handbook", storage, ADDRESS)
+    finally:
+        monitoring.set_events(tool, 0)
+        monitoring.register_callback(tool, event, None)
+        monitoring.free_tool_id(tool)
+    return count
+
+
+class TestTimeOfAPage:
+    """Verify a short text never hides long work, which no limit would stop."""
+
+    @pytest.mark.parametrize("level", ["blockquote", "li"])
+    def test_a_heading_in_many_levels_costs_what_another_one_does(self, level) -> None:
+        def each(levels: int) -> int:
+            """Return the instructions of 100 more headings."""
+            start, end = f"<{level}>" * levels, f"</{level}>" * levels
+            few, many = (
+                steps(start + "<h1>a</h1>" * count + end) for count in (100, 200)
+            )
+            return many - few
+
+        assert each(190) < 1.2 * each(1)
+
+    @pytest.mark.parametrize(
+        ("start", "sign"),
+        [("https://a.example/?", "b"), ("https://a.example/?", "/"), ("script:", "b")],
+    )
+    def test_a_link_around_many_lines_reads_its_address_once(self, start, sign) -> None:
+        address = start + sign * 8_000_000
+        lines = "<p>a</p>" * 10_000
+        web = f'<a href="{address}">{lines}</a>'
+        wiki = f'<ac:link><ri:url ri:value="{address}"/>{lines}</ac:link>'
+        for storage in (web, wiki):
+            began = time.process_time()
+            markdown("Handbook", storage, ADDRESS)
+            assert time.process_time() - began < 1
 
 
 SAMPLE = (

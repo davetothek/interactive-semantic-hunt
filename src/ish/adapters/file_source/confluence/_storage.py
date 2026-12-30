@@ -107,6 +107,9 @@ _TAIL = "</page>"
 End = Callable[[], None]
 """What to do at the end of an element."""
 
+Show = Callable[[str], str]
+"""Return a text the way that an element shows it."""
+
 
 class _PastLimit(Exception):
     """A page holds more than a limit allows. The text follows "This page"."""
@@ -209,10 +212,14 @@ _SILENT = frozenset(("toc", "anchor"))
 
 @dataclass(slots=True)
 class _Target:
-    """The first resource inside a link, an image, or a parameter."""
+    """The first resource inside a link, an image, or a parameter.
+
+    ``show`` shows a text as a link to its web address, once a line needs it.
+    """
 
     tag: str = ""
     name: str = ""
+    show: Show | None = None
 
 
 @dataclass(slots=True)
@@ -229,7 +236,7 @@ class _Mark:
 
     kind: str
     start: int
-    show: Callable[[str], str]
+    show: Show
     shown: bool = False
 
 
@@ -239,13 +246,12 @@ class _Level:
 
     Attributes:
         first: What stands before its first line, such as ``"1. "``.
-        rest: What stands before each other line.
-        begun: True when its first line is written.
+        rest: What stands before each other line. It starts with what the
+            levels around this one put there.
     """
 
     first: str
     rest: str
-    begun: bool = False
 
 
 @dataclass(slots=True)
@@ -373,6 +379,9 @@ class _Page:
         self._ends: list[End | None] = []
         self._level = 0
         self._levels: list[_Level] = []
+        # How many of the levels have a line, counted from the outer one. A line
+        # is the first one of each open level that has none.
+        self._begun = 0
         self._lists: list[_List] = []
         self._done = False
         self._macros: list[_Macro] = []
@@ -441,7 +450,7 @@ class _Page:
             self._say(" ")
         self._say(text)
 
-    def _mark(self, kind: str, show: Callable[[str], str]) -> End | None:
+    def _mark(self, kind: str, show: Show) -> End | None:
         """Show the text of the element that opens as *show* returns it."""
         if self._is_in(kind):
             return None
@@ -504,11 +513,8 @@ class _Page:
         """
         if self._level:
             numbers = "".join(
-                level.first
-                for level in self._levels
-                if not level.begun and level.first[0].isdigit()
+                level.first for level in self._begin() if level.first[0].isdigit()
             )
-            self._lead()
             self._tight = False
             self._put(f"{'#' * self._level} {numbers}{line}")
         else:
@@ -529,10 +535,31 @@ class _Page:
 
     def _lead(self) -> tuple[str, str]:
         """Return what stands before the first line of a block, and before others."""
-        first = "".join(x.rest if x.begun else x.first for x in self._levels)
-        for level in self._levels:
-            level.begun = True
-        return first, "".join(level.rest for level in self._levels)
+        first = self._levels[self._begun - 1].rest if self._begun else ""
+        first += "".join(level.first for level in self._begin())
+        return first, self._levels[-1].rest if self._levels else ""
+
+    def _begin(self) -> list[_Level]:
+        """Return the levels that have no line yet, and note that they get one.
+
+        Leave the others alone. A heading shows no level, so no limit on the
+        text would stop a walk over all levels for each heading.
+        """
+        new = self._levels[self._begun :]
+        self._begun = len(self._levels)
+        return new
+
+    def _nest(self, first: str, rest: str) -> End:
+        """Open a level, and return what closes it."""
+        around = self._levels[-1].rest if self._levels else ""
+        self._levels.append(_Level(first, around + rest))
+
+        def end() -> None:
+            self._break()
+            self._levels.pop()
+            self._begun = min(self._begun, len(self._levels))
+
+        return end
 
     def _put(self, block: str, lead: str = "") -> None:
         """Add *block* to the page, with *lead* before each of its lines."""
@@ -653,13 +680,7 @@ class _Page:
 
     def _quote(self, _attributes: dict[str, str]) -> End:
         self._break()
-        self._levels.append(_Level("> ", "> "))
-
-        def end() -> None:
-            self._break()
-            self._levels.pop()
-
-        return end
+        return self._nest("> ", "> ")
 
     def _bullets(self, _attributes: dict[str, str]) -> End:
         return self._list(None)
@@ -700,14 +721,13 @@ class _Page:
         if self._cell:
             self._say(first.removeprefix("- "))
             return self._separate
-        self._levels.append(_Level(first, " " * (first.index(" ") + 1)))
+        end_level = self._nest(first, " " * (first.index(" ") + 1))
         if self._lists:
             self._tight = len(self._lists) > 1 or not self._lists[-1].empty
             self._lists[-1].empty = False
 
         def end() -> None:
-            self._break()
-            self._levels.pop()
+            end_level()
             self._tight = False
 
         return end
@@ -780,7 +800,7 @@ class _Page:
                 address = urljoin(self._address, address)
             except ValueError:
                 pass  # No browser opens this address. Show it as it is.
-        return self._mark("link", lambda text: _linked(text, address))
+        return self._mark("link", _link_to(address))
 
     def _wiki_link(self, attributes: dict[str, str]) -> End | None:
         target = _Target()
@@ -817,10 +837,16 @@ class _Page:
         return end
 
     def _introduce(self, macro: _Macro) -> None:
-        """Write the line that stands before the body of *macro*."""
+        """Write the line that stands before the first body of *macro*.
+
+        Read the label once. A long parameter can give a short label, so no
+        limit on the text would stop a new look for each body.
+        """
         self._break()
-        self._say(_label(macro))
-        self._break()
+        if not macro.opened:
+            macro.opened = True
+            self._say(_label(macro))
+            self._break()
 
     def _parameter(self, attributes: dict[str, str]) -> End:
         """Keep a parameter: the resource that it names, or else its text."""
@@ -838,8 +864,8 @@ class _Page:
         if not self._macros:
             return self._block()
         macro = self._macros[-1]
-        macro.opened = True
         if macro.name == "excerpt" and not macro.first("title"):
+            macro.opened = True
             return None
         self._introduce(macro)
         return self._break
@@ -917,26 +943,39 @@ def _named(kind: str, name: str) -> str:
     return f"[{kind}: {name}]" if name else f"[{kind}]"
 
 
-def _linked(text: str, address: str) -> str:
-    """Return a link to the web *address* that shows *text*."""
+def _link_to(address: str) -> Show:
+    """Return what shows a text as a link to the web *address*.
+
+    Read the address here, once. A link around many lines shows each of them,
+    and a line can leave out most of a long address. So no limit on the text
+    would stop a new look at the address for each line.
+    """
     if not _WEB.match(address):
-        return text
+        return lambda text: text
     bare = address.removeprefix("mailto:")
-    if not text or text.rstrip("/") == bare.rstrip("/"):
-        return bare
-    if len(address) > LONG_ADDRESS and not text.startswith(("http://", "https://")):
+    end = bare.rstrip("/")
+    short = address
+    if len(address) > LONG_ADDRESS:
         before, mark, part = address.partition("#")
-        address = before.partition("?")[0] + mark + part
-    for sign, code in ((" ", "%20"), ("(", "%28"), (")", "%29")):
-        address = address.replace(sign, code)
-    return f"[{text}]({address})"
+        short = before.partition("?")[0] + mark + part
+
+    def show(text: str) -> str:
+        if not text or text.rstrip("/") == end:
+            return bare
+        shown = address if text.startswith(("http://", "https://")) else short
+        for sign, code in ((" ", "%20"), ("(", "%28"), (")", "%29")):
+            shown = shown.replace(sign, code)
+        return f"[{text}]({shown})"
+
+    return show
 
 
 def _led(text: str, target: _Target, anchor: str) -> str:
     """Return *text*, and the place in the wiki where its link leads."""
     name = target.name
     if target.tag == "ri:url":
-        return _linked(text, name)
+        target.show = target.show or _link_to(name)
+        return target.show(text)
     if target.tag == "ri:user":
         return text or "@user"
     if target.tag == "ri:attachment":
