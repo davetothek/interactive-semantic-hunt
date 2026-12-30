@@ -544,6 +544,7 @@ class TestASourceOfAKeptChat:
         assert again.text is None
         assert again.reason.startswith(f"Cannot read wiki/{FLASH}: ")
         assert said in again.reason
+        assert again.reason.endswith("unset TOKEN") == ("token" in said)
         assert world.wiki.asked == ["page 12347"]
 
     def test_a_page_that_is_gone_says_so(self, world: World, chunk: Chunk) -> None:

@@ -58,13 +58,13 @@ class Busy(SourceTimeout):
 class Unsigned(FileSourceError):
     """The wiki takes no request, because the token is missing or refused.
 
-    *reason* is one sentence that says so. The text of the error also holds
-    the command that saves a token.
+    *reason* is one sentence that says so, and *advice* holds the command that
+    saves a token. The text of the error has both.
     """
 
     def __init__(self, reason: str, advice: str) -> None:
         super().__init__(f"{reason} {advice}")
-        self.reason = reason
+        self.reason, self.advice = reason, advice
 
 
 class Reply:

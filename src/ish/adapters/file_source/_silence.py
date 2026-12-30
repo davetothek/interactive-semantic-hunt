@@ -43,6 +43,8 @@ class Silence:
         self._warned = False
         # Why the last silence began, which each later error repeats.
         self._reason = ""
+        # The words of the warning about it, with no advice.
+        self._told = ""
         self._lock = Lock()
 
     @contextmanager
@@ -63,19 +65,22 @@ class Silence:
                 if self._is_silent():
                     raise SourceTimeout(self._reason) from None
                 self._since, self._warned = self._clock(), False
-                self._reason = str(exc)
+                self._reason = self._told = str(exc)
             raise
 
-    def begin(self, reason: str) -> None:
+    def begin(self, reason: str, *, advice: str = "") -> None:
         """Start a silence for *reason*, the words of no timeout.
 
         A server can answer each request, and give no file. Each later request
-        then fails as after a timeout. Do nothing during a silence.
+        then fails as after a timeout, with *reason* and *advice*. The warning
+        leaves the advice out, because its next words would be a part of a
+        command there. Do nothing during a silence.
         """
         with self._lock:
             if not self._is_silent():
                 self._since, self._warned = self._clock(), False
-                self._reason = reason
+                self._told = reason
+                self._reason = f"{reason} {advice}" if advice else reason
 
     def warn(self) -> None:
         """Log the reason once in a silence, not once for each file."""
@@ -85,7 +90,7 @@ class Silence:
             self._warned = True
         log.warning(
             "%s. ish reads no more of %s for %d minutes, or until the next refresh.",
-            self._reason.rstrip("."),
+            self._told.rstrip("."),
             self._files,
             SILENT_SECONDS // 60,
         )

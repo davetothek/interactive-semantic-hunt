@@ -481,12 +481,12 @@ class ConfluenceSource:
         """Ask the wiki, also in a silence.
 
         A token that the wiki refuses serves no other request either, so begin
-        a silence. Its reason leaves out the command that saves a token.
+        a silence.
         """
         try:
             return self._wiki.get(place, **query)
         except Unsigned as exc:
-            self._silence.begin(exc.reason.rstrip("."))
+            self._silence.begin(exc.reason, advice=exc.advice)
             raise
 
     def _get_text(self, place: str, **query: str | int) -> Reply:

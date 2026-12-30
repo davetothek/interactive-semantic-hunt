@@ -67,9 +67,9 @@ class TestSilence:
         self, silence, clock, caplog
     ) -> None:
         """A server can answer each request, and give nothing."""
-        silence.begin("it refused the token")
+        silence.begin("it refused the token.", advice="Run: save it")
         silence.begin("another reason")
-        with pytest.raises(SourceTimeout, match="it refused the token"):
+        with pytest.raises(SourceTimeout, match=r"it refused the token\. Run: save it"):
             with silence.guard():
                 pytest.fail("the request was sent")
         silence.warn()

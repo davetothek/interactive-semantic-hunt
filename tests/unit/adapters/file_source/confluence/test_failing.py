@@ -127,8 +127,8 @@ class TestARunThatGetsNoText:
         assert wiki.asked == [batch(*NUMBERS[:25])]
         assert str(first).startswith(said)
         assert str(first).endswith("unset TOKEN")
+        assert {str(each) for each in later} == {str(first)}
         # The next words of a warning would be a part of the command.
-        assert {str(each) for each in later} == {said.rstrip(".")}
         (record,) = caplog.records
         assert "TOKEN" not in record.getMessage()
 
