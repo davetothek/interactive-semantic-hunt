@@ -7,18 +7,18 @@ again, and no pass over the tree reaches its end.
 So a page that fails for a quarter of an hour gets a result with no text. A
 page that is gone leaves the listing. Any other one gets a stamp of its own,
 and a source gives a note for that stamp with no request. ish asks for the page
-again when it has a new version, and every six hours.
+again when it has a new version, and each hour.
 
-The file holds failures and no pages, so a failure writes no large list.
+The file holds failures and no pages, so a failure writes no large list. It has
+one row for a page at most.
 """
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree
-from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS, WHOLE_SECONDS
+from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS
 from ish.adapters.file_source.confluence._own_file import OwnFile
 from ish.adapters.file_source.confluence._pages import (
     Edition,
@@ -27,6 +27,12 @@ from ish.adapters.file_source.confluence._pages import (
 )
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
+
+REST_SECONDS = 60 * 60.0
+"""How long ish does not ask again for a page that it gave up.
+
+The index does not hold the text of such a page for so long, also when the wiki
+gives it again a moment later."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +61,7 @@ class Failure:
         A time that is still to come does not count, because somebody can set
         a clock back.
         """
-        return self.is_final() and 0 <= now - self.last < WHOLE_SECONDS
+        return self.is_final() and 0 <= now - self.last < REST_SECONDS
 
 
 class FailedFile:
@@ -108,26 +114,18 @@ class FailedFile:
         return given
 
     def note(self, edition: Edition, *, gone: bool) -> bool:
-        """Keep that *edition* failed now. Return True when ish gives it up.
+        """Keep that *edition* failed now. Return True when ish gives it up now.
 
-        Keep at most ``FAILED`` pages, so a wiki in trouble cannot put a note
-        on every page. A page that no run asked for since twice the time of
-        its rest makes room.
+        A page that ish gave up before is no news.
         """
         number, version = edition
         now, failures = int(self._now()), self.load()
-        before = failures.pop(number, None)
-        since = now
-        if before is not None and before.version == version:
-            since = min(before.since, now)
-        if len(failures) >= limits.FAILED:
-            old = now - 2 * WHOLE_SECONDS
-            failures = {n: each for n, each in failures.items() if each.last > old}
-        if len(failures) >= limits.FAILED:
-            return False
-        failures[number] = Failure(version, since, now, gone)
-        self._save(failures)
-        return failures[number].is_final()
+        before = failures.get(number)
+        if before is None or before.version != version:
+            before = Failure(version, since=now, last=now)
+        failure = Failure(version, min(before.since, now), now, gone)
+        self._save({**failures, number: failure})
+        return failure.is_final() and not before.is_final()
 
     def forget(self, number: str) -> None:
         """Drop the failure of page *number*, because it gave a text."""

@@ -32,9 +32,6 @@ BAD = 10
 # How many answers of one run can come too late. Each one holds the run for up
 # to three minutes.
 LATE = 3
-# How many pages of one tree can have a note in the place of their text, because
-# the wiki lists them and gives no text.
-FAILED = 100
 # How long one listing may take, with the second try. At 200 pages in 4 s, it
 # ends at about 360,000 pages.
 LISTING_SECONDS = 2 * 60 * 60.0

@@ -810,7 +810,8 @@ These limits hold, so a wiki cannot fill the memory:
   that is no valid XML keeps its words with no form, below such a note. So does one with a
   table of more than 1,000 columns.
 - When the wiki lists a page and gives no text of it for 15 minutes, a note stands in the
-  place of its text. ish asks again after 6 hours, or when the page has a new version.
+  place of its text. A page that the wiki refuses leaves the index then. ish asks again
+  each hour, and when the page has a new version.
 
 ### A server that stops
 

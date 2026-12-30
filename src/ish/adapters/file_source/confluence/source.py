@@ -40,11 +40,7 @@ from ish.adapters.file_source.confluence._api import (
 )
 from ish.adapters.file_source.confluence._failed import FailedFile
 from ish.adapters.file_source.confluence._kept import KeptFile
-from ish.adapters.file_source.confluence._listing import (
-    WHOLE_SECONDS,
-    Lister,
-    top_of,
-)
+from ish.adapters.file_source.confluence._listing import Lister, top_of
 from ish.adapters.file_source.confluence._pages import (
     Edition,
     edition_of,
@@ -318,14 +314,13 @@ class ConfluenceSource:
             if self._failed.note(edition, gone=gone):
                 log.warning(
                     "%s lists %s and gives no text of it: %s. ish %s, and asks again "
-                    "in %g hours.",
+                    "each hour.",
                     self._tree.site,
                     path,
                     "it has no such page that the token of git can read"
                     if gone
                     else exc,
                     "leaves it out" if gone else "puts a note in the place of its text",
-                    WHOLE_SECONDS / 3600,
                 )
 
     def _gives_another(self) -> bool:

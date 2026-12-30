@@ -14,6 +14,7 @@ from ish import bootstrap
 from ish.adapters.file_source import FILE_SOURCES
 from ish.adapters.file_source.confluence import ConfluenceSource
 from ish.adapters.file_source.confluence import source as source_module
+from ish.adapters.file_source.confluence._failed import REST_SECONDS
 from ish.adapters.file_source.confluence._listing import (
     AGAIN_SECONDS,
     QUIET_SECONDS,
@@ -399,7 +400,7 @@ class TestAPageThatHasNoText:
         assert self.is_whole(world)
         (said,) = {r.getMessage() for r in caplog.records if FLASH in r.getMessage()}
         assert said.startswith(f"{SITE} lists {FLASH} and gives no text of it: ")
-        assert self.passes(world, WHOLE_SECONDS / 2) == 0
+        assert self.passes(world, REST_SECONDS / 2) == 0
         assert self.text(world) == (
             "# Flash the board\n\n"
             "**Note: This page has a text that the wiki does not give, so its text "
@@ -423,7 +424,7 @@ class TestAPageThatHasNoText:
         assert "it has no such page that the token of git can read. ish leaves" in said
         assert world.indexed() == HANDBOOK - {FLASH}
         assert self.is_whole(world)
-        assert self.passes(world, WHOLE_SECONDS / 2) == 0
+        assert self.passes(world, REST_SECONDS / 2) == 0
 
     def test_three_of_them_hold_no_other_page_back(
         self, world: World, monkeypatch
@@ -451,6 +452,40 @@ class TestAPageThatHasNoText:
         world.refresh()
         assert "Hold the button twice." in self.text(world)
 
+    def test_an_outage_of_one_page_hides_its_text_for_an_hour(
+        self, world: World
+    ) -> None:
+        """Nobody edits the page after the wiki gives its text again."""
+        world.refresh()
+        world.wiki.edit(12347, "<p>Hold the button twice.</p>")
+        self.fails(world, refusal(500))
+        self.passes(world, AGAIN_SECONDS + 180)
+        assert "**Note:" in self.text(world)
+        self.fails(world, None)
+        self.passes(world, REST_SECONDS + 60)
+        assert "Hold the button twice." in self.text(world)
+
+    def test_a_hundred_and_fifty_of_them(self, world: World) -> None:
+        """Each one ends to cost a request, and a pass over the tree is whole."""
+        bad = {str(number) for number in range(20001, 20151)}
+        for number in sorted(bad):
+            world.wiki.add(int(number), f"Page {number}", parent=12346)
+
+        def drop(words: str, given: dict) -> None:
+            if words.startswith("batch"):
+                given["results"] = [p for p in given["results"] if p["id"] not in bad]
+
+        world.wiki.change = drop
+        world.wiki.instead = lambda words: (
+            refusal(403) if words.removeprefix("page ") in bad else None
+        )
+        for _ in range(3):
+            world.refresh(after=AGAIN_SECONDS / 2)
+        assert world.refresh() == []
+        assert world.wiki.asked == ["newest"]
+        assert world.indexed() == HANDBOOK
+        assert self.is_whole(world)
+
     def test_a_new_version_gives_its_text(self, world: World) -> None:
         self.fails(world, refusal(500))
         self.passes(world, AGAIN_SECONDS + 180)
@@ -461,14 +496,19 @@ class TestAPageThatHasNoText:
         assert "Hold the button twice." in self.text(world)
 
     @pytest.mark.parametrize("code", [404, 500])
-    def test_ish_asks_again_after_six_hours(self, world: World, code: int) -> None:
+    def test_ish_asks_again_after_an_hour(
+        self, world: World, caplog, code: int
+    ) -> None:
         self.fails(world, refusal(code))
         self.passes(world, AGAIN_SECONDS + 180)
         kept = world.indexed()
-        assert self.passes(world, WHOLE_SECONDS + 1800, step=900) == 1
+        with caplog.at_level(logging.WARNING, logger="ish"):
+            caplog.clear()
+            assert self.passes(world, REST_SECONDS + 600, step=300) == 1
+        assert not [r for r in caplog.records if FLASH in r.getMessage()]
         assert world.indexed() == kept
         self.fails(world, None)
-        self.passes(world, WHOLE_SECONDS + 1800, step=900)
+        self.passes(world, REST_SECONDS + 600, step=300)
         assert world.indexed() == HANDBOOK
         assert "Hold the button." in self.text(world)
 

@@ -6,10 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import tree_of
-from ish.adapters.file_source.confluence._failed import FailedFile, Failure
-from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS, WHOLE_SECONDS
+from ish.adapters.file_source.confluence._failed import (
+    REST_SECONDS,
+    FailedFile,
+    Failure,
+)
+from ish.adapters.file_source.confluence._listing import AGAIN_SECONDS
 from ish.adapters.file_source.confluence._pages import stamp_of
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
@@ -93,16 +96,27 @@ class TestAPageThatFails:
         assert failed.applied(LISTED) is LISTED
         assert not failed.note(("1", 4), gone=False)
 
-    def test_ish_asks_again_after_six_hours(self, failed, clock) -> None:
+    def test_ish_asks_again_after_an_hour(self, failed, clock) -> None:
         fail(failed, clock)
-        clock.now += WHOLE_SECONDS
+        clock.now += 3600
         assert failed.applied(LISTED) is LISTED
-        assert failed.note(("1", 4), gone=False)
+        failed.note(("1", 4), gone=False)
         assert failed.applied(LISTED) != LISTED
+
+    def test_ish_gives_it_up_one_time(self, failed, clock) -> None:
+        """A page that never has a text gives one warning, not one each hour."""
+        fail(failed, clock)
+        for _ in range(3):
+            clock.now += REST_SECONDS
+            assert not failed.note(("1", 4), gone=False)
+        clock.now += REST_SECONDS
+        assert not failed.note(("1", 5), gone=False)
+        clock.now += AGAIN_SECONDS
+        assert failed.note(("1", 5), gone=False)
 
     def test_a_clock_that_somebody_set_back(self, failed, clock) -> None:
         fail(failed, clock)
-        clock.now -= 10 * WHOLE_SECONDS
+        clock.now -= 10 * REST_SECONDS
         assert failed.applied(LISTED) is LISTED
         fail(failed, clock)
 
@@ -115,28 +129,22 @@ class TestAPageThatFails:
 
 
 class TestManyPagesThatFail:
-    """Verify a wiki in trouble cannot put a note on every page."""
+    """Verify ish gives each one up."""
 
-    def test_there_is_a_most(self, failed, clock, monkeypatch) -> None:
-        monkeypatch.setattr(limits, "FAILED", 2)
-        for _ in range(2):
-            for number in ("1", "2", "3"):
-                failed.note((number, 1), gone=False)
+    def test_there_is_no_most(self, failed, clock) -> None:
+        editions = [(str(number), 1) for number in range(1, 151)]
+        for given_up in (False, True):
+            for edition in editions:
+                assert failed.note(edition, gone=False) == given_up
             clock.now += AGAIN_SECONDS
-        assert failed.editions() == {("1", 1), ("2", 1)}
-        assert not failed.note(("3", 1), gone=False)
+        assert failed.editions() == set(editions)
 
-    def test_a_page_that_nobody_reads_makes_room(
-        self, failed, clock, monkeypatch
-    ) -> None:
-        """It has a new version, or it is not in the tree any more."""
-        monkeypatch.setattr(limits, "FAILED", 2)
-        failed.note(("1", 1), gone=False)
-        clock.now += WHOLE_SECONDS
-        failed.note(("2", 1), gone=False)
-        clock.now += WHOLE_SECONDS
-        failed.note(("3", 1), gone=False)
-        assert failed.editions() == {("2", 1), ("3", 1)}
+    def test_two_of_them_with_a_refresh_each_day(self, failed, clock) -> None:
+        """With no daemon, a long time passes from one failure to the next."""
+        for given_up in (False, True):
+            for number in ("1", "2"):
+                assert failed.note((number, 1), gone=False) == given_up
+            clock.now += 24 * 3600
 
 
 class TestTheFile:
