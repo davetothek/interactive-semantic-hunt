@@ -4138,6 +4138,7 @@ end)()
 ;(function()
   local links = require('utils.ish_link')
   local page = 'https://wiki.example.com/pages/viewpage.action?pageId=12345&version=2'
+  local yourself = ' Open the page yourself: ' .. page
   local kept = {
     open = vim.ui.open, system = vim.system, has = vim.fn.has, notify = vim.notify, defer = vim.defer_fn,
     path = vim.env.PATH, display = vim.env.DISPLAY, wayland = vim.env.WAYLAND_DISPLAY, ssh = vim.env.SSH_CONNECTION,
@@ -4151,6 +4152,18 @@ end)()
     told, browsed, commands = {}, {}, {}
   end
 
+  -- WSL shows the page on the screen of Windows, with no `DISPLAY`.
+  vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY = nil, nil
+  vim.ui.open = function(address) table.insert(browsed, address) end
+  on('wsl')
+  links.open_page(page)
+  check('a session at the screen of WSL opens the page', { browsed, told }, { { page }, {} })
+  on('wsl', '192.0.2.1 1 192.0.2.2 22')
+  links.open_page(page)
+  check('a session over ssh on WSL shows the address', { browsed, told },
+    { {}, { 'This session has no desktop with a browser.' .. yourself } })
+  vim.ui.open = kept.open
+
   -- `cmd.exe` would run the text after a `&` as a command.
   on('win32')
   vim.system = function(command) table.insert(commands, command) end
@@ -4160,6 +4173,60 @@ end)()
   end
   vim.system = kept.system
 
+  -- A program that starts and then fails leaves the person with no page.
+  local folder = vim.fn.tempname()
+  vim.fn.mkdir(folder, 'p')
+  local seconds = python.block('editor.py', 'SETTLE_SECONDS = ', ''):match('^[%d.]+')
+  -- Return what the person reads after *script* ran as the program *name*. Look
+  -- at the program once it ended, or with *stays* while it runs.
+  local function told_by(script, name, stays)
+    local file = folder .. '/' .. (name or 'xdg-open')
+    vim.fn.writefile({ '#!/bin/sh', script }, file)
+    vim.fn.setfperm(file, 'rwxr-xr-x')
+    on('linux')
+    local open, look, wait, opener = vim.ui.open, nil, nil, nil
+    vim.ui.open = function(...)
+      local why
+      opener, why = open(...)
+      return opener, why
+    end
+    vim.defer_fn = function(...) look, wait = ... end
+    links.open_page(page)
+    vim.ui.open, vim.defer_fn = open, kept.defer
+    check('the wait is the one of editor.py: ' .. script, wait, 1000 * tonumber(seconds))
+    if type(opener) == 'table' and opener.wait and not stays then
+      vim.wait(5000, function() return opener._state.result ~= nil end, 10)
+    end
+    if look then
+      look()
+    end
+    return told
+  end
+  vim.env.DISPLAY = ':0'
+  if kept.has('unix') == 1 then
+    vim.env.PATH = folder .. ':' .. kept.path
+    check('an opener that starts and then fails shows the address', told_by('exit 3'),
+      { 'xdg-open ended with code 3.' .. yourself })
+    check('an opener that a signal ends shows the address', told_by('kill -9 $$'),
+      { 'xdg-open ended with code -9.' .. yourself })
+    check('an opener that works says nothing', told_by('exit 0'), {})
+    -- A browser that stays open is no failure, and the look must not end it.
+    local go, stayed = folder .. '/go', folder .. '/stayed'
+    check('an opener that stays open says nothing',
+      told_by(('until [ -e %s ]; do sleep 0.05; done; echo > %s'):format(go, stayed), 'xdg-open', true), {})
+    vim.fn.writefile({}, go)
+    check('the look ends no program', vim.wait(5000, function() return vim.uv.fs_stat(stayed) ~= nil end, 10), true)
+    -- `explorer.exe` ends with code 1 after it opened the page.
+    vim.ui.open = function(address) return vim.system({ 'explorer.exe', address }, { text = true }) end
+    check('explorer.exe says nothing', told_by('exit 1', 'explorer.exe'), {})
+    vim.env.PATH = kept.path
+  end
+  -- A person can put another opener in the place of the one of Neovim.
+  for _, given in ipairs({ true, 7, { pid = 7 }, { _state = 7 } }) do
+    vim.ui.open = function() return given end
+    check('another opener says nothing: ' .. vim.inspect(given), told_by('exit 3'), {})
+  end
+  vim.fn.delete(folder, 'rf')
   vim.ui.open, vim.fn.has, vim.notify = kept.open, kept.has, kept.notify
   vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY, vim.env.SSH_CONNECTION = kept.display, kept.wayland, kept.ssh
 end)()

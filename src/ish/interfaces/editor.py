@@ -154,7 +154,9 @@ def has_desktop(environ: Mapping[str, str], platform: str = sys.platform) -> boo
     """Return True when a browser of this machine can show the person a page.
 
     On Linux, a program finds the screen through ``DISPLAY`` or
-    ``WAYLAND_DISPLAY``, which ssh can carry too. On macOS and Windows, a
+    ``WAYLAND_DISPLAY``, which ssh can carry too. WSL is no exception, because
+    ``xdg-open`` alone opens a page there. The Neovim client has openers for
+    WSL, so its rule takes WSL with no screen too. On macOS and Windows, a
     session over ssh would open the page on a screen far from the person.
     """
     if platform in ("darwin", "win32"):

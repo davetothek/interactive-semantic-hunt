@@ -195,8 +195,9 @@ it. The rule is the one of the terminal picker and the window:
 - A text file opens whole, at the first line of the result.
 - A document, such as a PDF or a Word file, opens as the text of its result.
 - A source whose original is a web page opens that page in the browser. The
-  preview and the quickfix list hold the text that ish read. On a machine with no
-  desktop, a notice shows the address.
+  preview and the quickfix list hold the text that ish read. A notice shows the
+  address on a machine with no desktop, and when the program that opens the page
+  fails soon after its start.
 - A file over 4 MB, or a file that the server does not give, opens as the
   text of its result. The title of the preview and a notice say why.
 

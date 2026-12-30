@@ -347,6 +347,8 @@ class TestAWebPage:
         [
             ("linux", {"BROWSER": "w3m", "EDITOR": "vi"}),
             ("linux", {"SSH_CONNECTION": "x"}),
+            # WSL with no screen of Linux, where xdg-open finds a text browser.
+            ("linux", {"WSL_DISTRO_NAME": "Example", "WSL_INTEROP": "/run/x"}),
             ("darwin", {"SSH_CONNECTION": "x"}),
             ("win32", {"SSH_CONNECTION": "x"}),
         ],

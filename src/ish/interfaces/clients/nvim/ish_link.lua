@@ -259,15 +259,18 @@ function M.page_of(address)
 end
 
 -- Whether a browser of this machine can show a page to the person. On Linux, a
--- program finds the screen through `DISPLAY` or `WAYLAND_DISPLAY`, and WSL has
--- the one of Windows. On macOS and Windows, a session over ssh would open the
--- page on a screen far from the person. `has_desktop()` of `editor.py` holds
--- the same rule.
+-- program finds the screen through `DISPLAY` or `WAYLAND_DISPLAY`. On macOS and
+-- Windows, a session over ssh would open the page on a screen far from the
+-- person. `has_desktop()` of `editor.py` holds the same rule but for WSL. There,
+-- `vim.ui.open` can find `wslview` or `explorer.exe`, which open a page on the
+-- screen of Windows. ish knows only `xdg-open`, which needs a screen of Linux.
 local function has_desktop()
+  local near = (vim.env.SSH_CONNECTION or "") == ""
   if vim.fn.has("mac") == 1 or vim.fn.has("win32") == 1 then
-    return (vim.env.SSH_CONNECTION or "") == ""
+    return near
   end
-  return (vim.env.DISPLAY or "") ~= "" or (vim.env.WAYLAND_DISPLAY or "") ~= "" or vim.fn.has("wsl") == 1
+  local screen = (vim.env.DISPLAY or "") ~= "" or (vim.env.WAYLAND_DISPLAY or "") ~= ""
+  return screen or (near and vim.fn.has("wsl") == 1)
 end
 
 -- Give *link* to the program of the system that opens it, and return what
@@ -281,20 +284,47 @@ local function to_system(link)
   return vim.ui.open(link)
 end
 
---- Open the web page at *address* in the browser of the desktop. When none
---- opens, show the address, so that the person can use it. No browser of the
---- text terminal starts, because it would take the terminal of Neovim.
-function M.open_page(address)
-  local why = "this session has no desktop with a browser"
-  if has_desktop() then
-    local _, failure = to_system(address)
-    if not failure then
-      return
-    end
-    why = failure:gsub("%c+", " "):gsub("%.%s*$", "")
+-- How long an opener has to fail before it counts as started, in milliseconds.
+-- `SETTLE_SECONDS` of `editor.py` is the same time.
+local SETTLE_MS = 1500
+
+-- Return why *opener*, which `vim.ui.open` returned, failed, or nil when it did
+-- not. An object of `vim.system` holds the result of a program that ended. Its
+-- `wait` would kill a program that still runs, such as a browser, so read the
+-- result alone. `explorer.exe` ends with code 1 after it opened a page too.
+local function failure_of(opener)
+  local state = type(opener) == "table" and opener._state
+  local result = type(state) == "table" and state.result
+  local program = result and vim.fs.basename(state.cmd[1])
+  if not result or program == "explorer.exe" then
+    return nil
   end
-  why = why:sub(1, 1):upper() .. why:sub(2)
-  vim.notify("ish: " .. why .. ". Open the page yourself: " .. address, vim.log.levels.WARN)
+  local code = result.code ~= 0 and result.code or -result.signal
+  return code ~= 0 and ("%s ended with code %d"):format(program, code) or nil
+end
+
+--- Open the web page at *address* in the browser of the desktop. When none
+--- opens, or the opener fails soon after its start, show the address, so that
+--- the person can use it. No browser of the text terminal starts, because it
+--- would take the terminal of Neovim.
+function M.open_page(address)
+  local function tell(why)
+    vim.notify("ish: " .. why .. ". Open the page yourself: " .. address, vim.log.levels.WARN)
+  end
+  if not has_desktop() then
+    return tell("This session has no desktop with a browser")
+  end
+  local opener, failure = to_system(address)
+  if failure then
+    failure = failure:gsub("%c+", " "):gsub("%.%s*$", "")
+    return tell(failure:sub(1, 1):upper() .. failure:sub(2))
+  end
+  vim.defer_fn(function()
+    local why = failure_of(opener)
+    if why then
+      tell(why)
+    end
+  end, SETTLE_MS)
 end
 
 -- Return true when the cursor is on the name of a file that the built-in
