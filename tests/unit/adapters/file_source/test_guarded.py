@@ -93,7 +93,7 @@ class TestTheKinds:
         packages.install_wiki()
         assert available_sources() == FILE_SOURCES
         found = available_sources(("ish-wiki",))
-        assert set(found) == {"svn", "git", "wiki"}
+        assert set(found) == {"svn", "git", "confluence", "wiki"}
         source = found["wiki"](URL, "7")
         assert isinstance(source, FileSource)
         assert source.url == SHOWN
@@ -109,7 +109,7 @@ class TestTheKinds:
         packages.install("ish-wiki", {GROUP: {kind: "x:y", "wiki": "x:y"}})
         for _ in range(2):
             found = available_sources(("ish-wiki",))
-            assert set(found) == {"svn", "git", "wiki"}
+            assert set(found) == {"svn", "git", "confluence", "wiki"}
         assert found["svn"] is FILE_SOURCES["svn"]
         assert found["git"] is FILE_SOURCES["git"]
         (record,) = caplog.records
