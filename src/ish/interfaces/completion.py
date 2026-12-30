@@ -12,14 +12,14 @@ typing one more character keeps making progress.
 """
 
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
 
 from ish.application.beneath import directories_in
 from ish.application.categories import known_types
 from ish.application.files import Served
 from ish.application.filters import parse_under
-from ish.application.named_sources import parse_sources
+from ish.application.named_sources import may_be_of_a_package, parse_sources
 from ish.domain.labels import EXCEPT, label_of, label_words
 from ish.domain.words import nfc
 from ish.settings import Settings
@@ -31,23 +31,31 @@ KEYS = ("lang:", "type:", "label:", "under:")
 # usually a subtree of the project, not a leaf.
 UNDER_DEPTH = 2
 
+# Returns each label that the sources give themselves to a file of an index.
+Given = Callable[[], Collection[str]]
+
 
 def complete(
     text: str,
     settings: Settings,
     root: Path,
     served: Served | None = None,
+    given: Given | None = None,
 ) -> str:
     """Return *text* with its last word completed, or unchanged.
 
     Leave the text alone when nothing matches, so pressing the key is
     never destructive. With *served*, the gate of a server over HTTP,
     offer only a directory that the gate passes.
+
+    *given* gives the labels of the open sources of a session. Without it,
+    build the sources that can give some. Only ``label:`` asks, because the
+    question can import a package.
     """
     prefix, word = _last_word(text)
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
-        candidates = _choices(f"{key}:", value, settings, root, served)
+        candidates = _choices(f"{key}:", value, settings, root, served, given)
         grown, exact = _grow(value, candidates)
         return f"{prefix}{key}:{grown}{' ' if exact else ''}"
 
@@ -61,17 +69,18 @@ def candidates(
     settings: Settings,
     root: Path,
     served: Served | None = None,
+    given: Given | None = None,
 ) -> list[str]:
     """Return what the last word could still become.
 
     A completion that cannot choose should still say what it was
     choosing between, or pressing the key looks like nothing happened.
-    *served* is the gate of a server over HTTP, as ``complete()`` takes.
+    *served* and *given* are those of ``complete()``.
     """
     _prefix, word = _last_word(text)
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
-        offered = _choices(f"{key}:", value, settings, root, served)
+        offered = _choices(f"{key}:", value, settings, root, served, given)
         typed = nfc(value)
     else:
         offered, typed = list(KEYS), word
@@ -84,17 +93,18 @@ def values(
     settings: Settings,
     root: Path,
     served: Served | None = None,
+    given: Given | None = None,
 ) -> list[str]:
     """Return every value that the filter *key* takes, in order, uncut.
 
     *key* is a filter key with its colon, such as ``lang:``. A word that
     is no filter key has no value. An editor reads this list to finish
     the word after a command, where ``candidates()`` leaves out a single
-    match and an exact one.
+    match and an exact one. *served* and *given* are those of ``complete()``.
     """
     if key not in KEYS:
         return []
-    return list(_values_for(key, settings, root, served))
+    return list(_values_for(key, settings, root, served, given))
 
 
 def label_choices(typed: str, labels: Sequence[str]) -> list[str]:
@@ -111,10 +121,15 @@ def label_choices(typed: str, labels: Sequence[str]) -> list[str]:
 
 
 def _choices(
-    key: str, typed: str, settings: Settings, root: Path, served: Served | None
+    key: str,
+    typed: str,
+    settings: Settings,
+    root: Path,
+    served: Served | None,
+    given: Given | None,
 ) -> Sequence[str]:
     """Return what the value *typed* of the filter *key* can become."""
-    found = _values_for(key, settings, root, served)
+    found = _values_for(key, settings, root, served, given)
     return label_choices(typed, found) if key == "label:" else found
 
 
@@ -136,12 +151,14 @@ def _values_for(
     settings: Settings,
     root: Path,
     served: Served | None = None,
+    given: Given | None = None,
 ) -> Sequence[str]:
     """Return what may follow *key*."""
     if key == "type:":
         return sorted(types(settings))
     if key == "label:":
-        return [label for label in labels(settings) if _shown_whole(label)]
+        of_sources = _given_by_packages(settings) if given is None else given()
+        return [label for label in labels(settings, of_sources) if _shown_whole(label)]
     if key == "lang:":
         from ish import bootstrap
 
@@ -176,13 +193,32 @@ def types(settings: Settings) -> tuple[str, ...]:
     return known_types(settings.type_patterns, settings.path_types)
 
 
-def labels(settings: Settings) -> list[str]:
-    """Return each label of a source or of a ``path_labels`` rule, sorted."""
+def labels(settings: Settings, of_sources: Iterable[str] = ()) -> list[str]:
+    """Return each label of a source or of a ``path_labels`` rule, sorted.
+
+    *of_sources* holds the labels that the sources give themselves to a file of an
+    index.
+    """
     found = {label for s in parse_sources(settings.sources) for label in s.labels}
+    found.update(of_sources)
     for rule in settings.path_labels:
         given = rule.partition("=")[0]
         found.update(word.strip() for word in given.split(",") if word.strip())
     return sorted(found)
+
+
+def _given_by_packages(settings: Settings) -> Collection[str]:
+    """Return each label that a source of a package gives to a file of its index.
+
+    No source that ish has built in gives one. So load nothing for a tree with
+    no source of a package, because a terminal starts a program for each key.
+    """
+    urls = [source.url for source in parse_sources(settings.sources)]
+    if not settings.extensions or not any(map(may_be_of_a_package, urls)):
+        return ()
+    from ish import bootstrap
+
+    return bootstrap.given_labels(settings, bootstrap.build_files(settings))
 
 
 def _names(settings: Settings) -> list[str]:

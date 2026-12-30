@@ -108,6 +108,12 @@ class TestWhatAnIndexHolds:
             assert len(asked) == count
             assert {path.parent for path in asked} == {tree / "b"}
 
+    def test_each_file_with_a_chunk(self, tmp_path: Path) -> None:
+        catalog, tree = self._held(tmp_path, "b.md", "empty.md", "sub/a.md")
+        held = {str(tree / "b.md"), str(tree / "sub" / "a.md")}
+        assert catalog.chunk_paths(tree) == held
+        assert catalog.chunk_paths(tmp_path / "other") == frozenset()
+
     def test_an_index_that_cannot_be_read(self, tmp_path: Path) -> None:
         """Nobody can say that such an index holds nothing of a folder."""
         catalog = IndexCatalog(tmp_path)

@@ -133,6 +133,21 @@ class TestNoResult:
 
         simulate(session, test, tmp_path)
 
+    def test_a_label_that_came_later_is_a_known_one(self, tmp_path: Path) -> None:
+        """The window stays open while another process refreshes a source."""
+        session = FakeSession()
+        session.offers = {"label:": ["draft"]}
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await window.search_view.search_now("zzz label:clutch")
+            assert said(window)[0] == "No label has the name clutch."
+            session.offers = {"label:": ["clutch", "draft"]}
+            await window.search_view.search_now("zzz label:clutch")
+            assert said(window)[0] == "No results for zzz with label:clutch."
+
+        simulate(session, test, tmp_path)
+
     def test_a_new_tree_reads_its_names_again(self, tmp_path: Path) -> None:
         session = FakeSession()
 

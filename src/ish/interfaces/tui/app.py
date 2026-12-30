@@ -44,6 +44,7 @@ from ish.interfaces.format import (
 from ish.interfaces.nothing import (
     EMPTY_INDEX,
     Nothing,
+    kept_values,
     to_search,
     why_empty,
 )
@@ -1276,16 +1277,14 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         return reason(self._why.text, self._why.step)
 
     def _offered(self, key: str) -> Sequence[str]:
-        """Return each value of the filter *key*, read once.
+        """Return each value of the filter *key*, as ``kept_values()`` keeps them.
 
         Call it on the search thread, because a read can walk the tree. For a
         server give none, because the names of this machine are not its names.
         """
         if self._server:
             return ()
-        if key not in self._names:
-            self._names[key] = self.session.values(key)
-        return self._names[key]
+        return kept_values(self._names, key, self.session.values)
 
     def _off_loop(self, function, *arguments):
         """Run *function* on the search thread, keeping the interface live."""

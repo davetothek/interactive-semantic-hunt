@@ -25,6 +25,7 @@ from ish.adapters.vector_store.sqlite._schema import (
 from ish.adapters.vector_store.sqlite.reader import SqliteReader
 from ish.adapters.vector_store.sqlite.store import (
     SqliteVectorStore,
+    chunk_paths,
     count_chunks,
     holds_below,
     holds_chunk,
@@ -42,6 +43,7 @@ __all__ = [
     "SHARED_PREFIX",
     "SqliteReader",
     "SqliteVectorStore",
+    "chunk_paths",
     "count_chunks",
     "holds_below",
     "holds_chunk",

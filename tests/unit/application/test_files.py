@@ -15,6 +15,7 @@ from ish.application.files import (
     Confined,
     Files,
     FileTooLarge,
+    LabelsGiven,
     Readable,
     Served,
     Within,
@@ -1027,6 +1028,87 @@ class TestLabels:
         assert files.labels_of(Path("/srv/hw/fw/a.c")) == {"hwe", "specs"}
         assert files.labels_of(Path("/srv/hw/b.c")) == {"hwe"}
         assert files.labels_of(Path("/home/c.c")) == frozenset()
+
+
+class LabeledSource(FakeSource):
+    """A source that says what its files are about, and counts the questions."""
+
+    def __init__(self, labels: dict[str, tuple[str, ...]]) -> None:
+        super().__init__()
+        self.given = labels
+        self.asked = 0
+
+    def labels(self) -> dict[str, tuple[str, ...]]:
+        self.asked += 1
+        return self.given
+
+
+class TestTheLabelsOfASource:
+    """Verify a source can give the labels of its files itself."""
+
+    WIKI = Path("/data/ish/sources/hwe/wiki")
+
+    def test_a_file_has_the_labels_of_the_user_and_of_the_source(self) -> None:
+        source = LabeledSource({"docs/a.md": ("board", "old"), "b.md": ("board",)})
+        files = Files({ROOT: source}, labels={ROOT: ("specs", "board")})
+        assert files.labels_of(ROOT / "docs/a.md") == {"specs", "board", "old"}
+        assert files.labels_of(ROOT / "c.md") == {"specs", "board"}
+        assert files.labels_of(ROOT) == {"specs", "board"}
+
+    def test_a_file_has_the_labels_of_the_source_that_holds_it_alone(self) -> None:
+        """A search of several trees reads files of one name in two sources."""
+        files = Files(
+            {
+                ROOT: LabeledSource({"a.md": ("board",)}),
+                self.WIKI: LabeledSource({"a.md": ("draft",)}),
+                Path("/data/ish/sources/specs-old"): FakeSource(),
+            }
+        )
+        assert files.labels_of(ROOT / "a.md") == {"board"}
+        assert files.labels_of(self.WIKI / "a.md") == {"draft"}
+        for other in ("/data/ish/sources/specs-old/a.md", "/home/a.md"):
+            assert files.labels_of(Path(other)) == frozenset()
+
+    def test_one_question_asks_each_source_once(self) -> None:
+        board, draft = LabeledSource({"a.md": ("board",)}), LabeledSource({})
+        files = Files({ROOT: board, self.WIKI: draft})
+        asked: LabelsGiven = {}
+        for name in ("a.md", "b.md", "a.md"):
+            files.labels_of(ROOT / name, asked)
+        # Nobody asked about a file of the other source.
+        assert (board.asked, draft.asked) == (1, 0)
+
+    def test_the_next_question_sees_the_labels_that_changed(self) -> None:
+        source = LabeledSource({"a.md": ("draft",)})
+        files = Files({ROOT: source})
+        assert files.labels_of(ROOT / "a.md", {}) == {"draft"}
+        source.given = {"a.md": ("board",)}
+        assert files.labels_of(ROOT / "a.md", {}) == {"board"}
+
+    def test_a_label_counts_once_the_index_holds_a_file_with_it(self) -> None:
+        """An option can keep a file out of the index, and a search never finds it."""
+        wiki = {"a.md": ("draft", "old"), "docs/b.md": ("clutch",)}
+        files = Files(
+            {
+                ROOT: LabeledSource({"a.md": ("board", "old"), "b.md": ("sys", "old")}),
+                self.WIKI: LabeledSource(wiki),
+            },
+            labels={ROOT: ("specs",)},
+        )
+        held = {ROOT: ["a.md", "c.md"], self.WIKI: ["docs/b.md", "b.md"]}
+
+        def paths(root: Path) -> set[str]:
+            return {str(root / name) for name in held[root]}
+
+        assert files.labels_given(paths) == {"board", "old", "clutch"}
+
+    def test_a_source_with_no_label_reads_no_index(self) -> None:
+        files = Files({ROOT: LabeledSource({}), self.WIKI: FakeSource()})
+
+        def paths(root: Path) -> set[str]:
+            raise AssertionError(f"nobody needs the files of {root}")
+
+        assert files.labels_given(paths) == frozenset()
 
 
 class TestTheCreditOfAPath:

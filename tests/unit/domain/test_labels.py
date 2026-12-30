@@ -3,6 +3,7 @@
 import pytest
 
 from ish.domain.labels import (
+    is_label,
     label_groups,
     label_of,
     label_test,
@@ -98,3 +99,17 @@ class TestTheTestOfAFile:
         test = label_test(groups)
         assert test is not None
         assert test(frozenset(held.split())) is passes
+
+
+class TestIsLabel:
+    """One rule says what a label is, for an option and for a source."""
+
+    @pytest.mark.parametrize("text", ["board", "hwe-2", "_old", "v1.2", "7"])
+    def test_one_word_is_a_label(self, text: str) -> None:
+        assert is_label(text)
+
+    @pytest.mark.parametrize(
+        "text", ["", "two words", "-draft", ".old", "a,b", "a:b", "board\n", "spécs"]
+    )
+    def test_any_other_text_is_none(self, text: str) -> None:
+        assert not is_label(text)

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ish.domain.address import quoted_entry
+from ish.domain.labels import is_label
 
 OPTION = "sources"
 SEPARATOR = "="
@@ -30,7 +31,6 @@ _PART = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _NAME = re.compile(rf"{_PART}(/{_PART})*")
 # Labels follow the name after a colon, such as "hwe/fw:hwe,specs".
 LABELS = ":"
-_LABEL = re.compile(_PART)
 # The kinds that ish reads with no extension.
 _BUILT_IN = ("svn", "git", "confluence")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
@@ -98,6 +98,17 @@ def server_of(url: str, kinds: Collection[str] = ()) -> tuple[str, str]:
     if not plus or (inner == "ssh" and prefix in _BUILT_IN):
         return prefix, url
     return prefix, inner + url[len(scheme) :]
+
+
+def may_be_of_a_package(url: str) -> bool:
+    """Return True when the scheme of *url* can name the kind of an extension.
+
+    Only the packages say which kinds they give. A program that starts for each
+    key asks here first, because to read a package costs more than the rest of
+    its work.
+    """
+    prefix = _scheme(url).partition("+")[0]
+    return prefix not in {"", "http", "https", *_BUILT_IN}
 
 
 def _scheme(url: str) -> str:
@@ -254,7 +265,7 @@ def _labels(name: str, listed: str) -> tuple[str, ...]:
     not show it, because it can be a part of a URL with a password.
     """
     labels = [label.strip() for label in listed.split(",") if label.strip()]
-    if not all(_LABEL.fullmatch(label) for label in labels):
+    if not all(is_label(label) for label in labels):
         raise ValueError(
             f"The {OPTION!r} option entry {name!r} has a label that is not one "
             f"word. A label holds letters, digits, '_', '.', and '-'."

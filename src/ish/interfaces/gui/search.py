@@ -45,6 +45,7 @@ from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.nothing import (
     EMPTY_INDEX,
     Nothing,
+    kept_values,
     to_search,
     why_empty,
 )
@@ -771,17 +772,14 @@ class SearchView:
         return Found(text, [], why=why_empty(text, configured, self._offered))
 
     def _offered(self, key: str) -> Sequence[str]:
-        """Return each value of the filter *key*, read once.
+        """Return each value of the filter *key*, as ``kept_values()`` keeps them.
 
         Call it on the thread of the search, because a read can walk the tree. For
         a server give none, because the names of this machine are not its names.
         """
         if self.home.remote_on:
             return ()
-        names, session = self._names, self.home.session
-        if key not in names:
-            names[key] = session.values(key)
-        return names[key]
+        return kept_values(self._names, key, self.home.session.values)
 
     def complete(self) -> None:
         """Finish the filter word the query ends in, and name the other choices.

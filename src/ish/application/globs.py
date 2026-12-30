@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ish.domain.labels import is_label
 from ish.domain.words import nfc
 
 SEPARATOR = "="
@@ -123,9 +124,6 @@ def path_labels(
     return labels_of
 
 
-_WORD = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-
-
 def _label_words(value: str) -> frozenset[str]:
     """Return each label of *value*, a list joined by commas.
 
@@ -133,7 +131,7 @@ def _label_words(value: str) -> frozenset[str]:
     """
     words = [word.strip() for word in value.split(",") if word.strip()]
     for word in words:
-        if not _WORD.fullmatch(word):
+        if not is_label(word):
             raise ValueError(
                 f"The 'path_labels' option has a label that is not one word: "
                 f"{word!r}. A label holds letters, digits, '_', '.', and '-'."

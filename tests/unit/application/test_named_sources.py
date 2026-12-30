@@ -2,7 +2,12 @@
 
 import pytest
 
-from ish.application.named_sources import NamedSource, parse_sources, server_of
+from ish.application.named_sources import (
+    NamedSource,
+    may_be_of_a_package,
+    parse_sources,
+    server_of,
+)
 
 
 class TestParse:
@@ -157,6 +162,29 @@ class TestAKindOfAnExtension:
     def test_a_caller_that_reads_names_alone_checks_no_prefix(self) -> None:
         (tree,) = parse_sources(["t:hw=wiki+https://host/hw"])
         assert (tree.name, tree.labels) == ("t", ("hw",))
+
+
+class TestASourceThatAPackageCanRead:
+    """A program that starts for each key asks it before it reads a package."""
+
+    @pytest.mark.parametrize("url", ["wiki://w/hw", "WIKI+https://w/hw", "ssh://h/r"])
+    def test_a_scheme_that_ish_does_not_read_can_be_a_kind(self, url: str) -> None:
+        assert may_be_of_a_package(url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "",
+            "svn://s/hw",
+            "svn+ssh://s/hw",
+            "git+https://g/hw.git",
+            "https://g/hw.git",
+            "http://g/hw.git",
+            "confluence+https://wiki.example.com/spaces/DEMO",
+        ],
+    )
+    def test_a_scheme_that_ish_reads_itself_is_none(self, url: str) -> None:
+        assert not may_be_of_a_package(url)
 
 
 class TestAPath:

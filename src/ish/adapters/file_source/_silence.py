@@ -30,15 +30,21 @@ class Silence:
     """Fail each request to a server at once after one that timed out.
 
     A source can begin a silence for another reason too. A silence ends after
-    ``SILENT_SECONDS``, or at ``end()``, whichever is first. Any number of
+    *seconds*, or at ``end()``, whichever is first. Any number of
     threads can ask at one time. A request that waits already ends at its own
     timeout.
     """
 
-    def __init__(self, files: str, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        files: str,
+        clock: Callable[[], float] = time.monotonic,
+        seconds: int = SILENT_SECONDS,
+    ) -> None:
         # The files that a silence leaves unread, for the warning.
         self._files = files
         self._clock = clock
+        self._seconds = seconds
         self._since: float | None = None
         self._warned = False
         # Why the last silence began, which each later error repeats.
@@ -92,7 +98,7 @@ class Silence:
             "%s. ish reads no more of %s for %d minutes, or until the next refresh.",
             self._told.rstrip("."),
             self._files,
-            SILENT_SECONDS // 60,
+            self._seconds // 60,
         )
 
     def caused(self, reason: str) -> bool:
@@ -111,4 +117,4 @@ class Silence:
 
     def _is_silent(self) -> bool:
         """Return True during a silence. Hold ``_lock`` for the call."""
-        return self._since is not None and self._clock() - self._since < SILENT_SECONDS
+        return self._since is not None and self._clock() - self._since < self._seconds

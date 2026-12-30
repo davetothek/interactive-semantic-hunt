@@ -18,6 +18,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   label to leave out after `label:-`. When no label has the name after the `-`, the
   results and the answers say so. A server of 0.34.0 or before cannot leave out a
   label, so a client refuses the filter and says to update ish on the server.
+- A source of a package can give each of its files labels of its own, through the method
+  `labels()`. `label:brakes` then narrows a search to one subject of a manual, with no rule
+  in the config file. The lists of labels, the completion of `label:`, and the tools of the
+  MCP server know these labels too. `docs/extending.md` says how to write the method.
+- The picker, the chat, and the window show the labels that the tree has now. A label that
+  came with a refresh of another process needs no restart.
 
 ### Changed
 

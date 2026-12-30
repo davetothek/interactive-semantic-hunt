@@ -89,6 +89,15 @@ class IndexCatalog(Protocol):
         """
         ...
 
+    def chunk_paths(self, tree: Path) -> frozenset[str]:
+        """Return the text of each path with a chunk in the index of *tree*.
+
+        Open no store, so a caller waits for no open and no model. Return none for
+        an index that cannot be read. Give the text, not a ``Path``, so a tree of
+        many files builds no object for each one.
+        """
+        ...
+
     def writing(
         self,
         entry: IndexEntry,

@@ -130,6 +130,7 @@ from ish.interfaces.conversation import (
     reply_text,
     retried_question,
     standing,
+    starts_values,
     steering_words,
     stopped_text,
     suggestions,
@@ -804,8 +805,12 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         # True once the arrows moved the mark, so Enter runs a choice.
         self._slash_moved = False
         self._values: dict[str, list[str]] = {TYPES: [], LABELS: [], MODELS: []}
+        # Each name that the tree gave to a filter list since the chat opened.
+        self._from_tree: dict[str, set[str]] = {name: set() for name, _ in TICK_LISTS}
         self._models_asked = False
         self._closed_for: str | None = None
+        # The text of the field that the list of the commands saw last.
+        self._slash_line = ""
         self._refresher = refresher
         # The step of the refresh that runs, which the status line shows,
         # or None. The pace comes from the steps the refresh gave.
@@ -1343,8 +1348,10 @@ class ChatApp(Framed[Switch | ToSearch | None]):
     async def load_filters(self) -> None:
         """Offer the types and the labels the tree holds, behind the chat.
 
-        Keep each value already in a list, ticked or not, so a value of the
-        command line the tree does not list stays where the person sees it.
+        Keep each value that is ticked, so a choice is never lost. Keep also each
+        value that the tree never listed, such as one of the command line, so it
+        stays where the person sees it. Drop any other value that the tree no
+        longer has.
         """
         loop = asyncio.get_running_loop()
         try:
@@ -1360,6 +1367,11 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         self._values[LABELS] = names["label"]
         for name, widget in TICK_LISTS:
             listed = self.query_one(widget, SelectionList)
+            gone = self._from_tree[name].difference(names[name], listed.selected)
+            self._from_tree[name].update(names[name])
+            for index in reversed(range(listed.option_count)):
+                if listed.get_option_at_index(index).value in gone:
+                    listed.remove_option_at_index(index)
             have = {
                 listed.get_option_at_index(i).value for i in range(listed.option_count)
             }
@@ -1460,12 +1472,17 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         self.lay_panes()
 
     def action_filters(self) -> None:
-        """Show the filters, and move to the list of types, or fold them away."""
+        """Show the filters, and move to the list of types, or fold them away.
+
+        Read the names again as the lists show, because a refresh of another
+        process can bring new labels while the chat stays open.
+        """
         box = self.query_one("#filters-box", Collapsible)
         box.collapsed = not box.collapsed
         box.display = not box.collapsed
         if not box.collapsed:
             self.query_one("#types", SelectionList).focus()
+            self.run_worker(self.load_filters(), exclusive=True, group="filters")
 
     # ------------------------------------------------------------------
     # The list of the commands
@@ -1494,6 +1511,9 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         if line.startswith("/model ") and not self._models_asked:
             self._models_asked = True
             self.run_worker(self._load_models(), group="models")
+        seen, self._slash_line = self._slash_line, line
+        if starts_values(line, seen, "/label"):
+            self.run_worker(self._load_labels(), exclusive=True, group="filters")
         before, self._slash = self._slash_rows(), found
         if self._slash_rows() != before:
             self.lay_panes()
@@ -1516,6 +1536,11 @@ class ChatApp(Framed[Switch | ToSearch | None]):
             self.notify(f"Cannot name the models: {exc}", severity="warning")
             return
         self._values[MODELS] = list(names)
+        self.show_slash(self.field.value)
+
+    async def _load_labels(self) -> None:
+        """Offer the labels that the tree holds now, for ``/label``."""
+        await self.load_filters()
         self.show_slash(self.field.value)
 
     def _slash_open(self) -> bool:

@@ -14,9 +14,11 @@ the URL and the revision of the ``sources`` entry:
 
 A source whose texts ask for a credit has a ``credit`` too, the
 ``Credited`` port. A source whose files hold the text of web pages has a
-``web_original``, the ``WebOriginal`` port. The guard passes both of a
-package on. A source of this table whose listing costs many requests has a
-``keep_in()``, the ``Keeping`` port. ish gives no directory to a package.
+``web_original``, the ``WebOriginal`` port. A source that knows what each
+file is about has a ``labels()``, the ``Labeled`` port. The guard passes all
+three of a package on. A source of this table whose listing costs many
+requests has a ``keep_in()``, the ``Keeping`` port. ish gives no directory to
+a package.
 
 To add a server to ish:
 
