@@ -5,8 +5,11 @@ large tree takes most of a minute, so a source reads the list of the one
 before it from a file.
 
 The file says what the wiki listed, and never what an index holds. So several
-indexes of one tree share it, and a file that is gone or damaged costs one
-whole list. It holds no text of a page and no token.
+indexes of one tree share it. It holds no text of a page and no token.
+
+The list also tells which pages a later one lacks. With no kept list, ish
+believes what the search of the wiki finds, and the index drops the other
+pages. So the file stays beside the indexes, where no system clears it.
 """
 
 import contextlib
@@ -64,8 +67,8 @@ class KeptFile:
         """Return the kept list, or None for a file that is not there or not valid.
 
         A list names the pages that ish reads with the token. So a file of
-        another user is not valid. Any user can make the directory first when it
-        is below the temporary one.
+        another user is not valid. ``cache_dir`` can name a place where any user
+        makes the directory first.
         """
         try:
             with self._path.open("rb") as handle:

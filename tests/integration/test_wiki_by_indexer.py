@@ -23,7 +23,7 @@ from ish.adapters.file_source.confluence._listing import QUIET_SECONDS
 from ish.adapters.indexer.process import ChildIndexer
 from ish.application.ports.indexer import Job
 from ish.interfaces.python.api import Ish
-from ish.runtime import runtime_dir
+from ish.paths import data_dir
 from ish.settings import Settings
 from tests.config_files import of_the_user
 from tests.stub_ollama import StubOllama
@@ -116,7 +116,7 @@ def indexer(build_indexer) -> Iterator[ChildIndexer]:
 
 def later(seconds: float) -> None:
     """Make the last question to the wiki *seconds* older."""
-    (kept,) = (runtime_dir() / "listings").iterdir()
+    (kept,) = (data_dir() / "listings").iterdir()
     asked = kept.stat().st_mtime - seconds
     os.utime(kept, (asked, asked))
 

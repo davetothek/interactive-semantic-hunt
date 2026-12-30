@@ -390,7 +390,7 @@ class TestTheFile:
     def test_a_directory_of_another_user_gets_no_file(
         self, world: World, monkeypatch
     ) -> None:
-        """Any user can make a directory below the temporary one first."""
+        """Any user can make it first where each user can write."""
 
         def refuse(path: Path, mode: int) -> None:
             raise PermissionError("Operation not permitted")

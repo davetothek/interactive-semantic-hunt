@@ -2,6 +2,7 @@
 
 import contextlib
 import logging
+import shutil
 import traceback
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -242,13 +243,24 @@ class TestARefresh:
             world.refresh(after=WHOLE_SECONDS)
         assert world.indexed() == HANDBOOK
 
+    def test_a_new_start_of_the_machine_loses_no_list(self, world: World) -> None:
+        """The system clears the runtime directory then.
+
+        The list tells which pages a search of the wiki lacks. Without it, the
+        index drops each page that a half-built search does not find.
+        """
+        world.refresh()
+        shutil.rmtree(runtime_dir(), ignore_errors=True)
+        world.wiki.lost = {12346, 12347, 12348}
+        for _ in range(2):
+            assert world.refresh(after=AGAIN_SECONDS) == []
+            assert world.indexed() == HANDBOOK
+
     def test_no_text_and_no_token_stays_on_this_machine(self, world: World) -> None:
         world.refresh()
-        kept = [path for path in runtime_dir().rglob("*") if path.is_file()]
         files = [path for path in world.data.rglob("*") if path.is_file()]
-        assert files
-        assert kept
-        for path in files + kept:
+        assert world.data / "listings" in {path.parent for path in files}
+        for path in files:
             held = path.read_bytes()
             assert TOKEN.encode() not in held
             assert b"Hold the button" not in held
@@ -284,9 +296,9 @@ class TestARefresh:
                 asked += world.wiki.count(words)
         assert asked > 0
         assert bool(said) == (words in ("newest", "search"))
-        kept = [*runtime_dir().rglob("*"), *world.data.rglob("*")]
-        held = b"".join(path.read_bytes() for path in kept if path.is_file())
-        assert held
+        kept = [path for path in world.data.rglob("*") if path.is_file()]
+        assert world.data / "listings" in {path.parent for path in kept}
+        held = b"".join(path.read_bytes() for path in kept)
         assert TOKEN.encode() not in held
         assert TOKEN not in said + caplog.text
 

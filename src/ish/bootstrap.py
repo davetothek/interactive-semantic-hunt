@@ -1434,7 +1434,8 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     a preview and an answer read the text the chunks were made from. A
     refresh must read the newest version, so it never asks for that.
     Name each directory of the ``sources`` option too. A source that keeps
-    its listing for the next one gets a directory of the user for it.
+    its listing for the next one gets a directory beside the indexes, because
+    the listing protects them and must live as long.
     """
     roots = source_roots(settings)
     places = source_places(settings)
@@ -1456,7 +1457,7 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     }
     for source in sources.values():
         if isinstance(source, Keeping):
-            source.keep_in(runtime_dir() / "listings")
+            source.keep_in(index_dir(settings) / "listings")
     if not indexed:
         return named(sources)
     from ish.adapters.vector_store.sqlite import SqliteVectorStore

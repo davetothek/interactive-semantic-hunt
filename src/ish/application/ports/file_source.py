@@ -133,7 +133,7 @@ class Keeping(Protocol):
         """Keep the listing in a file in *directory*, which can be missing.
 
         Read and write nothing in this call. Keep no text of a file and no
-        secret. The system can clear the directory at any time, and several
-        processes can use it at one time.
+        secret. The directory is beside the indexes, and several processes can
+        use it at one time.
         """
         ...
