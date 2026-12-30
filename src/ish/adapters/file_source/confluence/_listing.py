@@ -285,7 +285,9 @@ def _whole_list(get: Get, tree: Tree, clock: Callable[[], float]) -> tuple[Pages
     """Return each page of *tree*, and how many the wiki counts.
 
     Read the list again when the count differs from the pages. Raise
-    ``FileSourceError`` when the second list is not whole either.
+    ``FileSourceError`` when the second list is not whole either. Raise it too
+    when most of the pages are outside *tree*, as in an answer that names no
+    page above another one.
     """
     end = clock() + limits.LISTING_SECONDS
     listed = _round(get, tree, clock, end)
@@ -299,6 +301,12 @@ def _whole_list(get: Get, tree: Tree, clock: Callable[[], float]) -> tuple[Pages
             )
         if not listed.is_whole():
             _tell_the_gap(tree, listed)
+    if len(listed.outside) > len(listed.pages):
+        raise FileSourceError(
+            f"The search of {tree.site} gives more pages that are not below page "
+            f"{tree.root} than pages that are. ish keeps the pages that its own index "
+            f"has."
+        )
     has_top = tree.root in listed.pages if tree.root else bool(listed.pages)
     if not has_top:
         _ask_for_the_top(get, tree)
@@ -364,12 +372,6 @@ def _round(get: Get, tree: Tree, clock: Callable[[], float], end: float) -> _Rou
         with _usable(tree):
             for page in pages:
                 listed.add(page)
-        if len(listed.outside) > limits.OUTSIDE:
-            raise FileSourceError(
-                f"The search of {tree.site} gives more than {limits.OUTSIDE} pages "
-                f"that are not below page {tree.root}. ish keeps the pages that its "
-                f"own index has."
-            )
         if "next" not in part.inner("_links"):
             return listed
         if len(listed) == known:

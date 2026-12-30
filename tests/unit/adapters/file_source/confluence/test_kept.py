@@ -328,6 +328,16 @@ class TestAPageThatIsNotBelowTheRoot:
         assert world.after(AGAIN_SECONDS)[FLASH] == 2
         assert world.wiki.asked == ["newest"]
 
+    def test_a_large_branch_leaves_too(self, large: World) -> None:
+        """No later list fails, so a page that is gone leaves as well."""
+        moved = range(20010, 20031)
+        large.wiki.change = outside(*moved)
+        large.wiki.remove(12348)
+        for passed in (AGAIN_SECONDS, WHOLE_SECONDS):
+            listed = large.after(passed)
+            assert len(listed) == 44 - len(moved) - 1
+            assert WATCHDOG not in listed
+
     def test_it_stays_when_the_wiki_has_it_in_the_tree(self, world: World) -> None:
         def change(words: str, answer: dict[str, Any]) -> None:
             if "page" not in words:

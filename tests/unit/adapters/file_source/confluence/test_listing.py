@@ -240,17 +240,23 @@ class TestAShortListing:
         assert set(opened(wiki).listing()) == HANDBOOK - {"Watchdog (12348).md"}
         assert wiki.asked == ["search 0", "search 3"]
 
-    def test_many_pages_that_are_not_below_the_root_fail(self, wiki) -> None:
+    def test_more_pages_outside_the_tree_than_in_it_fail(self, wiki) -> None:
         """An answer with no page above any other one would empty the index."""
-        for number in range(20000, 20000 + limits.OUTSIDE):
+        for number in range(20000, 20005):
             wiki.add(number, f"Page {number}", parent=12345)
-        wiki.change = outside(*range(20000, 20000 + limits.OUTSIDE))
-        assert set(opened(wiki).listing()) == HANDBOOK
-        wiki.change = outside(12348, *range(20000, 20000 + limits.OUTSIDE))
+        wiki.change = outside(*range(20000, 20004))
+        assert len(opened(wiki).listing()) == 5
+        wiki.change = outside(*range(20000, 20005))
         assert fails(wiki) == (
-            f"The search of {SITE} gives more than {limits.OUTSIDE} pages that are "
-            f"not below page 12345. ish keeps the pages that its own index has."
+            f"The search of {SITE} gives more pages that are not below page 12345 than "
+            f"pages that are. ish keeps the pages that its own index has."
         )
+
+    def test_an_answer_with_no_page_above_any_other_one_fails(self, wiki) -> None:
+        wiki.change = lambda words, answer: [
+            page.update(ancestors=[]) for page in answer["results"]
+        ]
+        assert "more pages that are not below page 12345" in fails(wiki)
 
     @pytest.mark.parametrize("code", [400, 403, 404, 500])
     def test_a_refusal_of_the_search_fails(self, wiki, code) -> None:

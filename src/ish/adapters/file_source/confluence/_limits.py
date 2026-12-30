@@ -21,8 +21,6 @@ NEWEST = 25
 # How many of the pages that a new list lacks can still be on the wiki. With
 # more of them, the search is not whole.
 LOST = 20
-# How many pages of one list can be at a place that is not in the tree.
-OUTSIDE = 20
 # How far the count of a list can be from its pages with no warning. A wiki
 # can count a page that it shows to nobody.
 HIDDEN = 5
