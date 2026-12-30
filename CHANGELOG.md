@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.34.0 - 2026-12-30
+
 ### Added
 
 - ish reads the pages of a Confluence wiki as a source. A `[[sources]]` entry with the URL
