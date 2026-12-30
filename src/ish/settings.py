@@ -539,13 +539,15 @@ class Settings:
         metadata=_opt(
             INDEXED,
             "Name the places every search reads: a tree on a Subversion or "
-            "git server, indexed with no checkout, or a directory here. Each "
+            "git server, indexed with no checkout, the pages of a Confluence "
+            "wiki, or a directory here. Each "
             "is NAME=URL, NAME=URL=REVISION, NAME=URL=REVISION=LINK, or "
             "NAME=PATH. A / in NAME puts "
             "the source in a folder, such as hwe/specs. svn:// and svn+ "
-            "URLs name Subversion, KIND:// and KIND+ URLs name a source of "
+            "URLs name Subversion, confluence+https:// URLs name a wiki, "
+            "KIND:// and KIND+ URLs name a source of "
             "extensions, and other URLs name git. "
-            "With no revision, follow the newest commit. "
+            "With no revision, follow the newest commit. A wiki takes none. "
             "NAME:LABEL,LABEL gives labels for label:. "
             "A file takes a [[sources]] table with name, url or path, "
             "revision, link, labels, include, exclude, credit, and [[sources.paths]] "

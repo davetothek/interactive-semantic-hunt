@@ -250,3 +250,19 @@ class TestAPathThatUnderRefusesNamesItsDirectory:
         again = session.reread(_named(wanted.path, 1, 4, "go"))
         assert again.text == "the go"
         assert server.calls == [("go", 50, "lib")]
+
+
+class TestAFileThatNobodyCanOpen:
+    """A stamp needs no right to read the file, so a stamp alone does not tell."""
+
+    def test_the_reason_is_the_one_of_the_read(
+        self, tree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refused(self: Files, path: Path, most: int | None = None) -> bytes:
+            raise PermissionError("no access")
+
+        monkeypatch.setattr(Files, "read_bytes", refused)
+        with Ish(tree, settings=Settings(no_cache=True, git=False)) as session:
+            again = session.reread(_named(tree / "src.py", 4, 5))
+        assert again.text is None
+        assert again.reason == "Cannot read src.py: no access"

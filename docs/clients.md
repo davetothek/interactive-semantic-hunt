@@ -771,6 +771,11 @@ first. It refuses any other path with one error, and builds no index for
 it. Give no `path` to read the whole tree. See
 [What the server refuses](#what-the-server-refuses).
 
+A source can hold more than each user may read. ish reads a source on a server,
+such as a wiki, with the login of the user that runs the ish server. Each client
+sees the result. So use a login with general rights there. See
+[Who sees the pages of a wiki](configuration.md#who-sees-the-pages-of-a-wiki).
+
 A server over HTTP offers `sources` in place of `ask`. It answers no
 question and builds no language model, so it needs no model and no API
 key. A client of an older release that calls `ask` gets "Unknown tool:
@@ -814,8 +819,8 @@ from a copy of the whole file, at the line of the source. `read_file`
 takes `file`, the `path` of a source as `sources` gives it. It reads the
 tree that the server serves, and a call with a `path` gets an error. It
 returns JSON: `path`, the file as the call names it, and `text`, the
-whole file. A file of a tree of git or Subversion comes at the version
-that the index holds. A file on the disk of the server comes as it is
+whole file. A file of a tree on another server, such as a page of a wiki,
+comes at the version that the index holds. A file on the disk of the server comes as it is
 now. The server gives only a file that holds a chunk of its index, so
 `..`, a path outside the index, and a file that the index read and
 found no chunk in reach nothing. A link must point to a file of a tree

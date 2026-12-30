@@ -1433,7 +1433,9 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     *indexed*, read a file of a tree at the version its index holds, so
     a preview and an answer read the text the chunks were made from. A
     refresh must read the newest version, so it never asks for that.
-    Name each directory of the ``sources`` option too.
+    Name each directory of the ``sources`` option too. A source that keeps
+    its listing for the next one gets a directory beside the indexes, because
+    the listing protects them and must live as long.
     """
     roots = source_roots(settings)
     places = source_places(settings)
@@ -1446,12 +1448,16 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     if not roots:
         return named()
     from ish.adapters.file_source import available_sources
+    from ish.application.ports.file_source import Keeping
 
     registry = available_sources(settings.extensions)
     sources = {
         root: registry[tree.kind](tree.address, tree.revision)
         for root, tree in roots.items()
     }
+    for source in sources.values():
+        if isinstance(source, Keeping):
+            source.keep_in(index_dir(settings) / "listings")
     if not indexed:
         return named(sources)
     from ish.adapters.vector_store.sqlite import SqliteVectorStore

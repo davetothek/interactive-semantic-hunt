@@ -2063,7 +2063,8 @@ class Ish:
         shows the rows its includes bring. Say so when the file is gone or
         cannot be read. Give the time the file last changed, so a front end
         can tell that the lines may differ from what an answer read. A file
-        of a tree on a server has a stamp that is no time, so give none.
+        of a tree on a server has a stamp that is no time, so give none, and
+        ask for no stamp. It can cost a list of the whole tree.
         """
         from ish.interfaces.format import display_path
 
@@ -2072,18 +2073,20 @@ class Ish:
         shown = display_path(path, self.path, self.files, openable=False)
         if not found.allowed:
             return Reread(None, f"{shown} is outside the tree.")
+        language = self._language_of(path)
         try:
-            stamp = self.files.stamp(path)
+            stamp = None if found.mounted else self.files.stamp(path)
+            text = self.text_of(replace(chunk, path=path, language=language))
+            if text is None:
+                # The reader of answers gives no reason, and this read does.
+                self.files.read_bytes(path)
+                lines = f"{chunk.start_line}-{chunk.end_line}"
+                return Reread(None, f"{shown} has no lines {lines} now.")
         except FileNotFoundError:
             return Reread(None, f"{shown} is gone from the tree.")
         except OSError as exc:
             return Reread(None, f"Cannot read {shown}: {exc}")
-        language = self._language_of(path)
-        text = self.text_of(replace(chunk, path=path, language=language))
-        if text is None:
-            lines = f"{chunk.start_line}-{chunk.end_line}"
-            return Reread(None, f"{shown} has no lines {lines} now.")
-        changed = None if found.mounted else stamp.mtime_ns / 1e9
+        changed = None if stamp is None else stamp.mtime_ns / 1e9
         return Reread(text, changed=changed, language=language, path=path)
 
     def opening(self, chunk: Chunk, sent: str | None = None) -> "Opening":
