@@ -105,17 +105,10 @@ class Lister:
         """Return *known* after a whole list that failed just now.
 
         Put the last question before that list, so the next call asks one and
-        gives its answer. A clock that somebody set back can leave a list that
-        is still to come, so take the time of now for it.
+        gives its answer.
         """
         now = int(self._now())
-        return replace(
-            known,
-            total=None,
-            listed=min(known.listed, now),
-            asked=min(known.asked, now - QUIET_SECONDS),
-            tried=now,
-        )
+        return replace(known, total=None, listed=now, asked=now - QUIET_SECONDS)
 
     def _whole(self, before: Kept | None) -> Kept:
         """Return the whole list, as the wiki gives it now.
@@ -187,12 +180,11 @@ class Lister:
         with the answer to one question after that.
         """
         now = self._now()
-        if max(kept.asked, kept.listed, kept.tried) - now > QUIET_SECONDS:
+        if max(kept.asked, kept.listed) - now > QUIET_SECONDS:
             return kept, True
-        waits = now - max(kept.listed, kept.tried) < AGAIN_SECONDS
         # The call that failed gave no list. So this one gives what ish knows,
         # however long after that it comes.
-        waits = waits or kept.asked < kept.tried
+        waits = now - kept.listed < AGAIN_SECONDS or kept.asked < kept.listed
         if not waits and now - kept.listed >= WHOLE_SECONDS:
             return kept, True
         if now - kept.asked < QUIET_SECONDS:

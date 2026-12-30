@@ -32,11 +32,10 @@ class Kept:
         total: How many pages the search of the wiki counts while it holds
             these. None when they can lack a change, so ish needs a whole
             list to know.
-        listed: When the last whole list ended, in seconds.
+        listed: When the last whole list ended or failed, in seconds.
         asked: When ish last asked the wiki, in seconds.
         unfound: The number of each page that the wiki has and that its
             search did not give to the last whole list.
-        tried: When a whole list after that one failed, in seconds, or 0.
         fresh: The number of each page that is new in the last whole list, or
             has a new version there. Empty after the first question.
     """
@@ -46,7 +45,6 @@ class Kept:
     listed: int
     asked: float
     unfound: frozenset[str] = frozenset()
-    tried: int = 0
     fresh: frozenset[str] = frozenset()
 
     def version(self, number: str) -> int | None:
@@ -98,7 +96,6 @@ class KeptFile:
             held.count("listed"),
             asked,
             unfound=frozenset(unfound),
-            tried=held.count("tried") if "tried" in held else 0,
             fresh=frozenset(fresh),
         )
 
@@ -129,8 +126,5 @@ def _rows(kept: Kept) -> dict[str, object]:
         | ({"fresh": True} if number in kept.fresh else {})
         for number, page in kept.pages.held.items()
     ]
-    return (
-        {"listed": kept.listed, "pages": rows}
-        | ({} if kept.total is None else {"total": kept.total})
-        | ({"tried": kept.tried} if kept.tried else {})
-    )
+    total = {} if kept.total is None else {"total": kept.total}
+    return {"listed": kept.listed, "pages": rows} | total

@@ -630,7 +630,6 @@ class TestADamagedFile:
             damage(lambda held: held.update(tree=f"{SPACE}/pages/1")),
             damage(lambda held: held.update(total="4")),
             damage(lambda held: held.pop("listed")),
-            damage(lambda held: held.update(tried="4")),
             damage(lambda held: held["pages"][0].update(id="../..")),
             damage(lambda held: held["pages"][0].update(version=-1)),
             damage(lambda held: held["pages"][0].update(title="../../etc")),
@@ -677,7 +676,7 @@ class TestADamagedFile:
         assert file.load() is None
         for saved in (
             Kept(pages, 1, listed=1000, asked=2000.5, unfound=frozenset({"12347"})),
-            Kept(pages, None, listed=1000, asked=2000.5, tried=1500),
+            Kept(pages, None, listed=1000, asked=2000.5),
             Kept(pages, 1, listed=1000, asked=2000.5, fresh=frozenset({"12347"})),
         ):
             file.save(saved)
