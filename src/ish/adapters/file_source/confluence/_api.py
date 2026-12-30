@@ -165,10 +165,14 @@ class Wiki:
             ) from None
 
     def _signed(self) -> str:
-        """Return the token that git keeps. Ask git only once for it."""
+        """Return the token that git keeps. Ask git only once for it.
+
+        A helper that git binds to no server gives its one password for each
+        host. Its user name is another one, so such a password is no token.
+        """
         if not self._token:
             found = self._credentials(f"https://{USER}@{self._keeper}")
-            if found is None or not found[1]:
+            if found is None or found[0] != USER or not found[1]:
                 raise self._unsigned(f"git keeps no token for {self._site}.")
             self._token = found[1]
         return self._token

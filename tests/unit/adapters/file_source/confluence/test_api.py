@@ -120,7 +120,9 @@ class TestTheToken:
         assert urls == ["https://confluence@wiki.example.com.invalid:8443"]
         assert r"\nhost=wiki.example.com.invalid:8443\n" in said
 
-    @pytest.mark.parametrize("found", [None, ("confluence", "")])
+    @pytest.mark.parametrize(
+        "found", [None, ("confluence", ""), ("x-token-auth", TOKEN), ("", TOKEN)]
+    )
     def test_with_no_token_nothing_is_sent(self, found) -> None:
         """An anonymous listing looks whole, and the index would lose pages."""
         server = handbook()
@@ -129,6 +131,21 @@ class TestTheToken:
         assert said.startswith(f"git keeps no token for {SITE}. ")
         assert said.endswith(f" In bash or zsh, run: {COMMAND}")
         assert "git config --get-all credential.helper" in said
+
+    def test_the_token_of_a_git_server_is_not_sent(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A helper that git binds to no server answers for each host."""
+        helper = f"!f() {{ echo username=x-token-auth; echo password={TOKEN}; }}; f"
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "none"))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", helper)
+        server = handbook()
+        said = str(error_of(credentials=git_credentials, opener=server))
+        assert said.startswith(f"git keeps no token for {SITE}. ")
+        assert server.asked == []
 
     def test_a_long_host_leaves_the_command_whole(self) -> None:
         """A problem of a refresh shows the first 500 characters of an error."""
