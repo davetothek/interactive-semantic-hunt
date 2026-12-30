@@ -1,6 +1,8 @@
 """Index a wiki through the composition root, and open a result of it."""
 
 import contextlib
+import logging
+import traceback
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -250,6 +252,43 @@ class TestARefresh:
             held = path.read_bytes()
             assert TOKEN.encode() not in held
             assert b"Hold the button" not in held
+
+    @pytest.mark.parametrize("words", ["newest", "search", "page", "batch"])
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            refusal(401, f"Bearer {TOKEN}"),
+            refusal(500, f"Bearer {TOKEN}"),
+            refusal(302, Location=f"https://login.example.com/{TOKEN}?t={TOKEN}"),
+            f"Bearer {TOKEN}".encode(),
+            f'{{"results": "{TOKEN}", "id": "{TOKEN}"}}'.encode(),
+            f'{{"totalSize": 4, "results": [{{"id": "{TOKEN}"}}]}}'.encode(),
+        ],
+    )
+    def test_a_failure_shows_and_keeps_no_token(
+        self, world: World, caplog, words: str, answer: Exception | bytes
+    ) -> None:
+        """A server can repeat the token of a request in its answer."""
+        world.refresh()
+        for number in (12347,) if words == "page" else (12346, 12347, 12348):
+            world.wiki.edit(number, f"<p>New {number}.</p>")
+        world.wiki.instead = lambda asked: answer if asked.startswith(words) else None
+        after = WHOLE_SECONDS if words == "search" else QUIET_SECONDS
+        said, asked = "", 0
+        with caplog.at_level(logging.DEBUG):
+            for _ in range(2):
+                try:
+                    world.refresh(after)
+                except FileSourceError as exc:
+                    said += "".join(traceback.format_exception(exc))
+                asked += world.wiki.count(words)
+        assert asked > 0
+        assert bool(said) == (words in ("newest", "search"))
+        kept = [*runtime_dir().rglob("*"), *world.data.rglob("*")]
+        held = b"".join(path.read_bytes() for path in kept if path.is_file())
+        assert held
+        assert TOKEN.encode() not in held
+        assert TOKEN not in said + caplog.text
 
 
 class TestAResult:
