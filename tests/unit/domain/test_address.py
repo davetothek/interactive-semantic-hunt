@@ -2,7 +2,13 @@
 
 import pytest
 
-from ish.domain.address import WORDS, credit_text, shown_url, words_of
+from ish.domain.address import (
+    WORDS,
+    credit_text,
+    shown_url,
+    web_address,
+    words_of,
+)
 
 MARK = "\N{REPLACEMENT CHARACTER}"
 
@@ -151,3 +157,43 @@ class TestCreditText:
         assert credit_text("x" * (WORDS + 1)) == "x" * WORDS + "..."
         start = "x" * (WORDS - 15)
         assert "secret" not in credit_text(f"{start} https://me:secret@a.invalid/")
+
+
+class TestWebAddress:
+    """Verify only the address of a web page reaches a browser."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://wiki.example.com/pages/viewpage.action?pageId=12345",
+            "http://wiki.example.com:8090/display/DEMO/Flash+the+board#boot",
+            "HTTPS://wiki.example.com",
+            "https://wiki.example.com?page=12345",
+            "https://wiki.example.com/D\u00e9p\u00f4t@home",
+        ],
+    )
+    def test_a_web_address_stays_as_it_is(self, url) -> None:
+        assert web_address(url) == url
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "",
+            "file:///etc/passwd",
+            "calc:///x",
+            "javascript:alert(1)",
+            "wiki.example.com/page",
+            "https://",
+            "https:///page",
+            "https://wiki.example.com/a b",
+            "https://wiki.example.com/a\nb",
+            "https://wiki.example.com/\x1b[2J",
+            "https://wiki.example.com/\u202egnp",
+            " https://wiki.example.com/",
+            # A user part can hold a password, and can hide the host.
+            "https://me:secret@wiki.example.com/page",
+            "https://wiki.example.com\\@other.example.com/",
+        ],
+    )
+    def test_any_other_text_is_no_web_address(self, url) -> None:
+        assert web_address(url) == ""

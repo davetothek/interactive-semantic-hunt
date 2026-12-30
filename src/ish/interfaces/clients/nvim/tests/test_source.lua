@@ -379,6 +379,22 @@ local there_asked = asked(3, '# why\n\nAn answer.')
 check('a partial answer of the server shows one notice', #there_asked.told, 1)
 check('the note of the server names ish remote ask',
   names(there_asked.told[1], 'server'), { true, vim.log.levels.WARN })
+-- The key of a source that is a web page opens the browser, and the answer
+-- keeps its window.
+do
+  local browsed, open_out, display = {}, vim.ui.open, vim.env.DISPLAY
+  vim.ui.open = function(address) table.insert(browsed, address) end
+  vim.env.DISPLAY = ':0'
+  local page = 'https://wiki.example.com/pages/viewpage.action?pageId=12345'
+  vim.system = function(_, _, cb) cb({ code = 0, stdout = '[^1]: [Start:1-4](' .. page .. ' "web page")', stderr = '' }) end
+  ask.ask('why', { cwd = '/tree' })
+  local windows, window = #vim.api.nvim_list_wins(), vim.api.nvim_get_current_win()
+  vim.api.nvim_feedkeys('gf', 'mx', false)
+  check('gf on a web page in an answer opens the browser, and moves to no window',
+    { browsed, #vim.api.nvim_list_wins(), vim.api.nvim_get_current_win() }, { { page }, windows, window })
+  vim.cmd('close')
+  vim.ui.open, vim.env.DISPLAY = open_out, display
+end
 vim.system, vim.schedule, vim.fn.executable = saved.system, saved.schedule, saved.executable
 server.choose, vim.notify = saved.choose, saved.notify
 
@@ -2187,6 +2203,120 @@ do
     check('the title of a file here ends with the credit too', vim.endswith(ish._internal.preview_of(own).title, 'Credit: Example Wiki '), true)
     own.server = true
     check('the title of the preview ends with the credit', vim.endswith(seen.title, 'Credit: Example Wiki,  CC BY 4.0 '), true)
+    far_side.reset()
+  end
+
+  -- A result whose original is a web page opens in the browser, and its
+  -- preview shows the text that ish read.
+  do
+    local page = 'https://wiki.example.com/pages/viewpage.action?pageId=12345'
+    local browsed, failure = {}, nil
+    local saved = { open = vim.ui.open, display = vim.env.DISPLAY, wayland = vim.env.WAYLAND_DISPLAY, has = vim.fn.has }
+    vim.ui.open = function(address)
+      table.insert(browsed, address)
+      return nil, failure
+    end
+    vim.env.DISPLAY = ':0'
+    local function page_list(...)
+      local lines, entries = {}, {}
+      for _, item in ipairs({ ... }) do
+        local line, entry = result(item, 5, 8)
+        entry.page = page
+        table.insert(lines, line)
+        table.insert(entries, entry)
+      end
+      return lines, entries
+    end
+    local lines, entries = page_list('src/a.py', 'src/b.py')
+    local wiki_given, wiki_rows = list_of({
+      here = function(_, _, cb) cb({}, nil, {}) end,
+      there = function(_, _, cb) cb(lines, nil, entries) end,
+    })
+    far_side.reset()
+    listen()
+    local buffers = #vim.api.nvim_list_bufs()
+    wiki_given.actions.enter.fn({ wiki_rows[1] }, {})
+    check('a result with a page opens the page, with no call and no buffer',
+      { browsed, #far_side.calls, #vim.api.nvim_list_bufs() - buffers, told }, { { page }, 0, 0, {} })
+    browsed = {}
+    wiki_given.actions['ctrl-s'].fn({ wiki_rows[1], wiki_rows[2] }, {})
+    check('two results of one page open it once', { browsed, #far_side.calls, told }, { { page }, 0, {} })
+
+    -- A file of this machine that a package read has no path here.
+    local own_given, own_rows = list_of({
+      here = function(_, _, cb) cb(lines, nil, entries) end,
+      there = function(_, _, cb) cb({}, nil, {}) end,
+    })
+    browsed = {}
+    own_given.actions.enter.fn({ own_rows[2] }, {})
+    check('a result of this machine with a page opens the page', { browsed, told }, { { page }, {} })
+
+    far_side.file('src/a.py', 'wiki-a.py', numbered(9), 5, 5, 8)
+    far_side.replies['src/a.py'].page = page
+    ish._internal.resolve(place_of(wiki_rows[1]), function() end)
+    check('the preview of a page shows the text that ish read', #preview(wiki_rows[1]).content, 9)
+
+    -- The reply of open_source names the page when the result names none.
+    local late_given, late_rows = far_list('src/a.py')
+    browsed = {}
+    late_given.actions.enter.fn({ late_rows[1] }, {})
+    check('a page that only the server names opens too', { browsed, told }, { { page }, {} })
+
+    -- Only an address of the web is a page.
+    for _, address in ipairs({ 'file:///etc/passwd', 'term://touch x', 'https:// a', 7 }) do
+      check('no other address is a page: ' .. tostring(address), { require('utils.ish_link').page_of(address) }, {})
+    end
+
+    vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY = nil, nil
+    vim.fn.has = function(name) return name == 'wsl' and 0 or saved.has(name) end
+    browsed = {}
+    listen()
+    wiki_given.actions.enter.fn({ wiki_rows[1] }, {})
+    local alone = 'This session has no desktop with a browser. Open the page yourself: ' .. page
+    check('a terminal with no desktop shows the address', { browsed, told }, { {}, { alone } })
+    vim.fn.has = function(name) return name == 'mac' and 1 or 0 end
+    local ssh = vim.env.SSH_CONNECTION
+    vim.env.SSH_CONNECTION = '192.0.2.1 1 192.0.2.2 22'
+    listen()
+    wiki_given.actions.enter.fn({ wiki_rows[1] }, {})
+    check('a session over ssh on macOS shows the address', { browsed, told }, { {}, { alone } })
+    vim.env.SSH_CONNECTION = nil
+    listen()
+    wiki_given.actions.enter.fn({ wiki_rows[1] }, {})
+    check('a session at the screen of macOS opens the page', { browsed, told }, { { page }, {} })
+    vim.env.SSH_CONNECTION, vim.fn.has, vim.env.DISPLAY = ssh, saved.has, ':0'
+
+    failure = 'no handler found'
+    listen()
+    wiki_given.actions.enter.fn({ wiki_rows[1] }, {})
+    check('an opener that fails says why, with the address', told, { 'No handler found. Open the page yourself: ' .. page })
+    failure = nil
+
+    -- An answer marks the link of a page with a title.
+    local answer = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(answer)
+    vim.api.nvim_buf_set_lines(answer, 0, -1, false, {
+      'It resets [^1] and [^2].',
+      '[^1]: [Start (12345).md:1-4](' .. page .. ' "web page")',
+      '    doc  hw/',
+      '[^2]: [a.py:5-8](https://docs.example.com/a.py#L5-8)',
+    })
+    local links = require('utils.ish_link')
+    local function link_from(line, column)
+      vim.api.nvim_win_set_cursor(0, { line, column })
+      return { links.link() }
+    end
+    check('the link of a page says so, from each place that points at it',
+      { link_from(1, 11), link_from(2, 1), link_from(2, 40), link_from(3, 5) },
+      { { page, true }, { page, true }, { page, true }, { page, true } })
+    check('any other link does not', { link_from(1, 20), link_from(4, 2) },
+      { { 'https://docs.example.com/a.py#L5-8', false }, { 'https://docs.example.com/a.py#L5-8', false } })
+    browsed = {}
+    vim.api.nvim_win_set_cursor(0, { 1, 11 })
+    links.follow()
+    links.open()
+    check('gf and open give the page to the browser', browsed, { page, page })
+    vim.ui.open, vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY = saved.open, saved.display, saved.wayland
     far_side.reset()
   end
 
@@ -4001,6 +4131,104 @@ vim.fn.writefile({
 }, script)
 local shown = vim.system({ vim.v.progpath, '--headless', '--clean', '-l', script }, { text = true }):wait(10000).stdout or ''
 check(':checkhealth ish finds the check', { shown:find('ish is not on PATH', 1, true) ~= nil, shown:find('ish doctor', 1, true) ~= nil }, { true, true })
+end)()
+
+-- The program that shows the web page of a result, with the opener of Neovim
+-- itself.
+;(function()
+  local links = require('utils.ish_link')
+  local page = 'https://wiki.example.com/pages/viewpage.action?pageId=12345&version=2'
+  local yourself = ' Open the page yourself: ' .. page
+  local kept = {
+    open = vim.ui.open, system = vim.system, has = vim.fn.has, notify = vim.notify, defer = vim.defer_fn,
+    path = vim.env.PATH, display = vim.env.DISPLAY, wayland = vim.env.WAYLAND_DISPLAY, ssh = vim.env.SSH_CONNECTION,
+  }
+  local told, browsed, commands = {}, {}, {}
+  vim.notify = function(message) table.insert(told, (message:gsub('^ish: ', ''))) end
+  -- Make this machine the platform *name*, with *ssh* as its session.
+  local function on(name, ssh)
+    vim.fn.has = function(asked) return asked == name and 1 or 0 end
+    vim.env.SSH_CONNECTION = ssh
+    told, browsed, commands = {}, {}, {}
+  end
+
+  -- WSL shows the page on the screen of Windows, with no `DISPLAY`.
+  vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY = nil, nil
+  vim.ui.open = function(address) table.insert(browsed, address) end
+  on('wsl')
+  links.open_page(page)
+  check('a session at the screen of WSL opens the page', { browsed, told }, { { page }, {} })
+  on('wsl', '192.0.2.1 1 192.0.2.2 22')
+  links.open_page(page)
+  check('a session over ssh on WSL shows the address', { browsed, told },
+    { {}, { 'This session has no desktop with a browser.' .. yourself } })
+  vim.ui.open = kept.open
+
+  -- `cmd.exe` would run the text after a `&` as a command.
+  on('win32')
+  vim.system = function(command) table.insert(commands, command) end
+  for _, link in ipairs({ page, page .. '#page=4', 'mailto://team@example.com?a=1&b=2' }) do
+    links.open(link, link == page)
+    check('no shell of Windows reads ' .. link, table.remove(commands), { 'rundll32', 'url.dll,FileProtocolHandler', link })
+  end
+  vim.system = kept.system
+
+  -- A program that starts and then fails leaves the person with no page.
+  local folder = vim.fn.tempname()
+  vim.fn.mkdir(folder, 'p')
+  local seconds = python.block('editor.py', 'SETTLE_SECONDS = ', ''):match('^[%d.]+')
+  -- Return what the person reads after *script* ran as the program *name*. Look
+  -- at the program once it ended, or with *stays* while it runs.
+  local function told_by(script, name, stays)
+    local file = folder .. '/' .. (name or 'xdg-open')
+    vim.fn.writefile({ '#!/bin/sh', script }, file)
+    vim.fn.setfperm(file, 'rwxr-xr-x')
+    on('linux')
+    local open, look, wait, opener = vim.ui.open, nil, nil, nil
+    vim.ui.open = function(...)
+      local why
+      opener, why = open(...)
+      return opener, why
+    end
+    vim.defer_fn = function(...) look, wait = ... end
+    links.open_page(page)
+    vim.ui.open, vim.defer_fn = open, kept.defer
+    check('the wait is the one of editor.py: ' .. script, wait, 1000 * tonumber(seconds))
+    if type(opener) == 'table' and opener.wait and not stays then
+      vim.wait(5000, function() return opener._state.result ~= nil end, 10)
+    end
+    if look then
+      look()
+    end
+    return told
+  end
+  vim.env.DISPLAY = ':0'
+  if kept.has('unix') == 1 then
+    vim.env.PATH = folder .. ':' .. kept.path
+    check('an opener that starts and then fails shows the address', told_by('exit 3'),
+      { 'xdg-open ended with code 3.' .. yourself })
+    check('an opener that a signal ends shows the address', told_by('kill -9 $$'),
+      { 'xdg-open ended with code -9.' .. yourself })
+    check('an opener that works says nothing', told_by('exit 0'), {})
+    -- A browser that stays open is no failure, and the look must not end it.
+    local go, stayed = folder .. '/go', folder .. '/stayed'
+    check('an opener that stays open says nothing',
+      told_by(('until [ -e %s ]; do sleep 0.05; done; echo > %s'):format(go, stayed), 'xdg-open', true), {})
+    vim.fn.writefile({}, go)
+    check('the look ends no program', vim.wait(5000, function() return vim.uv.fs_stat(stayed) ~= nil end, 10), true)
+    -- `explorer.exe` ends with code 1 after it opened the page.
+    vim.ui.open = function(address) return vim.system({ 'explorer.exe', address }, { text = true }) end
+    check('explorer.exe says nothing', told_by('exit 1', 'explorer.exe'), {})
+    vim.env.PATH = kept.path
+  end
+  -- A person can put another opener in the place of the one of Neovim.
+  for _, given in ipairs({ true, 7, { pid = 7 }, { _state = 7 } }) do
+    vim.ui.open = function() return given end
+    check('another opener says nothing: ' .. vim.inspect(given), told_by('exit 3'), {})
+  end
+  vim.fn.delete(folder, 'rf')
+  vim.ui.open, vim.fn.has, vim.notify = kept.open, kept.has, kept.notify
+  vim.env.DISPLAY, vim.env.WAYLAND_DISPLAY, vim.env.SSH_CONNECTION = kept.display, kept.wayland, kept.ssh
 end)()
 
 print(failures == 0 and 'ALL PASSED' or (failures .. ' FAILED'))

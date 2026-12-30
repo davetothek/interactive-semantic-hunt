@@ -102,6 +102,12 @@ test("a row shows the tag, the name, the lines, and the score as a width", () =>
   assert.ok(!html.includes("style="));
 });
 
+test("the tip of a row says when it opens as a web page", () => {
+  const page = "https://wiki.example.com/pages/viewpage.action?pageId=12345";
+  const html = listHtml([entry("wiki/a.md", "doc", { summary: "Kick it.", page })], "", 0);
+  assert.ok(html.includes("— Kick it.\nEnter opens the web page\""));
+});
+
 test("the tip of a row holds the credit of its source below its text", () => {
   const html = listHtml([entry("wiki/a.md", "doc", { summary: "Kick it.", credit: "Example Wiki" })], "", 0);
   assert.match(html, /title="[^"]* — Kick it.\nCredit: Example Wiki"/);

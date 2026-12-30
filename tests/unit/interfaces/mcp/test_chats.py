@@ -67,6 +67,9 @@ class Session:
     def credit_of(self, path: Path) -> str:
         return ""
 
+    def page_of(self, chunk: Chunk) -> str:
+        return ""
+
     def reach(self) -> Reach:
         return getattr(self, "reached", Reach())
 

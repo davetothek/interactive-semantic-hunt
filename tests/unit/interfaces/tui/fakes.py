@@ -167,6 +167,9 @@ class FakeSession:
     def credit_of(self, path: Path) -> str:
         return getattr(self, "credits", {}).get(path, "")
 
+    def page_of(self, chunk: Chunk) -> str:
+        return getattr(self, "pages", {}).get(chunk.path, "")
+
     def kind_of(self, chunk: Chunk) -> str:
         return HOLDS(chunk)
 
@@ -345,6 +348,9 @@ class Session:
 
     def credit_of(self, path: Path) -> str:
         return getattr(self, "credits", {}).get(path, "")
+
+    def page_of(self, chunk: Chunk) -> str:
+        return getattr(self, "pages", {}).get(chunk.path, "")
 
     def kind_of(self, chunk: Chunk) -> str:
         return "doc"

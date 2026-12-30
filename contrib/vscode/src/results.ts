@@ -27,6 +27,16 @@ export interface Result {
   type?: string;
   /** Whom the text comes from and its license, when its source asks for a credit. */
   credit?: string;
+  /** The address of the web page that is the original, which opens in the browser. */
+  page?: string;
+}
+
+/**
+ * The address in *value*, or undefined for one that no browser gets. ish sends
+ * the address of a web page alone. An ish that sends none gives undefined.
+ */
+export function pageOf(value: unknown): string | undefined {
+  return typeof value === "string" && /^https?:\/\/[^\s/]\S*$/i.test(value) ? value : undefined;
 }
 
 /** The line of *credit*, as every front end of ish writes it. */
@@ -162,6 +172,10 @@ export function parseEntry(entry: unknown): Result | undefined {
   }
   if (typeof read.credit === "string" && read.credit !== "") {
     result.credit = read.credit;
+  }
+  const page = pageOf(read.page);
+  if (page !== undefined) {
+    result.page = page;
   }
   return result;
 }

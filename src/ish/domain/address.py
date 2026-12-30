@@ -11,6 +11,9 @@ cut too much. The mark ``...`` shows such a cut.
 
 A credit is another case. A person writes it for each reader to see, and a
 license asks for its words, so ``credit_text()`` keeps all but a password.
+
+An address that a browser opens is a third case. A cut would name another
+page, so ``web_address()`` keeps all of it or nothing.
 """
 
 import re
@@ -37,6 +40,11 @@ _AT = re.compile(r"@|%40")
 _USER = re.compile(
     r"\A(?:[^ /?#:\[]*(?::|%3[Aa])(?!\d{1,5}(?:[/?#, ]|\Z))[^ ]*@|[^ /?#]*@)",
 )
+
+# An http or https address with a host. A user part can hold a password, and
+# can make another host look like the one a person knows. A browser reads a
+# backslash as a slash, so it can hide the host too.
+_WEB = re.compile(r"https?://[^\s/?#@\\]+(?:[/?#]\S*)?", re.IGNORECASE)
 
 
 def words_of(text: str) -> str:
@@ -74,6 +82,16 @@ def credit_text(text: str) -> str:
     """
     first, *rest = " ".join(text.split()).split("://")
     return _plain("://".join([first, *(_USER.sub("", part) for part in rest)]))
+
+
+def web_address(url: str) -> str:
+    """Return *url* when it is the address of a web page, or "".
+
+    A person, a package, or a server wrote it. Any other scheme can start a
+    program of this machine, so only http and https pass. The address shows in
+    a message too, so it holds no space, no control character, and no user part.
+    """
+    return url if _WEB.fullmatch(url) and url.isprintable() else ""
 
 
 def shown_url(url: str) -> str:

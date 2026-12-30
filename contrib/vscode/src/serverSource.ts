@@ -7,7 +7,7 @@
 // editor, so each rule is tested alone.
 
 import { Latest } from "./find";
-import type { Result, Where } from "./results";
+import { pageOf, type Result, type Where } from "./results";
 
 /** The copy of the source of one result, and the lines of the result in it. */
 export interface Copy {
@@ -16,10 +16,12 @@ export interface Copy {
   last: number;
   /** Why the copy holds the result alone, or an empty text. */
   note: string;
+  /** The web page that is the original. It opens, and the copy is for a preview. */
+  page?: string;
 }
 
 /** A result of a search, or a source of an answer, as much as an open reads. */
-export type Source = Pick<Result, "path" | "symbol"> & Where;
+export type Source = Pick<Result, "path" | "symbol" | "page"> & Where;
 
 /** What calls the tools of the server, as much as this module uses. */
 export interface ToolCaller {
@@ -48,11 +50,13 @@ export function copyOfReply(text: string): Copy {
   const line = (value: unknown, least: number): number =>
     typeof value === "number" && value >= least ? Math.floor(value) : least;
   const first = line(read.first, 1);
+  const page = pageOf(read.page);
   return {
     file: read.file,
     first,
     last: line(read.last, first),
     note: typeof read.note === "string" ? read.note : "",
+    ...(page === undefined ? {} : { page }),
   };
 }
 

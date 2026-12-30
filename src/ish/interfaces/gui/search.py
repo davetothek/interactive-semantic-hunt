@@ -32,6 +32,7 @@ from ish.domain.match import Match
 from ish.interfaces.format import credit_lines, display_path, symbol_of
 from ish.interfaces.gui.home import (
     OPEN_IN_EDITOR,
+    OPEN_PAGE,
     TRY_AGAIN,
     Home,
     dialog_open,
@@ -164,6 +165,7 @@ KEYS: dict[HelpGroup, Rows] = {
 COPY_TIP = (sentence(HELP_LABELS[Shared.COPY]), f"{COPY_KEY}, y")
 READ_TIP = ("Read the whole file in the window", "v")
 OPEN_TIP = ("Open the source in the editor", "Enter, o")
+OPEN_PAGE_TIP = ("Open the page in the browser", "Enter, o")
 
 # What the bar says when a click on ``complete`` finds nothing to finish.
 NO_FILTER = "Start a filter word first, such as type:co. Then Tab finishes it."
@@ -502,6 +504,8 @@ class SearchView:
                         button.props(f"{look} no-caps")
                         button.mark(text.lower().replace(" ", "-"))
                         tip(button, *does, name=text)
+                    # The last button is the one that opens.
+                    self.open_button = button
             self.preview = (
                 ui.html("")
                 .classes(f"w-full grow ish-preview-code {CODE_PANE}")
@@ -1143,6 +1147,10 @@ class SearchView:
         self.meta.set_text(f"{kind_label(chunk.kind)} · {where}")
         self.preview.set_content(self.home.source_html(chunk, self._shown_query))
         # The preview read the source, so this asks no server.
+        page = self.home.source.page_of(chunk)
+        label = OPEN_PAGE if page else OPEN_IN_EDITOR
+        self.open_button.set_text(label)
+        tip(self.open_button, *(OPEN_PAGE_TIP if page else OPEN_TIP), name=label)
         credits = credit_lines([chunk.path], self.home.source.credit_of)
         self.credit.set_text(" ".join(credits))
         self.credit.set_visibility(bool(credits))
@@ -1166,7 +1174,7 @@ class SearchView:
             )
 
     def open_selected(self) -> None:
-        """Open the marked result in the editor, at its first line."""
+        """Open the marked result in the editor, at its first line, or its web page."""
         if self._has_mark():
             self.keep_query()
             self.home.open_in_editor(self.results[self.selected].chunk)

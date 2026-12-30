@@ -93,7 +93,7 @@ from ish.application.refresh import (
     note_left_out,
 )
 from ish.application.search import Search
-from ish.domain.address import shown_url
+from ish.domain.address import shown_url, web_address
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stop import Stop
@@ -2091,7 +2091,8 @@ class Ish:
 
         A chunk of a tree on a server has no file here, because the root
         of the tree stays empty. Its whole file, read from the server at
-        the version the index holds, opens from a private copy. When the
+        the version the index holds, opens from a private copy. A source
+        whose original is a web page opens that page, with no copy. When the
         whole file cannot be read, the copy holds the text of the chunk:
         *sent*, the text a front end read already, or else the text the
         reader of answers gives.
@@ -2111,6 +2112,7 @@ class Ish:
                 chunk.path, self.encodings_of(chunk.path, chunk), self.files
             ),
             origin=self.files.url_of(root),
+            page=self.page_of(chunk),
         )
 
     def whole(self, chunk: Chunk) -> Whole:
@@ -2164,7 +2166,7 @@ class Ish:
         found = read_whole(path, self.encodings_of(path), self.files, shown=name)
         if found.text is None:
             return found
-        return replace(found, credit=self.credit_of(path))
+        return replace(found, credit=self.credit_of(path), page=self.page_of(whole))
 
     def _trees(self) -> list[Path]:
         """Return each tree whose files a name from outside may read.
@@ -2309,6 +2311,20 @@ class Ish:
         package imports that package, unless a read did.
         """
         return self.files.credit_of(path)
+
+    def page_of(self, chunk: Chunk) -> str:
+        """Return the address of the web page that is the original of *chunk*, or "".
+
+        ``Files.web_original()`` decides whether it is a page, and ``link()``
+        gives the address. A file of the disk is its own original, so it needs
+        no link. Work out the address before the question to a source of a
+        package, which can import that package. With no address, the question
+        is needless.
+        """
+        if self.files.mount_of(chunk.path) is None:
+            return ""
+        page = web_address(self.link(chunk))
+        return page if page and self.files.web_original(chunk.path) else ""
 
     def link(self, chunk: Chunk) -> str:
         """Return a URL that opens *chunk* at its location.

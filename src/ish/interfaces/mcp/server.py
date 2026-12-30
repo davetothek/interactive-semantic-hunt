@@ -54,6 +54,7 @@ from ish.interfaces.conversation import turn_usage
 from ish.interfaces.format import (
     NOT_COVERED_TEXT,
     CreditOf,
+    PageOf,
     answer_usage,
     credit_lines,
     display_path,
@@ -766,6 +767,7 @@ class IshTools:
             base=root,
             files=session.files,
             credit_of=session.credit_of,
+            page_of=session.page_of,
         )
         return json.dumps(
             noted(reply, joined(reach.note, answer.note)), ensure_ascii=False
@@ -1013,6 +1015,7 @@ class IshTools:
             base=root,
             files=session.files,
             credit_of=session.credit_of,
+            page_of=session.page_of,
         )
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
@@ -1036,7 +1039,14 @@ class IshTools:
         found = session.sources(query, limit, **narrowing_of(arguments))
 
         def sent(chunk: Chunk) -> dict[str, Any]:
-            entry = described(chunk, session.link, session.kind_of, root, session.files)
+            entry = described(
+                chunk,
+                session.link,
+                session.kind_of,
+                root,
+                session.files,
+                page_of=session.page_of,
+            )
             # The client builds the chunk again, so give its symbol as it is.
             entry |= {"symbol": chunk.symbol, "language": chunk.language}
             return credited(entry, session.credit_of(chunk.path))
@@ -1089,6 +1099,8 @@ class IshTools:
                 not_served(name) if self._over_http and whole.unheld else whole.reason
             )
         reply = credited({"path": name, "text": whole.text}, whole.credit)
+        if whole.page:
+            reply["page"] = whole.page
         return json.dumps(reply, ensure_ascii=False)
 
     def index_exists(self, arguments: Mapping[str, Any]) -> str:
@@ -1698,8 +1710,9 @@ def file_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         description=(
             "Return the whole text of one file that the index holds, for a "
             "client that opens a source as its whole file. Returns JSON: "
-            "'path', the file as the call names it, 'text', and 'credit' when "
-            "the source of the file asks for one. It reads the "
+            "'path', the file as the call names it, 'text', 'credit' when "
+            "the source of the file asks for one, and 'page', the address of "
+            "the web page whose text the file holds, when it has one. It reads the "
             "tree the server serves, and takes no path. A file that holds no "
             f"chunk of the index, a document, or a file of more than {megabytes} "
             "MiB fails the call with the reason."
@@ -1730,8 +1743,11 @@ def open_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
             "it. Returns JSON: 'file', the path of the copy, 'line', where "
             "it opens, 'first' and 'last', the lines of the result in the "
             "copy, 'note', why the copy holds the result alone, or an "
-            "empty text, 'document', true for the text of a document, and "
-            "'credit' when the source of the file asks for one. A "
+            "empty text, 'document', true for the text of a document, "
+            "'credit' when the source of the file asks for one, and 'page' "
+            "when the file holds the text of a web page. 'page' is the address "
+            "of that page. An editor opens it in a browser, and previews the "
+            "copy. A "
             "document, such as a PDF, gives the text of the result alone. A "
             "result that ish cannot open fails the call with the reason."
         ),
@@ -2011,6 +2027,7 @@ def chat_result(
     copy: Copy | None = None,
     extra: Mapping[str, Any] | None = None,
     credit_of: CreditOf | None = None,
+    page_of: PageOf | None = None,
 ) -> Reply:
     """Return the reply of the ``chat`` tool for *outcome*, and its ``_meta``.
 
@@ -2036,7 +2053,8 @@ def chat_result(
     in the reply, one for each source the last answer read. ``/about`` gives
     ``said`` as Markdown, and ``markdown`` says so, with the ``note`` of what its
     counts leave out. With
-    *credit_of*, each source of a turn has its ``credit``, when it has one.
+    *credit_of*, each source of a turn has its ``credit``, when it has one, and
+    with *page_of* its ``page``, as ``described()`` gives it.
     """
     chat = outcome.held
     filters = chat.filters
@@ -2051,7 +2069,7 @@ def chat_result(
             "words": filters.words(),
         },
         "pinned": [
-            described(chunk, link, kind_of, base, files, copy=copy)
+            described(chunk, link, kind_of, base, files, copy=copy, page_of=page_of)
             for chunk in chat.pins
         ],
         "model": model,
@@ -2069,7 +2087,9 @@ def chat_result(
         if outcome.markdown:
             said["markdown"] = True
         if outcome.reasons:
-            said["reasons"] = _reasons(outcome, link, kind_of, base, files, copy)
+            said["reasons"] = _reasons(
+                outcome, link, kind_of, base, files, copy, page_of
+            )
         said = noted(said, outcome.note)
         reply = said | dict(extra or {})
         # The filters of _meta are data, and the filters of the text are words.
@@ -2085,6 +2105,7 @@ def chat_result(
         files=files,
         copy=copy,
         credit_of=credit_of,
+        page_of=page_of,
     )
     text, cited = format_chat(
         answer,
@@ -2097,7 +2118,9 @@ def chat_result(
     )
 
     def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
-        entry = described(chunk, link, kind_of, base, files, number, copy)
+        entry = described(
+            chunk, link, kind_of, base, files, number, copy, page_of=page_of
+        )
         return credited(entry, credit_of(chunk.path) if credit_of else "")
 
     data |= {
@@ -2151,6 +2174,7 @@ def _reasons(
     base: Path | None,
     files: Files | None,
     copy: Copy | None,
+    page_of: PageOf | None,
 ) -> list[dict[str, Any]]:
     """Return why the last answer read each source, as data, best first.
 
@@ -2161,7 +2185,14 @@ def _reasons(
     numbers = {chunk: n for n, chunk in enumerate(outcome.numbers, 1)}
     return [
         described(
-            reason.chunk, link, kind_of, base, files, numbers.get(reason.chunk), copy
+            reason.chunk,
+            link,
+            kind_of,
+            base,
+            files,
+            numbers.get(reason.chunk),
+            copy,
+            page_of=page_of,
         )
         | {"score": reason.score, "slot": reason.slot, "chosen": reason.chosen}
         for reason in outcome.reasons
@@ -2232,13 +2263,22 @@ def result_entries(
 
     An entry gives its ``credit`` when the reply holds a text of it, the
     summary line included. A name and a place ask for none, so a search for
-    lines alone imports no package to learn the credit of its source.
+    lines alone imports no package to learn the credit of its source. An
+    entry gives its ``page`` in every shape, because an editor opens a result
+    by it. ``Ish.page_of()`` asks only a source whose files have an address.
     """
     chunks = [chunk for chunk, _ in results]
     summaries = result_summaries(chunks, session.files, session.encodings_of, texts)
     entries = []
     for (chunk, score), summary in zip(results, summaries, strict=True):
-        entry = described(chunk, session.link, session.kind_of, base, session.files)
+        entry = described(
+            chunk,
+            session.link,
+            session.kind_of,
+            base,
+            session.files,
+            page_of=session.page_of,
+        )
         entry |= {"score": round(score, 4), "summary": summary}
         credit = session.credit_of(chunk.path) if shown or summary else ""
         entries.append(credited(entry, credit))
@@ -2327,12 +2367,18 @@ def described(
     files: Files | None = None,
     number: int | None = None,
     copy: Copy | None = None,
+    *,
+    page_of: PageOf | None = None,
 ) -> dict[str, Any]:
     """Return one source as data: where it is, what it is, and its link.
 
     With *copy*, add ``copy``: a file of this machine that holds the text
     the server sent, which a client reads in place of the page of the
     server. A browser does not hold the token that page asks for.
+
+    With *page_of*, add ``page`` to a source whose original is a web page: the
+    address that a client opens in the browser. ``url`` alone says nothing of
+    how a source opens.
     """
     entry: dict[str, Any] = {} if number is None else {"n": number}
     entry |= {
@@ -2351,6 +2397,9 @@ def described(
     written = copy(chunk) if copy is not None else ""
     if written:
         entry["copy"] = written
+    page = "" if page_of is None else page_of(chunk)
+    if page:
+        entry["page"] = page
     return entry
 
 
@@ -2365,6 +2414,7 @@ def answer_data(
     files: Files | None = None,
     copy: Copy | None = None,
     credit_of: CreditOf | None = None,
+    page_of: PageOf | None = None,
 ) -> dict[str, Any]:
     """Return the reply of ``ask`` for *answer*, as data for JSON.
 
@@ -2373,11 +2423,14 @@ def answer_data(
     name of a file of a source or a place, the location as data, and a
     link. A question the documents do not cover
     gets the closest sources in place of an answer. With *credit_of*, a
-    source has its ``credit``, when it has one.
+    source has its ``credit``, when it has one, and with *page_of* its
+    ``page``.
     """
 
     def one(chunk: Chunk, number: int | None = None) -> dict[str, Any]:
-        entry = described(chunk, link, kind_of, base, files, number, copy)
+        entry = described(
+            chunk, link, kind_of, base, files, number, copy, page_of=page_of
+        )
         return credited(entry, credit_of(chunk.path) if credit_of else "")
 
     # What the answer cost: the models, their tokens, and the seconds
@@ -2424,6 +2477,7 @@ def answer_data(
         kind_of=kind_of,
         files=files,
         credit_of=credit_of,
+        page_of=page_of,
     )
     return reply
 

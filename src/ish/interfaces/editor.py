@@ -1,4 +1,4 @@
-"""Choose the program that opens a source at its line, and start it.
+"""Choose the program that opens a source, and start it.
 
 Every interface that opens a source asks ``launch``: the CLI for ``o N``
 after an answer and for ``/open N`` of the line chat, the chat of the
@@ -10,6 +10,11 @@ The ``editor`` setting is empty, or a command with ``{file}`` and
 person that finds the editor they have open. A window uses it first. A
 terminal uses ``$VISUAL`` or ``$EDITOR`` first, and the setting serves
 when neither is set, unless the command line gave ``--editor``.
+
+A source whose original is a web page opens in the browser of the desktop,
+through the system opener. With no desktop, as over ssh, nothing starts and
+the front end shows the address. The opener can then find only a browser of
+the text terminal, which would draw over the window that called it.
 
 ``start`` asks ``programs.started`` where the program is, so Windows never
 starts one that it finds by its name in the tree.
@@ -27,6 +32,7 @@ from pathlib import Path
 from typing import IO
 
 from ish import programs
+from ish.domain.address import web_address
 from ish.interfaces.copies import Opening
 from ish.settings import EditorOfTheLine
 
@@ -46,6 +52,12 @@ EDITOR_HINT = (
 )
 """What a failed start tells the person to do."""
 
+PAGE_HINT = "Open the page yourself:"
+"""What comes before the address of a page that no program here opened."""
+
+NO_DESKTOP = f"This session has no desktop with a browser. {PAGE_HINT}"
+"""What a front end says before the address when no desktop is here."""
+
 
 class EditorError(Exception):
     """Raise when no editor can open a file. The message says what to set."""
@@ -56,15 +68,27 @@ class Launch:
     """How a source opens: a command, or why none opens.
 
     *words* is the command, or None where only ``os.startfile`` opens
-    *file*. With *foreground*, the command uses the terminal, so the
-    caller gives it the terminal and waits for it. Otherwise the command
-    runs apart. With no *file*, *reason* says why nothing opens.
+    *file* or *address*, the address of a web page. With *foreground*, the
+    command uses the terminal, so the caller gives it the terminal and waits
+    for it. Otherwise the command runs apart. A *reason* says why nothing
+    opens.
     """
 
     words: list[str] | None = None
     file: Path | None = None
     foreground: bool = False
     reason: str = ""
+    address: str = ""
+
+    @property
+    def target(self) -> Path | str | None:
+        """Return what opens, a file or an address, or None when nothing does."""
+        return None if self.reason else self.file or self.address or None
+
+    @property
+    def refusal(self) -> str:
+        """Return why nothing opens, with the address for a person to use."""
+        return f"{self.reason} {self.address}".rstrip()
 
 
 def launch(
@@ -77,7 +101,9 @@ def launch(
 ) -> Launch:
     """Return how the source that *found* names opens.
 
-    Try in this order. A document that is not text, such as a PDF,
+    Try in this order. A web page opens in the browser of the desktop, when
+    ``has_desktop()`` finds one. No editor setting changes that, because an
+    editor shows no page. A document that is not text, such as a PDF,
     Word, PowerPoint, or Excel file, opens in its own program, because
     an editor cannot read it. ``copies.opening()`` finds it by the
     language of its chunk.
@@ -93,13 +119,18 @@ def launch(
     A terminal runs the command in the terminal, so a command such as
     ``nvim +{line} {file}`` works there.
     """
+    environ = os.environ if environ is None else environ
+    if found.address:
+        if not has_desktop(environ, platform):
+            return Launch(reason=NO_DESKTOP, address=found.address)
+        words = system_default(found.address, platform)
+        return Launch(words, address=found.address)
     if found.file is None:
         return Launch(reason=found.missing)
     file, line = found.file, found.line
     if found.own_program:
         return Launch(system_default(file, platform), file)
     asked = isinstance(editor, EditorOfTheLine)
-    environ = os.environ if environ is None else environ
     name = "VISUAL" if environ.get("VISUAL") else "EDITOR"
     shell = environ.get(name, "")
     if editor.strip() and (not terminal or asked or not shell):
@@ -117,6 +148,20 @@ def launch(
     except ValueError as exc:
         return Launch(reason=f"${name} does not parse: {exc}.")
     return Launch([*words, f"+{line}", str(file)], file, foreground=True)
+
+
+def has_desktop(environ: Mapping[str, str], platform: str = sys.platform) -> bool:
+    """Return True when a browser of this machine can show the person a page.
+
+    On Linux, a program finds the screen through ``DISPLAY`` or
+    ``WAYLAND_DISPLAY``, which ssh can carry too. WSL is no exception, because
+    ``xdg-open`` alone opens a page there. The Neovim client has openers for
+    WSL, so its rule takes WSL with no screen too. On macOS and Windows, a
+    session over ssh would open the page on a screen far from the person.
+    """
+    if platform in ("darwin", "win32"):
+        return not environ.get("SSH_CONNECTION")
+    return bool(environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY"))
 
 
 def split_command(text: str, platform: str = sys.platform) -> list[str]:
@@ -193,6 +238,8 @@ class Started:
     ) -> None:
         self.program = Path(words[0]).name
         self.said = opened_line(file, words)
+        page = web_address(str(file))
+        self._hint = f"{PAGE_HINT} {page}" if page else EDITOR_HINT
         self._process = process
         self._errors = errors
         self._ended = threading.Event()
@@ -216,15 +263,18 @@ class Started:
         if not self._ended.wait(timeout) or self._code == 0:
             return ""
         reason = f" Reason: {self._tail.rstrip('.')}." if self._tail else ""
-        return f"{self.program} ended with code {self._code}.{reason} {EDITOR_HINT}"
+        return f"{self.program} ended with code {self._code}.{reason} {self._hint}"
 
 
 def opened_line(file: Path | str, words: list[str] | None) -> str:
     """Return the line that names *file* and the program of *words* that opens it.
 
-    Name the system opener where *words* is None, which is the case where
+    *file* can be the address of a web page, which the line gives whole. Name
+    the system opener where *words* is None, which is the case where
     ``os.startfile`` opens the file.
     """
+    if web_address(str(file)):
+        return f"Opened {file} in the browser."
     program = Path(words[0]).name if words else "the system opener"
     return f"Opened {Path(file).name} with {program}."
 
@@ -249,8 +299,9 @@ def start(
 ) -> Started | None:
     """Run *words* apart from the interface, or open *file* with ``os.startfile``.
 
-    Run in *cwd*, the folder of the tree, so an editor the command
-    starts opens in that tree. Return at once with a ``Started``, whose
+    *file* is a file, or the address of a web page. Run in *cwd*, the folder of
+    the tree, so an editor the command starts opens in that tree. Return at
+    once with a ``Started``, whose
     ``failure()`` says whether the program ended with an error soon
     after. Return None where ``os.startfile`` opened the file. Raise
     ``EditorError`` with *words* when Windows finds no such program, or

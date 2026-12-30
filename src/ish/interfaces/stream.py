@@ -20,6 +20,7 @@ from ish.application.files import Files
 from ish.domain.chunk import Chunk
 from ish.interfaces.format import (
     CreditOf,
+    PageOf,
     answer_head,
     answer_tail,
     answer_text,
@@ -51,6 +52,7 @@ class StreamedAnswer:
         files: Files | None = None,
         sources: bool = True,
         credit_of: CreditOf | None = None,
+        page_of: PageOf | None = None,
     ) -> None:
         """Write each block through *write*, drawn by *render* when it is given.
 
@@ -58,6 +60,7 @@ class StreamedAnswer:
         as a chat does. Name a file of a tree on a server through *files*.
         With *sources* False, leave the list of sources out of the end.
         Below the list, give each credit that *credit_of* knows of a source.
+        Mark the link of each source that has a page by *page_of*.
         """
         self._question = question
         self._link = link
@@ -67,6 +70,7 @@ class StreamedAnswer:
         self._files = files
         self._sources = sources
         self._credit_of = credit_of
+        self._page_of = page_of
         self._mark = footnote if footnotes else spaced
         self._numbers: dict[Chunk, int] = {}
         self._shown: list[AnswerBlock] = []
@@ -129,6 +133,7 @@ class StreamedAnswer:
             files=self._files,
             sources=self._sources,
             credit_of=self._credit_of,
+            page_of=self._page_of,
         )
         return plain("\n".join(lines + tail))
 
@@ -142,6 +147,7 @@ class StreamedAnswer:
             files=self._files,
             sources=self._sources,
             credit_of=self._credit_of,
+            page_of=self._page_of,
         )
         return plain(text)
 

@@ -1312,3 +1312,26 @@ class TestALinkGivesOnlyAFileOfTheTrees:
 
     def test_a_link_out_of_the_tree_gives_nothing(self, tree: Path) -> None:
         assert self._held(tree, "outside.md") is None
+
+
+class TestTheOriginalOfAPath:
+    """Verify only a source that says so has web pages as its originals."""
+
+    class Pages(FakeSource):
+        web_original = True
+
+    def test_the_source_of_the_path_decides(self) -> None:
+        other = Path("/data/ish/trees/other")
+        files = Files({ROOT: self.Pages(), other: FakeSource()})
+        assert files.web_original(ROOT / "Notes (12345).md")
+        assert not files.web_original(other / "a.md")
+
+    def test_a_source_can_say_no(self) -> None:
+        source = self.Pages()
+        source.web_original = False
+        assert not Files({ROOT: source}).web_original(ROOT / "a.md")
+
+    def test_a_file_of_the_disk_is_its_own_original(self) -> None:
+        files = Files({ROOT: self.Pages()}, places={Path("/srv/wiki"): "wiki"})
+        assert not files.web_original(Path("/srv/wiki/a.md"))
+        assert not files.web_original(Path("/srv/other.md"))

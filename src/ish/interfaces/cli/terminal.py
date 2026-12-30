@@ -44,8 +44,10 @@ _FILE = "file://"
 _STAND_IN = "ish-file://"
 
 # A source of an answer: a footnote definition, or an item of a numbered
-# list of sources, that holds one link.
-_SOURCE = re.compile(r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\n]+\]\((\S+)\))$")
+# list of sources, that holds one link. The link can have a title.
+_SOURCE = re.compile(
+    r"^(?:\[\^(\d+)\]:|(\d+)\.) (\[[^\n]+\]\((\S+)(?: \"[^\"\n]*\")?\))$"
+)
 
 # A character that Markdown can read as a mark. A backslash before any of
 # them gives the character itself.

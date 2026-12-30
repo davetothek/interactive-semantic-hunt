@@ -7,6 +7,13 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- A result whose original is a web page opens that page in the browser, from the Search
+  view, the picker, and the Chat view. The card of a citation then says `Open the page`.
+  The preview still shows the text that ish read. A source of a package of `extensions`
+  can say that it holds web pages. It needs a newer ish.
+
 ## 0.14.0 - 2026-12-29
 
 ### Added

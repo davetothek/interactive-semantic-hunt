@@ -145,3 +145,49 @@ class TestTreePage:
         template = "https://web/{path}#L{start}-L{end}"
         links = TreePage({ROOT: template}, FileUri(), frozenset({"pdf"}))
         assert links.link(chunk) == "https://web/big.pdf#document"
+
+    @pytest.mark.parametrize(
+        ("relative", "page"),
+        [
+            ("Install guide/Flash the board (12347).md", "12347"),
+            ("Release 1.2 (12348).md", "12348"),
+            ("Notes (draft) (12349)", "12349"),
+        ],
+    )
+    def test_a_template_gives_the_number_of_the_file_name(self, relative, page) -> None:
+        template = "https://wiki.example.com/pages/viewpage.action?pageId={number}"
+        links = TreePage({ROOT: template}, FileUri())
+        assert links.link(_chunk(relative)) == template.replace("{number}", page)
+
+    @pytest.mark.parametrize(
+        "relative",
+        [
+            "Notes.md",
+            "Notes (draft).md",
+            "Notes (12345) old.md",
+            "Notes (12345)/Notes.md",
+            "Notes (\u0661\u0662).md",
+            "Notes ().md",
+        ],
+    )
+    def test_a_file_name_with_no_number_gives_no_link(self, relative) -> None:
+        links = TreePage({ROOT: "https://web/{number}/{path}"}, FileUri())
+        assert links.link(_chunk(relative)) == ""
+
+    def test_a_template_with_no_number_asks_for_none(self) -> None:
+        links = TreePage({ROOT: "https://web/{path}"}, FileUri())
+        assert links.link(_chunk("{number}.md")) == "https://web/%7Bnumber%7D.md"
+
+    def test_a_document_with_a_number_links_to_its_page(self) -> None:
+        chunk = Chunk(
+            ROOT / "deck (12345).pptx",
+            "t",
+            "slide",
+            "pptx",
+            "s",
+            1,
+            1,
+            SlideRange(4, 4),
+        )
+        links = TreePage({ROOT: "https://web/{number}#L{start}"}, FileUri())
+        assert links.link(chunk) == "https://web/12345#document"

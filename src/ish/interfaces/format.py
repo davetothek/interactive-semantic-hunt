@@ -154,6 +154,14 @@ def cut_left(text: str, width: int) -> str:
 # Gives the credit of a path, "" for none: ``Session.credit_of``.
 CreditOf = Callable[[Path], str]
 
+# Gives the web page that is the original of a chunk, "" for none:
+# ``Session.page_of``.
+PageOf = Callable[[Chunk], str]
+
+# The title of the link of a source whose original is a web page. The Neovim
+# client reads it, and gives such a link to the browser.
+PAGE_TITLE = "web page"
+
 # What the line of a credit starts with, in every front end.
 CREDIT = "Credit: "
 
@@ -814,6 +822,7 @@ def format_answer(
     kind_of: Callable[[Chunk], str] | None = None,
     files: Files | None = None,
     credit_of: CreditOf | None = None,
+    page_of: PageOf | None = None,
 ) -> str:
     """Format an answer as Markdown that a person reads from the top down.
 
@@ -821,7 +830,14 @@ def format_answer(
     their numbers.
     """
     return answer_text(
-        answer, question, link, base, kind_of, files=files, credit_of=credit_of
+        answer,
+        question,
+        link,
+        base,
+        kind_of,
+        files=files,
+        credit_of=credit_of,
+        page_of=page_of,
     )[0]
 
 
@@ -836,6 +852,7 @@ def answer_text(
     files: Files | None = None,
     sources: bool = True,
     credit_of: CreditOf | None = None,
+    page_of: PageOf | None = None,
 ) -> tuple[str, list[Chunk]]:
     """Return an answer as Markdown, and its sources in the order of their numbers.
 
@@ -848,7 +865,8 @@ def answer_text(
     heading, and its directory. Name the acronyms the answer uses, and
     what each stands for, before the sources. End the list with each credit
     that *credit_of* gives of a source. For a question the
-    documents do not cover, list the closest sources. With *footnotes*
+    documents do not cover, list the closest sources. The link of a source
+    that has a page by *page_of* has ``PAGE_TITLE``. With *footnotes*
     False, mark a citation as `` [n]`` and list the sources as a numbered
     list, as a chat shows them.
     """
@@ -873,6 +891,7 @@ def answer_text(
         files=files,
         sources=sources,
         credit_of=credit_of,
+        page_of=page_of,
     )
     return "\n".join(lines + tail), cited
 
@@ -921,14 +940,16 @@ def answer_tail(
     files: Files | None = None,
     sources: bool = True,
     credit_of: CreditOf | None = None,
+    page_of: PageOf | None = None,
 ) -> tuple[list[str], list[Chunk]]:
     """Return the lines after the text of an answer, and its sources by number.
 
     Name the acronyms and list the sources of a covered answer, with the
     numbers its text gave them in *numbers*. For a question the documents
     do not cover, list the closest sources. Give each credit that
-    *credit_of* knows of a source once, as a paragraph below the list. End
-    with the follow-up searches.
+    *credit_of* knows of a source once, as a paragraph below the list. Mark
+    the link of each source that has a page by *page_of*. End with the
+    follow-up searches.
     With *sources* False, leave the lists of sources out, for a window
     that shows them beside the answer. The sources are still returned.
     """
@@ -952,7 +973,8 @@ def answer_tail(
     for n, chunk in enumerate(cited if sources else [], 1):
         marker = f"[^{n}]: " if defined else f"{n}. "
         place = f"{chunk.path.name}{chunk.location.render()}"
-        lines.append(f"{marker}{_linked(place, link(chunk))}")
+        title = PAGE_TITLE if page_of is not None and page_of(chunk) else ""
+        lines.append(f"{marker}{_linked(place, link(chunk), title)}")
         # A footnote continues on lines indented by four spaces.
         indent = "    " if defined else " " * len(marker)
         about = [kind_of(chunk)] if kind_of else []
@@ -1541,9 +1563,14 @@ def quotes_by_chunk(answer: "Answer") -> dict[Chunk, list[str]]:
     return found
 
 
-def _linked(place: str, url: str) -> str:
-    """Return *place* as a Markdown link to *url*, or alone when it has no link."""
-    return f"[{place}]({url})" if url else place
+def _linked(place: str, url: str, title: str = "") -> str:
+    """Return *place* as a Markdown link to *url*, or alone when it has no link.
+
+    *title* is the title of the link, which a reader of Markdown shows on hover.
+    """
+    if not url:
+        return place
+    return f'[{place}]({url} "{title}")' if title else f"[{place}]({url})"
 
 
 def _cell(text: str) -> str:

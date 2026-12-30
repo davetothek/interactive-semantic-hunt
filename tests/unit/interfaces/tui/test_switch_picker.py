@@ -117,6 +117,9 @@ class Far(FakeSession):
     def credit_of(self, path: Path) -> str:
         return getattr(self, "credits", {}).get(path, "")
 
+    def page_of(self, chunk: Chunk) -> str:
+        return getattr(self, "pages", {}).get(chunk.path, "")
+
     def text_of(self, _chunk: Chunk) -> str | None:
         return self.sent
 

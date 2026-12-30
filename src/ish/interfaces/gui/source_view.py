@@ -38,7 +38,7 @@ from ish.interfaces.format import (
     symbol_of,
     with_credits,
 )
-from ish.interfaces.gui.home import OPEN_IN_EDITOR, Home
+from ish.interfaces.gui.home import OPEN_IN_EDITOR, OPEN_PAGE, Home
 from ish.interfaces.gui.keys import tip
 from ish.interfaces.gui.theme import CODE_PANE
 from ish.interfaces.plain import plain
@@ -69,10 +69,12 @@ MAX_CHARS = 200_000
 READING = "Reading the file..."
 
 # What the view says of a document that is not text.
-DOCUMENT_NOTE = (
-    "This document is not text, so the view shows the text of the result. "
-    "Open the document in its own program to read all of it."
-)
+NOT_TEXT = "This document is not text, so the view shows the text of the result."
+DOCUMENT_NOTE = f"{NOT_TEXT} Open the document in its own program to read all of it."
+
+# What the view says of a source whose original is a web page, when it does
+# not show all of its text.
+PAGE_NOTE = "Open the page to read all of it."
 
 # The lines of the file that show above the first marked line, so a
 # reader sees that the file goes on above it.
@@ -161,14 +163,18 @@ def part_of(text: str, first: int, last: int) -> Part:
     return Part("".join(kept), start, start + len(kept) - 1, total, cut)
 
 
-def part_note(part: Part) -> str:
-    """Return what the view says when it shows a part of the file, or nothing."""
+def part_note(part: Part, *, page: bool = False) -> str:
+    """Return what the view says when it shows a part of the file, or nothing.
+
+    *page* says that the original of the file is a web page.
+    """
     if part.first == 1 and part.last == part.total and not part.cut:
         return ""
     note = f"Showing lines {part.first}-{part.last} of {part.total}."
     if part.cut:
         note += " The view cuts a long line."
-    return note + " Open the file in the editor to read all of it."
+    rest = PAGE_NOTE if page else "Open the file in the editor to read all of it."
+    return f"{note} {rest}"
 
 
 class SourceView:
@@ -204,7 +210,8 @@ class SourceView:
 
         *whole* reads the whole file, and *text* gives the text of the
         result, which shows when the file cannot. *edit* opens the source
-        in the editor, or in its own program for a document. *source* says
+        in the editor, in its own program for a document, or in the browser
+        for a web page. *source* says
         whether the text of the result is a source or a message in place
         of one. The number of each line of the result that holds a word of
         *query* shows in the accent color. A view that shows already stays
@@ -233,9 +240,10 @@ class SourceView:
                         ui.label(f"lines {lines_label(chunk)}").classes(
                             "ish-muted text-xs shrink-0"
                         ).mark("view-lines")
-                button = ui.button(OPEN_IN_EDITOR, on_click=edit).props(
-                    "outline no-caps"
-                )
+                page = home.source.page_of(chunk)
+                button = ui.button(
+                    OPEN_PAGE if page else OPEN_IN_EDITOR, on_click=edit
+                ).props("outline no-caps")
                 button.classes("shrink-0").mark("view-edit")
                 lines = [""]
                 copy = ui.button(
@@ -302,6 +310,7 @@ class SourceView:
         marked_html = partial(self.home.marked_html, wrap=self.home.wraps(chunk))
         note, credit = labels
         credit_of = self.home.source.credit_of
+        page_of = self.home.source.page_of
         credits: list[str] = []
 
         def read() -> Drawn:
@@ -309,7 +318,8 @@ class SourceView:
             said = "" if found.text is not None else text()
             # Ask after the read, which gives the credit of a server too.
             credits.extend(credit_lines([chunk.path], credit_of))
-            return draw(chunk, found, said, marked_html, query, source)
+            page = bool(page_of(chunk))
+            return draw(chunk, found, said, marked_html, query, source, page=page)
 
         try:
             drawn = await self.home.read(read)
@@ -327,7 +337,9 @@ class SourceView:
         if code.is_deleted:
             return
         spinner.set_visibility(False)
-        if drawn.document:
+        if drawn.page:
+            button.set_text(OPEN_PAGE)
+        elif drawn.document:
             button.set_text("Open the document")
         note.set_text(drawn.note)
         lines[0] = with_credits(drawn.lines, credits)
@@ -348,6 +360,7 @@ class Drawn:
     note: str
     lines: str
     document: bool = False
+    page: bool = False
 
 
 def draw(
@@ -357,6 +370,8 @@ def draw(
     marked_html: Callable[..., str],
     query: str = "",
     source: Callable[[str], bool] | None = None,
+    *,
+    page: bool = False,
 ) -> Drawn:
     """Return what the view shows of *chunk*, from the file *found* or the text *said*.
 
@@ -364,7 +379,7 @@ def draw(
     and never on the loop of the window. *said* is the text of the result,
     which shows when the file does not read. The text to copy is the text
     of the marked lines, with no control character, because a paste can
-    end in a terminal.
+    end in a terminal. *page* says that the original is a web page.
     """
     if found.text is not None:
         part = part_of(found.text, chunk.start_line, chunk.end_line)
@@ -377,16 +392,16 @@ def draw(
         html = marked_html(part.text, chunk.language, part.first, lines, sorted(lit))
         shown = split_lines(part.text)
         copied = "".join(shown[n - 1] for n in marked)
-        return Drawn(html, part_note(part), plain(copied))
+        return Drawn(html, part_note(part, page=page), plain(copied), page=page)
     if source is not None and not source(said):
         # The text is a message in place of the source: no mark, and nothing to copy.
         html = marked_html(said, chunk.language, chunk.start_line, [], [])
-        return Drawn(html, found.reason, "", found.document)
+        return Drawn(html, found.reason, "", found.document, page)
     if found.document:
-        note = DOCUMENT_NOTE
+        note = f"{NOT_TEXT} {PAGE_NOTE}" if page else DOCUMENT_NOTE
     else:
         note = f"{found.reason} Lines {lines_label(chunk)} show."
     # The text of the result is the whole result, so each line carries the mark.
     lines, lit = whole_marks(said, 1, query)
     html = marked_html(said, chunk.language, chunk.start_line, lines, sorted(lit))
-    return Drawn(html, note, plain(said), found.document)
+    return Drawn(html, note, plain(said), found.document, page)

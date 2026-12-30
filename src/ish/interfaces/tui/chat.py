@@ -136,7 +136,7 @@ from ish.interfaces.conversation import (
     taken,
 )
 from ish.interfaces.copies import Opening
-from ish.interfaces.editor import Started, start
+from ish.interfaces.editor import start
 from ish.interfaces.format import (
     CLOSEST_SOURCES,
     citations,
@@ -182,6 +182,7 @@ from ish.interfaces.tui.frame import (
     NormalKeys,
     ResultList,
     Run,
+    Start,
     StatusLine,
     bottom_of,
     left_of,
@@ -683,7 +684,7 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         environ: Mapping[str, str] | None = None,
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
-        open_default: Callable[[list[str] | None, Path], Started | None] = start,
+        open_default: Start = start,
         resumed: StoredChat | None = None,
         notice: str = "",
         saved: set[str] | None = None,
@@ -1256,7 +1257,7 @@ class ChatApp(Framed[Switch | ToSearch | None]):
             # The box of the question names Enter too. Its cells hold the way
             # back to the search in 80 columns.
             del bound[Shared.ASK]
-        shared = shared_hints(bound, self.SHARED_ACTIONS)
+        shared = shared_hints(bound, self.SHARED_ACTIONS, page=self.opens_page)
         if self.places is not None:
             shared.append(Hint("^r", "tree", "places"))
             shared.append(Hint(bar_key(SEARCH_KEY), SEARCH_BAR, "search"))
@@ -2255,7 +2256,8 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         """Show *chunk* in the preview, in the colors of the theme.
 
         The border of a source of a kept chat says that its lines are read
-        again, or that they may have changed, or why none show.
+        again, or that they may have changed, or why none show. The key bar
+        says when the open of the source opens a web page.
         """
         shown = display_path(chunk.path, files=self.session.files, openable=False)
         subtitle = symbol_of(chunk)
@@ -2263,7 +2265,7 @@ class ChatApp(Framed[Switch | ToSearch | None]):
         if chunk in self._kept:
             found = self._kept[chunk]
             if found is None:
-                text, subtitle = "", READING_AGAIN
+                text, subtitle, reads = "", READING_AGAIN, False
                 if chunk not in self._reading:
                     self._reading.add(chunk)
                     self.run_worker(self._read_kept(chunk), group="kept")
@@ -2294,6 +2296,7 @@ class ChatApp(Framed[Switch | ToSearch | None]):
                 else ()
             ),
         )
+        self.mark_page(self.session.page_of(chunk) if reads else "")
 
     async def _read_kept(self, chunk: Chunk) -> None:
         """Read a source of a kept chat on the thread of the lists, once a chat.

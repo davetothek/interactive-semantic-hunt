@@ -129,7 +129,8 @@ on `Enter`.
 A result of the server previews and opens the file that the server holds,
 from a private copy that ish writes on this machine. It never opens a file
 of the same path in your folder. A change of the copy does not reach the
-server. A document, such as a PDF, opens as the text of the result. The
+server. A document, such as a PDF, opens as the text of the result. A result
+whose original is a web page opens that page in the browser. The
 picker and a source of the Chat view do the same. A page or a slide needs
 ish newer than 0.30.0 on this machine and on the server.
 

@@ -212,8 +212,9 @@ class Whole:
     caller may read has that name: no index holds it, or its place is
     outside what a server over HTTP serves. *document* is True for a file
     that is a document, such as a PDF, which opens in its own program.
-    *credit* is the credit that the text asks for, for a caller that knows
-    the name of the file and not its path.
+    *credit* is the credit that the text asks for, and *page* the address of
+    the web page that is the original of the file. Both are for a caller that
+    knows the name of the file and not its path.
     """
 
     text: str | None
@@ -221,6 +222,7 @@ class Whole:
     unheld: bool = False
     document: bool = False
     credit: str = ""
+    page: str = ""
 
 
 def read_whole(

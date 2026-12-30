@@ -23,6 +23,7 @@ from ish.application.ports.chunk_source import (
     Found,
     Sources,
     credit_in,
+    page_in,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
@@ -93,6 +94,10 @@ class McpChunkSource:
         self._links: dict[Chunk, str] = {}
         self._types: dict[Chunk, str] = {}
         self._credits: dict[Path, str] = {}
+        # The web page of each place, a path with its first and last line. And
+        # the one that came last for each path.
+        self._pages: dict[tuple[Path, int, int], str] = {}
+        self._file_pages: dict[Path, str] = {}
 
     @property
     def version(self) -> str:
@@ -238,16 +243,28 @@ class McpChunkSource:
         """
         return self._credits.get(path, "")
 
+    def page_of(self, chunk: Chunk) -> str:
+        """Return the web page the server gave as the original of *chunk*, or "".
+
+        The address can name the lines, so take the one of the same path and
+        lines first. A client that names a place knows no symbol of it. A place
+        that no reply held, as in a kept chat, gets another address of its file.
+        A server of an older release gives none.
+        """
+        page = self._pages.get(_place_of(chunk), "")
+        return page or self._file_pages.get(chunk.path, "")
+
     def kind_of(self, chunk: Chunk) -> str:
         """Return the type the server gave for *chunk*, or an empty text."""
         return self._types.get(chunk, "")
 
     def _chunk(self, entry: Mapping[str, Any]) -> Chunk:
-        """Return the chunk *entry* describes, and keep its link, type, and credit.
+        """Return the chunk *entry* describes, and keep what the entry says of it.
 
-        The text stays empty. A chunk is the place of a text, and the
-        text travels beside it. Keep a place that is not lines, such as
-        a slide. Its lines then come from the lines of the entry.
+        Keep its link, its type, its credit, and its web page. The text stays
+        empty. A chunk is the place of a text, and the text travels beside it.
+        Keep a place that is not lines, such as a slide. Its lines then come
+        from the lines of the entry.
         """
         location = entry["location"]
         symbol = entry["symbol"]
@@ -270,7 +287,14 @@ class McpChunkSource:
         self._links[chunk] = link if link.lower().startswith(WEB_LINKS) else ""
         self._types[chunk] = str(entry["type"])
         self._credits[chunk.path] = credit_in(entry)
+        page = page_in(entry)
+        self._pages[_place_of(chunk)] = self._file_pages[chunk.path] = page
         return chunk
+
+
+def _place_of(chunk: Chunk) -> tuple[Path, int, int]:
+    """Return the path of *chunk* with its first and last line."""
+    return chunk.path, chunk.start_line, chunk.end_line
 
 
 def _nothing(sent: Any) -> Mapping[str, str] | None:
@@ -310,6 +334,9 @@ def _entries(sent: Any, count: int) -> tuple[Mapping[str, Any], ...] | None:
         credit = credit_in(entry)
         if credit:
             kept["credit"] = credit
+        page = page_in(entry)
+        if page:
+            kept["page"] = page
         lines = entry.get("lines")
         if isinstance(lines, list) and [type(n) for n in lines] == [int, int]:
             kept["lines"] = lines
