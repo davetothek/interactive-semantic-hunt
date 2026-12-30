@@ -292,6 +292,22 @@ class TestChips:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_a_label_left_out_is_a_chip_that_goes_away(self, tmp_path: Path) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.search_view
+            window.labels = ["hwe", "-old"]
+            view.add_chip("label:-draft")
+            assert view.chip_words() == [
+                ("label:hwe,-old", "labels"),
+                ("label:-draft", ""),
+            ]
+            await view.remove_chip("label:-draft")
+            await view.remove_chip("label:hwe,-old", "labels")
+            assert (window.labels, view.words) == ([], [])
+
+        simulate(FakeSession(), test, tmp_path)
+
     def test_backspace_in_an_empty_field_removes_the_last_chip(
         self, tmp_path: Path
     ) -> None:

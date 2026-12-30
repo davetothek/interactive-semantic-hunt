@@ -17,6 +17,13 @@ from ish.application.categories import Categorizer, category_of
 from ish.application.languages import LanguageResolver, as_typed, unique
 from ish.application.ports.vector_store import FileFilter, ResultFilter
 from ish.domain.chunk import Chunk
+from ish.domain.labels import (
+    EXCEPT,
+    label_groups,
+    label_of,
+    label_test,
+    label_words,
+)
 from ish.domain.words import nfc
 
 # The keys of a filter written inside the query itself, as `lang:cpp`
@@ -65,8 +72,8 @@ class Filters:
     lang: tuple[str, ...] = ()
     under: str = ""
     type: tuple[str, ...] = ()
-    # Each group is labels joined by commas. A chunk passes a group with
-    # any of its labels, and it must pass every group.
+    # Each group is labels joined by commas, and a "-" before a label leaves
+    # it out. ``label_test()`` says which labels of a file pass the groups.
     label: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -78,8 +85,7 @@ class Filters:
         """
         object.__setattr__(self, "lang", unique(as_typed(name) for name in self.lang))
         object.__setattr__(self, "type", unique(as_typed(name) for name in self.type))
-        groups = (",".join(_words(group)) for group in self.label)
-        object.__setattr__(self, "label", unique(group for group in groups if group))
+        object.__setattr__(self, "label", label_groups(self.label))
 
     def __bool__(self) -> bool:
         """Report whether anything is narrowed."""
@@ -110,7 +116,7 @@ class Filters:
         if self.under:
             parts.append(f"under: {self.under}")
         if self.label:
-            parts.append(f"label: {' and '.join(self.label)}")
+            parts.append(f"label: {_labels_shown(self.label)}")
         return "   ".join(parts)
 
     def words(self) -> str:
@@ -129,9 +135,15 @@ class Filters:
         return " ".join(parts)
 
 
-def _words(group: str) -> tuple[str, ...]:
-    """Return each word of *group*, a list joined by commas, once."""
-    return unique(word.strip() for word in group.split(",") if word.strip())
+def _labels_shown(groups: Sequence[str]) -> str:
+    """Return *groups* as a person reads them, such as ``board and not old``."""
+    parts: list[str] = []
+    for group in groups:
+        words = label_words(group)
+        plain = [word for word in words if not word.startswith(EXCEPT)]
+        parts += [",".join(plain)] if plain else []
+        parts += [f"not {label_of(word)}" for word in words if word.startswith(EXCEPT)]
+    return " and ".join(unique(parts))
 
 
 def parse_query(text: str) -> tuple[str, Filters]:
@@ -161,6 +173,26 @@ def parse_query(text: str) -> tuple[str, Filters]:
     # the sentence the user meant rather than its spacing.
     remaining = " ".join(_INLINE_FILTER.sub(" ", text).split())
     return remaining, Filters(tuple(languages), under, tuple(types), tuple(labels))
+
+
+def with_named_labels(text: str) -> str:
+    """Return the query *text* with only the label words that name a label.
+
+    A lone ``-`` narrows nothing here, and a server of 0.34.0 or before reads it as
+    the name of a label. So send this text to a server. Every other word, and the
+    space that ends the last one, stay. Return *text* as it is when nothing else is
+    in it, because a server refuses an empty query.
+    """
+
+    def named(match: re.Match[str]) -> str:
+        key, value = match.groups()
+        if key != "label":
+            return match[0]
+        groups = label_groups((value,))
+        return f"{match[0].removesuffix(value)}{groups[0]}" if groups else ""
+
+    kept = _INLINE_FILTER.sub(named, text)
+    return kept if kept.strip() else text
 
 
 def parse_under(value: str) -> tuple[str, ...]:
@@ -275,9 +307,10 @@ def build_result_filter(
     tree on a server matches by its name, as a person sees it. Without
     *shown*, match the whole path.
 
-    Ask *labels_of* for the labels of the file of a chunk. A label
-    filter narrows the results alone, so a change of a label needs no
-    new index. Without *labels_of*, no file has a label.
+    Ask *labels_of* for the labels of the file of a chunk, and
+    ``label_test()`` whether they pass. A label filter narrows the
+    results alone, so a change of a label needs no new index. Without
+    *labels_of*, no file has a label.
 
     ``under`` and ``label`` read the path alone. With one of them, return
     a ``FileFilter``, so a store can ask once for each file.
@@ -287,17 +320,17 @@ def build_result_filter(
     hide = frozenset() if types else frozenset(hidden)
     sort_into = categorize or category_of
     path_of = shown or rooted
-    groups = [frozenset(_words(group)) for group in filters.label]
+    labels_pass = label_test(filters.label)
     inside = _under_test(parse_under(filters.under))
 
-    if not languages and not types and inside is None and not groups and not hide:
+    if not languages and not types and inside is None and not labels_pass and not hide:
         return None
 
     @lru_cache(maxsize=PATHS_KEPT)
     def in_view(path: Path) -> bool:
-        if groups:
+        if labels_pass is not None:
             held = labels_of(path) if labels_of is not None else frozenset()
-            if not all(group & held for group in groups):
+            if not labels_pass(held):
                 return False
         return inside is None or inside(path_of(path))
 
@@ -310,6 +343,6 @@ def build_result_filter(
             return False
         return in_view(chunk.path)
 
-    if inside is None and not groups:
+    if inside is None and labels_pass is None:
         return keep
     return FileFilter(keep, in_view)

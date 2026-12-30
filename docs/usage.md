@@ -63,6 +63,7 @@ lang:yaml under:/system/ state      the tests that cover it
 type:doc how do I configure this       the prose, not the code
 type:test,doc retry backoff            the tests and what they document
 label:hwe,sys watchdog                 the sources with either label
+label:-old watchdog                    everything except the sources with this label
 ```
 
 Press Tab to finish a filter word, in the picker and in Neovim alike. `ty`
@@ -70,6 +71,9 @@ becomes `type:`, `lang:cp` becomes `lang:cpp`, and `under:/s` becomes
 `under:/src/`; a word with several answers grows as far as they agree and
 names the rest. `ish-complete` does the work from the command line, and
 `complete_filter` does it over MCP, so any picker can call whichever it has.
+After `label:-`, Tab offers each label to leave out, such as `-old`, and after a
+comma it finishes the next label. When no label has the name after the `-`, the
+results say so: the picker beside the count, and `ish search` on stderr.
 
 The shell finishes the same words on the command line. `ish install
 completion` sets it up for zsh or bash, and `ish lang:cp<Tab>` becomes
@@ -930,7 +934,7 @@ terminal, and in the Chat view of `ish gui`:
 | `/edit` | put the last question in the field to change it. Enter asks it in place of the last turn. Esc or an empty line cancels, and the last turn stays |
 | `/model NAME` | answer the next questions with model `NAME`. `/model` alone names the model in use and the choices |
 | `/type KIND` | search only chunks of `KIND`, such as `code`, `doc`, or `test`. `/type` alone clears it |
-| `/label NAME` | search only files with label `NAME`. `/label` alone clears it |
+| `/label NAME` | search only files with label `NAME`. `/label -NAME` leaves those files out. `/label` alone clears it |
 | `/under PATH` | search only at or under the directory `PATH`, or several joined by commas. `/under` alone clears it |
 
 #### Keep and reuse a chat
@@ -998,11 +1002,13 @@ line, as `ish ask` shows it: the time, the model, the chunks read, and
 the cost. `--timing`, or `timing = true`, shows the table instead.
 
 The filter words read as in a query. `/type code test` searches for
-either type, and `/label hwe sys` for files with both labels. A filter
+either type, and `/label hwe sys` for files with both labels.
+`/label hwe -old` searches the files with the label `hwe` that are not `old`. A filter
 word in a question still wins over the filter of the chat. The prompt
 of the line mode shows the filters, such as `ish type:doc>`. The chat
 on a terminal ticks a type or a label in its Type and Label lists and
-names each filter on the heading. A value that names a filter, such as
+names each filter on the heading. The Label list also shows a label that is
+left out, such as `-old`, and you can untick it there. A value that names a filter, such as
 `/type lang:cpp`, is refused: give the value alone.
 
 A `--type`, `--label`, or `--under` of the line, or a `type`, `label`,
@@ -1315,7 +1321,7 @@ stored index, set the option in
 | `--lang LANG ...` | Show results only from these languages |
 | `--under REGEX` | Show results only from matching paths |
 | `--type TYPE ...` | Show results only of these kinds: `code`, `doc`, `test`, `config` |
-| `--label LABEL[,LABEL] ...` | Show results only from sources with these labels. `A,B` takes either, two values take both |
+| `--label LABEL[,LABEL] ...` | Show results only from sources with these labels. `A,B` takes either, two values take both. `--label=-A` leaves out the sources with label `A`. A second `--label` adds to the first |
 | `--type-patterns TYPE:REGEX ...` | Say what a path holds, overriding the built-in reading |
 | `--encodings ENCODING ...` | Encodings to try, in order, for a source file that is not UTF-8, such as `cp1252 shift_jis` |
 | `--max-chunks N` | Index a file that yields more chunks than this as one chunk (default 1000) |

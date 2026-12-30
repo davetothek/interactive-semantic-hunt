@@ -12,6 +12,7 @@ import type { Mode } from "../src/source";
 import { type ChatHost, ChatView, DELETE_WARNING, STOPPED } from "../src/chatView";
 import {
   browsed, clipboard, documents, FakeQuickPick, quickPicks, shown, ViewColumn, warningAnswers,
+  window as fakeWindow,
 } from "./fake_vscode";
 import type { ChatCommand, ToolReply } from "../src/server";
 import { LISTED } from "./fake_commands";
@@ -1455,4 +1456,58 @@ test("a chat of a named side gives way to the automatic side, and a chat that be
   assert.equal(host.callSides.at(-1), true);
   await view.ask("and when?");
   assert.deepEqual(chat()?.turns.map((turn) => turn.question), ["where?", "and when?"]);
+});
+
+type FilterRow = { label: string; description?: string; picked?: boolean; filter?: string };
+
+/** Open the list of the filters, take the rows that *choose* returns, and give each row. */
+async function pickFilters(
+  view: ChatView, choose: (rows: FilterRow[]) => FilterRow[] | undefined,
+): Promise<FilterRow[]> {
+  const usual = fakeWindow.showQuickPick;
+  let rows: FilterRow[] = [];
+  fakeWindow.showQuickPick = (async (items: FilterRow[]) => {
+    rows = items;
+    return choose(items);
+  }) as unknown as typeof usual;
+  try {
+    await view.chooseFilters();
+  } finally {
+    fakeWindow.showQuickPick = usual;
+  }
+  return rows;
+}
+
+const listing = (...names: string[]): Answer => () => ({
+  text: JSON.stringify({ entries: names.map((name) => ({ name, chunks: 3 })) }), meta: {},
+});
+
+test("the list of the filters shows a label that is left out, and a person takes it away", async () => {
+  const host = new Host();
+  const view = open(host).view;
+  host.kept = { types: ["doc"], labels: ["-old", "board"] };
+  host.answers.push(listing("code", "doc"), listing("board", "old"));
+  const rows = await pickFilters(view, (items) => items.filter((row) => row.picked));
+  assert.deepEqual(
+    rows.map((row) => [row.label, row.picked ?? false]),
+    [
+      ["Type", false], ["code", false], ["doc", true],
+      ["Label", false], ["board", true], ["old", false], ["-old", true],
+    ],
+  );
+  // Enter with no other choice keeps each filter.
+  assert.deepEqual(host.kept, { types: ["doc"], labels: ["board", "-old"] });
+  host.answers.push(listing("code", "doc"), listing("board", "old"));
+  await pickFilters(view, (items) => items.filter((row) => row.picked && row.label !== "-old"));
+  assert.deepEqual(host.kept, { types: ["doc"], labels: ["board"] });
+});
+
+test("the list of the filters keeps a chosen label when the tree lists none", async () => {
+  const host = new Host();
+  const view = open(host).view;
+  host.kept = { types: [], labels: ["-old"] };
+  host.answers.push(listing(), listing());
+  const rows = await pickFilters(view, () => []);
+  assert.deepEqual(rows.map((row) => row.label), ["Label", "-old"]);
+  assert.deepEqual(host.kept, { types: [], labels: [] });
 });

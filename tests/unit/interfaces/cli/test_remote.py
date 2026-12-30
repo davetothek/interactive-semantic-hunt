@@ -874,3 +874,13 @@ class TestTheNameOfAServer:
         assert run(["remote", "lab", "search", "watchdog"]) == 1
         (said,) = _errors(caplog)
         assert said.startswith("No server has the name 'lab'. Give a server a name")
+
+
+@pytest.mark.parametrize("label", [["-old"], ["board", "-hwe"]])
+def test_a_label_after_a_space_says_how_to_leave_it_out(
+    label: list[str], capsys
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run(["remote", "search", "watchdog", "--url", NOWHERE, "--label", *label])
+    assert stopped.value.code == 2
+    assert "write --label=-old" in capsys.readouterr().err

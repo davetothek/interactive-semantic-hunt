@@ -6,6 +6,7 @@ and ``ish.toml`` always accept the same option set.
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, fields
@@ -205,6 +206,51 @@ def add_settings_options(
         # Default to None so the settings loader can tell "not supplied"
         # from "supplied the same value as the default".
         group.add_argument(*flags, dest=f.name, default=None, help=help_text, **kwargs)
+
+
+# How a line leaves out a label.
+LEAVE_OUT = (
+    "To leave out a label, write --label=-old, or --label board,-old beside "
+    "another label."
+)
+
+# A word that can name a label to leave out. argparse reads a whole number with a
+# "-" as a value, and each other such word as short options.
+_LEFT_OUT = re.compile(r"-(?!\d+$)\w[\w.,-]*")
+
+
+def check_labels(parser: argparse.ArgumentParser, line: Sequence[str]) -> None:
+    """Exit with an error when *line* gives a label such as ``-old`` as its own word.
+
+    argparse reads that word as options, so ``--label`` never gets it. It would
+    take the first letter of ``-hwe`` for ``-h``, and print the help. A word of real
+    options after the labels, such as ``-vv``, is no label.
+    """
+    words = list(line[: line.index("--")] if "--" in line else line)
+    for at, word in enumerate(words):
+        name, _equals, _value = word.partition("=")
+        # argparse takes each start of a name that fits no other option.
+        if not (name.startswith("--lab") and "--label".startswith(name)):
+            continue
+        given = next((w for w in words[at + 1 :] if w.startswith("-")), "")
+        alone = word == name and words[at + 1 : at + 2] == [given]
+        if _LEFT_OUT.fullmatch(given) and (alone or not _holds_flags(parser, given)):
+            parser.error(f"argument --label: {given} is read as options\n{LEAVE_OUT}")
+
+
+def _holds_flags(parser: argparse.ArgumentParser, word: str) -> bool:
+    """Return True when each letter of *word* is a short option of *parser*.
+
+    An option that takes a value takes the rest of the word. ``-c`` is the only
+    one, so the rest is the name of a config file, which must exist.
+    """
+    for at, letter in enumerate(word[1:], start=2):
+        action = parser._option_string_actions.get(f"-{letter}")
+        if action is None:
+            return False
+        if action.nargs != 0:
+            return not word[at:] or Path(word[at:]).exists()
+    return True
 
 
 def build_parser(
@@ -422,6 +468,7 @@ class CliArgs:
         command = words[0] if words and words[0] in COMMANDS else ""
         given = words[1:] if command else words
         parser = build_parser(command)
+        check_labels(parser, given)
         # argparse of Python 3.12.3 gives the path no value when an option stands
         # before it. The intermixed form reads that line, and reads the words
         # after `--` as options there.

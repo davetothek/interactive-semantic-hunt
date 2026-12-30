@@ -7,6 +7,18 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+### Added
+
+- A `-` before a label leaves out the files with that label, such as `label:-old` in a
+  query and `/label -old` in the Chat view. The filter shows as a chip, and in the list
+  of the filters, where you can take it away. Tab finishes the label after the `-`. It
+  needs an ish newer than 0.34.0.
+
+### Fixed
+
+- The list of the filters shows each filter that is set, also one that the tree does
+  not list, such as `hwe,sys`. The list dropped such a filter without a word.
+
 ## 0.15.0 - 2026-12-30
 
 ### Added

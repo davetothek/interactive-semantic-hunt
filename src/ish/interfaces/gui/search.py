@@ -42,8 +42,14 @@ from ish.interfaces.gui.keys import COPY_KEY, Entry, Rows, always, tip
 from ish.interfaces.gui.offer import IndexOffer
 from ish.interfaces.gui.palette import OPEN_HELP, OPEN_KEY
 from ish.interfaces.gui.theme import CODE_PANE
-from ish.interfaces.nothing import EMPTY_INDEX, Nothing, to_search, why_empty
+from ish.interfaces.nothing import (
+    EMPTY_INDEX,
+    Nothing,
+    to_search,
+    why_empty,
+)
 from ish.interfaces.places import find, listed, needs_login, short_path
+from ish.interfaces.python.session import joined
 from ish.interfaces.results import asks_about, group_by_file, kind_label, lines_of
 from ish.interfaces.vocabulary import (
     A_SERVER,
@@ -271,8 +277,8 @@ def facet_label(kind: str) -> str:
 class Found:
     """What a search of *query* gave: the results, how many, and their types.
 
-    *why* says why there are none. *missing* is the text of a tree with no index,
-    which no search reads.
+    *why* says why there are none, and *beside* is what to show beside the results.
+    *missing* is the text of a tree with no index, which no search reads.
     """
 
     query: str
@@ -280,6 +286,7 @@ class Found:
     total: int = 0
     kinds: list[str] = field(default_factory=list)
     why: Nothing = Nothing("")
+    beside: str | None = None
     missing: str = ""
 
 
@@ -709,7 +716,8 @@ class SearchView:
             home.show_found(counted(shown, "result") if words else "")
             return
         said = counted(shown, "result") if words else f"{shown} of {total} chunks"
-        home.show_found(f"{said}. {home.note}" if home.note else said)
+        notes = joined(home.note or None, found.beside)
+        home.show_found(f"{said}. {notes}" if notes else said)
 
     def _find_if_current(
         self, generation: int, text: str, open_word: bool
@@ -750,7 +758,11 @@ class SearchView:
         )
         if found:
             kinds = [source.kind_of(chunk) for chunk, _score in found]
-            return Found(text, found, total, kinds)
+            beside = None
+            if remote is None:
+                # The names of the labels of a server are not at hand.
+                beside = home.session.beside_results(text, offered=self._offered)
+            return Found(text, found, total, kinds, beside=beside)
         if remote is not None and not words:
             return Found(text, [], why=WORDS_FIRST)
         if remote is None and not home.session.held():

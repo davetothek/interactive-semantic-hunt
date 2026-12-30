@@ -887,6 +887,38 @@ class TestNarrow:
         assert filters.words() == "type:doc,test label:hwe,sys label:specs under:src/"
         assert chat.narrow("label", "") == Filters(under="src/", type=("doc", "test"))
 
+    def test_a_label_is_left_out_of_each_search(self) -> None:
+        asked = Asked(_answer("A.", WATCHDOG))
+        chat = Chat(asked)
+        chat.narrow("label", "board -old,-draft")
+        chat.ask("why")
+        filters = asked.calls[0][1].filters
+        assert filters == Filters(label=("board", "-old,-draft"))
+        assert filters.words() == "label:board label:-old,-draft"
+
+    @pytest.mark.parametrize(
+        ("value", "refused", "alone"),
+        [
+            ("-label:old", "-label:old", "-old"),
+            ("board,-type:doc", "-type:doc", "-doc"),
+            ("-lang:", "-lang:", "-NAME"),
+        ],
+    )
+    def test_a_filter_word_behind_the_sign_is_refused(
+        self, value: str, refused: str, alone: str
+    ) -> None:
+        """No label has that name, so the chat showed a filter that did nothing."""
+        chat = Chat(Asked())
+        with pytest.raises(ValueError) as raised:
+            chat.narrow("label", value)
+        assert str(raised.value) == (
+            f"{refused} names a filter. Give the label alone, as in /label {alone}."
+        )
+        assert chat.filters == Filters()
+
+    def test_a_sign_with_no_label_narrows_nothing(self) -> None:
+        assert Chat(Asked()).narrow("label", "-") == Filters()
+
     def test_a_value_the_filter_cannot_take_is_refused(self) -> None:
         chat = Chat(Asked())
         chat.narrow("type", "doc")

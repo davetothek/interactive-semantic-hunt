@@ -377,13 +377,43 @@ labels = ["sys", "specs"]
   with both. `--label` on the line and `ISH_LABEL` in the environment
   work the same way. A `label:` in the query adds to them:
   `--label hwe` with `label:specs` keeps a source with both.
+- A `-` before a label leaves out each source with that label.
+  `label:-old watchdog` searches everything except the sources with the label
+  `old`, and `label:-old,-draft` leaves out both labels. `label:specs,-old` keeps
+  each source with the label `specs` that is not `old`. The form is the same in
+  every place:
+
+  | where | form |
+  |---|---|
+  | a query | `label:-old` |
+  | the line | `--label=-old` |
+  | the environment | `ISH_LABEL=-old` |
+  | a config file | `label = ["-old"]` |
+  | a chat | `/label -old` |
+  | the `label` of an MCP tool or of the Python API | `["-old"]` |
+
+  On the line, write the `=`. After a space, ish reads `-old` as an option,
+  and the error says so. Beside another label, `--label specs,-old` works too.
+  Each `--label` adds to the ones before it, so `--label=-old --label=-draft`
+  leaves out both labels.
+
+  Write the label exactly as its source or its rule names it. `label:-OLD` leaves
+  out no source with the label `old`. When no source or rule names a label that
+  you leave out, the results say `No label has the name OLD.`
+
+  A `label` in your own config file filters every tree. So `label = ["-old"]` there
+  gives no such line in a tree that has no label `old`.
+
+  A server of ish 0.34.0 or before cannot leave out a label. A client then
+  refuses the filter and says to update ish on the server.
 - A label narrows the results of a search and nothing else. It does
   not decide what ish indexes, so a change of a label needs no new
   index.
 - A label applies to the whole source. A directory inside a named
   directory has the labels of both entries, and the name of the inner
   one.
-- A directory with no entry has no label, so `label:` leaves it out.
+- A directory with no entry has no label. So `label:specs` leaves it out, and
+  `label:-old` keeps it.
 - A label is one word of letters, digits, `.`, `_`, and `-`, that starts
   with a letter, a digit, or `_`. In the string form of the option,
   write the labels after the name and a colon: `--sources hwe/board:hwe,disk=~/work/board`.

@@ -3,7 +3,8 @@
 The filters are worth little if their values have to be remembered, and
 the names a repository uses are not guessable: `lang:` takes a parser
 name or one of its aliases, `type:` takes one of four words, `label:`
-takes a label of a source, and `under:` takes a directory path.
+takes a label of a source, and `under:` takes a directory path. A `-`
+before a label leaves it out, so `label:-` takes each label too.
 
 Complete the way a shell does. One candidate finishes the word and adds
 a space; several finish as far as they agree, so pressing again after
@@ -19,6 +20,7 @@ from ish.application.categories import known_types
 from ish.application.files import Served
 from ish.application.filters import parse_under
 from ish.application.named_sources import parse_sources
+from ish.domain.labels import EXCEPT, label_of, label_words
 from ish.domain.words import nfc
 from ish.settings import Settings
 
@@ -45,7 +47,7 @@ def complete(
     prefix, word = _last_word(text)
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
-        candidates = _values_for(f"{key}:", settings, root, served)
+        candidates = _choices(f"{key}:", value, settings, root, served)
         grown, exact = _grow(value, candidates)
         return f"{prefix}{key}:{grown}{' ' if exact else ''}"
 
@@ -69,7 +71,7 @@ def candidates(
     _prefix, word = _last_word(text)
     key, colon, value = word.partition(":")
     if colon and f"{key}:" in KEYS:
-        offered = _values_for(f"{key}:", settings, root, served)
+        offered = _choices(f"{key}:", value, settings, root, served)
         typed = nfc(value)
     else:
         offered, typed = list(KEYS), word
@@ -93,6 +95,27 @@ def values(
     if key not in KEYS:
         return []
     return list(_values_for(key, settings, root, served))
+
+
+def label_choices(typed: str, labels: Sequence[str]) -> list[str]:
+    """Return what the value *typed* of a label filter can become.
+
+    Each one is a whole value, because a client puts it in the place of all that
+    follows the key: the labels before the last comma, then one of *labels*. It
+    keeps the ``-`` that the person typed, and offers no label twice.
+    """
+    head, comma, last = nfc(typed).rpartition(",")
+    sign = EXCEPT if last.startswith(EXCEPT) else ""
+    named = {label_of(word) for word in label_words(head)}
+    return [f"{head}{comma}{sign}{label}" for label in labels if label not in named]
+
+
+def _choices(
+    key: str, typed: str, settings: Settings, root: Path, served: Served | None
+) -> Sequence[str]:
+    """Return what the value *typed* of the filter *key* can become."""
+    found = _values_for(key, settings, root, served)
+    return label_choices(typed, found) if key == "label:" else found
 
 
 def _last_word(text: str) -> tuple[str, str]:

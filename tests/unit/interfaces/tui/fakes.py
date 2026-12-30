@@ -35,6 +35,7 @@ from ish.application.progress import EMBED, Progress
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.interfaces import completion
+from ish.interfaces.nothing import Offered, beside_results
 from ish.interfaces.palettes import READABLE, contrast
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
@@ -132,6 +133,9 @@ class FakeSession:
     def filters_of(self, query: str = "") -> Filters:
         _text, typed = parse_query(query)
         return typed.or_else(self._configured)
+
+    def beside_results(self, query: str, *, offered: Offered) -> str | None:
+        return beside_results(self.filters_of(query), offered)
 
     def search(self, query: str, limit: int = 5) -> list[Match]:
         text, _typed = parse_query(query)

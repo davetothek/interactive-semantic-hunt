@@ -213,6 +213,41 @@ class TestASearchThatFindsNothing:
         play(FakeSession(), script)
 
 
+class TestALabelThatLeavesOutNothing:
+    """The results still showed the files, and nothing said that the name is wrong."""
+
+    @pytest.mark.parametrize("query", ["alpha label:-nope", "label:-nope"])
+    def test_the_count_names_it(self, query: str) -> None:
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, query)
+            assert names(app)[0] == "alpha"
+            assert count_of(app).endswith(" · No label has the name nope.")
+            await typed(pilot, "alpha")
+            assert "label" not in count_of(app)
+
+        play(FakeSession(), script)
+
+    def test_an_empty_list_has_its_own_reason(self) -> None:
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, "zebra label:-nope type:doc")
+            assert empty_text(app).startswith("No results for zebra with type:doc")
+            assert "label" not in count_of(app)
+
+        play(FakeSession(), script)
+
+    def test_the_names_are_read_on_the_search_thread(self) -> None:
+        session = Named()
+
+        async def script(app: IshApp, pilot: Any) -> None:
+            await typed(pilot, "alpha label:nope")
+            session.read.clear()
+            await typed(pilot, "alpha label:-nope ")
+
+        play(session, script)
+        assert session.read == []
+        assert set(session.on_loop) == {False}
+
+
 class Named(FakeSession):
     """A tree that records each read of the names of a filter."""
 

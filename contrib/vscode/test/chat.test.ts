@@ -29,6 +29,7 @@ import {
   searchedElse,
   sourceLabel,
   type Turn,
+  withoutValue,
   readsLine,
   turnsHtml,
   updateAdvice,
@@ -269,6 +270,13 @@ test("the filters travel as arguments only when they name a value", () => {
   });
   assert.equal(filtersLine({ types: ["doc"], labels: ["specs", "fw"] }), "type:doc label:specs label:fw");
   assert.equal(filtersLine({ types: [], labels: [] }), "");
+});
+
+test("a label to leave out travels, shows, and goes away as each other label", () => {
+  const filters = { types: [], labels: ["board", "-old"] };
+  assert.deepEqual(filterArgs(filters), { label: ["board", "-old"] });
+  assert.equal(filtersLine(filters), "label:board label:-old");
+  assert.equal(withoutValue(filters, "label", "-old"), "/label board");
 });
 
 test("the list tool gives each value a filter can take", () => {

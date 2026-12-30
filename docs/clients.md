@@ -515,7 +515,8 @@ helps as `step`, which is empty when nothing does. The reason names the filters
 of the query and those that the call sent apart. `typing` is true while the
 query ends in a filter word half typed, such as `type:c`. A client then keeps
 the list it shows. A space after the word says that the word is whole. An
-older server sends neither.
+older server sends neither. With results, `note` also names a label to leave out
+that no file has. While `typing` is true, only the text of the reply names it.
 
 `command` takes a command of a chat in place of a question, as
 [Steer a question](usage.md#steer-a-question) gives them:
@@ -527,7 +528,7 @@ older server sends neither.
 | `/edit` | answer nothing, and give the last question as `question`, to change |
 | `/more` | the same as `more` |
 | `/model NAME` | answer the next questions with `NAME`. `/model` alone names the model in use and the choices |
-| `/type`, `/label`, `/under` | set a filter of the next searches. Each alone clears its filter |
+| `/type`, `/label`, `/under` | set a filter of the next searches. `/label -NAME` leaves out a label. Each alone clears its filter |
 | `/pin N` | each next answer reads source `N` of the last reply, whatever the search finds. A chat pins at most 3. `/pin` alone names the pins. The `line` of `footer` names a pin that an answer did not read |
 | `/unpin` | clear the pins |
 | `/why` | answer nothing, and give `said`, a line for each source the last answer read, and `reasons`: each source with `n` when the reply cites it, `score`, `slot`, and `chosen`, the rerank model that chose it, empty when it did not |

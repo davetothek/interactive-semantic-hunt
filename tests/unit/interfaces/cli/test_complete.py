@@ -133,6 +133,56 @@ class TestLabelValues:
         assert grow("label:", project) == "label:"
 
 
+class TestALabelLeftOut:
+    """A ``-`` starts the name of a label that a search leaves out."""
+
+    SETTINGS = Settings(path_labels=("board, boot=a/**", "old=b/**"))
+
+    @pytest.mark.parametrize(
+        ("text", "offered"),
+        [
+            ("label:-", ["-board", "-boot", "-old"]),
+            ("x label:-b", ["-board", "-boot"]),
+            ("label:board,-", ["board,-boot", "board,-old"]),
+            ("label:board,", ["board,boot", "board,old"]),
+            ("label:-old,-", ["-old,-board", "-old,-boot"]),
+            ("label:-old", []),
+            ("label:-draft", []),
+        ],
+    )
+    def test_each_label_is_offered(
+        self, project: Path, text: str, offered: list[str]
+    ) -> None:
+        assert candidates(text, self.SETTINGS, project) == offered
+
+    @pytest.mark.parametrize(
+        ("text", "grown"),
+        [
+            ("label:-", "label:-"),
+            ("label:-b", "label:-bo"),
+            ("x label:-o", "x label:-old "),
+            ("label:board,-o", "label:board,-old "),
+            ("label:board,-b", "label:board,-boot "),
+            ("label:board,o", "label:board,old "),
+            ("label:-old", "label:-old "),
+            ("label:board,-old", "label:board,-old "),
+            ("label:-draft", "label:-draft"),
+        ],
+    )
+    def test_a_word_grows(self, project: Path, text: str, grown: str) -> None:
+        assert complete(text, self.SETTINGS, project) == grown
+
+    def test_the_names_of_the_labels_hold_no_sign(self, project: Path) -> None:
+        assert values("label:", self.SETTINGS, project) == ["board", "boot", "old"]
+
+    @pytest.mark.parametrize("text", ["type:-", "type:doc,", "lang:-", "under:-"])
+    def test_no_other_filter_takes_the_sign_or_a_list(
+        self, project: Path, text: str
+    ) -> None:
+        assert complete(text, self.SETTINGS, project) == text
+        assert candidates(text, self.SETTINGS, project) == []
+
+
 class TestPathValues:
     def test_a_subtree_is_offered_in_the_written_form(self, project: Path) -> None:
         assert grow("under:/s", project) == "under:/src/"

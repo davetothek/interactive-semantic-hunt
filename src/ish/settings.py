@@ -453,10 +453,13 @@ class Settings:
             FILTERS,
             "Return results only from sources with these labels. A,B "
             "takes a source with either label, and two values take one "
-            "with both. A directory with no [[sources]] entry has no label.",
+            "with both. -A leaves out each source with label A, as in "
+            "--label=-A. A directory with no [[sources]] entry has no label.",
             tree=True,
             scope="query",
             split=" ",
+            # A label to leave out takes a flag of its own, so each flag adds one.
+            action="extend",
             nargs="+",
             metavar="LABEL[,LABEL]",
         ),
@@ -2430,6 +2433,18 @@ def index_settings(settings: Settings, tree: Path | None) -> Settings:
         if isinstance(decided.model, ModelOfATree):
             changed["ollama_pull"] = False
     return replace(settings, **changed)
+
+
+def user_labels() -> tuple[str, ...]:
+    """Return the ``label`` option of the user file, which filters each tree.
+
+    Return none for a file that cannot be read. An open session keeps its settings,
+    and the next one reports the file.
+    """
+    try:
+        return load_settings(environ={}, projects=False).label
+    except ConfigError:
+        return ()
 
 
 def _unheeded(settings: Settings, decided: Settings) -> list[str]:

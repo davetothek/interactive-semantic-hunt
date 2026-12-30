@@ -316,3 +316,115 @@ class TestAPathAfterAnOption:
         args = CliArgs.from_args(["--limit", "5", "--", "--brief", "src"])
         assert (args.query, args.path) == ("--brief", Path("src").resolve())
         assert args.brief is False
+
+
+class TestALabelToLeaveOut:
+    """argparse reads "-old" after a space as a flag. The error says what to write."""
+
+    ADVICE = (
+        "To leave out a label, write --label=-old, or --label board,-old beside "
+        "another label."
+    )
+
+    @pytest.mark.parametrize(
+        ("line", "label"),
+        [
+            (["x", "--label=-old"], ("-old",)),
+            (["x", "--label=-old,-draft"], ("-old,-draft",)),
+            (["x", "--label", "board,-old", "specs"], ("board,-old", "specs")),
+            # argparse reads a whole number with a sign as a value.
+            (["x", "--label", "-2024"], ("-2024",)),
+        ],
+    )
+    def test_the_forms_that_the_line_takes(
+        self, line: list[str], label: tuple[str, ...]
+    ) -> None:
+        assert CliArgs.from_args(line).settings.label == label
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            ["search", "x", "--label", "-old"],
+            ["search", "x", "--label", "board", "-old"],
+            ["--label", "-old", "x"],
+            ["chat", "--label", "-old", "-v"],
+            ["list", "labels", "--label", "-old"],
+            # argparse reads the first letter of each as a flag: the help, the
+            # version, and the config file. No error came.
+            ["search", "x", "--label", "board", "-hwe"],
+            ["search", "x", "--label", "board", "-Vendor"],
+            ["search", "x", "--label", "board", "-ci"],
+            ["search", "x", "--label=board", "-hwe"],
+            ["search", "x", "--label", "board", "--label", "specs", "-hwe"],
+            ["search", "x", "--lab", "-old"],
+            ["search", "x", "--label", "-v"],
+        ],
+    )
+    def test_the_error_says_how_to_write_it(self, line: list[str], capsys) -> None:
+        with pytest.raises(SystemExit) as stopped:
+            CliArgs.from_args(line)
+        assert stopped.value.code == 2
+        assert self.ADVICE in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            ["search", "x", "--label"],
+            ["search", "x", "--label", "--limit", "3"],
+            ["search", "x", "--label", "board", "--nope"],
+            ["search", "x", "-old"],
+            ["search", "x", "--label", "board", "--limit", "3", "-old"],
+            ["search", "x", "--label", "board", "--", "a", "b", "-old"],
+            ["search", "x", "--lang", "-old"],
+        ],
+    )
+    def test_another_error_gets_no_such_advice(self, line: list[str], capsys) -> None:
+        with pytest.raises(SystemExit) as stopped:
+            CliArgs.from_args(line)
+        assert stopped.value.code == 2
+        assert "To leave out a label" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("flags", "verbosity"), [(["-v"], 1), (["-vv"], 2), (["-v", "-v"], 2)]
+    )
+    def test_a_flag_after_the_labels_is_a_flag(
+        self, flags: list[str], verbosity: int
+    ) -> None:
+        settings = CliArgs.from_args(["x", "--label", "board", *flags]).settings
+        assert (settings.label, settings.verbosity) == (("board",), verbosity)
+
+    def test_the_file_of_a_flag_after_the_labels_is_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "mine.toml").write_text("limit = 3\n")
+        monkeypatch.chdir(tmp_path)
+        for flag in (["-cmine.toml"], ["-c", "mine.toml"], ["-vcmine.toml"]):
+            settings = CliArgs.from_args(["x", "--label", "board", *flag]).settings
+            assert (settings.limit, settings.label) == (3, ("board",))
+
+    def test_the_help_after_the_labels_is_the_help(self, capsys) -> None:
+        with pytest.raises(SystemExit) as stopped:
+            CliArgs.from_args(["search", "x", "--label", "board", "-h"])
+        assert stopped.value.code == 0
+        assert "usage: ish search" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("line", "label"),
+        [
+            (["--label=-old", "--label=-draft"], ("-old", "-draft")),
+            (["--label", "board", "--label=-old"], ("board", "-old")),
+            (["--label", "a", "b", "--limit", "3", "--label", "c"], ("a", "b", "c")),
+        ],
+    )
+    def test_each_label_option_adds_to_the_ones_before_it(
+        self, line: list[str], label: tuple[str, ...]
+    ) -> None:
+        """The last one alone applied, so the files of "-old" showed, with no word."""
+        assert CliArgs.from_args(["search", "x", *line]).settings.label == label
+
+    def test_a_label_of_the_line_takes_the_place_of_one_of_a_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "ish.toml").write_text('label = ["specs"]\n')
+        monkeypatch.chdir(tmp_path)
+        assert CliArgs.from_args(["x", "--label=-old"]).settings.label == ("-old",)

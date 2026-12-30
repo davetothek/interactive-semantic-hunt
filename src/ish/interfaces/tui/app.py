@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -27,6 +28,7 @@ from ish.application.ports.embedder import EmbedderFailed
 from ish.application.preview import Around, shown_around
 from ish.application.progress import Progress
 from ish.domain.chunk import Chunk
+from ish.domain.labels import leaves_out
 from ish.domain.match import Match
 from ish.domain.text import split_lines
 from ish.interfaces import updates
@@ -39,7 +41,12 @@ from ish.interfaces.format import (
     lexer_of,
     symbol_of,
 )
-from ish.interfaces.nothing import EMPTY_INDEX, Nothing, to_search, why_empty
+from ish.interfaces.nothing import (
+    EMPTY_INDEX,
+    Nothing,
+    to_search,
+    why_empty,
+)
 from ish.interfaces.places import (
     NOTHING,
     Carried,
@@ -900,6 +907,7 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         empty: Content = NO_TEXT,
         *,
         query: str = "",
+        beside: str = "",
     ) -> None:
         """List the chunks the filters allow, one page at a time.
 
@@ -907,7 +915,8 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         than a reader can look through, and one widget for each costs
         seconds before the first keystroke: 11,543 chunks took 2.4 s.
         Say how many there are, so a short list is not read as the whole
-        index. *empty* says why no chunk passes the filters of *query*.
+        index. *empty* says why no chunk passes the filters of *query*, and
+        *beside* follows the count.
         """
         shown = list(chunks[: self.limit])
         self._populate_results(
@@ -916,9 +925,9 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
             empty=empty,
         )
         count = counted(len(chunks), "chunk")
-        self._answers(
-            query, f"{len(shown):,} of {count}" if len(chunks) > len(shown) else count
-        )
+        if len(chunks) > len(shown):
+            count = f"{len(shown):,} of {count}"
+        self._answers(query, f"{count}{beside}")
         self._show_filters(described)
 
     def _show_again(self, found: Listed) -> None:
@@ -1197,8 +1206,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
                 # No words to search for, so list what the filters allow.
                 chunks = await self._off_loop(self._listing_if_current, mine, query)
                 if chunks is not None:
+                    beside = await self._beside(query) if chunks else ""
                     empty = NO_TEXT if chunks else await self._why_empty(query)
-                    self._show_listing(chunks, described, empty, query=query)
+                    self._show_listing(
+                        chunks, described, empty, query=query, beside=beside
+                    )
                 return
 
             # Search off the event loop, so the interface keeps drawing.
@@ -1223,9 +1235,10 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if results is None:
             return
         took = round((time.perf_counter() - started) * 1000)
+        beside = await self._beside(query) if results else ""
         empty = NO_TEXT if results else await self._why_empty(query)
         self._populate_results(results, show_scores=True, empty=empty, query=query)
-        self._answers(query, f"{counted(len(results), 'result')} · {took} ms")
+        self._answers(query, f"{counted(len(results), 'result')} · {took} ms{beside}")
 
     def _show_failure(self, failed: str) -> None:
         """Show why the search failed, in place of the results before it."""
@@ -1240,6 +1253,15 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
         if self._server:
             return parse_query(query)[1]
         return self.session.filters_of(query)
+
+    async def _beside(self, query: str) -> str:
+        """Return what follows the count of the results of *query*, or ""."""
+        if self._server or not leaves_out(self._filters_of(query).label):
+            # The names of the labels of a server are not at hand.
+            return ""
+        ask = partial(self.session.beside_results, query, offered=self._offered)
+        said = await self._off_loop(ask)
+        return f" · {plain_line(said)}" if said else ""
 
     async def _why_empty(self, query: str) -> Content:
         """Return why *query* found nothing, and the next step."""

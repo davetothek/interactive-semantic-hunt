@@ -47,6 +47,7 @@ from ish.application.ports.chunk_source import MAX_QUERY_CHARS
 from ish.application.ports.language_model import LanguageModel, LanguageModelError
 from ish.application.ranking import fuse_rankings
 from ish.domain.chunk import Chunk
+from ish.domain.labels import label_of
 from ish.domain.match import Match
 from ish.domain.stop import Stop, Stopped
 
@@ -641,11 +642,12 @@ class Chat:
 
         *word* is ``type``, ``label``, or ``under``. *value* holds the
         words that a query writes after ``word:``, apart by spaces. Two
-        types are either type, and two labels are both labels. An empty
-        *value* clears the filter. Return the filters of the chat. Raise
-        ``ValueError`` for another word, for a value that names a filter,
-        such as ``lang:cpp``, for paths apart by spaces, and for a value
-        that ``parse_under()`` refuses.
+        types are either type, and two labels are both labels. A ``-``
+        before a label leaves it out. An empty *value* clears the filter.
+        Return the filters of the chat. Raise ``ValueError`` for another
+        word, for a value that names a filter, such as ``lang:cpp``, for
+        paths apart by spaces, and for a value that ``parse_under()``
+        refuses.
         """
         if word not in FILTER_WORDS:
             raise ValueError(
@@ -654,11 +656,12 @@ class Chat:
             )
         words = value.split()
         for part in (piece for word_ in words for piece in word_.split(",")):
-            named, colon, rest = part.partition(":")
+            plain = label_of(part) if word == "label" else part
+            named, colon, rest = plain.partition(":")
             if colon and named in QUERY_WORDS:
                 raise ValueError(
                     f"{part} names a filter. Give the {word} alone, "
-                    f"as in /{word} {rest or 'NAME'}."
+                    f"as in /{word} {part.removesuffix(plain)}{rest or 'NAME'}."
                 )
         if word == "under" and len(words) > 1:
             raise ValueError(
