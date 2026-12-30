@@ -42,7 +42,8 @@ QUIET_SECONDS = 120.0
 AGAIN_SECONDS = 15 * 60.0
 """How long after a whole list ish reads the next one, when it needs one.
 
-Until then, a listing gives the kept list with the changes that ish knows."""
+The same holds after a whole list that failed. Until then, a listing gives the
+kept list with the changes that ish knows."""
 
 WHOLE_SECONDS = 6 * 60 * 60.0
 """How old the last whole list can be.
@@ -79,17 +80,42 @@ class Lister:
         """Return the path and the stamp of each page of the tree.
 
         Raise ``FileSourceError`` when the wiki does not answer, or gives no
-        whole list. The kept list then stays, and the next call asks again.
+        whole list. The next call after a question that failed asks again. After
+        a whole list that failed, the next calls give the kept list and its
+        changes for a while.
         """
-        kept = None if self._file is None else self._file.load()
-        newer = None if kept is None else self._with_one_question(kept)
-        if newer is None:
-            newer = self._whole(kept)
-        with _usable(self._tree):
-            listed = newer.pages.listing()
-        if self._file is not None and newer is not kept:
+        if self._file is None:
+            return self._whole(None).pages.listing()
+        kept = self._file.load()
+        if kept is None:
+            newer = self._whole(None)
+        else:
+            newer, due = self._known(kept)
+            if due:
+                try:
+                    newer = self._whole(newer)
+                except FileSourceError:
+                    self._file.save(self._without_a_list(newer), kept)
+                    raise
+        if newer is not kept:
             self._file.save(newer, kept)
-        return listed
+        return newer.pages.listing()
+
+    def _without_a_list(self, known: Kept) -> Kept:
+        """Return *known* after a whole list that failed just now.
+
+        Put the last question before that list, so the next call asks one and
+        gives its answer. A clock that somebody set back can leave a list that
+        is still to come, so take the time of now for it.
+        """
+        now = int(self._now())
+        return replace(
+            known,
+            total=None,
+            listed=min(known.listed, now),
+            asked=min(known.asked, now - QUIET_SECONDS),
+            tried=now,
+        )
 
     def _whole(self, before: Kept | None) -> Kept:
         """Return the whole list, as the wiki gives it now.
@@ -98,6 +124,9 @@ class Lister:
         """
         pages, total = _whole_list(self._get, self._tree, self._clock)
         unfound = self._still_there(before, pages) if before else frozenset()
+        with _usable(self._tree):
+            # Make each path now, because two pages above each other have none.
+            pages.listing()
         now = self._now()
         return Kept(pages, total, int(now), now, unfound=unfound)
 
@@ -146,24 +175,27 @@ class Lister:
         with _usable(self._tree):
             return page if is_in(self._tree, page) else None
 
-    def _with_one_question(self, kept: Kept) -> Kept | None:
-        """Return *kept* as it is now, or None when it takes a whole list.
+    def _known(self, kept: Kept) -> tuple[Kept, bool]:
+        """Return what ish knows of the tree, and True when it takes a whole list.
 
-        Send no request after a question of a moment ago, and else one.
+        That is *kept* with no request after a question of a moment ago, and
+        with the answer to one question after that.
         """
         now = self._now()
-        age = now - kept.listed
-        ahead = max(kept.asked, kept.listed) - now
-        if age >= WHOLE_SECONDS or ahead > QUIET_SECONDS:
-            return None
+        if max(kept.asked, kept.listed, kept.tried) - now > QUIET_SECONDS:
+            return kept, True
+        waits = now - max(kept.listed, kept.tried) < AGAIN_SECONDS
+        # The call that failed gave no list. So this one gives what ish knows,
+        # however long after that it comes.
+        waits = waits or kept.asked < kept.tried
+        if not waits and now - kept.listed >= WHOLE_SECONDS:
+            return kept, True
         if now - kept.asked < QUIET_SECONDS:
-            return kept
-        if age < AGAIN_SECONDS:
-            return self._changed(kept)
-        if kept.total is None:
-            return None
+            return kept, False
+        if not waits and kept.total is None:
+            return kept, True
         newer = self._changed(kept)
-        return None if newer.total is None else newer
+        return newer, not waits and newer.total is None
 
     def _changed(self, kept: Kept) -> Kept:
         """Ask for the pages that somebody saved last, and add them to *kept*.

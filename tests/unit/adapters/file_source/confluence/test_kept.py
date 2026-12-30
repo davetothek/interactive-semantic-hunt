@@ -44,6 +44,9 @@ FLASH = "Install guide/Flash the board (12347).md"
 WATCHDOG = "Watchdog (12348).md"
 START = 1_767_000_000.25
 
+# What a wiki sends that is no list.
+ANSWERS = [TimeoutError("late"), refusal(500), b"{"]
+
 
 @dataclass
 class World:
@@ -297,16 +300,15 @@ class TestAPageThatIsNotBelowTheRoot:
 class TestAFailedQuestion:
     """Verify a wiki that gives no answer leaves the kept list as it is."""
 
-    @pytest.mark.parametrize("words", ["newest", "search 0"])
-    @pytest.mark.parametrize("answer", [TimeoutError("late"), refusal(500), b"{"])
-    def test_the_next_refresh_asks_again(self, world: World, words, answer) -> None:
+    @pytest.mark.parametrize("answer", ANSWERS)
+    def test_the_next_refresh_asks_again(self, world: World, answer) -> None:
         world.wiki.remove(12348)
-        world.wiki.instead = lambda asked: answer if asked == words else None
+        world.wiki.instead = lambda asked: answer if asked == "newest" else None
         before = world.file.read_bytes(), world.file.stat().st_mtime
         for _ in range(2):
             with pytest.raises(FileSourceError):
                 world.after(AGAIN_SECONDS)
-            assert world.wiki.asked[-1] == words
+            assert world.wiki.asked == ["newest"]
             assert (world.file.read_bytes(), world.file.stat().st_mtime) == before
         world.wiki.instead = lambda asked: None
         assert set(world.after(1)) == HANDBOOK - {WATCHDOG}
@@ -350,6 +352,94 @@ class TestAFailedQuestion:
         world.wiki.change = change
         world.after(AGAIN_SECONDS)
         assert world.wiki.asked == ["newest", "search 0"]
+
+
+class TestAFailedWholeList:
+    """Verify it costs one list in 15 minutes, and holds no edit back."""
+
+    @pytest.mark.parametrize("answer", ANSWERS)
+    def test_the_edits_come_and_the_next_list_waits(self, world: World, answer) -> None:
+        world.wiki.remove(12348)
+        world.wiki.edit(12347)
+        world.wiki.instead = lambda asked: answer if asked == "search 0" else None
+        with pytest.raises(FileSourceError):
+            world.after(AGAIN_SECONDS)
+        assert world.wiki.asked == ["newest", "search 0"]
+        assert world.after(1)[FLASH] == 2
+        assert world.wiki.asked == ["newest"]
+        world.wiki.edit(12346)
+        for _ in range(6):
+            listed = world.after(QUIET_SECONDS)
+            assert world.wiki.asked == ["newest"]
+            assert set(listed) == HANDBOOK
+            assert listed["Install guide (12346).md"] == 2
+        with pytest.raises(FileSourceError):
+            world.after(AGAIN_SECONDS - 6 * QUIET_SECONDS)
+        assert world.wiki.asked == ["search 0"]
+        world.wiki.instead = lambda asked: None
+        assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["newest"]
+        assert set(world.after(1)) == HANDBOOK
+        assert world.wiki.asked == []
+        assert set(world.after(QUIET_SECONDS)) == HANDBOOK - {WATCHDOG}
+        assert world.wiki.asked[0] == "search 0"
+        world.after(AGAIN_SECONDS)
+        assert world.wiki.asked == ["newest"]
+
+    def test_a_list_of_six_hours_ago_is_no_reason_to_hurry(self, world: World) -> None:
+        world.wiki.edit(12347)
+        world.wiki.instead = lambda asked: refusal(500) if "search" in asked else None
+        with pytest.raises(FileSourceError):
+            world.after(WHOLE_SECONDS)
+        assert world.wiki.asked == ["search 0"]
+        assert world.after(1)[FLASH] == 2
+        assert world.wiki.asked == ["newest"]
+
+    def test_a_refresh_each_hour_brings_the_edits_too(self, world: World) -> None:
+        """Each one is late enough for a whole list, which fails."""
+        world.wiki.instead = lambda asked: refusal(500) if "search" in asked else None
+        world.wiki.remove(12348)
+        for number in (12346, 12347):
+            world.wiki.edit(number)
+            with pytest.raises(FileSourceError):
+                world.after(3600)
+            listed = world.after(3600)
+            assert world.wiki.asked == ["newest"]
+        assert listed["Install guide (12346).md"] == listed[FLASH] == 2
+
+    def test_a_clock_that_somebody_set_back_is_no_reason_either(
+        self, world: World
+    ) -> None:
+        world.wiki.instead = lambda asked: refusal(500) if "search" in asked else None
+        with pytest.raises(FileSourceError):
+            world.after(-WHOLE_SECONDS)
+        assert set(world.after(QUIET_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["newest"]
+
+    def test_a_list_with_no_paths_counts_as_a_failed_one(self, world: World) -> None:
+        """Two pages above each other have a number, and no path."""
+
+        def change(words: str, answer: dict[str, Any]) -> None:
+            if words == "search 0":
+                root = {"id": "12345", "title": "Handbook"}
+                for page, above in ((1, "12348"), (3, "12346")):
+                    given = answer["results"][page]
+                    given["ancestors"] = [root, {"id": above, "title": ""}]
+
+        world.wiki.change = change
+        with pytest.raises(FileSourceError, match="more than 100 pages above it"):
+            world.after(WHOLE_SECONDS)
+        assert set(world.after(QUIET_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["newest"]
+
+    def test_with_no_kept_list_each_refresh_tries(self, tmp_path: Path) -> None:
+        world = World(tmp_path / "listings")
+        world.wiki.instead = lambda asked: refusal(500)
+        for _ in range(2):
+            with pytest.raises(FileSourceError):
+                world.after(1)
+            assert world.wiki.asked == ["search 0"]
+        assert not world.folder.exists()
 
 
 class TestTheFile:
@@ -481,6 +571,7 @@ class TestADamagedFile:
             damage(lambda held: held.update(tree=f"{SPACE}/pages/1")),
             damage(lambda held: held.update(total="4")),
             damage(lambda held: held.pop("listed")),
+            damage(lambda held: held.update(tried="4")),
             damage(lambda held: held["pages"][0].update(id="../..")),
             damage(lambda held: held["pages"][0].update(version=-1)),
             damage(lambda held: held["pages"][0].update(title="../../etc")),
@@ -525,8 +616,10 @@ class TestADamagedFile:
         pages.put("12347", Page(2, "", "12346"))
         file = KeptFile(tmp_path, tree)
         assert file.load() is None
-        for total, unfound in ((1, frozenset({"12347"})), (None, frozenset())):
-            saved = Kept(pages, total, listed=1000, asked=2000.5, unfound=unfound)
+        for saved in (
+            Kept(pages, 1, listed=1000, asked=2000.5, unfound=frozenset({"12347"})),
+            Kept(pages, None, listed=1000, asked=2000.5, tried=1500),
+        ):
             file.save(saved)
             kept = file.load()
             assert kept is not None

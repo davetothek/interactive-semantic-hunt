@@ -5,6 +5,7 @@ index again, the search finds few pages, and its count agrees with them. The
 index of ish would then drop the others.
 """
 
+import json
 from itertools import pairwise
 from pathlib import Path
 
@@ -42,6 +43,11 @@ def large(tmp_path: Path) -> World:
         made.wiki.add(number, f"Page {number}", parent=12345)
     assert len(made.after(0)) == 104
     return made
+
+
+def rows(world: World) -> list[dict]:
+    """Return each page of the kept file."""
+    return json.loads(world.file.read_bytes())["pages"]
 
 
 class TestAFewLostPages:
@@ -106,15 +112,17 @@ class TestAFewLostPages:
     def test_any_other_answer_fails_the_list(self, world: World, answer) -> None:
         world.wiki.lost.add(12348)
         world.wiki.instead = lambda words: answer if "page" in words else None
-        before = world.file.read_bytes()
+        before = rows(world)
         with pytest.raises(FileSourceError) as caught:
             world.after(AGAIN_SECONDS)
         assert isinstance(caught.value, SourceTimeout) == isinstance(
             answer, TimeoutError
         )
-        assert world.file.read_bytes() == before
+        assert rows(world) == before
+        assert set(world.after(QUIET_SECONDS)) == HANDBOOK
         world.wiki.instead = lambda words: None
-        assert set(world.after(1)) == HANDBOOK
+        assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["search 0", "page 12348 bare"]
 
     def test_a_page_above_itself_fails_the_list(self, world: World) -> None:
         def change(words: str, answer: dict) -> None:
@@ -150,7 +158,7 @@ class TestManyLostPages:
     def test_one_that_is_still_there_fails_the_list(self, large: World) -> None:
         """The wiki builds its search index again."""
         large.wiki.lost.update(range(20003, 20100))
-        before = large.file.read_bytes()
+        before = rows(large)
         with pytest.raises(FileSourceError) as caught:
             large.after(AGAIN_SECONDS)
         assert str(caught.value) == (
@@ -159,7 +167,7 @@ class TestManyLostPages:
             f"that its own index has."
         )
         assert large.wiki.asked == ["newest", "search 0", "page 20003 bare"]
-        assert large.file.read_bytes() == before
+        assert rows(large) == before
 
     @pytest.mark.parametrize("count", [20, 21])
     def test_the_bound(self, large: World, count: int) -> None:
@@ -227,7 +235,9 @@ class TestAPageThatTheSearchNeverGives:
         with pytest.raises(FileSourceError, match="lacks 49 pages"):
             large.after(WHOLE_SECONDS)
         large.wiki.lost.clear()
-        large.after(WHOLE_SECONDS)
+        for _ in range(2):
+            large.after(WHOLE_SECONDS)
+        assert large.wiki.asked == ["search 0"]
         large.wiki.lost = set(range(20050, 20100))
         with pytest.raises(FileSourceError, match="lacks 50 pages"):
             large.after(WHOLE_SECONDS)

@@ -49,6 +49,7 @@ class Kept:
         asked: When ish last asked the wiki, in seconds.
         unfound: The number of each page that the wiki has and that its
             search did not give to the last whole list.
+        tried: When a whole list after that one failed, in seconds, or 0.
     """
 
     pages: Pages
@@ -56,6 +57,7 @@ class Kept:
     listed: int
     asked: float
     unfound: frozenset[str] = frozenset()
+    tried: int = 0
 
 
 class KeptFile:
@@ -107,8 +109,14 @@ class KeptFile:
         # Make each path now, because a page above itself has none.
         pages.listing()
         total = held.count("total") if "total" in held else None
-        listed = held.count("listed")
-        return Kept(pages, total, listed, asked, unfound=frozenset(unfound))
+        return Kept(
+            pages,
+            total,
+            held.count("listed"),
+            asked,
+            unfound=frozenset(unfound),
+            tried=held.count("tried") if "tried" in held else 0,
+        )
 
     def save(self, kept: Kept, before: Kept | None = None) -> None:
         """Keep *kept* for the next source.
@@ -146,6 +154,8 @@ class KeptFile:
         }
         if kept.total is not None:
             held["total"] = kept.total
+        if kept.tried:
+            held["tried"] = kept.tried
         folder = self._path.parent
         folder.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
         # Only its owner can change the mode, so this fails for the directory of
