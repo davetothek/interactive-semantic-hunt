@@ -10,10 +10,15 @@ private copy of the file of one result, which an editor opens. An agent
 or an editor gets the tools of a server with the model login of the user.
 A server on stdio with ``remote`` set imports this module on the first
 call that reads the server.
+
+A path of this machine names nothing on the server. A tool that answers from
+the tree of the server ignores it, and its reply says so. A tool that names one
+file or changes a kept chat refuses it.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +52,41 @@ from ish.interfaces.mcp.server import (
 from ish.interfaces.protocol import Reply, Tool
 from ish.interfaces.python.api import LISTINGS
 from ish.interfaces.python.remote import RemoteIsh
+from ish.interfaces.python.session import joined
 from ish.interfaces.results import query_words
 from ish.settings import Settings
+
+# What a reply says of a path that the call gave. The text names no path and says
+# nothing of whether it exists, because nothing looks it up. No part of it has the
+# form of a result or of a field of ``index_status``, which a client reads by line.
+PATH_IGNORED = "ish ignored the path. This reply covers the whole tree of the server."
+UNDER_NARROWS = (
+    "ish ignored the path. This reply covers the whole tree of the server, or the "
+    "part that 'under' names."
+)
+
+
+type _Answer[T] = Callable[[T, Mapping[str, Any]], str]
+
+
+def _ignoring_path[T](note: str) -> Callable[[_Answer[T]], _Answer[T]]:
+    """Return a decorator for a tool that answers a call as if it had no path.
+
+    The tool gets no path, so none reaches the server. The reply to a call that
+    gave one carries *note*.
+    """
+
+    def ignoring(tool: _Answer[T]) -> _Answer[T]:
+        @wraps(tool)
+        def answer(self: T, arguments: Mapping[str, Any]) -> str:
+            if not arguments.get("path"):
+                return tool(self, arguments)
+            given = {name: arguments[name] for name in arguments if name != "path"}
+            return _with_note(tool(self, given), note)
+
+        return answer
+
+    return ignoring
 
 
 class RemoteTools:
@@ -70,6 +108,7 @@ class RemoteTools:
         """Return the name of the server."""
         return self._remote.host
 
+    @_ignoring_path(UNDER_NARROWS)
     def search(self, arguments: Mapping[str, Any]) -> str:
         """Return the results of the server for a query, as lines.
 
@@ -82,7 +121,7 @@ class RemoteTools:
         result, and the ``nothing`` of the server. ``typing`` travels too, so
         the server gets the query with the space that ends its last word.
         """
-        query = _text(arguments, "query")
+        query = required(arguments, "query")
         found = self._remote.results(
             str(arguments["query"]),
             int(arguments.get("limit") or self._settings.limit),
@@ -108,13 +147,14 @@ class RemoteTools:
             return found.text
         return Reply(found.text, {**sent, "words": query_words(query)})
 
+    @_ignoring_path(UNDER_NARROWS)
     def ask(self, arguments: Mapping[str, Any]) -> str:
         """Answer a question from the chunks of the server, as JSON.
 
         The reply is the one a local ``ask`` gives, with ``server`` added:
         the host and the version of the server that searched.
         """
-        question = _text(arguments, "question")
+        question = required(arguments, "question")
         brief = bool(arguments.get("brief"))
         answer = self._remote.ask(
             question,
@@ -136,16 +176,26 @@ class RemoteTools:
         return json.dumps(noted(reply, answer.note), ensure_ascii=False)
 
     def chats(self, arguments: Mapping[str, Any]) -> str:
-        """List the chats kept of the server, give one in full, or change one."""
-        _no_path(arguments)
+        """List the chats kept of the server, give one in full, or change one.
+
+        Refuse a path in a call that changes a chat. The path names another place
+        than the chat, and nothing brings back a chat that a call deleted.
+        """
+        if arguments.get("action"):
+            _no_path(arguments)
+        return self._kept_chats(arguments)
+
+    @_ignoring_path(PATH_IGNORED)
+    def _kept_chats(self, arguments: Mapping[str, Any]) -> str:
+        """Answer ``chats`` from the chats that this machine kept of the server."""
         return self._chats.kept(self._remote, arguments)
 
+    @_ignoring_path(UNDER_NARROWS)
     def chat(self, arguments: Mapping[str, Any]) -> str:
         """Answer one turn of a chat about the tree of the server, as JSON.
 
         The reply is the one a local ``chat`` gives, with ``server`` added.
         """
-        _no_path(arguments)
         outcome = self._chats.turn(self._remote, arguments, chat_narrowing(arguments))
         return chat_result(
             outcome,
@@ -175,9 +225,9 @@ class RemoteTools:
             told = {"about": "", **self._remote.listed(LISTINGS, **narrowing)}
         return {"host": self.host, "version": self._remote.version, **told}
 
+    @_ignoring_path(UNDER_NARROWS)
     def about_tool(self, arguments: Mapping[str, Any]) -> str:
         """Say what the server holds, as JSON."""
-        _no_path(arguments)
         return json.dumps(self.about(**about_of(arguments)), ensure_ascii=False)
 
     def _copy(self, chunk: Chunk) -> str:
@@ -201,9 +251,12 @@ class RemoteTools:
         is the credit that the text asks for, when it asks for one. ``page`` is
         the address of the web page that is the original, when it is one. A
         client opens that page, and still previews the copy, so the reply holds
-        both. Raise ``ValueError`` with the reason when nothing opens.
+        both. Raise ``ValueError`` with the reason when nothing opens, and for a
+        path: ``file`` starts at the top of the tree of the server, so a file
+        below another path would open as the wrong one.
         """
-        _text(arguments, "file")
+        _no_path(arguments)
+        required(arguments, "file")
         # A file name can start or end with a space, so keep each one.
         path = str(arguments["file"])
         line = arguments.get("line")
@@ -238,30 +291,30 @@ class RemoteTools:
         credit = self._remote.credit_of(Path(path))
         return json.dumps(credited(opened, credit), ensure_ascii=False)
 
+    @_ignoring_path(UNDER_NARROWS)
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """Return the definitions the server lists, as lines."""
-        _no_path(arguments)
         names = ("lang", "under", "type", "label", "format")
         return self._remote.read(
             "list_chunks",
             {name: arguments[name] for name in names if arguments.get(name)},
         )
 
+    @_ignoring_path(UNDER_NARROWS)
     def listing(self, arguments: Mapping[str, Any]) -> str:
         """Return the sources, labels, or types the server lists, as JSON."""
-        _no_path(arguments)
         return self._remote.listing(
             str(arguments.get("kind") or ""), **narrowing_of(arguments)
         )
 
+    @_ignoring_path(PATH_IGNORED)
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Return what the index of the server holds, as JSON."""
-        _no_path(arguments)
         return self._remote.read("index_status", {})
 
+    @_ignoring_path(PATH_IGNORED)
     def complete_filter(self, arguments: Mapping[str, Any]) -> str:
         """Return the filter word the server finishes, as JSON."""
-        _no_path(arguments)
         return self._remote.read(
             "complete_filter", {"query": str(arguments.get("query") or "")}
         )
@@ -292,10 +345,30 @@ def _no_path(arguments: Mapping[str, Any]) -> None:
         raise ValueError(NO_PATH)
 
 
-def _text(arguments: Mapping[str, Any], name: str) -> str:
-    """Return the text argument *name* of a call, and refuse a path.
+def _with_note(reply: str, note: str) -> Reply:
+    """Return *reply* with *note* after the note that it already has.
 
-    Raise ``ValueError`` for an empty text and for any ``path``.
+    A JSON object holds the note as ``note``, and any other text on its last
+    line. ``_meta`` holds it as ``note`` too, where an editor client reads it.
     """
-    _no_path(arguments)
-    return required(arguments, name)
+    meta = getattr(reply, "meta", {})
+    try:
+        told = json.loads(reply)
+    except (ValueError, RecursionError):
+        told = None
+    if isinstance(told, dict):
+        both = joined(_note_of(told), note)
+        text = json.dumps(noted(told, both), ensure_ascii=False)
+    else:
+        old = _note_of(meta)
+        both = joined(old, note)
+        above = reply.removesuffix("\n")
+        # The text of a search ends with its note, and both stay on that line.
+        text = above + (" " if old and above.endswith(old) else "\n") + note
+    return Reply(text, noted(meta, both))
+
+
+def _note_of(told: Mapping[str, Any]) -> str | None:
+    """Return the ``note`` of *told*, or None for an empty one and another shape."""
+    note = told.get("note")
+    return note if isinstance(note, str) and note else None

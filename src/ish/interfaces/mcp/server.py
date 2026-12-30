@@ -238,6 +238,17 @@ _PATH_PROPERTY = {
     ),
 }
 
+# The path of a tool on stdio that can also read the tree of another server.
+# ``ish remote mcp`` offers the same tools, and each of its calls reads one.
+_ROUTED_PATH_PROPERTY = {
+    **_PATH_PROPERTY,
+    "description": (
+        f"{_PATH_PROPERTY['description']} A call that reads the tree of another server "
+        "ignores the path. The reply says so, unless 'auto' or 'mcp_source' chose the "
+        "server."
+    ),
+}
+
 # A tool may accept only the options that narrow what a search returns.
 # An option that decides what enters the index must stay out, because
 # the next refresh would prune whatever a single call excluded.
@@ -990,17 +1001,21 @@ class IshTools:
     def _routed(
         self, name: str, here: Callable[[Mapping[str, Any]], str]
     ) -> Callable[[Mapping[str, Any]], str]:
-        """Return the handler of tool *name* that reads the place a call names."""
+        """Return the handler of tool *name* that reads the place a call names.
+
+        A call that names a server and gives a path contradicts itself, so the
+        tool of the server gets the path, and says what it does with it. In any
+        other call, ``auto`` or the setting ``mcp_source`` chose the server. An
+        editor gives the path of its tree with each call, so drop the path here.
+        """
 
         def route(arguments: Mapping[str, Any]) -> str:
             given = {key: value for key, value in arguments.items() if key != "source"}
             side = self.side(arguments)
             if side == "here":
                 return here(given)
-            if arguments.get("source") == side and given.get("path"):
-                raise ValueError(NO_PATH)
-            # With auto, the path chose the side, and the server takes none.
-            given.pop("path", None)
+            if arguments.get("source") != side:
+                given.pop("path", None)
             server = self._server(self._url_of(side))
             return getattr(server, _REMOTE_HANDLERS[name])(given)
 
@@ -1101,7 +1116,8 @@ class IshTools:
         A client opens a source of this tree as its whole file, from a
         copy on its own machine. ``file`` names the file as ``sources``
         writes its path. Read the tree this server serves alone, and
-        refuse a ``path``, as ``ish remote mcp`` does. Give only a file
+        refuse a ``path``: ``file`` starts at the top of that tree, so a file
+        below another path would come back as the wrong one. Give only a file
         that holds a chunk of the index, as ``Ish.whole_file()`` decides,
         and refuse a file of more than ``MAX_WHOLE_BYTES``. A refusal
         fails the call with the reason. Over HTTP the file must also pass
@@ -1437,6 +1453,7 @@ class IshTools:
                 )
             )
             offered.append(file_tool(self.read_file))
+            offered = [_with_plain_path(tool) for tool in offered]
         return [self._counted(tool) for tool in offered]
 
     def _counted(self, tool: Tool) -> Tool:
@@ -1476,6 +1493,19 @@ class IshTools:
                     raise ValueError(NOT_ANSWERED) from None
 
         return Tool(tool.name, tool.description, tool.schema, counted)
+
+
+def _with_plain_path(tool: Tool) -> Tool:
+    """Return *tool* with a ``path`` that names a part of the tree it reads.
+
+    A server over HTTP reads its own tree and no other server, so each call uses
+    its path. A path outside that tree fails the call.
+    """
+    if "path" not in tool.schema["properties"]:
+        return tool
+    named = {**tool.schema["properties"], "path": _PATH_PROPERTY}
+    schema = {**tool.schema, "properties": named}
+    return Tool(tool.name, tool.description, schema, tool.handler)
 
 
 # What a reply says about a tree with no index, in the description of
@@ -1526,7 +1556,7 @@ def search_tool(
         ),
         schema={
             "type": "object",
-            "properties": {"query": query, "path": _PATH_PROPERTY, **narrowing},
+            "properties": {"query": query, "path": _ROUTED_PATH_PROPERTY, **narrowing},
             "required": ["query"],
         },
         handler=handler,
@@ -1563,7 +1593,7 @@ def ask_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                     "type": "string",
                     "description": "The question, in plain language.",
                 },
-                "path": _PATH_PROPERTY,
+                "path": _ROUTED_PATH_PROPERTY,
                 "brief": {
                     "type": "boolean",
                     "description": (
@@ -1604,7 +1634,7 @@ def list_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         schema={
             "type": "object",
             "properties": {
-                "path": _PATH_PROPERTY,
+                "path": _ROUTED_PATH_PROPERTY,
                 "lang": _QUERY_PROPERTIES["lang"],
                 "under": _QUERY_PROPERTIES["under"],
                 "type": _QUERY_PROPERTIES["type"],
@@ -1635,7 +1665,7 @@ def listing_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                     "enum": list(LISTINGS),
                     "description": "What to list.",
                 },
-                "path": _PATH_PROPERTY,
+                "path": _ROUTED_PATH_PROPERTY,
                 "lang": _QUERY_PROPERTIES["lang"],
                 "under": _QUERY_PROPERTIES["under"],
                 "type": _QUERY_PROPERTIES["type"],
@@ -1659,7 +1689,7 @@ def status_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         ),
         schema={
             "type": "object",
-            "properties": {"path": _PATH_PROPERTY},
+            "properties": {"path": _ROUTED_PATH_PROPERTY},
         },
         handler=handler,
     )
@@ -1684,7 +1714,7 @@ def complete_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                     "type": "string",
                     "description": "The query as typed so far.",
                 },
-                "path": _PATH_PROPERTY,
+                "path": _ROUTED_PATH_PROPERTY,
             },
             "required": ["query"],
         },
@@ -1824,7 +1854,8 @@ def answers_here(settings: Settings) -> bool:
 def about_tool(handler: Callable[[Mapping[str, Any]], str], *, both: bool) -> Tool:
     """Describe ``about``, which *handler* answers.
 
-    With *both*, the reply names the tree on this machine and the server.
+    With *both*, the reply names the tree on this machine and the server, and
+    the path names a part of the tree on this machine.
     """
     where = (
         "the tree on this machine, as 'here', and the server, as 'server', or "
@@ -1854,7 +1885,7 @@ def about_tool(handler: Callable[[Mapping[str, Any]], str], *, both: bool) -> To
         schema={
             "type": "object",
             "properties": {
-                "path": _PATH_PROPERTY,
+                "path": _PATH_PROPERTY if both else _ROUTED_PATH_PROPERTY,
                 "query": {
                     "type": "string",
                     "description": (
@@ -1899,7 +1930,7 @@ def chats_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         schema={
             "type": "object",
             "properties": {
-                "path": _PATH_PROPERTY,
+                "path": _ROUTED_PATH_PROPERTY,
                 "chat": {
                     "type": "string",
                     "description": (
@@ -1910,7 +1941,8 @@ def chats_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                     "type": "string",
                     "enum": list(ACTIONS),
                     "description": (
-                        "Pin a chat, unpin it, or delete it. Needs 'chat'."
+                        "Pin a chat, unpin it, or delete it. Needs 'chat'. "
+                        "Give no 'path' for a chat about a server."
                     ),
                 },
             },
@@ -1963,7 +1995,7 @@ def chat_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                     "type": "string",
                     "description": COMMAND_DESCRIPTION,
                 },
-                "path": _PATH_PROPERTY,
+                "path": _ROUTED_PATH_PROPERTY,
                 "brief": {
                     "type": "boolean",
                     "description": (
@@ -2325,10 +2357,11 @@ def noted(reply: dict[str, Any], note: str | None) -> dict[str, Any]:
     return reply if note is None else {**reply, "note": note}
 
 
-# A server searches its own tree, so a path of this machine means nothing there.
+# What a call with a path gets when it names one file of a server, or changes a
+# kept chat about one. The path contradicts that name, so the call does not say
+# for certain which file or chat it means.
 NO_PATH = (
-    "The server searches its own tree, so a call takes no path. "
-    "Use under to narrow a search."
+    "The server reads its own tree, so this call takes no path. Leave the path out."
 )
 
 
