@@ -28,6 +28,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A search beside a source of another model is faster. ish looked for a vector of each
+  passage of that source, though it has none for the model of the search. For a source
+  of 30,812 passages, that took 22 ms of each search, and takes 3 ms now.
 - A search is fast again after a return to a model that you used before. ish keeps the
   vectors of both models, so nothing in the index changed, and the file that makes a
   search fast stayed the one of the other model. Each search of a large tree then took
