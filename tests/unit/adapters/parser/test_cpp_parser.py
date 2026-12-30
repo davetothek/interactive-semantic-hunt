@@ -503,3 +503,266 @@ class TestALongRunOfComments:
         source = "int a;\n// one\n// two\nint f() {}\n"
         (chunk,) = parser.parse(SRC, source)
         assert (chunk.start_line, chunk.end_line) == (2, 4)
+
+
+class TestFilesThatOnlyDefineValues:
+    """A header of macros names no function, and a search must find its values.
+
+    A file with a value and no other definition is one ``file`` chunk, named
+    after the file.
+    """
+
+    HEADER = (
+        "#ifndef PUMP_CONFIG_H\n"
+        "#define PUMP_CONFIG_H\n"
+        "\n"
+        "/* The stack of the pump task, in bytes. */\n"
+        "#define PUMP_STACK_SIZE (0x800U)\n"
+        "extern int pump_count;\n"
+        "\n"
+        "#endif /* PUMP_CONFIG_H */\n"
+    )
+
+    def test_a_header_of_macros_is_one_chunk(self, parser) -> None:
+        (chunk,) = parser.parse(Path("include/pump_config.h"), self.HEADER)
+        assert (chunk.kind, chunk.symbol) == ("file", "pump_config")
+        assert (chunk.start_line, chunk.end_line) == (1, 8)
+        assert chunk.text == self.HEADER
+        assert chunk.language == "cpp"
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("#define PUMP_COUNT 4\n", id="macro"),
+            pytest.param("#define PUMP_LIST \\\n  1, 2\n", id="macro on two lines"),
+            pytest.param("#define PUMP_LIST \\\r\n  1, 2\r\n", id="two lines of CRLF"),
+            pytest.param(
+                "#define PUMP_COUNT /* a\nb */ 4\n", id="comment on two lines"
+            ),
+            pytest.param("#define PUMP_REG(n) (0x40 + 4 * (n))\n", id="macro function"),
+            pytest.param("const int pump_count = 4;\n", id="constant"),
+            pytest.param("constexpr int pump_count = 4;\n", id="constexpr"),
+            pytest.param("int const pump_count{4};\n", id="constant in braces"),
+            pytest.param("static const int curve[] = {1, 2, 3};\n", id="table"),
+            pytest.param("template <class T> constexpr T pi = T(3);\n", id="template"),
+            pytest.param('extern "C" const int pump_count = 4;\n', id="extern C"),
+            pytest.param('const char *name = "pump";\n', id="pointer to a constant"),
+            pytest.param('char *const name = "pump";\n', id="constant pointer"),
+            pytest.param("const int low, high = 4;\n", id="second name"),
+        ],
+    )
+    def test_each_kind_of_value(self, parser, source: str) -> None:
+        assert [c.kind for c in parser.parse(SRC, source)] == ["file"]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("pump_config_t config;\n", id="variable"),
+            pytest.param("int pump_count = 4;\n", id="first value"),
+            pytest.param("static pump_t pump = PUMP_INIT;\n", id="static"),
+            pytest.param("static volatile int pump_ready = 0;\n", id="volatile"),
+            pytest.param("static char *name = (const char *)0;\n", id="cast"),
+            pytest.param("extern int pump_count;\n", id="extern"),
+            pytest.param("extern const int curve[4];\n", id="extern constant"),
+            pytest.param('extern "C" int pump_count;\n', id="extern C"),
+            pytest.param("const int pump_count;\n", id="constant with no value"),
+        ],
+    )
+    def test_a_variable_is_state_and_no_value(self, parser, source: str) -> None:
+        """A variable that can change says nothing that a search asks for."""
+        assert parser.parse(SRC, source) == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("#if BIG\n{}#endif\n", id="if"),
+            pytest.param("#if BIG\n#else\n{}#endif\n", id="else"),
+            pytest.param("#if BIG\n#elif SMALL\n{}#endif\n", id="elif"),
+            pytest.param("#if BIG\n#elifdef SMALL\n{}#endif\n", id="elifdef"),
+            pytest.param("#ifdef BIG\n#ifndef SMALL\n{}#endif\n#endif\n", id="ifdef"),
+            pytest.param('extern "C" {{\n{}}}\n', id="extern C"),
+            pytest.param(
+                '#ifdef __cplusplus\nextern "C" {{\n#endif\n{}'
+                "#ifdef __cplusplus\n}}\n#endif\n",
+                id="extern C for C++ alone",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "value", ["#define PUMP_COUNT 4\n", "const int count = 4;\n"]
+    )
+    def test_a_value_inside_a_block_of_the_file(
+        self, parser, source: str, value: str
+    ) -> None:
+        assert [c.kind for c in parser.parse(SRC, source.format(value))] == ["file"]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("#ifndef PUMP_H\n#define PUMP_H\n#endif\n", id="guard"),
+            pytest.param(
+                "// The pump.\n#ifndef PUMP_H\n#define PUMP_H 1\n"
+                '#include "valve.h"\n#endif  // PUMP_H\n',
+                id="guard with a body",
+            ),
+            pytest.param(
+                "#if !defined(PUMP_H)\n#define PUMP_H 1\n#endif\n",
+                id="guard with defined",
+            ),
+            pytest.param(
+                "#ifndef PUMP_H\n#define PUMP_H 1 // guard\n#endif\n",
+                id="guard with a comment",
+            ),
+            pytest.param(
+                "#pragma once\n#include <stdint.h>\n"
+                "#ifndef PUMP_H\n#define PUMP_H 1\n#endif\n",
+                id="guard below an include",
+            ),
+            pytest.param(
+                "#ifndef PUMP_H\n#define PUMP_H 1\n#endif\nstruct pump;\n",
+                id="guard above the name of a type",
+            ),
+            pytest.param('#pragma once\n#include "valve.h"\n', id="includes"),
+            pytest.param("#define PUMP_API\n", id="macro with no body"),
+            pytest.param("#define PUMP_API // Nothing.\n", id="macro with a comment"),
+            pytest.param("#define PUMP_LOG(x)\n", id="macro function with no body"),
+            pytest.param("#define PUMP_API \\\n\n", id="macro with an empty line"),
+            pytest.param("struct pump;\ntypedef int pump_t;\n", id="names of types"),
+        ],
+    )
+    def test_a_file_with_no_value_is_empty(self, parser, source: str) -> None:
+        assert parser.parse(Path("pump.h"), source) == []
+
+    @pytest.mark.parametrize("end", ["\n", "\r\n"])
+    @pytest.mark.parametrize(
+        "source",
+        [
+            '#ifndef PUMP_H\n#define PUMP_H \n#include "valve.h"\n#endif\n',
+            '#define PUMP_API \n\n#include "valve.h"\n',
+            '#define PUMP_LOG(x) \n#include "valve.h"\n',
+        ],
+    )
+    def test_the_line_after_a_name_and_a_blank_is_no_body(
+        self, parser, source: str, end: str
+    ) -> None:
+        """The grammar takes the next line as the body of such a macro."""
+        assert parser.parse(Path("pump.h"), source.replace("\n", end)) == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                "#ifndef PUMP_COUNT\n#define PUMP_COUNT 4\n#endif\n", id="number"
+            ),
+            pytest.param(
+                "#ifndef USE_PUMP\n#define USE_PUMP 1\n#endif\n"
+                "#ifndef USE_VALVE\n#define USE_VALVE 1\n#endif\n",
+                id="flags",
+            ),
+            pytest.param(
+                "#if !(PUMP_COUNT > 1)\n#define PUMP_COUNT 1\n#endif\n", id="condition"
+            ),
+            pytest.param("#ifdef PUMP\n#define PUMP 1\n#endif\n", id="ifdef"),
+            pytest.param("#ifndef PUMP\n#define VALVE 1\n#endif\n", id="other name"),
+            pytest.param(
+                "#ifndef PUMP_OPEN\n#define PUMP_OPEN(x) 1\n#endif\n", id="parameters"
+            ),
+        ],
+    )
+    def test_the_default_of_a_macro_is_no_guard(self, parser, source: str) -> None:
+        assert [c.kind for c in parser.parse(SRC, source)] == ["file"]
+
+    def test_a_file_with_a_definition_keeps_its_chunks_alone(self, parser) -> None:
+        source = self.HEADER + "void pump_start(void);\n"
+        (chunk,) = parser.parse(Path("pump.h"), source)
+        assert (chunk.kind, chunk.symbol) == ("declaration", "pump_start")
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "#define PUMP_COUNT 4\n",
+            "const int pump_count = 4;\n",
+            "static const int curve[] = {1, 2, 3};\n",
+            "static const valve_t valves[] = {VALVE(a b), 2};\n",
+        ],
+    )
+    def test_a_value_beside_an_error(self, parser, value: str) -> None:
+        source = value + ")))) ;;;; ((((\n"
+        assert [c.kind for c in parser.parse(SRC, source)] == ["file"]
+
+    def test_a_value_inside_an_error(self, parser) -> None:
+        """A type that never closes is an error with the lines below it."""
+        source = "struct pump {\n#define PUMP_COUNT 4\n"
+        assert [c.kind for c in parser.parse(SRC, source)] == ["file"]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "{guard}PUMP_API(int) pump_open(void);\n",
+            "PUMP_API(int) pump_open(void);\n{guard}",
+        ],
+    )
+    def test_a_guard_beside_an_error_still_raises(self, parser, source: str) -> None:
+        guard = "#ifndef PUMP_H\n#define PUMP_H 1\n#endif\n"
+        with pytest.raises(ParseError):
+            parser.parse(Path("pump.h"), source.format(guard=guard))
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                "This text is about pumps. The pump has a valve; the valve\n"
+                "opens slowly.\nOpen valve;\nClose valve;\n",
+                id="plain words",
+            ),
+            pytest.param("PUMP_API(int) pump_open(void);\n", id="call to a macro"),
+            pytest.param(
+                "typedef struct pump PUMP_PACKED {\n    int count;\n} pump_t;\n",
+                id="members of a type",
+            ),
+            pytest.param(
+                "int fill(pump, name)\nregister int pump;\nconst char *name;\n"
+                "{\n    return pump;\n}\n",
+                id="parameters of a K&R definition",
+            ),
+        ],
+    )
+    def test_words_that_read_as_a_variable_still_raise(
+        self, parser, source: str
+    ) -> None:
+        """Two words and a semicolon are a declaration to the grammar."""
+        with pytest.raises(ParseError):
+            parser.parse(Path("notes.h"), source)
+
+    def test_a_c_file_that_only_the_c_grammar_reads(self, parser) -> None:
+        """The reading with fewer errors says whether the file holds a value."""
+        source = "const int template = 4;\n"
+        assert symbols(parser, source, C_FILE) == ["probe"]
+        with pytest.raises(ParseError):
+            parser.parse(SRC, source)
+        assert symbols(parser, "#define PUMP_COUNT 4\n" + KNR, C_FILE) == ["add"]
+
+    def test_every_node_type_is_one_of_the_grammar(self) -> None:
+        """A misspelled node type would match nothing, with no error."""
+        import tree_sitter_cpp
+        from tree_sitter import Language
+
+        from ish.adapters.parser import cpp
+
+        grammar = Language(tree_sitter_cpp.language())
+        names = cpp._FILE_SCOPE | cpp._MACROS | {cpp._VARIABLE}
+        unknown = [name for name in names if not grammar.id_for_node_kind(name, True)]
+        assert unknown == []
+
+    def test_a_long_generated_header_is_divided(self) -> None:
+        from ish.adapters.parser._limits import CountLimited, SizeLimited
+
+        source = "".join(
+            f"#define PUMP_REG_{n:04} (0x{n * 4:08X}U)\n" for n in range(3_000)
+        )
+        limited = CountLimited(SizeLimited(cpp_parser()))
+        chunks = limited.parse(Path("pump_regs.h"), source)
+        assert "".join(c.text for c in chunks) == source
+        assert {(c.kind, c.symbol) for c in chunks} == {("file", "pump_regs")}
+        assert 1 < len(chunks) < 20
+        assert chunks[-1].end_line == 3_000

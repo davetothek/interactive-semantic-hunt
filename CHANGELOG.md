@@ -31,6 +31,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keeps the files with both labels, as `--label hwe specs` does. The last `--label`
   replaced the ones before it.
 
+### Fixed
+
+- A search finds a C or C++ file that only defines values, such as a header with the stack
+  size of each task. Such a file gave no chunk. It is now one chunk with the name of the
+  file when it holds a constant or a macro with a body. ish divides a long file. A file
+  that only declares variables still gives no chunk. A large generated header, such as a
+  register map, now gives chunks too. Leave it out with `exclude` or `grepable`. The next
+  refresh reads every file again, and embeds only the new text.
+
 ## 0.34.0 - 2026-12-30
 
 ### Added
