@@ -35,6 +35,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A source of a kept chat is read again with no list of its tree. ish listed the whole
   tree of a git or svn server first. When the server does not answer, or a file cannot
   be opened, ish now says so. It said that the file has no such lines.
+- A file of a git or svn server that moved stays in the index when the server does not
+  give its text at the new place. ish dropped the old place at once, so no search found the
+  file until a later refresh got the text. The old place now stays until then. In a svn
+  tree, this holds for the files of a folder that moved.
 - On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
   uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
 

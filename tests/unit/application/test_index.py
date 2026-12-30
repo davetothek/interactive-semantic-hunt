@@ -1821,6 +1821,58 @@ class TestAMovedFileIsFoundThroughTheRefresh:
         assert set(map(Path, store.file_stamps())) == {tmp_path / "other.py"}
 
 
+class TestAMovedFileThatItsServerDoesNotGive:
+    """Verify it keeps its old place while the server gives no text of the new one.
+
+    A new title of one page of a wiki moves each page below it. When the wiki
+    listed them and gave no text, the index held none of these pages.
+    """
+
+    @pytest.fixture()
+    def source(self) -> FakeSource:
+        """A tree with a file that moved, one that is gone, and one that stays."""
+        return FakeSource({"old/a.py": b"alpha\n", "gone.py": b"go\n", "b.py": b"b\n"})
+
+    def _move(self, embedder, source: FakeSource, **options) -> PurePythonVectorStore:
+        store = PurePythonVectorStore(ranker=rank)
+        self._refresh(embedder, store, source)
+        source.put("new/a.py", source.files.pop("old/a.py"))
+        del source.files["gone.py"]
+        source.lost.add("new/a.py")
+        self._refresh(embedder, store, source, **options)
+        return store
+
+    @staticmethod
+    def _refresh(embedder, store, source: FakeSource, **options) -> None:
+        files = Files({SOURCE_ROOT: source})
+        build(embedder, store, files=files, root=SOURCE_ROOT, **options).refresh(
+            SOURCE_ROOT
+        )
+
+    @staticmethod
+    def _held(store) -> set[str]:
+        return {
+            Path(text).relative_to(SOURCE_ROOT).as_posix()
+            for text in store.file_stamps()
+        }
+
+    def test_the_old_place_stays_and_no_other_one(self, embedder, source) -> None:
+        store = self._move(embedder, source)
+        assert self._held(store) == {"old/a.py", "b.py"}
+
+    def test_it_leaves_once_the_new_place_is_ready(self, embedder, source) -> None:
+        store = self._move(embedder, source)
+        source.lost.clear()
+        self._refresh(embedder, store, source)
+        assert self._held(store) == {"new/a.py", "b.py"}
+
+    def test_an_old_place_that_the_user_leaves_out_does_not_stay(
+        self, embedder, source
+    ) -> None:
+        store = self._move(embedder, source, exclude=["old/.*"])
+        assert self._held(store) == {"b.py"}
+
+
 class TestAfterRefresh:
     """A refresh that changed the store tells what the store holds after it.
 

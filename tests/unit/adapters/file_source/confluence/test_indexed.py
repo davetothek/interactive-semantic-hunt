@@ -192,6 +192,27 @@ class TestARefresh:
         assert not any("Flash the board" in text for text in world.embedder.texts)
         assert moved < world.indexed()
 
+    @pytest.mark.parametrize("answer", [refusal(500), refusal(503), TimeoutError("x")])
+    def test_a_new_title_of_a_parent_while_the_wiki_gives_no_text(
+        self, world: World, answer: Exception
+    ) -> None:
+        """The pages below it keep their old place until ish has their text."""
+        world.refresh()
+        world.wiki.edit(12346, title="Set up")
+        world.wiki.instead = lambda words: (
+            answer if words.startswith(("batch", "page")) else None
+        )
+        world.refresh()
+        assert FLASH in world.indexed()
+        world.wiki.instead = lambda words: None
+        world.refresh()
+        assert world.indexed() == {
+            "Handbook (12345).md",
+            "Set up (12346).md",
+            "Set up/Flash the board (12347).md",
+            "Watchdog (12348).md",
+        }
+
     @pytest.mark.parametrize("answer", [refusal(401), refusal(403), TimeoutError("x")])
     def test_a_wiki_that_refuses_leaves_the_index_as_it_is(
         self, world: World, answer: Exception
