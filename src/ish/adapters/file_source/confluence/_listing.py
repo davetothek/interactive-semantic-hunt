@@ -15,7 +15,7 @@ ish asks for the next part by the number of the pages that it has. It never
 follows an address that the server gives, so the token stays at one site.
 """
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from urllib.parse import quote
@@ -94,32 +94,31 @@ class Lister:
         *before* is the last list, which tells the pages that this one lacks.
         """
         pages, total = _whole_list(self._get, self._tree, self._clock)
-        if before is not None:
-            self._look_for_lost(before.pages, pages)
+        unfound = self._still_there(before, pages) if before else frozenset()
         now = self._now()
-        return Kept(pages, total, int(now), now)
+        return Kept(pages, total, int(now), now, unfound=unfound)
 
-    def _look_for_lost(self, before: Pages, pages: Pages) -> None:
-        """Ask the wiki for the pages of *before* that *pages* lacks.
+    def _still_there(self, before: Kept, pages: Pages) -> frozenset[str]:
+        """Add the pages of *before* to *pages* that it lacks and the wiki has.
 
         The search reads an index of its own. While the wiki builds that
         index again, a list lacks pages that are there, and its count agrees.
         So a page leaves only when the wiki itself says that it is gone.
 
-        Add a page that is still there to *pages*. When many are lost, ask for
-        some of them, evenly over the list, and raise ``FileSourceError`` when
-        one of these is still there.
+        When many pages are lost, ask for some of them, evenly over the list,
+        and raise ``FileSourceError`` when one of these is still there. A page
+        that the search did not give to the last list either is none of them.
+        Ask for each such page alone. Return the number of each page added.
         """
-        lost = [number for number in before.numbers() if number not in pages]
-        few = len(lost) <= limits.LOST
-        asked = lost
-        if not few:
-            asked = [lost[n * len(lost) // limits.LOST] for n in range(limits.LOST)]
-        for number in asked:
-            page = self._still_there(number)
+        gone = [number for number in before.pages.numbers() if number not in pages]
+        lost = [number for number in gone if number not in before.unfound]
+        known = [number for number in gone if number in before.unfound]
+        there: set[str] = set()
+        for number in [*_some(lost, limits.LOST), *known]:
+            page = self._page(number)
             if page is None:
                 continue
-            if not few:
+            if len(lost) > limits.LOST and number not in before.unfound:
                 raise FileSourceError(
                     f"The search of {self._tree.site} lacks {len(lost)} pages that it "
                     f"listed before, and page {number} is still there. Its index is "
@@ -127,8 +126,10 @@ class Lister:
                 )
             with _usable(self._tree):
                 pages.add(page)
+            there.add(number)
+        return frozenset(there)
 
-    def _still_there(self, number: str) -> Reply | None:
+    def _page(self, number: str) -> Reply | None:
         """Return page *number* when it is a page of the tree now, or None.
 
         Raise ``FileSourceError`` for an answer that does not tell.
@@ -246,6 +247,13 @@ def _whole_list(get: Get, tree: Tree, clock: Callable[[], float]) -> tuple[Pages
         _ask_for_the_top(get, tree)
     (total,) = listed.totals
     return listed.pages, total
+
+
+def _some(numbers: Sequence[str], most: int) -> Sequence[str]:
+    """Return *numbers*, or *most* of them: the first, the last, and some between."""
+    if len(numbers) <= most:
+        return numbers
+    return [numbers[n * (len(numbers) - 1) // (most - 1)] for n in range(most)]
 
 
 @contextmanager

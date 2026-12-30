@@ -5,6 +5,7 @@ index again, the search finds few pages, and its count agrees with them. The
 index of ish would then drop the others.
 """
 
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -139,9 +140,12 @@ class TestManyLostPages:
         for number in range(20000, 20060):
             large.wiki.remove(number)
         assert len(large.after(AGAIN_SECONDS)) == 44
-        asked = [f"page {number} bare" for number in range(20000, 20060, 3)]
-        assert large.wiki.asked == ["newest", "search 0", *asked]
+        asked = large.wiki.asked[2:]
+        assert large.wiki.asked[:2] == ["newest", "search 0"]
         assert len(asked) == limits.LOST
+        numbers = [int(words.split()[1]) for words in asked]
+        assert (numbers[0], numbers[-1]) == (20000, 20059)
+        assert {b - a for a, b in pairwise(numbers)} == {3, 4}
 
     def test_one_that_is_still_there_fails_the_list(self, large: World) -> None:
         """The wiki builds its search index again."""
@@ -174,3 +178,56 @@ class TestManyLostPages:
         large.now -= WHOLE_SECONDS
         with pytest.raises(FileSourceError, match="lacks 100 pages"):
             large.after(QUIET_SECONDS)
+
+
+class TestAPageThatTheSearchNeverGives:
+    """Verify ish remembers such a page, and asks for it alone in each list."""
+
+    def test_it_stays_when_a_large_branch_goes(self, large: World) -> None:
+        """A sample of 20 pages can leave it out, and it is the only one there."""
+        large.wiki.lost.add(20099)
+        assert len(large.after(AGAIN_SECONDS)) == 104
+        for number in range(20000, 20060):
+            large.wiki.remove(number)
+        listed = large.after(AGAIN_SECONDS)
+        assert len(listed) == 44
+        assert "Page 20099 (20099).md" in listed
+        assert large.wiki.count("page") == limits.LOST + 1
+
+    def test_it_never_makes_a_list_fail(self, large: World) -> None:
+        """A sample of 20 pages can hold it, and each list would then fail."""
+        large.wiki.lost.update(range(20000, 20003))
+        large.after(AGAIN_SECONDS)
+        for number in range(20003, 20063):
+            large.wiki.remove(number)
+        for _ in range(2):
+            assert len(large.after(WHOLE_SECONDS)) == 44
+
+    def test_more_of_them_than_one_sample(self, large: World) -> None:
+        for first in (20000, 20020):
+            large.wiki.lost.update(range(first, first + limits.LOST))
+            assert len(large.after(WHOLE_SECONDS)) == 104
+        assert large.wiki.count("page") == 2 * limits.LOST
+
+    def test_it_leaves_when_the_wiki_says_so(self, large: World) -> None:
+        large.wiki.lost.add(20099)
+        large.after(AGAIN_SECONDS)
+        large.wiki.remove(20099)
+        assert len(large.after(WHOLE_SECONDS)) == 103
+        assert large.wiki.count("page") == 1
+        assert len(large.after(WHOLE_SECONDS)) == 103
+        assert large.wiki.count("page") == 0
+
+    def test_the_search_that_finds_it_again_makes_it_a_page_like_the_others(
+        self, large: World
+    ) -> None:
+        large.wiki.lost.add(20099)
+        large.after(AGAIN_SECONDS)
+        large.wiki.lost = set(range(20050, 20099))
+        with pytest.raises(FileSourceError, match="lacks 49 pages"):
+            large.after(WHOLE_SECONDS)
+        large.wiki.lost.clear()
+        large.after(WHOLE_SECONDS)
+        large.wiki.lost = set(range(20050, 20100))
+        with pytest.raises(FileSourceError, match="lacks 50 pages"):
+            large.after(WHOLE_SECONDS)

@@ -8,7 +8,7 @@ import json
 import os
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -483,12 +483,13 @@ class TestADamagedFile:
         pages.put("12347", Page(2, "", "12346"))
         file = KeptFile(tmp_path, tree)
         assert file.load() is None
-        for total in (1, None):
-            file.save(Kept(pages, total=total, listed=1000, asked=2000.5))
+        for total, unfound in ((1, frozenset({"12347"})), (None, frozenset())):
+            saved = Kept(pages, total, listed=1000, asked=2000.5, unfound=unfound)
+            file.save(saved)
             kept = file.load()
             assert kept is not None
             assert kept.pages.held == pages.held
-            assert (kept.total, kept.listed, kept.asked) == (total, 1000, 2000.5)
+            assert replace(kept, pages=pages) == saved
         assert kept.pages.listing() == {
             "Install \U0001f680 guide/no title (12347).md": stamp_of("12347", 2)
         }

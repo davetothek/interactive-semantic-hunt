@@ -18,7 +18,7 @@ import json
 import logging
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ish.adapters import _http
@@ -47,12 +47,15 @@ class Kept:
             list to know.
         listed: When the last whole list ended, in seconds.
         asked: When ish last asked the wiki, in seconds.
+        unfound: The number of each page that the wiki has and that its
+            search did not give to the last whole list.
     """
 
     pages: Pages
     total: int | None
     listed: int
     asked: float
+    unfound: frozenset[str] = frozenset()
 
 
 class KeptFile:
@@ -89,20 +92,23 @@ class KeptFile:
         held = Reply(_http.decoded(data), "the kept file")
         if held.count("format") != FORMAT or held.text("tree") != self._tree.address:
             return None
-        pages = Pages(self._tree)
+        pages, unfound = Pages(self._tree), set[str]()
         for row in held.each("pages"):
             version = row.count("version") if "version" in row else None
             page = Page(version, row.text("title"), row.text("parent"))
             if page.title != cleaned(page.title):
                 raise PathError(f"page {row.number()} has a title that is no name")
             pages.put(row.number(), page)
+            if "unfound" in row:
+                unfound.add(row.number())
         for number, page in pages.held.items():
             if page.parent and page.parent not in pages.held:
                 raise PathError(f"page {number} has an unknown page above it")
         # Make each path now, because a page above itself has none.
         pages.listing()
         total = held.count("total") if "total" in held else None
-        return Kept(pages, total, held.count("listed"), asked)
+        listed = held.count("listed")
+        return Kept(pages, total, listed, asked, unfound=frozenset(unfound))
 
     def save(self, kept: Kept, before: Kept | None = None) -> None:
         """Keep *kept* for the next source.
@@ -113,8 +119,8 @@ class KeptFile:
         """
         same = (
             before is not None
-            and (before.total, before.listed) == (kept.total, kept.listed)
             and before.pages.held == kept.pages.held
+            and before == replace(kept, pages=before.pages, asked=before.asked)
         )
         try:
             if same:
@@ -129,6 +135,7 @@ class KeptFile:
         rows = [
             {"id": number, "title": page.title, "parent": page.parent}
             | ({} if page.version is None else {"version": page.version})
+            | ({"unfound": True} if number in kept.unfound else {})
             for number, page in kept.pages.held.items()
         ]
         held = {
