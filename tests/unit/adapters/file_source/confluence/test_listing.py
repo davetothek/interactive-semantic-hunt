@@ -5,6 +5,7 @@ every page, or it fails.
 """
 
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ import pytest
 
 from ish.adapters.file_source._requests import Answered, TooLarge
 from ish.adapters.file_source._silence import SourceTimeout
-from ish.adapters.file_source.confluence import ConfluenceSource
+from ish.adapters.file_source.confluence import ConfluenceSource, _listing
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._listing import WHOLE_SECONDS
 from ish.adapters.file_source.confluence._paths import number_in
@@ -159,6 +160,23 @@ class TestAShortListing:
         wiki.change = moved(5, 5)
         assert set(opened(wiki).listing()) == HANDBOOK
         assert wiki.asked == ["search 0"] * 2
+
+    @pytest.mark.parametrize("more", [limits.HIDDEN, limits.HIDDEN + 1])
+    def test_a_count_that_stays_far_off_gives_a_warning(
+        self, wiki, caplog, more: int
+    ) -> None:
+        """The list can be short then, and nobody else says so."""
+        wiki.change = moved(4 + more, 4 + more)
+        with caplog.at_level(logging.INFO, logger=_listing.__name__):
+            assert set(opened(wiki).listing()) == HANDBOOK
+        (record,) = [each for each in caplog.records if each.name == _listing.__name__]
+        assert record.getMessage() == (
+            f"The search of {SITE} counts {4 + more} pages and gives 4, two times. "
+            f"ish lists these 4. Either the token of git cannot read every page, or "
+            f"the search is not whole."
+        )
+        far = more > limits.HIDDEN
+        assert record.levelno == (logging.WARNING if far else logging.INFO)
 
     def test_a_count_that_moves_in_a_listing_asks_again(self, wiki) -> None:
         wiki.most = 3

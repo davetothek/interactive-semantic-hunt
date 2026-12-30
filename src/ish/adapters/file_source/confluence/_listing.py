@@ -15,6 +15,7 @@ ish asks for the next part by the number of the pages that it has. It never
 follows an address that the server gives, so the token stays at one site.
 """
 
+import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -29,6 +30,8 @@ from ish.adapters.file_source.confluence._pages import Pages, is_in
 from ish.adapters.file_source.confluence._paths import Outside, PathError
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
+
+log = logging.getLogger(__name__)
 
 Get = Callable[..., Reply]
 """Ask the wiki for a place, with a query. See ``Wiki.get()``."""
@@ -267,11 +270,29 @@ def _whole_list(get: Get, tree: Tree, clock: Callable[[], float]) -> tuple[Pages
                 f"{tree.site} listed {len(listed)} pages and counts {counts}. "
                 f"ish needs the whole list, so it keeps the pages that the index has."
             )
+        if not listed.is_whole():
+            _tell_the_gap(tree, listed)
     has_top = tree.root in listed.pages if tree.root else bool(listed.pages)
     if not has_top:
         _ask_for_the_top(get, tree)
     (total,) = listed.totals
     return listed.pages, total
+
+
+def _tell_the_gap(tree: Tree, listed: _Round) -> None:
+    """Log that the count of *listed* is wrong, and warn when it is far off."""
+    (total,) = listed.totals
+    far = abs(total - len(listed)) > limits.HIDDEN
+    log.log(
+        logging.WARNING if far else logging.INFO,
+        "The search of %s counts %d pages and gives %d, two times. ish lists these "
+        "%d. Either the token of git cannot read every page, or the search is not "
+        "whole.",
+        tree.site,
+        total,
+        len(listed),
+        len(listed),
+    )
 
 
 def _some(numbers: Sequence[str], most: int) -> Sequence[str]:

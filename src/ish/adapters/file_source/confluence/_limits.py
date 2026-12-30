@@ -23,6 +23,9 @@ NEWEST = 25
 LOST = 20
 # How many pages of one list can be at a place that is not in the tree.
 OUTSIDE = 20
+# How far the count of a list can be from its pages with no warning. A wiki
+# can count a page that it shows to nobody.
+HIDDEN = 5
 # How many pages one request reads. 25 pages with their texts take a server
 # about as long as one part of a listing.
 BATCH = 25
