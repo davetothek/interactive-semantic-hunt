@@ -52,6 +52,9 @@ MAX_CELLS = 1_000_000
 MAX_NAMES = 10_000
 # A web address with more characters loses its query part.
 LONG_ADDRESS = 200
+# The most characters of an address that is joined to the one of the page.
+# Python 3.12 and 3.13 keep the last 128 addresses that they split.
+MAX_JOINED = 8_000
 
 # The parser reads all attributes of a tag before it gives the tag. Only a
 # long tag can hold too many, so count the attributes of a long tag alone.
@@ -77,6 +80,8 @@ _BACKTICKS = re.compile("`+")
 _LANGUAGE = re.compile(r"[\w+#./-]{1,40}")
 _POWER = re.compile(r"[-+\u2212]?\d+|[a-z]", re.IGNORECASE)
 _WHOLE = re.compile(r"\s*([0-9]{1,9})")
+# The start of an address that a link can show.
+_WEB = re.compile(r"mailto:|[a-z][a-z0-9+.-]{0,30}://", re.IGNORECASE)
 
 # ``_Page._separate()`` leaves this mark between two items of a cell. No
 # text holds one, because ``_UNSEEN`` takes it away.
@@ -118,6 +123,8 @@ def markdown(title: str, storage: str, address: str) -> str:
     characters with a readable text loses its query part. Such a query is a
     saved search or a session. It fills a chunk with letters that say
     nothing, and the text and the rest of the address say where it leads.
+    A relative address of more than ``MAX_JOINED`` characters shows its text
+    alone.
 
     Never raise an error for the content of a page.
     """
@@ -768,10 +775,11 @@ class _Page:
         address = _line(attributes.get("href", ""))
         if not address or address.startswith("#"):
             return None
-        try:
-            address = urljoin(self._address, address)
-        except ValueError:
-            pass  # No browser opens this address. Show it as it is.
+        if len(address) <= MAX_JOINED:
+            try:
+                address = urljoin(self._address, address)
+            except ValueError:
+                pass  # No browser opens this address. Show it as it is.
         return self._mark("link", lambda text: _linked(text, address))
 
     def _wiki_link(self, attributes: dict[str, str]) -> End | None:
@@ -911,7 +919,7 @@ def _named(kind: str, name: str) -> str:
 
 def _linked(text: str, address: str) -> str:
     """Return a link to the web *address* that shows *text*."""
-    if not address.startswith("mailto:") and "://" not in address:
+    if not _WEB.match(address):
         return text
     bare = address.removeprefix("mailto:")
     if not text or text.rstrip("/") == bare.rstrip("/"):
@@ -991,10 +999,15 @@ def _converted(head: str, storage: str, address: str) -> str:
     parser.EndElementHandler = page.end
     parser.CharacterDataHandler = page.characters
     parser.SkippedEntityHandler = page.entity
-    parser.Parse(_HEAD)
-    parser.Parse(storage)
-    parser.Parse(_TAIL, True)
-    return page.text()
+    try:
+        parser.Parse(_HEAD)
+        parser.Parse(storage)
+        parser.Parse(_TAIL, True)
+        return page.text()
+    finally:
+        # After an error, the open elements refer to the page, and the page to
+        # them. Python would keep such a page until a full collection.
+        vars(page).clear()
 
 
 # In the text of a page that cannot be converted: a section of plain text

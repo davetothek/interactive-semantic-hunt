@@ -1,5 +1,6 @@
 """Test the Markdown that ish makes from the storage format of a page."""
 
+import gc
 import re
 import tracemalloc
 from pathlib import Path
@@ -569,14 +570,32 @@ class TestLinks:
         assert web("mailto:help@example.com", "Help") == (
             "[Help](mailto:help@example.com)"
         )
-        assert web("javascript:alert(1)", "x") == "x"
         assert web("https://[a", "x") == "[x](https://[a)"
+
+    @pytest.mark.parametrize(
+        "address", ["javascript:alert(1)", "javascript:open('https://a.example')"]
+    )
+    def test_an_address_that_no_browser_opens(self, address) -> None:
+        assert body(f'<a href="{address}">x</a>') == "x"
+        assert body(link(f'<ri:url ri:value="{address}"/>', "x")) == "x"
 
     def test_an_address_of_the_site_becomes_whole(self) -> None:
         storage = '<a href="/display/DEMO/Setup">a</a> <a href="?pageId=7">b</a>'
         assert body(storage) == (
             "[a](https://wiki.example.com/display/DEMO/Setup) "
             "[b](https://wiki.example.com/pages/viewpage.action?pageId=7)"
+        )
+
+    def test_a_long_address_of_the_site_becomes_whole(self) -> None:
+        query = "jql=" + "a" * (_storage.MAX_JOINED - len("/issues/?jql="))
+        assert body(f'<a href="/issues/?{query}">the bugs</a>') == (
+            "[the bugs](https://wiki.example.com/issues/)"
+        )
+
+    def test_an_address_of_the_site_past_the_limit_leaves_its_text(self) -> None:
+        address = "/login?to=https://a.example/" + "a" * _storage.MAX_JOINED
+        assert body(f'<p>See <a href="{address}">the login</a>.</p>') == (
+            "See the login."
         )
 
     def test_a_mark_that_leads_nowhere(self) -> None:
@@ -952,6 +971,52 @@ class TestLimits:
         finally:
             tracemalloc.stop()
         assert peak < 20 * len(storage)
+
+
+def kept(storage: str) -> int:
+    """Return the bytes that stay in memory after ten pages such as *storage*.
+
+    Put another number in each page, because a cache keeps equal texts once.
+    Stop the collector, because it frees a page that refers to itself only later.
+    """
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        for number in range(10):
+            markdown("Handbook", storage.replace("NUMBER", str(number)), ADDRESS)
+        now, _peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    return now
+
+
+class TestMemoryAfterAPage:
+    """Verify nothing of a page stays in memory once its text is there."""
+
+    LONG = "b" * 500_000
+
+    @pytest.mark.parametrize("site", ["https://a.example", ""])
+    def test_a_long_address(self, site) -> None:
+        address = f"{site}/NUMBER/{self.LONG}"
+        assert kept(f'<a href="{address}">x</a>') < len(self.LONG)
+
+    @pytest.mark.parametrize(
+        "end",
+        [
+            "<p>",
+            "<b>" * 300,
+            "<p><b>a",
+            "<table><tr><td>a",
+            '<ac:structured-macro ac:name="code"><ac:plain-text-body>a',
+        ],
+        ids=["paragraph", "depth", "mark", "cell", "code"],
+    )
+    def test_a_page_that_cannot_be_converted(self, end) -> None:
+        storage = f"<p>NUMBER {self.LONG}</p>{end}"
+        assert body(storage).startswith(NOTE)
+        assert kept(storage) < len(self.LONG)
 
 
 SAMPLE = (
