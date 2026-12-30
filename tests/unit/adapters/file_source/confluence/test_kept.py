@@ -37,6 +37,7 @@ from tests.unit.adapters.file_source.confluence.fake_wiki import (
     keeps,
     refusal,
 )
+from tests.unit.adapters.file_source.confluence.test_listing import outside
 from tests.unit.adapters.file_source.mutations import mutations
 
 FLASH = "Install guide/Flash the board (12347).md"
@@ -252,6 +253,47 @@ class TestTheTable:
         assert world.wiki.asked == ["newest"]
 
 
+class TestAPageThatIsNotBelowTheRoot:
+    """The search can give a page of the tree that it was in before."""
+
+    def test_it_leaves_when_the_wiki_says_so(self, world: World) -> None:
+        world.wiki.change = outside(12348)
+        assert set(world.after(QUIET_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["newest"]
+        for passed in (AGAIN_SECONDS, AGAIN_SECONDS, WHOLE_SECONDS):
+            assert set(world.after(passed)) == HANDBOOK - {WATCHDOG}
+        assert world.wiki.asked == ["search 0"]
+
+    def test_the_wiki_is_asked_in_one_list_alone(self, world: World) -> None:
+        world.wiki.change = outside(12348)
+        world.after(AGAIN_SECONDS)
+        assert world.wiki.asked == ["newest", "search 0", "page 12348 bare"]
+        world.wiki.edit(12347)
+        assert world.after(AGAIN_SECONDS)[FLASH] == 2
+        assert world.wiki.asked == ["newest"]
+
+    def test_it_stays_when_the_wiki_has_it_in_the_tree(self, world: World) -> None:
+        def change(words: str, answer: dict[str, Any]) -> None:
+            if "page" not in words:
+                outside(12348)(words, answer)
+
+        world.wiki.change = change
+        assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["newest", "search 0", "page 12348 bare"]
+        assert set(world.after(AGAIN_SECONDS)) == HANDBOOK
+        assert world.wiki.asked == ["newest"]
+
+    def test_the_last_page_of_an_answer_can_be_one(self, large: World) -> None:
+        """The last page of the tree tells whether ish knows the changes."""
+        large.wiki.edit(12348)
+        for number in range(20001, 20001 + limits.NEWEST - 1):
+            large.wiki.edit(number)
+        large.wiki.change = outside(12348)
+        large.after(AGAIN_SECONDS)
+        large.after(AGAIN_SECONDS)
+        assert large.wiki.asked == ["newest"]
+
+
 class TestAFailedQuestion:
     """Verify a wiki that gives no answer leaves the kept list as it is."""
 
@@ -271,7 +313,7 @@ class TestAFailedQuestion:
 
     def test_one_damaged_page_fails_it(self, world: World) -> None:
         def change(words: str, answer: dict[str, Any]) -> None:
-            answer["results"][1]["ancestors"] = []
+            answer["results"][1]["ancestors"].append({"id": answer["results"][1]["id"]})
 
         world.wiki.change = change
         with pytest.raises(FileSourceError, match="sent a list that ish cannot use"):

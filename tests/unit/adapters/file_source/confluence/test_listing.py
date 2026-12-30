@@ -6,6 +6,7 @@ every page, or it fails.
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,6 +15,8 @@ from ish.adapters.file_source._requests import Answered, TooLarge
 from ish.adapters.file_source._silence import SourceTimeout
 from ish.adapters.file_source.confluence import ConfluenceSource
 from ish.adapters.file_source.confluence import _limits as limits
+from ish.adapters.file_source.confluence._listing import WHOLE_SECONDS
+from ish.adapters.file_source.confluence._paths import number_in
 from ish.adapters.file_source.confluence._storage import CONVERTER
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
@@ -120,6 +123,17 @@ def skipped(*times: int) -> Callable[[str, dict[str, Any]], None]:
     return change
 
 
+def outside(*numbers: int) -> Callable[[str, dict[str, Any]], None]:
+    """Return a change that puts the pages *numbers* of an answer beside the tree."""
+
+    def change(words: str, answer: dict[str, Any]) -> None:
+        for page in answer.get("results", [answer]):
+            if int(page["id"]) in numbers and "ancestors" in page:
+                page["ancestors"] = [{"id": "12000", "title": "DEMO Home"}]
+
+    return change
+
+
 class TestAShortListing:
     """Verify a listing that lacks a page never looks whole."""
 
@@ -191,19 +205,34 @@ class TestAShortListing:
         )
         assert wiki.asked == ["search 0", "search 4"]
 
-    @pytest.mark.parametrize(
-        ("above", "said"),
-        [
-            ([], "page 12348 is not below page 12345"),
-            ([{"id": "12345"}, {"id": "12348"}], "page 12348 has a page above itself"),
-        ],
-    )
-    def test_a_page_with_no_place_in_the_tree_fails(self, wiki, above, said) -> None:
+    def test_a_page_above_itself_fails(self, wiki) -> None:
         def change(words: str, answer: dict[str, Any]) -> None:
-            answer["results"][3]["ancestors"] = above
+            answer["results"][3]["ancestors"] = [{"id": "12345"}, {"id": "12348"}]
 
         wiki.change = change
-        assert fails(wiki) == f"{SITE} sent a list that ish cannot use: {said}"
+        assert fails(wiki) == (
+            f"{SITE} sent a list that ish cannot use: page 12348 has a page above "
+            f"itself"
+        )
+
+    def test_a_page_that_is_not_below_the_root_is_left_out(self, wiki) -> None:
+        """The search can give a page of the tree that it was in before."""
+        wiki.most = 3
+        wiki.change = outside(12348)
+        assert set(opened(wiki).listing()) == HANDBOOK - {"Watchdog (12348).md"}
+        assert wiki.asked == ["search 0", "search 3"]
+
+    def test_many_pages_that_are_not_below_the_root_fail(self, wiki) -> None:
+        """An answer with no page above any other one would empty the index."""
+        for number in range(20000, 20000 + limits.OUTSIDE):
+            wiki.add(number, f"Page {number}", parent=12345)
+        wiki.change = outside(*range(20000, 20000 + limits.OUTSIDE))
+        assert set(opened(wiki).listing()) == HANDBOOK
+        wiki.change = outside(12348, *range(20000, 20000 + limits.OUTSIDE))
+        assert fails(wiki) == (
+            f"The search of {SITE} gives more than {limits.OUTSIDE} pages that are "
+            f"not below page 12345. ish keeps the pages that its own index has."
+        )
 
     @pytest.mark.parametrize("code", [400, 403, 404, 500])
     def test_a_refusal_of_the_search_fails(self, wiki, code) -> None:
@@ -298,25 +327,32 @@ class TestTheLimits:
 
 
 class TestDamagedAnswers:
-    """Verify a damaged answer gives the listing, or an error of the source."""
+    """Verify a damaged answer loses no page, or gives an error of the source."""
 
-    def test_each_damage(self, wiki) -> None:
+    def test_each_damage(self, wiki, tmp_path: Path) -> None:
         whole = opened(wiki)._wiki.get(
             "content/search",
             cql="(ancestor = 12345 or id = 12345) and type = page",
             expand="version,ancestors",
             limit=200,
         )
-        fails_with = 0
+        numbers = {number_in(path) for path in HANDBOOK}
+        now, fails_with = [0.0], 0
         for damaged in mutations(json.dumps(whole._fields).encode(), 1500):
+            source = opened(wiki, now=lambda: now[0])
+            source.keep_in(tmp_path)
+            wiki.instead = lambda words: None
+            now[0] += WHOLE_SECONDS
+            source.listing()
+            now[0] += WHOLE_SECONDS
             # The first answer is damaged, and so is the one of the second try.
             wiki.instead = lambda words, data=damaged: (
                 data if "search" in words else None
             )
             try:
-                listed = opened(wiki).listing()
+                listed = source.listing()
             except FileSourceError:
                 fails_with += 1
             else:
-                assert len(listed) == 4
+                assert numbers <= {number_in(path) for path in listed}
         assert fails_with > 1000

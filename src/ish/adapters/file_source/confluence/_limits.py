@@ -21,6 +21,8 @@ NEWEST = 25
 # How many of the pages that a new list lacks ish asks for, one by one. A page
 # that the last list lacked too comes on top of these.
 LOST = 20
+# How many pages of one list can be at a place that is not in the tree.
+OUTSIDE = 20
 # How many pages one request reads. 25 pages with their texts take a server
 # about as long as one part of a listing.
 BATCH = 25

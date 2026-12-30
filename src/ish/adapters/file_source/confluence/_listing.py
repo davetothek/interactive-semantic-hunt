@@ -26,7 +26,7 @@ from ish.adapters.file_source.confluence._address import Tree
 from ish.adapters.file_source.confluence._api import Reply
 from ish.adapters.file_source.confluence._kept import Kept, KeptFile
 from ish.adapters.file_source.confluence._pages import Pages, is_in
-from ish.adapters.file_source.confluence._paths import PathError
+from ish.adapters.file_source.confluence._paths import Outside, PathError
 from ish.application.ports.file_source import FileSourceError
 from ish.domain.stamp import FileStamp
 
@@ -168,7 +168,8 @@ class Lister:
         Look at each page of the answer, because the search index can add an
         older edit after a newer one. The changes are all there when the last
         page of the answer is one that ish knows, and when the wiki counts the
-        known pages and the new ones. Otherwise the result has no total.
+        known pages and the new ones. Otherwise the result has no total. It
+        has none either when a known page is not in the tree by this answer.
         """
         part = self._get(
             "content/search",
@@ -177,12 +178,19 @@ class Lister:
             limit=limits.NEWEST,
         )
         total = part.count("totalSize")
-        pages = kept.pages.copy()
+        pages, given = kept.pages.copy(), part.each("results")
+        changed: list[bool] = []
+        left = False
         with _usable(self._tree):
-            changed = [pages.add(page) for page in part.each("results")]
-        reaches = len(changed) >= total or changed[-1:] == [False]
+            for page in given:
+                try:
+                    changed.append(pages.add(page))
+                except Outside:
+                    number = page.number()
+                    left |= number in pages and number not in kept.unfound
+        reaches = len(given) >= total or changed[-1:] == [False]
         new = len(pages) - len(kept.pages)
-        fits = kept.total is not None and total == kept.total + new
+        fits = kept.total is not None and total == kept.total + new and not left
         try:
             pages.listing()
         except PathError:
@@ -204,14 +212,31 @@ class _Round:
     Attributes:
         pages: Each page that the list gave.
         totals: Each count of the pages that a part of the list gave.
+        outside: The number of each page that is not below the root. The
+            search can give a page of the tree that it was in before.
     """
 
     pages: Pages
     totals: set[int] = field(default_factory=set)
+    outside: set[str] = field(default_factory=set)
+
+    def __len__(self) -> int:
+        """Return how many pages the list gave."""
+        return len(self.pages) + len(self.outside)
+
+    def add(self, page: Reply) -> None:
+        """Take *page*. Raise as ``Pages.add()`` does, but for a page outside."""
+        try:
+            self.pages.add(page)
+        except Outside:
+            if page.number() not in self.pages:
+                self.outside.add(page.number())
+        else:
+            self.outside.discard(page.number())
 
     def is_whole(self) -> bool:
         """Return True when the count stood still and is the number of pages."""
-        return self.totals == {len(self.pages)}
+        return self.totals == {len(self)}
 
     def repeats(self, before: "_Round") -> bool:
         """Return True when *before* gave the same pages and one same count.
@@ -239,7 +264,7 @@ def _whole_list(get: Get, tree: Tree, clock: Callable[[], float]) -> tuple[Pages
         if not (listed.is_whole() or listed.repeats(first)):
             counts = " or ".join(str(total) for total in sorted(listed.totals))
             raise FileSourceError(
-                f"{tree.site} listed {len(listed.pages)} pages and counts {counts}. "
+                f"{tree.site} listed {len(listed)} pages and counts {counts}. "
                 f"ish needs the whole list, so it keeps the pages that the index has."
             )
     has_top = tree.root in listed.pages if tree.root else bool(listed.pages)
@@ -294,13 +319,19 @@ def _round(get: Get, tree: Tree, clock: Callable[[], float], end: float) -> _Rou
         )
         listed.totals.add(part.count("totalSize"))
         pages = part.each("results")
-        known = len(listed.pages)
+        known = len(listed)
         with _usable(tree):
             for page in pages:
-                listed.pages.add(page)
+                listed.add(page)
+        if len(listed.outside) > limits.OUTSIDE:
+            raise FileSourceError(
+                f"The search of {tree.site} gives more than {limits.OUTSIDE} pages "
+                f"that are not below page {tree.root}. ish keeps the pages that its "
+                f"own index has."
+            )
         if "next" not in part.inner("_links"):
             return listed
-        if len(listed.pages) == known:
+        if len(listed) == known:
             raise FileSourceError(
                 f"{tree.site} names a next part of its list, and sent no new page"
             )
