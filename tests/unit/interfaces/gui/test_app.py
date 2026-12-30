@@ -80,6 +80,7 @@ from ish.interfaces.gui import app, chat, daemon, home, keys, search, source_vie
 from ish.interfaces.gui import state as gui_state
 from ish.interfaces.gui import trees as trees_module
 from ish.interfaces.gui.pill import Pill
+from ish.interfaces.nothing import Offered, beside_results
 from ish.interfaces.python.api import Ish, Reach
 from ish.interfaces.python.remote import RemoteIsh
 from ish.interfaces.python.session import Reread
@@ -262,6 +263,9 @@ class FakeSession:
 
     def filters_of(self, query: str = "") -> Filters:
         return parse_query(query)[1].or_else(Filters())
+
+    def beside_results(self, query: str, *, offered: Offered) -> str | None:
+        return beside_results(self.filters_of(query), offered)
 
     def search(self, query: str, limit: int = 5):
         if self._fail_search:

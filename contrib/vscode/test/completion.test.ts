@@ -61,6 +61,12 @@ test("label: is a filter word, as the server reads it", () => {
   assert.equal(takeCandidate("watchdog la", "label:"), "watchdog label:");
 });
 
+test("a label to leave out completes as a whole value, also after a comma", () => {
+  assert.equal(isFilterWord("label:-"), true);
+  assert.equal(takeCandidate("watchdog label:-o", "-old"), "watchdog label:-old ");
+  assert.equal(takeCandidate("label:board,-", "board,-old"), "label:board,-old ");
+});
+
 test("the filter words go after the word at the cursor, with a space where one is missing", () => {
   assert.deepEqual(offerPlace("", 0), { text: "", gap: "" });
   assert.deepEqual(offerPlace("refresh start", 3), { text: "refresh", gap: " " });

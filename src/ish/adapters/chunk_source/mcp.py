@@ -27,6 +27,7 @@ from ish.application.ports.chunk_source import (
 )
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
+from ish.domain.labels import EXCEPT, label_groups, leaves_out
 from ish.domain.location import location_from_dict
 
 # How `search_code` starts its answer when nothing matches.
@@ -121,8 +122,9 @@ class McpChunkSource:
         """
         arguments = {"query": query, "limit": limit, "format": shape}
         arguments |= _narrowing(lang, under, type, label)
-        self._check("search_code", arguments)
-        text, meta = self._client.answer("search_code", arguments)
+        text, meta = self._client.answer(
+            "search_code", self._checked("search_code", arguments)
+        )
         typing = meta.get("typing") is True
         if text.startswith(f"{NO_RESULTS} {query.strip()!r} under "):
             return Found("", nothing=_nothing(meta.get("nothing")), typing=typing)
@@ -210,24 +212,35 @@ class McpChunkSource:
             ) from exc
         return Sources(chunks, terms, note, complete)
 
-    def _call(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Return the text of *tool*, after ``_check()``."""
-        self._check(tool, arguments)
-        return self._client.call(tool, arguments)
+    def _call(self, tool: str, arguments: Mapping[str, Any]) -> str:
+        """Return the text of *tool* for the ``_checked()`` *arguments*."""
+        return self._client.call(tool, self._checked(tool, arguments))
 
-    def _check(self, tool: str, arguments: Mapping[str, Any]) -> None:
-        """Raise ``SourceTooOld`` when the server does not read *arguments*.
+    def _checked(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Return *arguments* as they travel, with no label word that names no label.
 
-        A server ignores an argument it does not know, and a server of an
-        older release lacks a newer tool. Check a label, each argument of
+        Raise ``SourceTooOld`` when the server does not read them. A server
+        ignores an argument it does not know, and a server of an older release
+        lacks a newer tool. Check a label, each argument of
         ``NEWER_ARGUMENTS``, and each tool of ``NEWER_TOOLS``, against the tools
-        that the server lists.
+        that the server lists. A server of an older release also takes the
+        ``-`` before a label for a part of its name, and finds nothing.
         """
+        sent = dict(arguments)
+        given = sent.pop("label", None) or ()
+        # A call of an agent can hold an item of another type. The server judges it.
+        named = label_groups(item for item in given if isinstance(item, str))
+        label = [*named, *(item for item in given if not isinstance(item, str))]
+        if label:
+            sent["label"] = label
         for argument in ("label", *NEWER_ARGUMENTS.get(tool, ())):
-            if arguments.get(argument):
+            if sent.get(argument):
                 self._client.require(tool, argument)
+        if leaves_out(named):
+            self._client.require(tool, "label", sign=EXCEPT)
         if tool in NEWER_TOOLS:
             self._client.require(tool, NEWER_TOOLS[tool])
+        return sent
 
     def link(self, chunk: Chunk) -> str:
         """Return the web address the server gave for *chunk*, or an empty text.

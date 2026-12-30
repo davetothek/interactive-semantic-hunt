@@ -95,12 +95,14 @@ from ish.application.refresh import (
 from ish.application.search import Search
 from ish.domain.address import shown_url, web_address
 from ish.domain.chunk import Chunk
+from ish.domain.labels import label_groups, leaves_out
 from ish.domain.match import Match
 from ish.domain.stop import Stop
 from ish.domain.text import decode, lines_of, split_lines
 from ish.interfaces import completion
 from ish.interfaces.installed import version
-from ish.interfaces.python.session import Reach, Reread
+from ish.interfaces.nothing import Offered, beside_results
+from ish.interfaces.python.session import Reach, Reread, joined
 from ish.settings import (
     ConfigError,
     Settings,
@@ -108,6 +110,7 @@ from ish.settings import (
     index_settings,
     load_settings,
     to_unignore,
+    user_labels,
     warn_of_the_daemon,
     warn_of_unheeded,
 )
@@ -1770,6 +1773,30 @@ class Ish:
         asked = Filters(tuple(lang), under, tuple(type), tuple(label))
         return typed.or_else(asked.or_else(bootstrap.settings_filters(self.settings)))
 
+    def beside_results(
+        self,
+        query: str,
+        *,
+        label: Sequence[str] = (),
+        offered: Offered | None = None,
+    ) -> str | None:
+        """Return what to show beside the results of *query*, or None for nothing.
+
+        It names each label to leave out that no file has. Ask for a search that
+        found something: ``nothing_found()`` gives the reason of an empty list. A
+        window that keeps the values of a filter gives them as *offered*.
+
+        The user file is for every tree, and most trees do not have each of its
+        labels. So name a label of that file only when this search gives it too.
+        """
+        used = self.filters_of(query, label=label)
+        if not leaves_out(used.label):
+            return None
+        chosen = label_groups((*parse_query(query)[1].label, *label))
+        everywhere = set(label_groups(user_labels())).difference(chosen)
+        checked = tuple(group for group in used.label if group not in everywhere)
+        return beside_results(replace(used, label=checked), offered or self.values)
+
     @_one_listing
     def search(
         self,
@@ -1863,6 +1890,8 @@ class Ish:
             tree=self.path,
         )
         read = self._reader_for_answers()
+        # What to show beside the sources, once for all the searches of the answer.
+        beside: dict[str | None, None] = {}
 
         def fetch(
             text: str, kinds: Sequence[str], count: int, *, under: str = under
@@ -1870,9 +1899,11 @@ class Ish:
             matches = self.search(
                 text, count, lang=lang, under=under, type=kinds, label=label
             )
+            if matches:
+                beside[self.beside_results(text, label=label)] = None
             return Fetched(matches, self.left_out([c for c, _ in matches]))
 
-        return ask(
+        answer = ask(
             question,
             fetch=fetch,
             type=type,
@@ -1896,6 +1927,7 @@ class Ish:
                 on_block=on_block,
             ),
         )
+        return replace(answer, note=joined(answer.note, *beside))
 
     def cited_lines(self, ref: str) -> tuple[Chunk, str] | None:
         """Return the lines that a citation such as ``docs/a.adoc:40-52`` names.

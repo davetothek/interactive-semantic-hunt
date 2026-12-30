@@ -67,6 +67,7 @@ from ish.domain.chunk import Chunk
 from ish.domain.stop import Stop
 from ish.interfaces import chat_log
 from ish.interfaces.busy import FRAMES
+from ish.interfaces.completion import label_choices
 from ish.interfaces.copies import Opening
 from ish.interfaces.format import (
     CLOSEST_LEAD,
@@ -290,7 +291,8 @@ CHAT_COMMANDS = (
     ChatCommand(
         "/label",
         "NAME",
-        "search only files with label NAME. /label alone clears it",
+        "search only files with label NAME. /label -NAME leaves them out. "
+        "/label alone clears it",
         LABELS,
     ),
     ChatCommand(
@@ -393,8 +395,9 @@ def suggestions(
     A line that starts with ``/`` and holds no space gives each command
     whose name it starts. A command name, a space, and the start of a
     value gives each value of the list of that command, from *values*,
-    that starts with it and is not all of it. A question, a value of no
-    list, and a second word give none.
+    that starts with it and is not all of it. A label takes a ``-`` and a
+    comma, as in a query. A question, a value of no list, and a second word
+    give none.
     """
     if not line.startswith("/") or "\n" in line:
         return []
@@ -413,9 +416,12 @@ def suggestions(
     command = next((c for c in commands if c.name == word), None)
     if command is None or not command.values or " " in rest:
         return []
+    offered = values.get(command.values, ())
+    if command.values == LABELS:
+        offered = label_choices(rest, offered)
     return [
         Suggestion(f"{word} {value}", value, "", True)
-        for value in values.get(command.values, ())
+        for value in offered
         if value.startswith(rest) and value != rest
     ]
 

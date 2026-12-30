@@ -1135,6 +1135,38 @@ class TestFilters:
 
         run(body)
 
+    def test_a_label_left_out_shows_and_can_be_unticked(self) -> None:
+        session = Session()
+
+        async def body() -> None:
+            app = ChatApp(session, narrowing={"label": ("-sys",)})
+            async with app.run_test() as pilot:
+                assert await offered(app, "#labels", 3) == ["-sys", "hwe", "sys"]
+                labels = app.query_one("#labels", SelectionList)
+                box = app.query_one("#filters-box", Collapsible)
+                assert list(labels.selected) == ["-sys"]
+                await ask(app, pilot, "why?", 1)
+                assert session.narrowed[-1] == {"label": ("-sys",)}
+                labels.deselect("-sys")
+                await pilot.pause()
+                assert box.title == "Filters: none"
+                await typed(app, pilot, "/label hwe,-old")
+                await pilot.pause()
+                assert list(labels.selected) == ["hwe,-old"]
+                assert box.title == "Filters: label:hwe,-old"
+
+        run(body)
+
+    def test_a_sign_lists_each_label_to_leave_out(self) -> None:
+        async def body() -> None:
+            app = ChatApp(Session())
+            async with app.run_test():
+                await offered(app, "#labels", 2)
+                app.show_slash("/label -")
+                assert [s.text for s in app._slash] == ["/label -hwe", "/label -sys"]
+
+        run(body)
+
     def test_a_single_label_of_the_line_is_one_word(self) -> None:
         async def body() -> None:
             app = ChatApp(Session(), narrowing={"label": "specs", "type": 3})

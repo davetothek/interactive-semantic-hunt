@@ -726,6 +726,32 @@ class TestSuggestions:
         assert suggestions("/model ", self.COMMANDS, {}) == []
         assert suggestions("/nope", self.COMMANDS, self.VALUES) == []
 
+    @pytest.mark.parametrize(
+        ("line", "offered"),
+        [
+            ("/label ", ["board", "old"]),
+            ("/label -", ["-board", "-old"]),
+            ("/label -o", ["-old"]),
+            ("/label board,-", ["board,-old"]),
+            ("/label -old", []),
+            ("/label -old -", []),
+        ],
+    )
+    def test_a_sign_offers_each_label_to_leave_out(
+        self, line: str, offered: list[str]
+    ) -> None:
+        found = suggestions(line, chat_commands(["/label"]), {LABELS: ["board", "old"]})
+        assert [s.label for s in found] == offered
+        assert [s.text for s in found] == [f"/label {value}" for value in offered]
+        assert all(s.complete for s in found)
+
+    def test_no_other_list_of_values_takes_the_sign(self) -> None:
+        assert suggestions("/type -", self.COMMANDS, self.VALUES) == []
+
+    def test_the_command_says_how_to_leave_a_label_out(self) -> None:
+        (label,) = chat_commands(["/label"])
+        assert "/label -NAME" in label.description
+
 
 class TestAPick:
     COMMANDS = chat_commands(["/retry", "/model", "/type"])

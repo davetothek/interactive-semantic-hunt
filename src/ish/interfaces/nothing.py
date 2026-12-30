@@ -7,9 +7,10 @@ of a tree with no index comes from ``Ish.no_index()``, and not from here.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ish.application.filters import FILTER_KEYS, Filters, parse_query
+from ish.domain.labels import EXCEPT, label_of, label_words, leaves_out
 
 # What a person calls the value of a filter that takes a name of a list. The
 # list for ``under`` holds only the top folders, so it cannot refuse a value.
@@ -38,14 +39,15 @@ def typing_filter(query: str, offered: Offered) -> bool:
     searches while a person types asks ``to_search()`` what to do then.
 
     A folder needs no slash at its end. A folder above an offered one is whole
-    too, because the list for ``under`` can hold the lower one alone.
+    too, because the list for ``under`` can hold the lower one alone. A label
+    that the word leaves out is whole when the name behind its ``-`` is.
     """
     if not query or query[-1].isspace():
         return False
     key, colon, value = query.split()[-1].partition(":")
     if not colon or key not in FILTER_KEYS:
         return False
-    typed = value.rpartition(",")[2].casefold()
+    typed = _name_in(key, value.rpartition(",")[2]).casefold()
     names = [name.casefold() for name in offered(f"{key}:")] if typed else []
     if key == "under":
         typed = typed.strip("/")
@@ -74,7 +76,7 @@ def to_search(query: str, shown: str | None, offered: Offered) -> str | None:
     key, _colon, value = last.partition(":")
     if shown is None:
         # A part of a value can be wrong, and the reason then says so.
-        return query if value else " ".join(before)
+        return query if _name_in(key, value) else " ".join(before)
     seen = shown.split()
     earlier = seen[-1].partition(":")[0] if seen else ""
     if seen == before or (seen[:-1] == before and key.startswith(earlier)):
@@ -126,24 +128,66 @@ def why_empty(query: str, configured: Filters, offered: Offered) -> Nothing:
     return Nothing(why, f"Remove {typed.words()} to search {reads}.")
 
 
+def beside_results(used: Filters, offered: Offered) -> str | None:
+    """Return what a front end says beside the results of *used*, or None for nothing.
+
+    A label to leave out that no file has changes no result, so the results do not
+    show that its name is wrong. Ask only where *offered* gives each label there is.
+    """
+    if not leaves_out(used.label):
+        return None
+    wrong = _wrong_to_leave_out(used, offered("label:"))
+    return " ".join(_no_such("label", label_of(word)) for word in wrong) or None
+
+
 def _why(
     words: str, used: Filters, offered: Offered
 ) -> tuple[str, tuple[str, str] | None]:
-    """Return why *words* find nothing under *used*, and a name that is wrong.
+    """Return why *words* find nothing under *used*, and a value that is wrong.
 
-    The name comes with its key. It is None when each name is a known one.
+    The value comes with its key, and as the filter holds it. It is None when each
+    value names a known one. A label to leave out that no file has removes no file,
+    so it is the wrong value only when no other filter is in use.
     """
-    for key, given in _values(used).items():
+    values = _values(used)
+    for key, given in values.items():
         names = {name.casefold() for name in offered(f"{key}:")} if given else set()
         for value in given:
-            if names and value.casefold() not in names:
-                return f"No {_NAMED[key]} has the name {value}.", (key, value)
+            leaves = value != _name_in(key, value)
+            if names and not leaves and value.casefold() not in names:
+                return _no_such(key, value), (key, value)
+    labels = offered("label:") if leaves_out(used.label) else ()
+    wrong = _wrong_to_leave_out(used, labels) if labels else []
+    if wrong and set(wrong) == set(values["label"]) and not replace(used, label=()):
+        return _no_such("label", label_of(wrong[0])), ("label", wrong[0])
     if not used:
         return f"No results for {words}." if words else "No results.", None
     narrowed = used.words()
     if not words:
         return f"Nothing passes {narrowed}.", None
     return f"No results for {words} with {narrowed}.", None
+
+
+def _wrong_to_leave_out(used: Filters, labels: Sequence[str]) -> list[str]:
+    """Return each word of *used* that leaves out a label that *labels* lacks.
+
+    A search compares each letter as it is, so ``-OLD`` leaves out no ``old``.
+    """
+    words = dict.fromkeys(_values(used)["label"])
+    return [w for w in words if w.startswith(EXCEPT) and label_of(w) not in labels]
+
+
+def _no_such(key: str, name: str) -> str:
+    """Return the sentence for a *name* that the filter *key* does not know."""
+    return f"No {_NAMED[key]} has the name {name}."
+
+
+def _name_in(key: str, value: str) -> str:
+    """Return the name that *value* of the filter *key* gives, or "" for none.
+
+    Only a label takes a ``-``, which is no part of its name.
+    """
+    return label_of(value) if key == "label" else value
 
 
 def _see_names(key: str) -> str:
@@ -156,7 +200,7 @@ def _values(filters: Filters) -> dict[str, list[str]]:
     return {
         "lang": list(filters.lang),
         "type": list(filters.type),
-        "label": [each for group in filters.label for each in group.split(",")],
+        "label": [word for group in filters.label for word in label_words(group)],
     }
 
 

@@ -19,7 +19,12 @@ from typing import Any
 from ish.application import named_servers
 from ish.interfaces.busy import Ticker
 from ish.interfaces.cli import actions
-from ish.interfaces.cli.args import LISTED, add_help_all, add_settings_options
+from ish.interfaces.cli.args import (
+    LISTED,
+    add_help_all,
+    add_settings_options,
+    check_labels,
+)
 from ish.interfaces.cli.main import (
     PARTIAL,
     Turns,
@@ -756,6 +761,7 @@ def main(argv: list[str] | None = None) -> int:
         del words[0]
     command = words[0] if words and words[0] in COMMANDS else ""
     parser = build_parser(command)
+    check_labels(parser, words)
     args = parser.parse_intermixed_args(words)
     if server:
         if args.remote:

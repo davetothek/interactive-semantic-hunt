@@ -8,6 +8,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A `-` before a label leaves out the files with that label. `label:-old` searches
+  everything except the label `old`, and `label:board,-old` searches the files of `board`
+  that are not `old`. The form is the same in a query, in `/label -old` of a chat, in
+  `ISH_LABEL`, in the `label` option of a config file, and in the `label` argument of the
+  MCP tools and of the Python API. On the line, write `--label=-old`. Tab offers each
+  label to leave out after `label:-`. When no label has the name after the `-`, the
+  results and the answers say so. A server of 0.34.0 or before cannot leave out a
+  label, so a client refuses the filter and says to update ish on the server.
+
+### Changed
+
+- A second `--label` on the line adds to the first one, so `--label hwe --label specs`
+  keeps the files with both labels, as `--label hwe specs` does. The last `--label`
+  replaced the ones before it.
+
 ## 0.34.0 - 2026-12-30
 
 ### Added

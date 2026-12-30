@@ -1433,6 +1433,28 @@ class TestSources:
         assert sources.schema["properties"]["limit"]["maximum"] == MAX_SOURCES
         assert len(sources.description) > 40
 
+    def test_each_tool_with_a_label_says_that_it_reads_the_sign(
+        self, tools: IshTools
+    ) -> None:
+        """A client asks for this example before it sends a label with a "-"."""
+        named = {
+            tool.name: tool.schema["properties"]["label"]
+            for tool in [*http_tools(tools), *tools.tools()]
+            if "label" in tool.schema["properties"]
+        }
+        assert set(named) == {
+            "search_code",
+            "sources",
+            "list_chunks",
+            "list",
+            "about",
+            "ask",
+            "chat",
+        }
+        for label in named.values():
+            assert "-old" in label["items"]["examples"]
+            assert "leaves out" in label["description"]
+
     def test_read_file_says_what_it_accepts_and_its_limit(
         self, tools: IshTools
     ) -> None:
@@ -2435,6 +2457,7 @@ class TestOneCountOfWhatATreeHolds:
         ("given", "types", "sources"),
         [
             ({"label": ["board"]}, {"doc": 1, "code": 1}, {"firmware": 2}),
+            ({"label": ["-board"]}, {"doc": 3}, {"docs": 2}),
             ({"type": ["code"]}, {"code": 1}, {"firmware": 1}),
             ({"lang": ["markdown"]}, {"doc": 4}, {"docs": 2, "firmware": 1}),
             ({"under": "docs"}, {"doc": 2}, {"docs": 2}),

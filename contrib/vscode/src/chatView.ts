@@ -596,7 +596,10 @@ export class ChatView implements vscode.WebviewViewProvider {
     try {
       for (const kind of ["types", "labels"] as const) {
         const listed = parseListing((await this.host.call(root, local, "list", { kind })).text);
-        if (listed.length === 0) {
+        // A value that the tree does not list, such as the label `-old`, that
+        // leaves files out, still narrows. Show it, so a person can take it away.
+        const others = chosen[kind].filter((name) => !listed.some((entry) => entry.name === name));
+        if (listed.length + others.length === 0) {
           continue;
         }
         items.push({
@@ -611,6 +614,9 @@ export class ChatView implements vscode.WebviewViewProvider {
             filter: kind,
             name: entry.name,
           });
+        }
+        for (const name of others) {
+          items.push({ label: name, picked: true, filter: kind, name });
         }
       }
     } catch (error) {

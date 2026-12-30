@@ -14,6 +14,7 @@ from ish.application.filters import (
     parse_under,
     refused,
     under_path,
+    with_named_labels,
 )
 from ish.application.ports.vector_store import file_test
 from ish.domain.chunk import Chunk
@@ -493,3 +494,104 @@ class TestRefused:
         _text, typed = parse_query(query)
         assert not refused(typed)
         build_result_filter(typed)
+
+
+class TestALabelLeftOut:
+    """A person could narrow to a label, and could not say "everything except"."""
+
+    HELD = {"new.md": "board", "old.md": "board old", "draft.md": "draft", "x.md": ""}
+
+    def kept(self, *groups: str) -> set[str]:
+        keep = build_result_filter(
+            Filters(label=groups),
+            labels_of=lambda path: frozenset(self.HELD[path.name].split()),
+        )
+        return {
+            name for name in self.HELD if keep is None or keep(make_chunk(name, "doc"))
+        }
+
+    @pytest.mark.parametrize(
+        ("groups", "kept"),
+        [
+            (("-old",), {"new.md", "draft.md", "x.md"}),
+            (("-old,-draft",), {"new.md", "x.md"}),
+            (("-old", "-draft"), {"new.md", "x.md"}),
+            (("board,-old",), {"new.md"}),
+            (("board", "-old"), {"new.md"}),
+            (("-",), {"new.md", "old.md", "draft.md", "x.md"}),
+        ],
+    )
+    def test_what_a_search_keeps(self, groups: tuple[str, ...], kept: set[str]) -> None:
+        assert self.kept(*groups) == kept
+
+    def test_without_labels_each_file_passes(self) -> None:
+        keep = build_result_filter(Filters(label=("-old",)))
+        assert keep is not None
+        assert keep(make_chunk("a.py"))
+
+    def test_a_store_asks_once_for_each_file(self) -> None:
+        keep = build_result_filter(
+            Filters(label=("-old",)), labels_of=lambda _path: frozenset({"x"})
+        )
+        test = file_test(keep)
+        assert test is not None
+        assert test(Path("a.py"))
+
+    def test_the_words_of_a_query(self) -> None:
+        text, filters = parse_query("label:board,-old watchdog label:-draft")
+        assert text == "watchdog"
+        assert filters == Filters(label=("board,-old", "-draft"))
+
+    @pytest.mark.parametrize(
+        "groups", [("-old",), ("board,-old", "-draft"), ("-old,-draft", "specs")]
+    )
+    def test_the_words_read_back_to_the_same_filters(
+        self, groups: tuple[str, ...]
+    ) -> None:
+        filters = Filters(label=groups)
+        assert parse_query(filters.words()) == ("", filters)
+
+    @pytest.mark.parametrize("word", ["label:-", "label:-,", "label:,-", "label:-,-"])
+    def test_a_half_typed_word_narrows_nothing(self, word: str) -> None:
+        text, filters = parse_query(f"watchdog {word}")
+        assert text == "watchdog"
+        assert not filters
+        assert not refused(filters)
+        assert build_result_filter(filters) is None
+
+    @pytest.mark.parametrize(
+        ("query", "sent"),
+        [
+            ("watchdog", "watchdog"),
+            ("watchdog label:-", "watchdog"),
+            ("watchdog label:board label:-", "watchdog label:board"),
+            ("watchdog label:board,-", "watchdog label:board"),
+            ("label:- watchdog  mode", " watchdog  mode"),
+            ("a label:- label:-old,, b", "a label:-old b"),
+            # The space at the end says that the last word is whole.
+            ("watchdog label:- ", "watchdog "),
+            ("watchdog type:co label:-old ", "watchdog type:co label:-old "),
+            ("type:- under:-/x lang:-", "type:- under:-/x lang:-"),
+            # A query of filters alone keeps its words, so the refusal names them.
+            ("label:-", "label:-"),
+            (" label:- label:,", " label:- label:,"),
+        ],
+    )
+    def test_the_query_for_a_server_names_each_label(
+        self, query: str, sent: str
+    ) -> None:
+        assert with_named_labels(query) == sent
+
+    @pytest.mark.parametrize(
+        ("groups", "said"),
+        [
+            (("-old",), "label: not old"),
+            (("board,-old",), "label: board and not old"),
+            (("board,specs,-old",), "label: board,specs and not old"),
+            (("-old,-draft",), "label: not old and not draft"),
+            (("board", "-old"), "label: board and not old"),
+            (("board,-old", "specs,-old"), "label: board and not old and specs"),
+        ],
+    )
+    def test_the_line_for_a_person(self, groups: tuple[str, ...], said: str) -> None:
+        assert Filters(label=groups).describe() == said

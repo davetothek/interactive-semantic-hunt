@@ -21,6 +21,13 @@ def project(tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.fixture()
+def labeled(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return the tree of *project*, whose files have the labels board and old."""
+    monkeypatch.setenv("ISH_PATH_LABELS", "board=src/**,old=docs/**")
+    return project
+
+
 def replies(line: str, project: Path, wordbreaks: str = ":") -> list[str]:
     """Return what bash would offer for *line*, with the cursor at its end.
 
@@ -75,6 +82,11 @@ class TestBashCompletion:
 
     def test_only_the_last_word_is_read(self, project: Path) -> None:
         assert replies("ish state machine ty", project) == ["type:"]
+
+    def test_a_label_to_leave_out_is_finished(self, labeled: Path) -> None:
+        assert replies("ish label:-", labeled) == ["-board", "-old"]
+        assert replies("ish label:-o", labeled) == ["-old"]
+        assert replies("ish label:board,-", labeled) == ["board,-old"]
 
     def test_a_flag_is_finished(self, project: Path) -> None:
         assert "--limit" in replies("ish --li", project)
@@ -155,6 +167,11 @@ class TestZshCompletion:
 
     def test_only_the_last_word_is_read(self, project: Path) -> None:
         assert zsh_replies(["ish", "state", "machine", "ty"], project) == ["type:"]
+
+    def test_a_label_to_leave_out_is_finished(self, labeled: Path) -> None:
+        both = ["label:-board", "label:-old"]
+        assert zsh_replies(["ish", "label:-"], labeled) == both
+        assert zsh_replies(["ish", "label:board,-"], labeled) == ["label:board,-old"]
 
     def test_a_flag_is_finished(self, project: Path) -> None:
         assert "--limit" in zsh_replies(["ish", "--li"], project)

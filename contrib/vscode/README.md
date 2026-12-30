@@ -257,6 +257,7 @@ lang:cpp state machine transitions     the implementation
 type:doc how do I configure this       the prose, not the code
 under:/src/ retry backoff              one subtree
 label:hwe,sys watchdog                 the sources with either label
+label:-old watchdog                    everything except the sources with this label
 ```
 
 Press Tab to finish a filter word. `ty` becomes `type:`, `lang:cp`
@@ -365,7 +366,7 @@ keys, and press Tab or Enter:
 | `/retry` | ask the last question again with a new search, in place of its answer |
 | `/edit` | put the last question in the box to change. Enter answers it in place of the last one, and Esc cancels |
 | `/model NAME` | answer the next questions with another model of the settings. `/model` alone names the model and the choices |
-| `/type`, `/label`, `/under` | narrow the next searches. Each alone clears its filter |
+| `/type`, `/label`, `/under` | narrow the next searches. `/label -NAME` leaves out a label, and needs a newer ish than 0.34.0. Each alone clears its filter |
 | `/more` | write the full answer of a brief one |
 | `/about` | say what the tree holds, in the words of its owner, under the filters. `/about NAME` says it of one source or folder. It is no turn of the chat, and needs a newer ish than 0.32.0 |
 | `/new` | start a new chat, with the side, the model, and the filters of the last one. After a change of the side, it asks the side you chose, with the model of the settings |

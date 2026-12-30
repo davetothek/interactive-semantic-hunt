@@ -14,7 +14,7 @@ same use case and the same model rules as an answer from a local tree.
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -23,7 +23,12 @@ from ish.application import asking, named_servers
 from ish.application.about import About, NoSuchPart, doc_from, no_part, part_name
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
 from ish.application.files import Files
-from ish.application.filters import Filters, parse_query, under_path
+from ish.application.filters import (
+    Filters,
+    parse_query,
+    under_path,
+    with_named_labels,
+)
 from ish.application.glossary import Glossary
 from ish.application.overview import Contents, Part
 from ish.application.ports.chunk_source import (
@@ -40,6 +45,7 @@ from ish.application.preview import Whole
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 from ish.domain.stop import Stop
+from ish.interfaces.nothing import typing_filter
 from ish.interfaces.python.api import (
     LISTINGS,
     Titles,
@@ -176,10 +182,11 @@ class RemoteIsh:
     ) -> Found:
         """Return the text of ``search()``, with each result as data beside it.
 
-        A server of an older release sends the text alone.
+        A server of an older release sends the text alone. A label word half
+        typed does not travel, so say here that the query ends in one.
         """
-        return self._source.search(
-            query,
+        found = self._source.search(
+            with_named_labels(query),
             limit if limit is not None else self.settings.limit,
             shape or self.settings.format,
             lang=lang,
@@ -187,6 +194,8 @@ class RemoteIsh:
             type=type,
             label=_labels(query, label),
         )
+        typing = found.typing or typing_filter(query, lambda _key: ())
+        return replace(found, typing=typing)
 
     def find(self, query: str, limit: int | None = None) -> list[Match]:
         """Return the chunks of the server for *query*, best first.
@@ -196,7 +205,7 @@ class RemoteIsh:
         shows a result with no second request.
         """
         found = self._source.sources(
-            query,
+            with_named_labels(query),
             limit if limit is not None else self.settings.limit,
             label=_labels(query, ()),
         )
@@ -248,7 +257,7 @@ class RemoteIsh:
             # The paths of the front pages come from the count, which knows only
             # the labels that a person typed now. *question* holds the history.
             found = self._source.sources(
-                text,
+                with_named_labels(text),
                 count,
                 lang=lang,
                 under=under or given.under,

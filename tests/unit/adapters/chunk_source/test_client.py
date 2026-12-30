@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterator
 from email.message import Message
 from functools import partial
+from typing import ClassVar
 from urllib.error import HTTPError
 
 import pytest
@@ -13,7 +14,7 @@ import pytest
 from ish.adapters._http import read_within
 from ish.adapters.chunk_source import _client as _client_module
 from ish.adapters.chunk_source._client import RemoteClient
-from ish.application.ports.chunk_source import ChunkSourceError
+from ish.application.ports.chunk_source import ChunkSourceError, SourceTooOld
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.interfaces.mcp import transport
 from ish.interfaces.protocol import Tool
@@ -113,6 +114,78 @@ class TestRequire:
             f"{client.host} runs ish {client.server_version}, which has no nope "
             "tool. Update ish on the server."
         )
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            {"type": "array"},
+            {"type": "array", "items": {"type": "string"}},
+            {"items": {"examples": ["board", "board,specs"]}},
+            {"items": {"examples": "-old"}},
+            {"items": {"examples": [3]}},
+            {"items": "junk"},
+            "junk",
+        ],
+    )
+    def test_an_argument_with_no_example_of_the_sign_is_refused(self, label) -> None:
+        """A server of 0.34.0 reads "-old" as the name of a label, with no error."""
+        schema = {"type": "object", "properties": {"label": label}}
+        made = Running([Tool("echo", "Return.", schema, _echo)])
+        try:
+            client = _client(made)
+            client.require("echo", "label")
+            with pytest.raises(SourceTooOld) as refused:
+                client.require("echo", "label", sign="-")
+        finally:
+            made.close()
+        assert str(refused.value) == (
+            f"{client.host} runs ish {client.server_version}, which cannot leave "
+            "out a label. Update ish on the server."
+        )
+
+    SIGNED: ClassVar = {
+        "type": "object",
+        "properties": {
+            "label": {"type": "array", "items": {"examples": ["board", "-old"]}}
+        },
+    }
+
+    def test_a_server_that_was_updated_is_asked_again(self) -> None:
+        """A client kept the first tool list, and refused until it started again."""
+        tool = Tool("echo", "Return.", self.LABELED, _echo)
+        made = Running([tool])
+        try:
+            client = _client(made)
+            with pytest.raises(SourceTooOld):
+                client.require("echo", "label", sign="-")
+            client.server_version = "0.34.0"
+            tool.schema = self.SIGNED
+            client.require("echo", "label", sign="-")
+            assert client.server_version == "0"
+            asked = len(made.calls)
+            client.require("echo", "label", sign="-")
+            assert len(made.calls) == asked
+        finally:
+            made.close()
+
+    def test_a_first_refusal_asks_once(self) -> None:
+        made = Running([Tool("echo", "Return.", self.LABELED, _echo)])
+        try:
+            with pytest.raises(SourceTooOld):
+                _client(made).require("echo", "label", sign="-")
+            methods = [json.loads(line)["method"] for line in made.calls]
+        finally:
+            made.close()
+        assert methods == ["initialize", "notifications/initialized", "tools/list"]
+
+    def test_an_example_with_the_sign_passes(self) -> None:
+        label = {"type": "array", "items": {"examples": ["board", "-old"]}}
+        schema = {"type": "object", "properties": {"label": label}}
+        made = Running([Tool("echo", "Return.", schema, _echo)])
+        try:
+            _client(made).require("echo", "label", sign="-")
+        finally:
+            made.close()
 
 
 class TestRefusal:

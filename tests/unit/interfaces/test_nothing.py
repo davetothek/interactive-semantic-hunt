@@ -2,10 +2,11 @@
 
 import pytest
 
-from ish.application.filters import Filters
+from ish.application.filters import Filters, parse_query
 from ish.interfaces.nothing import (
     EMPTY_INDEX,
     Nothing,
+    beside_results,
     nothing_found,
     to_search,
     typing_filter,
@@ -295,3 +296,130 @@ class TestWhyEmpty:
         self, query: str, configured: Filters, nothing: Nothing
     ) -> None:
         assert why_empty(query, configured, offered) == nothing
+
+
+class TestALabelLeftOut:
+    """The name behind the ``-`` is the label, for the wait and for the reason."""
+
+    @pytest.mark.parametrize(
+        "query",
+        ["label:-", "x label:-", "label:-gui", "label:-G", "x label:manual,-gui"],
+    )
+    def test_the_start_of_a_name_is_half_typed(self, query: str) -> None:
+        assert typing_filter(query, offered)
+
+    @pytest.mark.parametrize("query", ["label:-guide", "label:-old", "label:-gui x"])
+    def test_a_whole_name_or_a_wrong_one_is_a_search(self, query: str) -> None:
+        assert not typing_filter(query, offered)
+
+    def test_no_other_filter_reads_the_sign(self) -> None:
+        assert not typing_filter("type:-c", offered)
+
+    @pytest.mark.parametrize("answered", ["boot", "boot label:", "boot lab"])
+    def test_the_results_stay_while_a_person_types_the_sign(
+        self, answered: str
+    ) -> None:
+        assert to_search("boot label:-", answered, offered) is None
+
+    def test_the_sign_alone_is_no_value(self) -> None:
+        assert to_search("boot label:-", None, offered) == "boot"
+        assert to_search("label:-", None, offered) == ""
+
+    def test_a_known_label_is_not_the_reason(self) -> None:
+        assert nothing_found("walrus label:-manual", offered) == Nothing(
+            "No results for walrus with label:-manual.",
+            "Remove label:-manual to search all.",
+        )
+
+    @pytest.mark.parametrize(
+        ("query", "name"),
+        [("walrus label:-other", "other"), ("walrus label:-other,-more", "other")],
+    )
+    def test_an_unknown_label_is_named_without_the_sign(
+        self, query: str, name: str
+    ) -> None:
+        said = Nothing(
+            f"No label has the name {name}.",
+            "Press Tab after label: to see the names.",
+        )
+        assert nothing_found(query, offered) == said
+        assert why_empty(query, Filters(), offered) == said
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            "under:lib label:-other",
+            "lang:python label:-other",
+            "type:doc label:-other",
+            "label:guide,-other",
+            "label:-manual label:-other",
+        ],
+    )
+    def test_an_unknown_label_is_no_reason_beside_another_filter(
+        self, filters: str
+    ) -> None:
+        """It removes no file, so a corrected name left the list as empty."""
+        typed = parse_query(filters)[1].words()
+        said = Nothing(
+            f"No results for walrus with {typed}.", f"Remove {typed} to search all."
+        )
+        assert nothing_found(f"walrus {filters}", offered) == said
+        assert why_empty(f"walrus {filters}", Filters(), offered) == said
+
+    def test_a_wrong_name_that_can_empty_the_list_comes_first(self) -> None:
+        said = nothing_found("walrus label:-other lang:cobol label:-more", offered)
+        assert said.text == "No language has the name cobol."
+        said = nothing_found("walrus label:-other,none", offered)
+        assert said.text == "No label has the name none."
+
+    def test_a_name_that_nobody_can_check_is_not_refused(self) -> None:
+        assert nothing_found("walrus label:-other", unknown) == Nothing(
+            "No results for walrus with label:-other.",
+            "Remove label:-other to search all.",
+        )
+
+    def test_the_step_names_the_filter_as_it_was_given(self) -> None:
+        beside = Filters(label=("-other",))
+        assert nothing_found("walrus", offered, beside) == Nothing(
+            "No label has the name other.",
+            "Start a search without label:-other.",
+        )
+
+
+class TestBesideTheResults:
+    """A wrong name behind the ``-`` left out nothing, and no front end said so."""
+
+    @pytest.mark.parametrize(
+        ("query", "said"),
+        [
+            ("walrus label:-other", "No label has the name other."),
+            # The name of a label is each letter as it is.
+            ("walrus label:-guide", "No label has the name guide."),
+            (
+                "walrus label:guide,-other,-more label:-other",
+                "No label has the name other. No label has the name more.",
+            ),
+        ],
+    )
+    def test_each_wrong_name_is_said(self, query: str, said: str) -> None:
+        assert beside_results(parse_query(query)[1], offered) == said
+
+    @pytest.mark.parametrize(
+        "query",
+        ["walrus", "walrus label:-Guide,-manual", "walrus label:-", "x lang:cobol"],
+    )
+    def test_nothing_is_said_of_any_other_filter(self, query: str) -> None:
+        assert beside_results(parse_query(query)[1], offered) is None
+
+    def test_a_tree_with_no_label_has_none_of_the_name(self) -> None:
+        filters = Filters(label=("-other",))
+        assert beside_results(filters, unknown) == "No label has the name other."
+
+    @pytest.mark.parametrize("filters", [Filters(), Filters(label=("other",))])
+    def test_a_search_that_leaves_out_no_label_reads_no_names(
+        self, filters: Filters
+    ) -> None:
+        def never(_key: str) -> list[str]:
+            raise AssertionError("the names were read")
+
+        assert beside_results(filters, never) is None

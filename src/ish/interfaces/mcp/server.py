@@ -275,11 +275,15 @@ _QUERY_PROPERTIES: dict[str, dict[str, Any]] = {
     },
     "label": {
         "type": "array",
-        "items": {"type": "string"},
+        # A client of a server reads these examples. One that starts with "-"
+        # tells it that this release can leave a label out.
+        "items": {"type": "string", "examples": ["board", "board,specs", "-old"]},
         "description": (
             "Return results only from sources and paths with these labels. "
             "An item such as board,specs takes either label, and each item "
-            "must match. The list tool with kind labels names every label."
+            "must match. A - before a label leaves out the files with it, as "
+            "in -old or board,-old. The list tool with kind labels names "
+            "every label."
         ),
     },
     "format": {
@@ -711,6 +715,7 @@ class IshTools:
             else [(None, False)] * len(found)
         )
         lines = []
+        beside = session.beside_results(query, label=narrowing_of(arguments)["label"])
         for (chunk, score), (text, matched) in zip(results, excerpts, strict=True):
             lines.append(
                 render(
@@ -729,9 +734,19 @@ class IshTools:
         shown = shape == "text"
         entries = result_entries(session, results, root, texts, shown=shown)
         credits = credit_lines([c.path for c in found if shown], session.credit_of)
-        return found_reply(
-            lines, note, entries=entries, words=query_words(query), credits=credits
+        reply = found_reply(
+            lines,
+            joined(note, beside),
+            entries=entries,
+            words=query_words(query),
+            credits=credits,
         )
+        if beside and typing_filter(query, session.values):
+            # An editor searches while a person types the name of the label, and
+            # shows this note. The text still tells an agent, which types nothing.
+            del reply.meta["note"]
+            reply.meta |= {"note": note} if note else {}
+        return reply
 
     def _search_limit(self, asked: Any) -> int:
         """Return how many results a search gives, within a bound over HTTP."""
@@ -1036,7 +1051,13 @@ class IshTools:
         asked = arguments.get("limit")
         limit = _limit(asked, self._settings.limit, MAX_SOURCES, SOURCES_COUNTED)
         session, reach = self._reading(root)
-        found = session.sources(query, limit, **narrowing_of(arguments))
+        narrowing = narrowing_of(arguments)
+        found = session.sources(query, limit, **narrowing)
+        beside = (
+            session.beside_results(query, label=narrowing["label"])
+            if found.chunks
+            else None
+        )
 
         def sent(chunk: Chunk) -> dict[str, Any]:
             entry = described(
@@ -1069,7 +1090,7 @@ class IshTools:
                         for term in found.terms
                     ],
                 },
-                reach.note,
+                joined(reach.note, beside),
             ),
             ensure_ascii=False,
         )
@@ -1651,10 +1672,10 @@ def complete_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
         description=(
             "Finish the filter word a query ends in, the way a shell "
             "finishes a path: ty becomes type:, lang:cp becomes "
-            "lang:cpp, and under:/s becomes the subtree that starts "
-            "with s. Returns JSON with the completed text and, when "
-            "several answers fit, the candidates to choose between. "
-            "For an editor's picker, which calls it on Tab."
+            "lang:cpp, label:-o becomes label:-old, and under:/s becomes "
+            "the subtree that starts with s. Returns JSON with the completed "
+            "text and, when several answers fit, the candidates to choose "
+            "between. For an editor's picker, which calls it on Tab."
         ),
         schema={
             "type": "object",

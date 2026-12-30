@@ -1527,6 +1527,45 @@ class TestLabels:
             hits = ish.search("label:sys watchdog", limit=100)
             assert {c.path.name for c, _score in hits} == {"sys_spec.md"}
 
+    @pytest.mark.parametrize(
+        ("label", "gone"),
+        [
+            (("-specs",), {"hwe_spec.md", "sys_spec.md"}),
+            (("-specs,-code",), {"hwe_spec.md", "sys_spec.md", "fw.py"}),
+            (("-specs", "-code"), {"hwe_spec.md", "sys_spec.md", "fw.py"}),
+            (("-nested",), {"local.py"}),
+            (("-",), set()),
+        ],
+    )
+    def test_a_label_left_out(self, world, label, gone: set[str]) -> None:
+        """A file with no label passes, such as one of the tree itself."""
+        with Ish(world.project, settings=world.settings) as ish:
+            whole = self.found(ish)
+            assert "one.py" in whole
+            assert whole - self.found(ish, *label) == gone
+
+    def test_a_label_kept_and_one_left_out(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            assert self.found(ish, "hwe,-specs") == {"fw.py", "local.py", "top.py"}
+            hits = ish.search("label:hwe,-specs label:-disk watchdog", limit=100)
+            assert {c.path.name for c, _score in hits} == {"fw.py"}
+
+    def test_a_label_of_the_settings_is_left_out(self, world) -> None:
+        settings = replace(world.settings, label=("-specs",))
+        with Ish(world.project, settings=settings) as ish:
+            assert "one.py" in self.found(ish)
+            assert not {"hwe_spec.md", "sys_spec.md"} & self.found(ish)
+            assert self.found(ish, "sys") == set()
+
+    def test_each_listing_leaves_the_label_out(self, world) -> None:
+        with Ish(world.project, settings=world.settings) as ish:
+            found = {e["name"] for e in ish.listing("labels", label=["-specs"])}
+            assert found == {"hwe", "code", "disk", "nested"}
+            sources = {e["name"] for e in ish.listing("sources", "label:-specs")}
+            assert sources == {"hwe/fw", "hwe/local", "inner"}
+            chunks = ish.chunks(label=["-specs"])
+            assert "sys_spec.md" not in {c.path.name for c in chunks}
+
 
 class TestAFilterOfACallReadsInsideTheTree:
     """A filter of a call read the whole tree of an index above the tree.

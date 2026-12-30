@@ -90,6 +90,32 @@ class TestNoResult:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_a_wrong_label_to_leave_out_is_named_beside_the_results(
+        self, tmp_path: Path
+    ) -> None:
+        """It leaves out nothing, and the results alone did not show that."""
+        session = FakeSession()
+        session.offers = {"label:": ["old"]}
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            view = window.search_view
+            for query, count in (
+                ("alpha label:-nope", "1 result"),
+                ("label:-nope", "2 of 2 chunks"),
+            ):
+                await view.search_now(query)
+                assert window.status.text == f"{count}. No label has the name nope."
+            window.note = "The index is old."
+            await view.search_now("alpha label:-nope")
+            assert window.status.text == (
+                "1 result. The index is old. No label has the name nope."
+            )
+            await view.search_now("alpha label:-old")
+            assert window.status.text == "1 result. The index is old."
+
+        simulate(session, test, tmp_path)
+
     def test_a_name_that_no_filter_takes_points_at_tab(self, tmp_path: Path) -> None:
         session = FakeSession()
         session.offers = {"lang:": ["python", "markdown"]}

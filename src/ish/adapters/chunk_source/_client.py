@@ -44,6 +44,30 @@ TIMEOUT_SECONDS = 60.0
 REPLY_SECONDS = 600.0
 
 
+def _shows(argument: Any, sign: str) -> bool:
+    """Return True when an example of an item of *argument* starts with *sign*."""
+    items = argument.get("items") if isinstance(argument, dict) else None
+    examples = items.get("examples") if isinstance(items, dict) else None
+    return isinstance(examples, list) and any(
+        isinstance(example, str) and example.startswith(sign) for example in examples
+    )
+
+
+def _lack(tools: dict[str, dict[str, Any]], tool: str, argument: str, sign: str) -> str:
+    """Return what a server with *tools* cannot do of a call, or "" for nothing.
+
+    *tools* holds the schema of each argument of each tool. *argument* and *sign*
+    are those of ``RemoteClient.require()``.
+    """
+    if tool not in tools:
+        return f"has no {tool} tool"
+    if argument not in tools[tool]:
+        return f"cannot filter {tool} by {argument}"
+    if sign and not _shows(tools[tool][argument], sign):
+        return f"cannot leave out a {argument}"
+    return ""
+
+
 class RemoteClient:
     """Call the tools of one MCP server, behind one bearer token."""
 
@@ -97,8 +121,9 @@ class RemoteClient:
         self._open = False
         # What the server called its version when the session opened.
         self.server_version = ""
-        # The arguments each tool of the server takes, once asked for.
-        self._arguments: dict[str, set[str]] | None = None
+        # The schema of each argument that a tool of the server takes, by the
+        # tool, once asked for.
+        self._arguments: dict[str, dict[str, Any]] | None = None
 
     def call(self, tool: str, arguments: dict[str, Any]) -> str:
         """Return the text that *tool* answers with, as ``answer()`` reads it."""
@@ -125,38 +150,50 @@ class RemoteClient:
         meta = result.get("_meta")
         return text, meta if isinstance(meta, dict) else {}
 
-    def require(self, tool: str, argument: str) -> None:
+    def require(self, tool: str, argument: str, *, sign: str = "") -> None:
         """Raise ``SourceTooOld`` when *tool* of the server lacks *argument*.
+
+        With *sign*, raise it also when the server gives no example of a value
+        that starts with it. An older release takes such a value for a name.
 
         A server ignores an argument it does not know, so a filter it
         cannot apply would give results that it did not narrow. A server
         of an older release can also lack the tool itself. Ask the
         server for its tools once a session, and only when a call needs
-        a tool or an argument that an older release lacks.
+        a tool or an argument that an older release lacks. Ask once more
+        before a refusal, because the server can run a newer release since
+        then, and a client can stay open for days.
         """
-        self._start()
-        if self._arguments is None:
-            listed = self._listed(self._request("tools/list", {}), "tools")
-            self._arguments = {
-                str(entry.get("name")): set(
-                    self._object(
-                        self._object(entry.get("inputSchema", {})).get("properties", {})
-                    )
-                )
-                for entry in listed
-                if isinstance(entry, dict)
-            }
-        release = self.server_version or "an older release"
-        if tool not in self._arguments:
+        kept = self._arguments
+        lack = _lack(kept, tool, argument, sign) if kept is not None else ""
+        if kept is None or lack:
+            lack = _lack(self._read_arguments(), tool, argument, sign)
+        if lack:
+            release = self.server_version or "an older release"
             raise SourceTooOld(
-                f"{self.host} runs ish {release}, which has no {tool} tool. "
+                f"{self.host} runs ish {release}, which {lack}. "
                 "Update ish on the server."
             )
-        if argument not in self._arguments[tool]:
-            raise SourceTooOld(
-                f"{self.host} runs ish {release}, which cannot filter "
-                f"{tool} by {argument}. Update ish on the server."
+
+    def _read_arguments(self) -> dict[str, dict[str, Any]]:
+        """Ask the server for the arguments of its tools, keep them, and return them.
+
+        Open the session again when the client holds an older answer, so
+        ``server_version`` names the release that gave this one.
+        """
+        if self._arguments is not None:
+            self._open = False
+        self._start()
+        listed = self._listed(self._request("tools/list", {}), "tools")
+        read = {
+            str(entry.get("name")): self._object(
+                self._object(entry.get("inputSchema", {})).get("properties", {})
             )
+            for entry in listed
+            if isinstance(entry, dict)
+        }
+        self._arguments = read
+        return read
 
     def _start(self) -> None:
         """Open the session with ``initialize``, once."""

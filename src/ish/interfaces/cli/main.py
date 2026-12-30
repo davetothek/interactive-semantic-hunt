@@ -144,12 +144,14 @@ def _run_query(args: CliArgs) -> int:
         if shape == "text":
             _write_credits(ish.credit_of, found)
         _say_left_out(ish.left_out(found))
+        if found:
+            _say_left_out(ish.beside_results(args.query))
         _tell_the_daemon(args, ish)
     return state
 
 
 def _say_left_out(text: str | None) -> None:
-    """Warn with *text*, which says that the index above leaves the folder out."""
+    """Warn with *text*, when a read has something to say beside its results."""
     if text is not None:
         log.warning("%s", text)
 

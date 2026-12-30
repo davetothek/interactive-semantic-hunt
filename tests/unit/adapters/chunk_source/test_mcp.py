@@ -312,6 +312,84 @@ class TestSources:
                 running.close()
             assert "tools/call" not in methods
 
+    # What each tool of 0.34.0 lists for the argument ``label``.
+    OLDER: ClassVar = {
+        "type": "object",
+        "properties": {
+            "label": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Return results only from sources with these labels.",
+            }
+        },
+    }
+
+    @pytest.mark.parametrize(
+        "tool", ["search_code", "sources", "list_chunks", "list", "about"]
+    )
+    def test_an_older_server_gets_no_label_to_leave_out(self, tool: str) -> None:
+        """It read "-old" as the name of a label, and found nothing, with no error."""
+
+        def ask(label: list[str]) -> None:
+            if tool == "search_code":
+                source.search("x", 5, "plain", label=label)
+            elif tool == "sources":
+                source.sources("x", 5, label=label)
+            else:
+                source.read(tool, {"label": label})
+
+        reply = '{"sources": [], "terms": []}'
+        running = Running([Tool(tool, "Answer.", self.OLDER, lambda _given: reply)])
+        try:
+            source = _source(running)
+            for label in (["-old"], ["board", "specs,-old"]):
+                with pytest.raises(SourceTooOld, match="cannot leave out a label. Upd"):
+                    ask(label)
+            assert "tools/call" not in [
+                json.loads(line)["method"] for line in running.calls
+            ]
+            ask(["board"])
+            assert _arguments(running)["label"] == ["board"]
+        finally:
+            running.close()
+
+    @pytest.mark.parametrize("tool", ["search_code", "sources", "list_chunks", "list"])
+    def test_a_sign_with_no_label_does_not_travel(
+        self, served: Running, tool: str
+    ) -> None:
+        """An older server takes it for a name. One listing refused it instead."""
+
+        def ask(label: list[str]) -> dict:
+            if tool == "search_code":
+                source.search("exposure", 5, "plain", label=label)
+            elif tool == "sources":
+                source.sources("exposure", 5, label=label)
+            else:
+                source.read(tool, {"label": label, "kind": "types"})
+            return _arguments(served)
+
+        source = _source(served)
+        assert "label" not in ask(["-", " - "])
+        assert ask(["board, -", "-"])["label"] == ["board"]
+
+    def test_an_item_of_another_type_is_for_the_server_to_judge(
+        self, served: Running
+    ) -> None:
+        """An agent can give a number, and the check of the sign read it as a text."""
+        _source(served).read("list_chunks", {"label": [3]})
+        assert _arguments(served)["label"] == [3]
+
+    @pytest.mark.parametrize("tool", ["search_code", "sources", "list_chunks", "list"])
+    def test_a_server_of_this_release_gets_it(self, served: Running, tool: str) -> None:
+        source = _source(served)
+        if tool == "search_code":
+            assert source.search("exposure", 5, "plain", label=["-old"]).text
+        elif tool == "sources":
+            assert source.sources("exposure", 5, label=["-old"]).chunks
+        else:
+            assert source.read(tool, {"label": ["-old"], "kind": "types"})
+        assert _arguments(served)["label"] == ["-old"]
+
     def test_no_label_asks_for_no_tool_list(self, served: Running) -> None:
         _source(served).search("exposure", 5, "plain", type=["doc"])
         assert json.loads(served.calls[-1])["method"] == "tools/call"

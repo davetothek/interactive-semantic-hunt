@@ -2929,6 +2929,49 @@ class TestTheListOfTheCommands:
 
         simulate(FakeSession(), test, tmp_path)
 
+    def test_a_sign_after_label_offers_each_label_to_leave_out(
+        self, tmp_path: Path
+    ) -> None:
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            view.question.set_value("/label -")
+            for _ in range(100):
+                if slash_labels(window):
+                    break
+                await asyncio.sleep(0.02)
+            assert slash_labels(window) == ["-hwe", "-sys"]
+
+        simulate(FakeSession(), test, tmp_path)
+
+    def test_a_label_left_out_shows_in_the_filters_of_the_window(
+        self, tmp_path: Path
+    ) -> None:
+        """The person can take it away there, as each other label."""
+        session = FakeSession()
+        session.answer = citing(chunk("alpha"))
+
+        async def test(user: User, window: app.Window) -> None:
+            window.tabs.set_value("chat")
+            view = window.chat_view
+            with user:
+                await sent(window, "/label -sys")
+            assert window.labels == ["-sys"]
+            assert view.filter_status.text == "Filters: label:-sys"
+            fields = [f for name, f in window._filter_fields if name == "labels"]
+            for _ in range(100):
+                if all(f.value == ["-sys"] for f in fields):
+                    break
+                await asyncio.sleep(0.02)
+            assert [f.value for f in fields] == [["-sys"]] * len(fields)
+            assert all("-sys" in f.options for f in fields)
+            with user:
+                fields[0].set_value([])
+            assert window.labels == []
+            assert window.filter_words() == ""
+
+        simulate(session, test, tmp_path)
+
     def test_a_list_of_values_that_fails_offers_none(self, tmp_path: Path) -> None:
         session = FakeSession()
         session.no_model = True

@@ -1462,6 +1462,12 @@ class TestSources:
         settings = load_settings(start=tmp_path, environ={"ISH_LABEL": "a,b c"})
         assert settings.label == ("a,b", "c")
 
+    def test_a_label_to_leave_out_has_one_form_everywhere(self, tmp_path) -> None:
+        settings = load_settings(start=tmp_path, environ={"ISH_LABEL": "-old a,-b"})
+        assert settings.label == ("-old", "a,-b")
+        (tmp_path / "ish.toml").write_text('label = ["-old"]\n')
+        assert load_settings(start=tmp_path, environ={}).label == ("-old",)
+
     def test_a_file_in_a_tree_does_not_set_them(self, tmp_path) -> None:
         """A tree that names a server chooses where the credentials of the user go."""
         _write(tmp_path / CONFIG_FILENAME, "limit = 9\n" + self.TABLE)
