@@ -772,28 +772,31 @@ class TestMacros:
         storage = f"<ac:link><ac:link-body>{silent}a</ac:link-body></ac:link>"
         assert body(storage) == "a"
 
-    def test_a_caption_of_a_table_or_an_image(self) -> None:
-        inner = table("<td>a</td>")
-        assert body(macro("captioneditem", rich(inner), caption="Pins")) == (
-            "**Caption: Pins**\n\n| a |\n|---|"
-        )
-        assert body(macro("captioneditem", rich(inner), **{"": "Pins"})) == (
-            "**Caption: Pins**\n\n| a |\n|---|"
-        )
-
-    @pytest.mark.parametrize("values", [{}, {"other": "Pins"}])
-    def test_a_caption_with_no_known_name_shows_that_it_is_there(self, values) -> None:
+    @pytest.mark.parametrize(
+        ("values", "shown"),
+        [
+            ({"name": "Figure", "caption": "The pins"}, "**Figure: The pins**"),
+            ({"name": "Table"}, "**Table**"),
+            ({"caption": "The pins"}, "**Caption: The pins**"),
+            ({}, "**Caption**"),
+            ({"other": "The pins"}, "**Caption**"),
+        ],
+    )
+    def test_a_caption_names_its_kind_and_its_text(self, values, shown) -> None:
         inside = rich(table("<td>a</td>"))
         assert body(macro("captioneditem", inside, **values)) == (
-            "**Caption**\n\n| a |\n|---|"
+            f"{shown}\n\n| a |\n|---|"
         )
 
-    def test_a_reference_to_a_caption(self) -> None:
-        assert body(f"<p>See{macro('caption-ref', name='Pins')}.</p>") == (
-            "See [caption: Pins]."
-        )
-        assert body(macro("caption-ref")) == "[caption]"
-        assert body(macro("caption-ref", **{"": "Pins"})) == "[caption: Pins]"
+    @pytest.mark.parametrize(
+        ("values", "shown"),
+        [
+            ({"anchor": "pins", "showtext": "true"}, "[caption: pins]"),
+            ({"showtext": "true"}, "[caption]"),
+        ],
+    )
+    def test_a_reference_to_a_caption_names_its_anchor(self, values, shown) -> None:
+        assert body(f"<p>See{macro('caption-ref', **values)}.</p>") == f"See {shown}."
 
     def test_another_macro(self) -> None:
         assert body(macro("Chart-2", rich("<p>a</p>"), size="4")) == (

@@ -1017,10 +1017,11 @@ def _label(macro: _Macro) -> str:
     if name == "widget":
         return _named("widget", macro.first("url"))
     if name == "captioneditem":
-        caption = macro.first("caption", "title", "text", "name", "")
-        return f"**Caption: {caption}**" if caption else "**Caption**"
+        # The parameter "name" holds the kind of the thing, such as Figure.
+        kind, caption = macro.first("name"), macro.first("caption")
+        return f"**{kind or 'Caption'}{f': {caption}' if caption else ''}**"
     if name == "caption-ref":
-        return _named("caption", macro.first("caption", "name", "ref", "title", ""))
+        return _named("caption", macro.first("anchor"))
     return _named(f"macro {name}".rstrip(), title)
 
 
