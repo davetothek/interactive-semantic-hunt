@@ -19,7 +19,14 @@ from ish.adapters import _http
 from ish.adapters.file_source import _connections as pool
 from ish.adapters.file_source._connections import Connections
 from ish.adapters.file_source.git import _transport as transport
-from tests.unit.adapters.slow_server import BODIES, HEADS, LIMIT, LONG, slow_server
+from tests.unit.adapters.slow_server import (
+    BODIES,
+    HEADS,
+    LIMIT,
+    LONG,
+    send_slowly,
+    slow_server,
+)
 
 URL = "https://git.example.invalid/hw/specs.git/info/refs"
 
@@ -575,6 +582,16 @@ def short(body: bytes, declared: int) -> Answer:
     return answer
 
 
+def slow(at_once: bytes, slowly: bytes) -> Answer:
+    """Answer with raw bytes, the last of them a byte at a time."""
+
+    def answer(handler: BaseHTTPRequestHandler) -> None:
+        send_slowly(handler.connection, at_once, slowly)
+        handler.close_connection = True
+
+    return answer
+
+
 class LocalServer:
     """An HTTP/1.1 server on this machine that counts the connections it accepts."""
 
@@ -610,10 +627,16 @@ class LocalServer:
             pool._open, schedule=lambda seconds, action: None
         )
 
-    def ask(self, path: str, limit: int = 1 << 20, body: bytes | None = None):
+    def ask(
+        self,
+        path: str,
+        limit: int = 1 << 20,
+        body: bytes | None = None,
+        body_seconds: float | None = None,
+    ):
         port = self.http.server_address[1]
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", body)
-        return self.connections(request, 5, limit)
+        return self.connections(request, 5, limit, body_seconds=body_seconds)
 
     def close(self) -> None:
         for kept in self.connections._idle.values():
@@ -720,7 +743,7 @@ class TestASlowPartOfAnAnswer:
             self.ask(url, LONG)
 
     @pytest.mark.parametrize("part", BODIES)
-    @pytest.mark.parametrize("proxied", [False, True], ids=["kept", "urllib"])
+    @pytest.mark.parametrize("proxied", [False, True], ids=["new", "urllib"])
     def test_a_request_can_set_the_limit_of_its_body(
         self, part: str, proxied: bool
     ) -> None:
@@ -729,6 +752,18 @@ class TestASlowPartOfAnAnswer:
             with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
                 connections(urllib.request.Request(url), LONG, 1000, body_seconds=LIMIT)
         assert connections._idle == {}
+
+    @pytest.mark.parametrize("part", BODIES)
+    def test_a_request_on_a_kept_connection_can_set_the_limit_of_its_body(
+        self, local, part: str
+    ) -> None:
+        server = local({"/fast": sized(b"fast"), "/slow": slow(*BODIES[part])})
+        assert server.ask("/fast") == b"fast"
+        with pytest.raises(TimeoutError, match=f"within {LIMIT:g} s"):
+            server.ask("/slow", body_seconds=LIMIT)
+        assert server.served == ["/fast", "/slow"]
+        assert len(server.accepted) == 1
+        assert not any(server.connections._idle.values())
 
     def test_each_request_of_a_kept_connection_has_a_new_deadline(
         self, local, monkeypatch
