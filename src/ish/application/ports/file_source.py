@@ -8,14 +8,16 @@ each file into memory, and a preview reads it again from the source.
 
 A source can also give the credit that its texts ask for, the
 ``Credited`` port. And a source can say that the original of each file is
-a web page, the ``WebOriginal`` port. Most sources do neither, so a source
-needs no such member.
+a web page, the ``WebOriginal`` port. A source whose listing costs many
+requests can keep it for the next source, the ``Keeping`` port. Most
+sources do none of these, so a source needs no such member.
 
 A source follows a branch or stays at one revision. A listing settles
 the revision, and the reads after it use that revision.
 """
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from ish.domain.stamp import FileStamp
@@ -115,5 +117,23 @@ class WebOriginal(Protocol):
 
         ish reads it when it shows or opens a result, so give it without a
         request to the server.
+        """
+        ...
+
+
+@runtime_checkable
+class Keeping(Protocol):
+    """Contract for a source that keeps its listing from one refresh to the next.
+
+    Each refresh builds a new source, often in a new process. So a source
+    remembers nothing by itself, and lists the whole tree each time.
+    """
+
+    def keep_in(self, directory: Path) -> None:
+        """Keep the listing in a file in *directory*, which can be missing.
+
+        Read and write nothing in this call. Keep no text of a file and no
+        secret. The directory is beside the indexes, and several processes can
+        use it at one time.
         """
         ...

@@ -3128,6 +3128,27 @@ class TestTreesOnAServer:
         assert root.name == "lib"
         assert made == [("https://git.example.invalid/hw/lib.git", "v1")]
 
+    def test_a_source_that_keeps_its_listing_gets_a_directory(
+        self, project, monkeypatch
+    ) -> None:
+        """It is beside the indexes, which the list protects."""
+        from ish.adapters import file_source
+        from tests.unit.application.fake_source import FakeSource
+
+        given: list[Path] = []
+
+        class Kept(FakeSource):
+            def keep_in(self, directory: Path) -> None:
+                given.append(directory)
+
+        monkeypatch.setitem(file_source.FILE_SOURCES, "git", lambda *_named: Kept())
+        settings = Settings(git=False, sources=("lib=https://git.example.invalid/lib",))
+        for indexed in (False, True):
+            bootstrap.build_files(settings, indexed=indexed)
+        listings = bootstrap.index_dir(settings) / "listings"
+        assert given == [listings] * 2
+        assert not listings.exists()
+
     def test_a_refresh_reads_the_tree_last_and_a_search_finds_it(
         self, project, server, offline
     ) -> None:

@@ -314,6 +314,8 @@ class Index:
         Drop the files that are gone only after the new rows are written.
         A moved file then stays at its old place until its new place is
         ready, and a refresh that stops leaves a stale entry, not a hole.
+        A server can list the new place and not give its text. The old place
+        then stays while both have one stamp, so the text is the same.
 
         Record the time in the store when a pass over the whole tree of the
         store reaches its end. A pass over a folder says nothing about the
@@ -390,11 +392,16 @@ class Index:
             )
 
         parsed, embedded = self._reindex(stale, found)
-        removed = self._prune(absent, root)
         # A file with no parse result stays stale on its own and is read
         # on a later refresh. It must not hold the stamp back, or every
         # refresh reads every file again.
         waiting = [path for path in stale if path not in parsed]
+        # A file that moves with no new version keeps its stamp. So the stamp of
+        # a file that a server listed and did not give names its old place. No
+        # other file stays, or one file that always fails would keep each one.
+        late = set() if self._scanner.answered else {found[p] for p in waiting}
+        moving = {text for text in absent if late and stored[text].unmarked() in late}
+        removed = self._prune(absent, root, moving)
         # A waiting file whose stored stamp describes the file as it is now
         # keeps its chunks but not its stamp: under the new stamp it would
         # never be stale again, and its chunks would stay those of the old
@@ -489,8 +496,13 @@ class Index:
         """
         return not self._chunking or division_of(stamp) == self._chunking
 
-    def _prune(self, absent: Collection[str], root: Path) -> int:
+    def _prune(
+        self, absent: Collection[str], root: Path, moving: Collection[str] = ()
+    ) -> int:
         """Drop the files of *absent* that are gone or no longer wanted.
+
+        A file of *moving* is gone from its place, and its new place is not
+        ready. Drop it only when it is no longer wanted.
 
         Never drop a file merely because this scan did not reach it. An
         unreadable directory, a race, or a narrower root all cause
@@ -504,7 +516,10 @@ class Index:
             path
             for text in absent
             if self._within(path := Path(text), root)
-            and (not self._scanner.present(path) or not self._scanner.accepts(path))
+            and not (
+                (text in moving or self._scanner.present(path))
+                and self._scanner.accepts(path)
+            )
         ]
         if orphans:
             log.info("Removing %d files from the index", len(orphans))

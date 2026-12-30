@@ -7,10 +7,11 @@ shows a file of it. ish indexes a directory where it is. An entry may
 give labels, which a search filters on and which never change what is
 indexed. The scheme of the URL says
 which server holds it: ``svn://``, ``svn+ssh://``, and ``svn+`` before
-another scheme name Subversion. An extension adds a kind, such as
-``wiki``, which ``wiki://`` and ``wiki+`` before another scheme name. Any
-other URL names git. A tree with no revision follows the newest commit,
-and a tree with one stays at it.
+another scheme name Subversion, and ``confluence+`` before ``https://``
+names a Confluence wiki. An extension adds a kind, such as ``wiki``, which
+``wiki://`` and ``wiki+`` before another scheme name. Any other URL names
+git. A tree with no revision follows the newest commit, and a tree with one
+stays at it. A wiki takes no revision.
 """
 
 import re
@@ -31,7 +32,7 @@ _NAME = re.compile(rf"{_PART}(/{_PART})*")
 LABELS = ":"
 _LABEL = re.compile(_PART)
 # The kinds that ish reads with no extension.
-_BUILT_IN = ("svn", "git")
+_BUILT_IN = ("svn", "git", "confluence")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://")
 # A password in the user part of a URL. The colon before it can be
 # percent-encoded. In the second form, a "/", "?", or "#" of the password
@@ -72,7 +73,7 @@ class NamedSource:
 
     @property
     def kind(self) -> str:
-        """Return what reads the source: ``svn``, ``git``, or one of *kinds*."""
+        """Return what reads the source: a kind that ish has, or one of *kinds*."""
         return server_of(self.url, self.kinds)[0]
 
     @property
@@ -231,6 +232,11 @@ def _refuse_password(name: str, value: str, link: str) -> None:
         advice = (
             "Remove it, and save the login in a credential helper of git, such as "
             "with 'git credential approve'."
+        )
+    elif kind == "confluence":
+        advice = (
+            "Remove it, and save a personal access token of the wiki in git. The "
+            "error of a refresh with no token shows the command."
         )
     else:
         advice = (

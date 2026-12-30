@@ -59,6 +59,23 @@ class TestGitCredentials:
     def test_no_helper_gives_none(self) -> None:
         assert git_credentials(URL) is None
 
+    @pytest.mark.parametrize("name", ["GIT_ASKPASS", "SSH_ASKPASS", "core.askPass"])
+    def test_no_dialog_asks_for_a_password(
+        self, monkeypatch, tmp_path: Path, name: str
+    ) -> None:
+        """A desktop sets such a program, and it opens a window for each host."""
+        marker, dialog = tmp_path / "opened", tmp_path / "dialog"
+        dialog.write_text(f"#!/bin/sh\necho \"$1\" >> '{marker}'\necho typed\n")
+        dialog.chmod(0o755)
+        if name == "core.askPass":
+            monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+            monkeypatch.setenv("GIT_CONFIG_KEY_0", name)
+            monkeypatch.setenv("GIT_CONFIG_VALUE_0", str(dialog))
+        else:
+            monkeypatch.setenv(name, str(dialog))
+        assert git_credentials(URL) is None
+        assert not marker.exists()
+
     def test_no_git_gives_none(self, monkeypatch) -> None:
         monkeypatch.setenv("PATH", "")
         assert git_credentials(URL) is None

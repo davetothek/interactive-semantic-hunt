@@ -36,7 +36,7 @@ GROUP = "ish.file_sources"
 _KIND = re.compile(r"[a-z][a-z0-9.-]*")
 # The kinds of ish, and the schemes of the URLs that git reads. A package
 # with one of these would take the trees of a source that is built in.
-RESERVED = frozenset({"svn", "git", "http", "https"})
+RESERVED = frozenset({"svn", "git", "confluence", "http", "https"})
 
 # The index holds an integer of 64 bits.
 _MOST = 2**63 - 1

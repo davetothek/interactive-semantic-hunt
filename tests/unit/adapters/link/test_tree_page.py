@@ -109,6 +109,29 @@ class TestHosts:
     def test_a_subversion_server_without_http_has_no_page(self) -> None:
         assert page_template("svn://svn.example.com/hw", "svn") == ""
 
+    @pytest.mark.parametrize(
+        ("url", "site"),
+        [
+            (
+                "https://wiki.example.com/spaces/DEMO/pages/12345/Handbook",
+                "https://wiki.example.com",
+            ),
+            ("https://wiki.example.com/spaces/DEMO", "https://wiki.example.com"),
+            (
+                "https://me@wiki.example.com:8443/tools/wiki/spaces/DEMO",
+                "https://wiki.example.com:8443/tools/wiki",
+            ),
+        ],
+    )
+    def test_a_page_of_a_wiki_has_its_number(self, url, site) -> None:
+        assert page_template(url, "confluence") == (
+            f"{site}/pages/viewpage.action?pageId={{number}}"
+        )
+
+    def test_an_address_that_names_no_tree_of_a_wiki_has_no_page(self) -> None:
+        url = "https://wiki.example.com/display/DEMO"
+        assert page_template(url, "confluence") == ""
+
     def test_a_kind_of_an_extension_has_no_page(self) -> None:
         assert page_template("https://github.com/acme/hw", "wiki", "3") == ""
 

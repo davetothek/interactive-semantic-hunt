@@ -10,6 +10,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- ish reads the pages of a Confluence wiki as a source. A `[[sources]]` entry with the URL
+  `confluence+https://wiki.example.com/spaces/DEMO/pages/12345` names a page and each page
+  below it, and one that ends with `/spaces/DEMO` names a whole space. A result opens the
+  page on the wiki. git keeps the token for the wiki, and a refresh with no token shows the
+  command that saves it. Each user of an ish server sees each page of the source that this
+  token may read. `docs/configuration.md` says how to choose the token, and how to leave
+  pages out. `confluence` is now a kind of ish, so no package of `extensions` can give it.
 - A source of a package of `extensions` can say that the original of its files is a web
   page, with the member `web_original`. Each interface then opens the page in the
   browser: the CLI, the terminal apps, the window, VS Code, and Neovim. A preview still
@@ -21,6 +28,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A source on a git server opens no window that asks for a password. git started the
+  program of `GIT_ASKPASS`, `SSH_ASKPASS`, or `core.askPass`, and ish sent what a person
+  typed. ish now asks the credential helpers of git alone, and says at once when none of
+  them has a login.
+- A source of a kept chat is read again with no list of its tree. ish listed the whole
+  tree of a git or svn server first. When the server does not answer, or a file cannot
+  be opened, ish now says so. It said that the file has no such lines.
+- A file of a git or svn server that moved stays in the index when the server does not
+  give its text at the new place. ish dropped the old place at once, so no search found the
+  file until a later refresh got the text. The old place now stays until then. In a svn
+  tree, this holds for the files of a folder that moved.
 - On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
   uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
 
