@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Coroutine
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -27,10 +28,15 @@ from tests.unit.interfaces.tui.fakes import (
     chunk,
     open_marked,
 )
+from tests.unit.interfaces.tui.test_credit import rows
 
 PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
 DESKTOP = {"DISPLAY": ":0", "EDITOR": "vi"}
 OVER_SSH = {"SSH_CONNECTION": "192.0.2.1 1 192.0.2.2 22", "EDITOR": "vi"}
+ALPHA = chunk("alpha")
+# The text that ish read of the page, and how a preview draws it.
+TEXT = "# Watchdog\n\nIt resets the board.\n"
+DRAWN = ["1  # Watchdog", "2", "3  It resets the board."]
 
 
 @pytest.fixture(autouse=True)
@@ -49,8 +55,7 @@ def keys_text(app: IshApp | ChatApp) -> str:
 class WikiSession(FakeSession):
     """A tree with a page of a wiki, and a file that is its own original."""
 
-    def __init__(self) -> None:
-        page = chunk("alpha")
+    def __init__(self, page: Chunk = ALPHA) -> None:
         file = Chunk(Path("src/other.py"), "", "function", "python", "beta", 5, 6)
         super().__init__(chunks=[page, file])
         self.pages = {page.path: PAGE}
@@ -145,6 +150,21 @@ class TestThePicker:
         assert again == page
         assert none == file
 
+    def test_the_preview_shows_the_text_that_ish_read(self, tmp_path: Path) -> None:
+        file = tmp_path / "boot.md"
+        file.write_text(TEXT)
+        page = replace(WATCHDOG, path=file)
+        session = WikiSession(page)
+        app = IshApp(session, tmp_path)
+
+        async def body() -> list[str]:
+            async with app.run_test(size=(120, 40)) as pilot:
+                await _ready(app, pilot)
+                await _until(lambda: app.opens_page)
+                return rows(app.query_one("#preview-pane", SourcePane))
+
+        assert run(body())[:3] == DRAWN
+
 
 class TestTheChat:
     def test_the_marked_source_opens_as_a_page(self) -> None:
@@ -171,20 +191,28 @@ class TestTheChat:
         assert apart.started == [(["xdg-open", PAGE], PAGE)]
         assert editor.calls == []
 
-    def test_the_preview_shows_the_text_that_ish_read(self) -> None:
+    @pytest.mark.parametrize("remote", [True, False])
+    def test_the_preview_shows_the_text_that_ish_read(
+        self, tmp_path: Path, monkeypatch, remote: bool
+    ) -> None:
+        """A server sent the text, or a source here gives it."""
         session = WikiChat()
+        session.remote = remote
+        session.texts = {WATCHDOG: TEXT}
+        (tmp_path / "docs").mkdir()
+        (tmp_path / WATCHDOG.path).write_text(TEXT)
+        monkeypatch.chdir(tmp_path)
 
-        async def body() -> str:
+        async def body() -> list[str]:
             async with ChatApp(session).run_test(size=(120, 40)) as pilot:
                 app = pilot.app
                 assert isinstance(app, ChatApp)
                 await ask(app, pilot, "why?", 1)
                 app.query_one("#sources", OptionList).highlighted = 1
                 await _until(lambda: app.opens_page)
-                assert app.query_one("#preview", SourcePane).border_title
-                return app.text_of(WATCHDOG)
+                return rows(app.query_one("#preview", SourcePane))
 
-        assert run(body()) == session.preview(WATCHDOG)
+        assert run(body())[:3] == DRAWN
 
     def test_a_source_of_a_kept_chat_that_did_not_read_opens_no_page(self) -> None:
         """A kept chat is a file anyone may write, so a path of it opens nothing."""
