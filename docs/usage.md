@@ -575,8 +575,9 @@ such as `foot nvim +{line} {file}`. After a program starts, the window
 says "Opened NAME with PROGRAM." An editor that stays open is not a
 failure, and ish does not wait for it.
 
-A source of a [package](extending.md) can say that the original of its files
-is a web page, such as a page of a wiki. Such a source opens its page in the
+The original of a source can be a web page. So it is for a page of a
+[Confluence wiki](configuration.md#confluence), and for a source of a
+[package](extending.md) that says so. Such a source opens its page in the
 browser of the desktop, in every interface, and no `editor` setting changes
 that. The preview shows the text that ish read. On a machine with no
 desktop, such as over ssh, ish shows the address of the page, so that you
@@ -1309,7 +1310,7 @@ stored index, set the option in
 | `--exclude REGEX ...` | Never index paths matching these patterns |
 | `--git`, `--no-git` | Skip files git ignores (default: on) |
 | `--unignore REGEX ...` | Index these paths although git ignores them, anchored at the tree root |
-| `--sources NAME[:LABELS]=URL[=REV[=LINK]]\|NAME[:LABELS]=PATH ...` | Name the places every search reads: a tree on a Subversion or git server, with no checkout or clone, or a directory here |
+| `--sources NAME[:LABELS]=URL[=REV[=LINK]]\|NAME[:LABELS]=PATH ...` | Name the places every search reads: a tree on a Subversion or git server, with no checkout or clone, the pages of a Confluence wiki, or a directory here |
 | `--grepable REGEX=HOLDS ...` | Keep these paths out of the index, and tell the answering model and an agent what they hold, so each can grep them |
 | `--lang LANG ...` | Show results only from these languages |
 | `--under REGEX` | Show results only from matching paths |

@@ -70,7 +70,7 @@ a row in `_prefixes.py`.
 
 A package that you keep in another repository can give ish a parser, a file
 source, or both. A file source reads the files of a tree on a server, as
-ish does for git and Subversion. The package names each one in an entry
+ish does for git, Subversion, and Confluence. The package names each one in an entry
 point. This is the `pyproject.toml` of a package `ish-wiki`, which reads
 the pages of a wiki:
 
@@ -144,8 +144,8 @@ kind by its scheme:
 | `wiki://host/handbook` | `wiki` | `wiki://host/handbook` |
 | `wiki+https://host/handbook` | `wiki` | `https://host/handbook` |
 
-`svn`, `git`, `http`, and `https` name the sources of ish, and no package
-replaces them. The entry names a callable that takes the address and the
+`svn`, `git`, `confluence`, `http`, and `https` name the sources of ish, and no
+package replaces them. The entry names a callable that takes the address and the
 revision of the entry, or `""` for no revision, and returns the source. The
 address never has a password, because ish refuses a `sources` entry with
 one. It can have a user name. A source that signs in reads the login from

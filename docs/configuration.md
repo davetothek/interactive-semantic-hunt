@@ -155,8 +155,8 @@ directory than to name each suffix.
 ## Index a tree on a server
 
 ish can index a tree of a Subversion or a git repository with no
-checkout and no clone. Name each tree in `sources`, in the user file
-`~/.config/ish/config.toml`:
+checkout and no clone, and the pages of a [Confluence wiki](#confluence).
+Name each tree in `sources`, in the user file `~/.config/ish/config.toml`:
 
 ```toml
 [[sources]]
@@ -172,12 +172,17 @@ revision = "48211"
 name = "firmware"
 url = "https://git.example.com/hw/firmware.git"
 revision = "main"
+
+[[sources]]
+name = "handbook"
+url = "confluence+https://wiki.example.com/spaces/DEMO/pages/12345"
 ```
 
 - `svn://`, `svn+ssh://`, and `svn+` before another scheme name
   Subversion. ish removes `svn+` before it calls `svn`, but keeps
-  `svn+ssh`. Every other URL names a git repository over HTTP. ish
-  removes `git+` before it, so `git+https://` also names git.
+  `svn+ssh`. `confluence+https://` names a Confluence wiki. Every other
+  URL names a git repository over HTTP. ish removes `git+` before it, so
+  `git+https://` also names git.
 - A package can add a kind of source, such as `wiki` for `wiki://` and
   `wiki+https://`. Name the package in `extensions`, as
   [extend](extending.md#a-package-of-its-own) says. Any other name before
@@ -189,7 +194,7 @@ revision = "main"
   `HEAD`, or a date in braces, as `svn` reads it. For git, it is a
   branch, a tag, a full ref such as `refs/heads/main`, or a commit id of
   40 hex digits. With none, a git tree follows the branch the server
-  names as `HEAD`.
+  names as `HEAD`. A wiki takes no revision.
 - Every search reads the index of each tree beside its own, and filters
   its results the same way.
 - `ish --refresh` and the ish daemon bring each tree up to date after the
@@ -242,7 +247,7 @@ only from these places:
 
 - the tree of the index
 - each directory that `sources` names with `path`
-- each tree of git or Subversion that `sources` names
+- each tree on a server that `sources` names
 
 ish resolves each `..` and each link first. An include of any other file
 stays as its `include::` line, and the run says how many paths it left
@@ -470,6 +475,7 @@ the file. ish works out the page for these hosts:
 | a host with `bitbucket` in its name and `/scm/` in its path | `/projects/P/repos/R/browse/PATH#40-52` |
 | a host with `gerrit` in its name, or `googlesource.com` | Gitiles: `/+/REV/PATH#40` |
 | a host with `gitea` or `forgejo` in its name, or `codeberg.org` | `/src/branch/REV/PATH#L40-L52`, only with a `revision` |
+| `confluence+https://` | `/pages/viewpage.action?pageId=NUMBER` on the wiki |
 
 REV is the `revision`, or `HEAD` without one. Give any other host a
 `link`, a template with `{path}` or `{number}`, `{start}`, and `{end}`:
@@ -497,7 +503,8 @@ ish refuses an entry of `sources` with a password in its `url` or its
 `link`. The config file keeps the entry as plain text. `svn` gets the URL
 on its command line, where other users of the machine can read it. Each
 reader of a result sees the link. ish keeps no login. `svn` and `git`
-keep it, and ish asks them.
+keep it, and ish asks them. git keeps
+[the token of a wiki](#the-token-of-a-wiki) too.
 
 For Subversion, run `svn info` once in a terminal, with the URL that `svn`
 reads, so with no `svn+` before `https://`:
@@ -589,14 +596,236 @@ that does not allow one gives an error that says so.
   limit that stopped the read. A listing past a limit fails, and the
   index keeps what it has.
 
+### Confluence
+
+ish reads the pages of a Confluence wiki through its REST API. The URL names a
+page and each page below it, or a whole space:
+
+| URL | what ish reads |
+|---|---|
+| `confluence+https://wiki.example.com/spaces/DEMO/pages/12345` | page 12345 and each page below it |
+| `confluence+https://wiki.example.com/spaces/DEMO` | each page of the space `DEMO` |
+
+```toml
+[[sources]]
+name = "handbook"
+url = "confluence+https://wiki.example.com/spaces/DEMO/pages/12345"
+labels = ["wiki"]
+
+[[sources.paths]]
+match = "Install guide/**"
+labels = ["install"]
+type = "guide"
+```
+
+- Copy the address of the page from the browser, and write `confluence+` before
+  it. A title after the number does no harm. ish refuses another form, such as
+  `/display/DEMO/Handbook`, and the error shows the two forms. The address of the page
+  information holds the number of the page.
+- A part of the address before `/spaces/` stays in the URL, such as
+  `https://example.com/wiki/spaces/DEMO`.
+- ish refuses a `revision`, because it reads the newest version of each page. It
+  refuses `http://` too, because that sends the token in plain text.
+- ish reads each page as a Markdown file. The title of the page is the first
+  heading. Headings, lists, tables, links, and code keep their form.
+- A page has the type `doc`, as each Markdown file. A `[[sources.paths]]` table can
+  give another one, as `type:guide` above.
+- A result opens the page on the wiki, in the browser, in every interface. A link in an
+  answer leads there too. A preview and an answer show the text that ish read. A `link`
+  of the entry gives another address.
+- ish only reads the wiki, and changes nothing on it.
+
+#### The paths of a wiki
+
+The path of a page holds its title, its number, and the title of each page above it:
+
+```text
+handbook/Handbook (12345).md
+handbook/Install guide (12346).md
+handbook/Install guide/Flash the board (12347).md
+```
+
+- A page with pages below it is a file and a folder. The name of the folder is the
+  title alone.
+- The page that the URL names is no folder, because the name of the source stands for
+  it. With the URL of a space, each path starts with a page at the top of the space, such as
+  the home page.
+- Each `/`, `\`, and `:` in a title becomes a `-`, and several side by side become one.
+  So `CI/CD: first steps` is `CI-CD- first steps` in a path. A path holds at most
+  150 characters of a title. The first heading of the file holds the title as it is.
+- A new title changes the path of the page and of each page below it. So does a move.
+  ish reads these pages again, and embeds only a text that it does not know.
+- Put a path with a space in quotes: `ish "watchdog" "handbook/Install guide"`.
+  `--under "handbook/Install guide"` and the `under` of an MCP tool take one too.
+- `under:` in a query ends at the first space, so it cannot name such a folder. No
+  form of `under` takes a title with `*`, `?`, `|`, or a comma. Search in the path of the
+  folder then.
+- The `ignore` option names folders, and here a folder is a title. With
+  `ignore = ["build"]`, ish leaves out each page below a page with the title `build`. That
+  page itself stays. The `exclude` option of your user file judges these paths too.
+
+#### The token of a wiki
+
+ish signs in with a personal access token. Make one on the wiki: open the settings of
+your profile, go to the personal access tokens, and create a token. Copy it at once,
+because the wiki shows it only one time.
+
+git keeps the token, and ish asks git for it. So write it in no config file of ish. In
+git, the token belongs to the user `confluence` and to the host of the wiki with
+`.invalid` at the end, such as `wiki.example.com.invalid`. No server has such a name, so
+git gives the token to no git server. A port comes last, as in
+`wiki.example.com.invalid:8443`.
+
+There are two ways to give git the token. Write the host of your wiki in each command.
+
+**Save the token one time.** For this, git needs a helper that keeps it. This command sets
+the helper `store` for this host alone:
+
+```sh
+git config --global credential.https://wiki.example.com.invalid.helper store
+```
+
+`store` keeps the token as plain text in `~/.git-credentials`, a file that only you can
+read. To keep it in the key store of your system, write the helper of that system in place of
+`store`, such as `osxkeychain` on macOS. The helper `cache` forgets the token after
+15 minutes, so it does not serve here. When `git config --get-all credential.helper` shows
+another helper, git already has one for each host, and you can leave this step out. With no
+helper, git saves nothing and shows no error.
+
+Then run this command in bash or zsh. Paste the token after `Token:`, and press Enter. The
+token does not show, and it does not enter the history of the shell:
+
+```sh
+printf 'Token: '; read -rs TOKEN; printf 'protocol=https\nhost=wiki.example.com.invalid\nusername=confluence\npassword=%s\n\n' "$TOKEN" | git credential approve; unset TOKEN
+```
+
+When git has no token, the error of a refresh shows this command with the host of your wiki.
+
+**Let git read a file that holds the token.** Use this way when a file of yours already
+sets the token as a variable. An example is `export WIKI_TOKEN="..."` in
+`~/.config/wiki-token.sh`. The token then stays in one place.
+
+When you saved the token the first way before, delete that copy first:
+
+```sh
+printf 'protocol=https\nhost=wiki.example.com.invalid\nusername=confluence\n\n' | git credential reject
+```
+
+Then run these two commands, with the name of your file and of your variable:
+
+```sh
+git config --global --replace-all credential.https://wiki.example.com.invalid.helper ''
+git config --global --add credential.https://wiki.example.com.invalid.helper '!f() { if test "$1" = get; then . "$HOME/.config/wiki-token.sh"; printf "username=confluence\npassword=%s\n" "$WIKI_TOKEN"; fi; }; f'
+```
+
+- The first command sets the helpers of all hosts aside for this host. Each other host
+  keeps them.
+- `sh` runs the file each time that ish asks for the token. So name a file that only sets
+  variables, and not a file such as `~/.zshrc`.
+- Let nobody else read the file: `chmod 600 ~/.config/wiki-token.sh`.
+- git now saves no token for this host. The command with `git credential approve` then
+  does nothing, and shows no error.
+
+**Test the token.** This command prints `1` when git has a token for the wiki, and `0`
+when it has none. It does not show the token:
+
+```sh
+printf 'protocol=https\nhost=wiki.example.com.invalid\nusername=confluence\n\n' | GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git credential fill | grep -c '^password=.'
+```
+
+Then run `ish index handbook`, with the name of your source. It reads the wiki, and says how
+many chunks the index holds.
+
+**Replace a token that expired.** ish says that the wiki refused the token, and keeps the
+index as it is. Make a new token on the wiki. Then run the command with
+`git credential approve` again, or write the new token in your file. The next refresh uses
+it. A program that runs needs no new start.
+
+#### Who sees the pages of a wiki
+
+!!! warning "ish reads the wiki with the rights of the token"
+    The index holds each page of the tree that the token may read. That can be a page
+    that the wiki shows to a few persons alone, or the personal space of somebody. ish
+    does not know who may read a page. So each user of an ish server with such a source
+    sees all of these pages. On a server, use the token of an account with general rights,
+    which reads only what each user may read.
+
+`exclude` leaves a part of the tree out of the index. Write it in the `[[sources]]` table
+of the wiki, above its `[[sources.paths]]`:
+
+```toml
+exclude = ["Private notes*", "**/Drafts*", "**/*(12350).md"]
+```
+
+- `Private notes*` names the page `Private notes` at the top of the tree, and each page
+  below it. It also names each other title there that starts with these words.
+  `Private notes/**` names only the pages below it, so the page itself stays.
+- `**/Drafts*` names such pages at each depth. With the URL of a space, start with `**/`,
+  because the pages at the top of the space come first in a path.
+- `**/*(12350).md` names one page by its number. The pages below it stay.
+- Write a title as the path shows it, so with a `-` for a `/` or a `:`.
+- The next refresh takes the pages out of the index.
+- `exclude` does not keep a secret. A page with a new title no longer matches the
+  glob, and the next refresh puts it in the index. Only the rights of the token keep a page
+  out for sure.
+
+#### How fresh the pages are
+
+The [ish daemon](indexing.md#keep-the-index-current) refreshes the source as each other
+tree. The whole list of a large wiki takes long, so ish keeps the last one and asks the
+wiki only for the changes:
+
+| change on the wiki | when a refresh finds it |
+|---|---|
+| a new page, or an edit | within about 2 minutes |
+| a page that is gone, or that the token may no longer read | within about 15 minutes |
+| a page that moved in the tree | within 6 hours |
+
+- `ish index` and `--refresh` keep to these times too.
+- When more than 24 pages change in 2 minutes, a refresh finds the rest within about
+  15 minutes.
+- When one page goes while another one comes, the page that is gone can stay for 6 hours.
+- ish finds changes through the search of the wiki, which can be late itself.
+- ish reads only the pages with a new version, 25 in one request.
+- The list holds the title of each page, also of one that `exclude` leaves out. It holds no
+  text and no token. It is in the folder `listings` beside the indexes, which only you can
+  open.
+
+#### What ish leaves out of a wiki
+
+- The text of attachments, pictures, and drawings. The file of the page names them, such as
+  `[file: plan.pdf]` and `[diagram: Clock tree]`.
+- Comments, blog posts, and the labels of the wiki.
+- What the wiki makes from other pages or from Jira. The file says what stands there, such
+  as `[children: only on the wiki page]`, `[included page: "Safety"]`, or `Jira DEMO-1`.
+- The names of persons. A mention of one is `@user`.
+- Confluence Cloud, which takes another kind of token.
+
+These limits hold, so a wiki cannot fill the memory:
+
+- One answer holds at most 64 MB, and its body gets 2 minutes to arrive.
+- One list holds at most 2,000,000 pages, each below at most 100 others, and gets 2 hours. A
+  list past a limit fails, and the index keeps what it has.
+- A page of more than 16,777,216 characters keeps its title and a note that says why. A page
+  that is no valid XML keeps its words with no form, below such a note. So does one with a
+  table of more than 1,000 columns.
+- When the wiki lists a page and gives no text of it for 15 minutes, a note stands in the
+  place of its text. ish asks again after 6 hours, or when the page has a new version.
+
 ### A server that stops
 
-When a server of git or Subversion does not answer in time, ish asks it
+When the server of a source does not answer in time, ish asks it
 no more for the other files of that tree. Each read of them fails at
 once, until the next refresh or for 5 minutes. The index keeps what it
 has of those files, the refresh goes on with the other trees, and one
-warning names the source. A file that always takes longer than its limit
-stops the files after it in the same way.
+warning names the source. In a tree of git or Subversion, a file that
+always takes longer than its limit stops the files after it in the same
+way.
+
+A wiki also stops this way when it refuses the token, and when it lists its
+pages and gives the text of none. When the text of one page comes too late, ish
+goes on with the other pages. The third such page in one refresh stops the
+rest.
 
 A file in a tree cannot set `sources`, because a tree that names a server
 chooses where the credentials of the user go. Name trees in the user
@@ -756,7 +985,7 @@ defaults
 | | Linux and macOS | Windows |
 |---|---|---|
 | config, user parsers, login tokens | `$XDG_CONFIG_HOME/ish`, else `~/.config/ish` | `%APPDATA%\ish` |
-| indexes, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
+| indexes, lists of the pages of a wiki, logins of a server | `$XDG_DATA_HOME/ish`, else `~/.local/share/ish` | `%LOCALAPPDATA%\ish` |
 | what a program remembers, the log of `ish daemon --detached` | `$XDG_STATE_HOME/ish`, else `~/.local/state/ish` | `%LOCALAPPDATA%\ish\state` |
 | the socket of the ish daemon, run-time files | `$XDG_RUNTIME_DIR/ish`, else a directory of the user under the temporary directory | `%LOCALAPPDATA%\ish\run` |
 
@@ -766,7 +995,7 @@ defaults
   the new directory does not exist. An earlier release kept its files
   there, so you lose no config and no index. Move the folder to start
   using the new place.
-- `cache_dir` moves the indexes and never the logins. A config file in
+- `cache_dir` moves the indexes and the lists, and never the logins. A config file in
   a tree cannot set it.
 - On Linux and macOS, only you can read an index. ish makes its files
   with mode 0600, and a new directory with mode 0700. The next run that

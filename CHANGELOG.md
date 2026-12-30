@@ -10,6 +10,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- ish reads the pages of a Confluence wiki as a source. A `[[sources]]` entry with the URL
+  `confluence+https://wiki.example.com/spaces/DEMO/pages/12345` names a page and each page
+  below it, and one that ends with `/spaces/DEMO` names a whole space. A result opens the
+  page on the wiki. git keeps the token for the wiki, and a refresh with no token shows the
+  command that saves it. Each user of an ish server sees each page of the source that this
+  token may read. `docs/configuration.md` says how to choose the token, and how to leave
+  pages out. `confluence` is now a kind of ish, so no package of `extensions` can give it.
 - A source of a package of `extensions` can say that the original of its files is a web
   page, with the member `web_original`. Each interface then opens the page in the
   browser: the CLI, the terminal apps, the window, VS Code, and Neovim. A preview still
