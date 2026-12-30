@@ -48,6 +48,16 @@ def _private(path: str, flags: int) -> int:
     return os.open(path, flags, FILE_MODE)
 
 
+def _header(path: Path) -> dict[str, Any] | None:
+    """Return the header of the matrix file at *path*, or None for no valid one."""
+    try:
+        with path.open("rb") as handle:
+            header = json.loads(handle.read(MATRIX_HEADER_BYTES))
+    except (OSError, ValueError):
+        return None
+    return header if isinstance(header, dict) else None
+
+
 @dataclass(frozen=True)
 class Matrix:
     """The rows a search scores: a chunk id, a vector, and a content hash each.
@@ -91,13 +101,8 @@ class MatrixFile:
         import numpy
 
         path = self.path
-        try:
-            with path.open("rb") as handle:
-                header = json.loads(handle.read(MATRIX_HEADER_BYTES))
-            size = path.stat().st_size
-        except (OSError, ValueError):
-            return None
-        if not isinstance(header, dict):
+        header = _header(path)
+        if header is None:
             return None
         expected = {
             "format": MATRIX_FORMAT,
@@ -111,10 +116,11 @@ class MatrixFile:
         key_bytes = header.get("key_bytes")
         if not isinstance(key_bytes, int) or key_bytes < 1:
             return None
-        if size != MATRIX_HEADER_BYTES + count * (8 + 4 * width + key_bytes):
-            return None
+        size = MATRIX_HEADER_BYTES + count * (8 + 4 * width + key_bytes)
         vectors_at = MATRIX_HEADER_BYTES + count * 8
         try:
+            if path.stat().st_size != size:
+                return None
             identifiers = numpy.memmap(
                 path,
                 dtype=numpy.int64,
@@ -141,6 +147,11 @@ class MatrixFile:
             return None
         self.saved = stamp
         return Matrix(identifiers, matrix, keys)
+
+    def is_of_another_model(self) -> bool:
+        """Return True when the file names a model, and not this one."""
+        header = _header(self.path)
+        return header is not None and header.get("model_id") != self.model_id
 
     def save(self, stamp: tuple[int, int], held: Matrix) -> None:
         """Write the matrix file beside the index, for the next process.

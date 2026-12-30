@@ -1217,8 +1217,12 @@ class SqliteVectorStore(Queries):
         process maps the file and does not read the blobs. Leave the
         file current as well when a query brought the matrix up to date
         and the matrix is still current. Write no matrix that lacks a row.
+
+        A person can go back to a model whose vectors are all stored. No
+        refresh writes then, so replace the file of another model as well.
         """
-        if not self._writes and not self._brought_up_to_date:
+        switched = self._matrix_file.is_of_another_model()
+        if not (self._writes or self._brought_up_to_date or switched):
             return
         try:
             self._look_at_version()
@@ -1236,8 +1240,10 @@ class SqliteVectorStore(Queries):
             rows = self._count_rows()
             if cache is not None and cache.current(self._token()):
                 found = cache.matrix
-            elif not self._writes:
-                # A store that only read leaves a stale matrix alone.
+            elif not self._writes and not (switched and self._has_each_vector()):
+                # A store that only read leaves a stale matrix alone. The
+                # vectors of a new model can take hours, and each refresh
+                # would read those that are there.
                 return
             else:
                 # A query names the width it reads, and refuses another.

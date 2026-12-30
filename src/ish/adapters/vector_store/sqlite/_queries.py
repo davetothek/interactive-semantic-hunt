@@ -834,6 +834,18 @@ class Queries:
         ).fetchone()
         return int(row[0])
 
+    def _has_each_vector(self) -> bool:
+        """Return True when no row of a matrix lacks its vector of this model."""
+        row = self._db.execute(
+            "SELECT EXISTS (SELECT 1 FROM "
+            "(SELECT content_hash FROM main.chunks "
+            "UNION ALL SELECT content_hash FROM main.windows) AS r "
+            f"WHERE NOT EXISTS (SELECT 1 FROM {self._vectors} v "  # noqa: S608
+            "WHERE v.content_hash = r.content_hash AND v.model_id = ?))",
+            (self._model_id,),
+        ).fetchone()
+        return not row[0]
+
     def _stamp(self) -> tuple[int, int]:
         """Return the index state a matrix file must match to be current.
 
