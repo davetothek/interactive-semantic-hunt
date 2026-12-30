@@ -25,7 +25,8 @@ from ish.adapters.file_source._silence import Silence, SourceTimeout
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence._address import Tree, tree_of
 from ish.adapters.file_source.confluence._api import Credentials, Opener, Reply, Wiki
-from ish.adapters.file_source.confluence._listing import list_pages, parents_of
+from ish.adapters.file_source.confluence._listing import list_pages
+from ish.adapters.file_source.confluence._pages import is_in, parents_of, version_of
 from ish.adapters.file_source.confluence._paths import PathError, number_in, path_of
 from ish.adapters.file_source.confluence._storage import markdown, without_text
 from ish.application.ports.file_source import FileSourceError
@@ -142,7 +143,7 @@ class ConfluenceSource:
                 return kept
         number, version = edition
         page, storage = self._page(path, number, expand="version")
-        if _version_of(page) != version:
+        if version_of(page) != version:
             page, storage = self._older(number, version)
         return self._text(edition, page, storage)
 
@@ -157,18 +158,14 @@ class ConfluenceSource:
             raise self._missing(path)
         page, storage = self._page(path, number, expand="version,ancestors,space")
         try:
-            place = path_of(tree, number, page.title(), parents_of(page))
+            found = is_in(tree, page) and path == path_of(
+                tree, number, page.title(), parents_of(page)
+            )
         except PathError:
-            raise self._missing(path) from None
-        space = page.inner("space").text("key")
-        if (
-            place != path
-            or page.text("type") != "page"
-            or page.text("status") != "current"
-            or not (tree.root or space.casefold() == tree.space.casefold())
-        ):
+            found = False
+        if not found:
             raise self._missing(path)
-        return self._text((number, _version_of(page)), page, storage)
+        return self._text((number, version_of(page)), page, storage)
 
     def _page(self, path: str, number: str, expand: str) -> tuple[Reply, str | None]:
         """Return page *number* as it is now, and its text in the storage format.
@@ -188,7 +185,7 @@ class ConfluenceSource:
         page, storage = self._content(
             number, "version", status="historical", version=version
         )
-        found = _version_of(page)
+        found = version_of(page)
         if found != version:
             raise FileSourceError(
                 f"{self._tree.site} sent version {found} of page {number} in place of "
@@ -233,7 +230,3 @@ class ConfluenceSource:
 
     def _missing(self, path: str) -> FileNotFoundError:
         return FileNotFoundError(f"{words_of(path)} is not in {self._shown}")
-
-
-def _version_of(page: Reply) -> int:
-    return page.inner("version").count("number")

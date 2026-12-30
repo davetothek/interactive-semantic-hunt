@@ -41,8 +41,8 @@ class Outside(PathError):
     """A page is not in the tree."""
 
 
-def path_of(tree: Tree, number: str, title: str, parents: Sequence[Parent]) -> str:
-    """Return the path in *tree* of page *number*.
+def above_of(tree: Tree, number: str, parents: Sequence[Parent]) -> Sequence[Parent]:
+    """Return the pages of *parents* whose titles are folders of page *number*.
 
     *parents* are the pages above it, from the top of its space. The root of
     a tree of pages is no folder, because the name of the source stands for
@@ -53,25 +53,39 @@ def path_of(tree: Tree, number: str, title: str, parents: Sequence[Parent]) -> s
     """
     chain = [parent.number for parent in parents]
     if len(chain) > limits.DEPTH:
-        raise PathError(
-            f"page {number} has more than {limits.DEPTH} pages above it, the most "
-            f"that ish reads"
-        )
+        raise too_deep(number)
     if len({*chain, number}) <= len(chain):
         raise PathError(f"page {number} has a page above itself")
     if not tree.root:
-        above = parents
-    elif number == tree.root:
-        above = ()
-    elif tree.root in chain:
-        above = parents[chain.index(tree.root) + 1 :]
-    else:
-        raise Outside(f"page {number} is not below page {tree.root}")
-    folders = [
-        _cleaned(parent.title) or f"{_NO_TITLE} ({parent.number})" for parent in above
+        return parents
+    if number == tree.root:
+        return ()
+    if tree.root in chain:
+        return parents[chain.index(tree.root) + 1 :]
+    raise Outside(f"page {number} is not below page {tree.root}")
+
+
+def too_deep(number: str) -> PathError:
+    """Return the error of a page with too many pages above it."""
+    return PathError(
+        f"page {number} has more than {limits.DEPTH} pages above it, the most "
+        f"that ish reads"
+    )
+
+
+def joined(number: str, title: str, above: Sequence[Parent]) -> str:
+    """Return the path of page *number* below the pages *above*. Clean no title."""
+    folders = [parent.title or f"{_NO_TITLE} ({parent.number})" for parent in above]
+    return "/".join([*folders, f"{title or _NO_TITLE} ({number}){SUFFIX}"])
+
+
+def path_of(tree: Tree, number: str, title: str, parents: Sequence[Parent]) -> str:
+    """Return the path in *tree* of page *number*. Raise as ``above_of()`` does."""
+    above = [
+        Parent(parent.number, cleaned(parent.title))
+        for parent in above_of(tree, number, parents)
     ]
-    name = f"{_cleaned(title) or _NO_TITLE} ({number}){SUFFIX}"
-    return "/".join([*folders, name])
+    return joined(number, cleaned(title), above)
 
 
 def number_in(path: str) -> str:
@@ -80,7 +94,7 @@ def number_in(path: str) -> str:
     return found[1] if found else ""
 
 
-def _cleaned(title: str) -> str:
+def cleaned(title: str) -> str:
     """Return *title* as one name of a path, or "" when it leaves nothing."""
     text = " ".join(_UNSEEN.sub("", storable(title)).split())
     text = _DIVIDERS.sub("-", text).lstrip(". ")

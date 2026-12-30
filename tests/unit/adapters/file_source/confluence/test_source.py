@@ -12,7 +12,7 @@ from ish.adapters.file_source.confluence import ConfluenceSource
 from ish.adapters.file_source.confluence import _limits as limits
 from ish.adapters.file_source.confluence import source as source_module
 from ish.adapters.file_source.confluence._address import tree_of
-from ish.adapters.file_source.confluence._listing import stamp_of
+from ish.adapters.file_source.confluence._pages import stamp_of
 from ish.adapters.link.tree_page import page_template
 from ish.application.ports.file_source import FileSource, FileSourceError, WebOriginal
 from ish.domain.stamp import FileStamp
