@@ -833,11 +833,11 @@ class RemoteIsh:
     def page_of(self, chunk: Chunk) -> str:
         """Return the web page the server gave as the original of *chunk*, or "".
 
-        One page holds the text of a whole file, so the path decides. A source
-        of a kept chat, which has no link here, then opens its page too. A
+        The address can name the lines, so ask for the one that came with the
+        chunk first. The page that came with a whole file opens at its start. A
         server of an older release sends none.
         """
-        return self._pages.get(chunk.path) or self._source.page_of(chunk.path)
+        return self._source.page_of(chunk) or self._pages.get(chunk.path, "")
 
     def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
         """Return the encodings of this machine. A server sends decoded text."""

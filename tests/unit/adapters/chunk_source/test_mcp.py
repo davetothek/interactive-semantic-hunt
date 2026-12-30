@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -653,10 +654,11 @@ class TestTheWebPageOfAServer:
     """A server gives the page that is the original of a file, and an older one none."""
 
     PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
+    ENTRY: ClassVar = TestTheCreditOfATextOfAServer.ENTRY | {"url": PAGE}
 
     def _asked(self, given: dict) -> tuple[str, dict]:
-        """Return the page of the file, and its entry of a search."""
-        entry = TestTheCreditOfATextOfAServer.ENTRY | {"url": self.PAGE} | given
+        """Return the page of the result, and its entry of a search."""
+        entry = self.ENTRY | given
         reply = json.dumps({"sources": [entry], "terms": []})
         found = Reply("one", {"results": ["one"], "entries": [entry]})
         running = Running(
@@ -667,10 +669,9 @@ class TestTheWebPageOfAServer:
         )
         try:
             source = _source(running)
-            assert source.page_of(Path("wiki/a.md")) == ""
-            source.sources("kick", 5)
+            (read,) = source.sources("kick", 5).chunks
             (listed,) = source.search("kick", 5, "text").entries or ()
-            return source.page_of(Path("wiki/a.md")), dict(listed)
+            return source.page_of(read.chunk), dict(listed)
         finally:
             running.close()
 
@@ -684,3 +685,33 @@ class TestTheWebPageOfAServer:
         assert page == ""
         assert "page" not in entry
         assert entry["url"] == self.PAGE
+
+    def test_each_result_of_a_file_keeps_its_own_page(self) -> None:
+        """The address can name the lines, so one page of the path is not enough."""
+        entries = [
+            self.ENTRY
+            | {
+                "location": {"kind": "lines", "start": start, "end": start + 1},
+                "page": f"{self.PAGE}#L{start}",
+            }
+            for start in (1, 5, 9)
+        ]
+        reply = json.dumps({"sources": entries, "terms": []})
+        running = Running(
+            [Tool("sources", "Answer.", {"type": "object"}, lambda _a: reply)]
+        )
+        try:
+            source = _source(running)
+            read = [entry.chunk for entry in source.sources("kick", 5).chunks]
+            assert [source.page_of(chunk) for chunk in read] == [
+                f"{self.PAGE}#L{start}" for start in (1, 5, 9)
+            ]
+            # The place alone decides, because a client can name no symbol.
+            first = replace(read[0], symbol=None, kind="", language="")
+            assert source.page_of(first) == f"{self.PAGE}#L1"
+            # A place of a kept chat can have moved. The file has a page still.
+            moved = replace(read[0], start_line=3)
+            assert source.page_of(moved) == f"{self.PAGE}#L9"
+            assert source.page_of(replace(moved, path=Path("other.md"))) == ""
+        finally:
+            running.close()

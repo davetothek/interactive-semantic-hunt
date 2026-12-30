@@ -223,6 +223,7 @@ class RemoteTools:
         )
         if found.file is None or found.lines is None:
             raise ValueError(found.missing)
+        page = self._remote.page_of(Chunk(Path(path), "", "", "", None, line, last))
         first, last = found.lines
         opened = {
             "file": str(found.file),
@@ -232,7 +233,6 @@ class RemoteTools:
             "note": found.note,
             "document": found.document,
         }
-        page = self._remote.page_of(Chunk(Path(path), "", "", "", None, line, last))
         if page:
             opened["page"] = page
         credit = self._remote.credit_of(Path(path))

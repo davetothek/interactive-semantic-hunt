@@ -90,8 +90,8 @@ class Server:
     def credit_of(self, path):
         return getattr(self, "credits", {}).get(path, "")
 
-    def page_of(self, path):
-        return getattr(self, "pages", {}).get(path, "")
+    def page_of(self, chunk):
+        return getattr(self, "pages", {}).get((chunk.path, chunk.start_line), "")
 
     def kind_of(self, chunk):
         return "doc"
@@ -998,7 +998,7 @@ class TestAWebPageOfAServer:
     @pytest.fixture()
     def pages(self, server: Server, tmp_path: Path, monkeypatch) -> Server:
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-        server.pages = {GAIN.path: self.PAGE}
+        server.pages = {(GAIN.path, 1): self.PAGE}
         return server
 
     def test_the_page_opens_and_the_server_sends_no_file(self, pages: Server) -> None:
@@ -1033,6 +1033,20 @@ class TestAWebPageOfAServer:
         assert found.file.read_text() == self.TEXT
         assert remote.page_of(GAIN) == self.PAGE
         assert remote.whole(GAIN).page == self.PAGE
+
+    def test_the_page_of_a_result_comes_before_the_page_of_its_file(
+        self, pages: Server
+    ) -> None:
+        """The address can name the lines, so each result opens at its own place."""
+        pages.pages = {(GAIN.path, 5): f"{self.PAGE}#L5"}
+        sent = {"text": self.TEXT, "page": f"{self.PAGE}#L1"}
+        pages.read = lambda tool, given: json.dumps(sent)
+        remote = RemoteIsh(_settings())
+        later = replace(GAIN, start_line=9)
+        assert remote.page_of(later) == ""
+        assert remote.whole(GAIN).page == f"{self.PAGE}#L1"
+        assert remote.page_of(replace(GAIN, start_line=5)) == f"{self.PAGE}#L5"
+        assert remote.page_of(later) == f"{self.PAGE}#L1"
 
     @pytest.mark.parametrize("page", ["calc:///x", 7, None])
     def test_a_page_that_no_browser_opens_is_none(self, pages: Server, page) -> None:

@@ -197,8 +197,8 @@ class ChunkSource(Protocol):
         """Return the credit the source gave for the texts of *path*, or ""."""
         ...
 
-    def page_of(self, path: Path) -> str:
-        """Return the web page the source gave as the original of *path*, or ""."""
+    def page_of(self, chunk: Chunk) -> str:
+        """Return the web page the source gave as the original of *chunk*, or ""."""
         ...
 
     def kind_of(self, chunk: Chunk) -> str:

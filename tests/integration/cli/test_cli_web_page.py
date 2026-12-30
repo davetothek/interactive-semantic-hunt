@@ -21,6 +21,7 @@ from ish.interfaces.cli.main import main
 from ish.interfaces.mcp.remote import RemoteTools
 from ish.interfaces.mcp.server import IshTools
 from ish.interfaces.python.api import Ish
+from ish.interfaces.python.remote import RemoteIsh
 from ish.settings import MCP_TOKEN_ENV_VAR, Settings
 from tests.config_files import of_the_user
 from tests.integration.cli.conftest import Served
@@ -226,6 +227,62 @@ class TestAPackageThatSaysNothing:
         assert found.address == ""
         assert found.file is not None
         assert found.file.read_text() == TEXT
+
+
+LINES = "https://wiki.example.com/{path}#L{start}"
+PARTS = "\n\n".join(f"def watchdog_{n}():\n    return {n}\n" for n in range(3))
+
+
+class TestAPageWithTheLinesOfAResult:
+    """The address of a page can name the lines, so each result has its own."""
+
+    @pytest.fixture()
+    def server(
+        self, packages: Packages, tree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Iterator[Settings]:
+        """Serve a file of three functions, and return the settings of a client."""
+        module = SOURCE.replace(
+            "class WikiSource:\n", "class WikiSource:\n    web_original = True\n\n"
+        ).replace('b"def watchdog():\\n    pass\\n"', repr(PARTS.encode()))
+        packages.install(
+            "ish-wiki",
+            {"ish.file_sources": {"wiki": "ish_wiki_source:WikiSource"}},
+            {"ish_wiki_source": module},
+        )
+        entry = f"hw=wiki://wiki.example.com/DEMO=={LINES}"
+        settings = of_the_user(
+            Settings(git=False, extensions=("ish-wiki",), sources=(entry,))
+        )
+        bootstrap.refresh_indexes(settings, tree, create=True)
+        tools = IshTools(settings, tree, over_http=True)
+        running = Running(tools.tools())
+        monkeypatch.setenv(MCP_TOKEN_ENV_VAR, TOKEN)
+        yield Settings(remote=Served(running).url)
+        running.close()
+        tools.close()
+
+    def test_a_result_of_a_server_opens_at_its_own_lines(
+        self, server: Settings
+    ) -> None:
+        remote = RemoteIsh(server)
+        found = [m.chunk for m in remote.find("watchdog", 5) if "hw" in str(m.chunk)]
+        starts = sorted(chunk.start_line for chunk in found)
+        assert starts == [1, 5, 9]
+        for chunk in found:
+            page = f"https://wiki.example.com/pages/Watchdog.py#L{chunk.start_line}"
+            assert remote.link(chunk) == remote.page_of(chunk) == page
+            assert remote.opening(chunk).address == page
+
+    def test_an_open_by_line_names_the_page_of_that_line(
+        self, server: Settings
+    ) -> None:
+        """With no search before it, ish knows the page of the file alone."""
+        here = RemoteTools(server)
+        asked = {"file": "hw/pages/Watchdog.py", "line": 5, "last": 6}
+        page = "https://wiki.example.com/pages/Watchdog.py"
+        assert json.loads(here.open_source(asked))["page"] == f"{page}#L1"
+        here._remote.find("watchdog", 5)
+        assert json.loads(here.open_source(asked))["page"] == f"{page}#L5"
 
 
 class TestABrokenPackage:
