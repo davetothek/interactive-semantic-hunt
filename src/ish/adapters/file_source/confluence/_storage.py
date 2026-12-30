@@ -970,8 +970,8 @@ def _label(macro: _Macro) -> str:
     if name == "widget":
         return _named("widget", macro.first("url"))
     if name == "captioneditem":
-        caption = macro.first("caption", "title", "text", "name")
-        return f"**Caption: {caption}**" if caption else ""
+        caption = macro.first("caption", "title", "text", "name", "")
+        return f"**Caption: {caption}**" if caption else "**Caption**"
     if name == "caption-ref":
         return _named("caption", macro.first("caption", "name", "ref", "title", ""))
     return _named(f"macro {name}".rstrip(), title)
