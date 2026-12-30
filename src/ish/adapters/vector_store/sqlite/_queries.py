@@ -743,7 +743,17 @@ class Queries:
         and a search takes the best of them. Name the order, so that a
         matrix brought up to date has the rows of one read from the
         blobs. Call this inside one transaction.
+
+        A search also reads each source beside its tree, and the index of a
+        source can hold the vectors of another model alone. Ask for one vector
+        first, because the read looks for the vector of each row.
         """
+        one = self._db.execute(
+            f"SELECT 1 FROM {self._vectors} WHERE model_id = ? LIMIT 1",  # noqa: S608
+            (self._model_id,),
+        ).fetchone()
+        if one is None:
+            return []
         rows = self._db.execute(
             "SELECT c.id, CAST(c.content_hash AS BLOB), v.dim, v.data "
             "FROM main.chunks c "

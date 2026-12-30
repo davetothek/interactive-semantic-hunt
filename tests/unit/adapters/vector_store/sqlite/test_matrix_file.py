@@ -323,6 +323,33 @@ class TestAModelThatHasItsVectorsAlready:
         assert self.model_of(switched) == "model-a"
 
 
+class TestAModelWithNoVectorHere:
+    """A search reads each source beside its tree, and one can have another model.
+
+    Its index then holds no vector of the model of the search, and the search
+    asked for the vector of each of 30,812 rows to learn that: 25 to 87 ms.
+    """
+
+    def test_a_search_asks_for_the_vector_of_no_row(
+        self, saved: Path, db_path: Path
+    ) -> None:
+        store = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
+        said: list[str] = []
+        store._db.set_trace_callback(said.append)
+        assert store.search(TOWARD_F, limit=1) == []
+        store._db.set_trace_callback(None)
+        store.close()
+        assert said
+        assert [text for text in said if "JOIN" in text] == []
+
+    def test_a_name_still_finds_its_chunk(self, saved: Path, db_path: Path) -> None:
+        store = SqliteVectorStore(db_path, model_id="model-b", ranker=rank)
+        store.set_file(Path("b.py"), STAMP, [(make_chunk("parse_config"), "h3")])
+        found = store.search(TOWARD_F, "parse_config", limit=1)
+        store.close()
+        assert [match.chunk.symbol for match in found] == ["parse_config"]
+
+
 class TestReading:
     """Verify a later process maps the file and answers from it."""
 
