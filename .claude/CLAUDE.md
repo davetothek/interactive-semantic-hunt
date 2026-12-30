@@ -128,6 +128,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL. `credit_text()`: the credit of a source on one line, which keeps all but a password |
 | Domain | `src/ish/domain/release.py` | `newer()`, the one order of two releases |
 | Domain | `src/ish/domain/stamp.py` | `FileStamp`, one version of a file, known without reading it. A store and a file source both use it |
+| Domain | `src/ish/domain/stop.py` | `Stop`, the handle by which a person ends the work of a model, and `Stopped`. It travels with each call, and a backend registers how it ends its own request |
 | Composition | `src/ish/bootstrap.py` | Composition root — wiring, selects from the six registries |
 | Composition | `src/ish/settings.py` | Option set — one source of truth for CLI flags and TOML keys |
 | Composition | `src/ish/config_file.py` | Write one option to a config file and keep its comments |
@@ -139,7 +140,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, `Ranker`, the policy a store runs, and `StoreUnreadable`, the error of an index that this ish cannot read |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply`, and `Title`, the short name a model writes for a chat |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
-| Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server. `Credited`, the optional credit of a source |
+| Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server. `Credited`, the optional credit of a source, `WebOriginal`, a source whose files hold the text of web pages, and `Keeping`, a source that keeps its listing from one refresh to the next |
 | Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol, `ChunkSourceError`, and `Sources` with its `ChunkText` |
 | Port | `src/ish/application/ports/authenticator.py` | `Authenticator` and `SignIn` Protocols, `Identity`, and the two refusals of a sign-in |
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
@@ -179,6 +180,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/sources.py` | Sources use case: the chunks a search found, with their text and terms |
 | Application | `src/ish/application/glossary.py` | What the terms of a tree mean, from the definitions that its texts write |
 | Application | `src/ish/application/chat.py` | Chat use case: the history, the searches of a follow-up, and `/more` |
+| Application | `src/ish/application/overview.py` | What a whole tree holds, for a question about the tree itself: each source with the sentence of its owner, and each folder with its chunks. `asks_for_overview()`, whether a question asks that |
+| Application | `src/ish/application/about.py` | What the owners of a tree wrote about it, in the about files beside its config file, and what `/about` and the `about` tool show of it |
 | Application | `src/ish/application/stored.py` | Which stored indexes a search reads: below, covering, of one checkout, of the sources beside. `owner()`: the tree whose index holds a path. The tree that the includes of a text stay in, and the trees whose config reads it, by the index that holds the chunk, the outer one first. Forget an index, and sweep the vectors no index references |
 | Application | `src/ish/application/select_stores.py` | `select_stores()`: open the stored indexes a search reads, or those of a refresh with the one that it writes, from one listing of the catalog |
 | Application | `src/ish/application/refresh.py` | Refresh use case: the owners that a refresh visits, in what order, and the visit of each. `NotRefreshed`, the error of an index that stays as it is |
@@ -202,7 +205,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/parser/__init__.py` | `PARSERS` — every language, and the recipe for adding one |
 | Adapter | `src/ish/adapters/parser/python.py` | Python AST parser |
 | Adapter | `src/ish/adapters/parser/markdown.py` | Markdown sections |
-| Adapter | `src/ish/adapters/parser/asciidoc/` | AsciiDoc sections, with includes, tables, and figures |
+| Adapter | `src/ish/adapters/parser/asciidoc/` | AsciiDoc sections and figures in `parser.py`, the includes in `_includes.py`, and the tables in `_tables.py` |
 | Adapter | `src/ish/adapters/parser/cpp.py` | C and C++ through Tree-sitter |
 | Adapter | `src/ish/adapters/parser/systemverilog.py` | Verilog and SystemVerilog through Tree-sitter |
 | Adapter | `src/ish/adapters/parser/docx.py`, `pptx.py`, `xlsx.py` | Word sections, PowerPoint slides, and Excel blocks of rows |
@@ -256,8 +259,12 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/file_source/_names.py` | `is_name()`: whether a name that a server gives can name a file in its folder |
 | Adapter | `src/ish/adapters/file_source/_silence.py` | `Silence`: after one timeout, fail each later request to that server at once. `SourceTimeout`, the error that starts one |
 | Adapter | `src/ish/adapters/file_source/_guarded.py` | The file sources of the packages that the user named, by kind, and `GuardedSource`, which holds each to the port |
+| Adapter | `src/ish/adapters/file_source/_requests.py` | `failures()`: the ways one request of a source over HTTP fails, each as a `FileSourceError` with no raw words of the server |
+| Adapter | `src/ish/adapters/file_source/_connections.py` | `Connections`: keep the connections to a server open across the requests of a source |
+| Adapter | `src/ish/adapters/file_source/_credentials.py` | `git_credentials()`: ask git for the login that it keeps for an address. ish keeps none |
 | Adapter | `src/ish/adapters/file_source/svn.py` | A tree of a Subversion repository, through `svn list` and `svn cat` |
-| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, the limits on what a server sends in `_limits.py`, requests and credentials in `_transport.py`, the kept connections in `_connections.py` |
+| Adapter | `src/ish/adapters/file_source/git/` | A tree of a git repository over HTTP, as a partial clone in memory: `source.py`, the protocol in `_protocol.py`, packs in `_pack.py`, trees in `_tree.py`, files of Git LFS in `_lfs.py`, the limits on what a server sends in `_limits.py`, and requests, signed in when the server asks, in `_transport.py` |
+| Adapter | `src/ish/adapters/file_source/confluence/` | The pages of a Confluence wiki over its REST API, each as a Markdown file: `source.py`, the address in `_address.py`, requests with the token in `_api.py`, the list of every page in `_listing.py`, the pages by number in `_pages.py`, a path for each in `_paths.py`, the storage format as Markdown in `_storage.py`, the limits on what a wiki sends in `_limits.py`. `_kept.py` keeps the list from one refresh to the next, and `_failed.py` the pages with no text, each in a file of the user, `_own_file.py` |
 | Adapter | `src/ish/adapters/vcs/git.py` | Ask git what it ignores |
 | Interface | `src/ish/interfaces/python/api.py` | `Ish`, the session every interface shares, with the settings of the owner of its index |
 | Interface | `src/ish/interfaces/python/remote.py` | `RemoteIsh`, the session for the tree of a server |
@@ -294,7 +301,11 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/places.py` | The places a front end can read, the trees and the server: the rows of the list, the trees opened last, a search of either side, `Refresh` of an open tree, and `Places` with `in_turn()`, which show one app of the terminal after another in one process |
 | Interface | `src/ish/interfaces/vocabulary.py` | The words that the picker, the chat of the terminal, and the window share: the state of an index, its line in `ish daemon status` and `ish doctor`, the side a search reads, and the shared keys in one order with one label each |
 | Interface | `src/ish/interfaces/results.py` | The results as the picker, the chat, and the window lay them out: grouped by file, the tag or label of a kind, where a chunk starts, the lines that hold a word of the query, and `marks_of()`, the lines of a result in a preview and the hits among them |
+| Interface | `src/ish/interfaces/nothing.py` | What a front end says when a search finds nothing: the reason, and the next step |
 | Interface | `src/ish/interfaces/tui/frame.py` | What the picker and the chat share: the status line, the boxes, the field and its normal mode, the key bar, the list with its bar, the preview, the theme kept, F1 and F2, and the open of a source in this terminal |
+| Interface | `src/ish/interfaces/tui/hints.py` | The hints of a window: a key, what it does, and a click that does it, in the key bar, below a reply, and on the border of a box |
+| Interface | `src/ish/interfaces/terminal_replies.py` | Tell the reply of a terminal about its background from the keys beside it, and keep those keys for the window that opens next |
+| Interface | `src/ish/interfaces/tui/late.py`, `reply_parser.py` | Keep a late reply of the terminal out of the field, and keep each early key. `ReplyParser` builds on the private parser of Textual, so `late.py` alone imports it |
 | Interface | `src/ish/interfaces/editing.py`, `assets/editing.js` | The keys of the normal mode of Vim as pure rules on a text and a cursor, in Python and in JavaScript. One table of cases tests both |
 | Interface | `src/ish/interfaces/_editing/` | The parts of `editing.py`, one job each: characters and words in `text.py`, the tables of `motions.py` and `objects.py`, `d`, `c`, and `y` in `operators.py`, the keys with no motion in `edits.py`, the pending keys in `keys.py`, and what a field keeps in `state.py` |
 | Interface | `src/ish/interfaces/assets/editing_field.js` | The keys of the normal mode in a textarea of a browser: the modes, the block cursor, and the actions of the view, over `editing.js` |
@@ -306,6 +317,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/tui/theme.py` | The Textual themes `ish-paper` and `ish-ink`, the Pygments theme of the preview, and the theme a TUI keeps as it ends |
 | Interface | `src/ish/interfaces/palettes.py` | Paper and Ink, the palettes and code styles of the scheme `ish` that the GUI and the TUI share, `contrast()`, and `keeps()`, the one rule of whether a text on a selected row keeps its color |
 | Interface | `src/ish/interfaces/tui/chat.py` | The chat of `ish chat` on a terminal: the replies, the sources below them or beside them from 120 columns, and the question |
+| Interface | `src/ish/interfaces/tui/replies.py` | The box of the questions and the replies of the chat, and what it keeps in view |
 | Interface | `src/ish/interfaces/tui/question.py` | The question field of that chat: several lines, one widget for the small and the large size, and the keys that write a new line |
 | Interface | `src/ish/interfaces/conversation.py` | One chat as a window shows it: each reply, and its sources apart, the commands that keep and reuse a chat: /pin, /unpin, /why, /fork, and /export, `delete_chat()` of a kept chat, which starts a new chat for the open one, `CHAT_COMMANDS`, the one list of the commands with what each takes and does, and `read_kept()`, a source of a kept chat read again |
 | Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, go on with one, fork a chat, export it as Markdown or JSON, and pin, unpin, or delete a kept chat |
@@ -325,13 +337,15 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/install.py` | The targets of `ish install`: the service, a launcher, the completion, the Neovim client, the VS Code extension, and the Claude Code plugin |
 | Interface | `src/ish/interfaces/cli/install.py` | `ish install` and `ish uninstall` entry point |
 | Interface | `src/ish/interfaces/clients/` | The files a target copies: the Lua modules of the Neovim client, the completions of zsh and bash, and the Claude Code plugin with its two skills |
-| Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, or a private copy of the text a server sent |
+| Interface | `src/ish/interfaces/copies.py` | Where a source opens: its file, its own program, its web page in the browser, or a private copy of the text a server sent |
 | Interface | `src/ish/interfaces/worker.py` | `DaemonWorker`, the one search thread of the TUI and the GUI, and `join()`, the wait for its last call |
 | Interface | `src/ish/interfaces/refresher.py` | `Refresher`, the following of the refresh that the daemon does, on a thread behind the field of the picker, the chat of the terminal, the line chat, and the GUI |
 | Interface | `src/ish/interfaces/gui/app.py` | NiceGUI window (`ish gui`): the rail of three places, Settings behind the gear, the Setup flow, the status line with its freshness pill and the keys of Search, the theme, and the state the views share |
 | Interface | `src/ish/interfaces/gui/address.py` | The host and the address of the window, whether a port is free, and the line on stderr that names the address once the server listens |
 | Interface | `src/ish/interfaces/gui/guard.py` | `OwnWindowOnly`, which refuses each request and each socket that the window did not send, by its `Host`, its `Origin`, and its `Sec-Fetch-Site` |
 | Interface | `src/ish/interfaces/gui/home.py` | `Home`, what a view of the window may read and call, `View`, what the window asks of each view, and `dialog_open()` and `reveal()`, which every view shares |
+| Interface | `src/ish/interfaces/gui/keys.py` | The keys that every view shares: `KeyBar` in the status line, `KeyCard` on F1 and `?`, and `tip()`, the tooltip of a button |
+| Interface | `src/ish/interfaces/gui/offer.py` | `IndexOffer`: what Search and Chat show of an open tree with no index, and the button that builds it |
 | Interface | `src/ish/interfaces/gui/state.py` | What the window remembers between runs, in the state directory, apart from the config of the person |
 | Interface | `src/ish/interfaces/gui/search.py` | The Search view: a query with its filters as chips, the switch of the side, the results by file with facets of their types, a preview that marks the hits, the keys of the picker, and the queries searched last |
 | Interface | `src/ish/interfaces/gui/source_view.py` | The source view that Search and Chat share: the whole file of a result in a dialog, read as `Session.whole()` gives it, in a bounded part around the result, with its lines marked |
@@ -352,7 +366,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/mcp/chats.py` | The chats of one MCP host, each continued by its id, and the `chats` tool that lists, pins, unpins, and deletes a kept chat |
 | Interface | `src/ish/interfaces/mcp/remote.py` | The tools that read a server, on stdio (`ish remote mcp`) |
 
-Servers of a tree: `svn`, `git`.
+Servers of a tree: `svn`, `git`, `confluence`.
 Languages: `python`, `markdown`, `asciidoc`, `cpp`, `systemverilog`, `yaml`, `json`, `docx`, `pptx`, `xlsx`, `pdf`. Backends: `ollama` (default), `llama.cpp`, `st`.
 Language models: `anthropic`, `ollama`, `claude-cli`, none by default.
 
