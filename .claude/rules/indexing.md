@@ -342,6 +342,10 @@ paths:
   search only reads. Until the next refresh that changes the index, each new
   process then reads the vectors from the rows. A matrix brought up
   to date waits for close to reach the file.
+- `SqliteVectorStore` replaces the matrix file of another model as it closes,
+  even when it wrote nothing. It does so only when each row has its vector. A
+  return to an earlier model changes nothing in the index, so nothing else
+  replaces that file.
 - Each format of the matrix file has a name of its own, in
   `MATRIX_SUFFIXES`. A save removes the file of format 1 when its stamp
   is not the stamp of the index, and leaves a current one. Remove and
