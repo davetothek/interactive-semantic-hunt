@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-30
+
 ### Added
 
 - A result whose original is a web page opens that page in the browser, from the Search
