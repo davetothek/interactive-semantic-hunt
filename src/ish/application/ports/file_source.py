@@ -7,8 +7,9 @@ from a source leaves nothing of its text on this machine: a scan reads
 each file into memory, and a preview reads it again from the source.
 
 A source can also give the credit that its texts ask for, the
-``Credited`` port. Most sources give none, so a source needs no such
-member.
+``Credited`` port. And a source can say that the original of each file is
+a web page, the ``WebOriginal`` port. Most sources do neither, so a source
+needs no such member.
 
 A source follows a branch or stays at one revision. A listing settles
 the revision, and the reads after it use that revision.
@@ -96,5 +97,23 @@ class Credited(Protocol):
 
         ish reads it when it shows a text of the tree or lists the source,
         so give it without a request to the server.
+        """
+        ...
+
+
+@runtime_checkable
+class WebOriginal(Protocol):
+    """Contract for a source whose files hold the text of web pages.
+
+    ish reads each page as a file. A person who opens a result wants the page
+    itself, so it opens in the browser. The link of a file names its page.
+    """
+
+    @property
+    def web_original(self) -> bool:
+        """True when the original of each file is the page that its link names.
+
+        ish reads it when it shows or opens a result, so give it without a
+        request to the server.
         """
         ...

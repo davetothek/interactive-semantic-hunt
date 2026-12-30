@@ -136,10 +136,14 @@ end
 -- from. When that window is gone, make one, so the answer stays in view.
 local function open_source()
   local links = require('utils.ish_link')
-  local link = links.link()
+  local link, page = links.link()
   if not link then
     vim.notify('ish: no link under the cursor', vim.log.levels.WARN)
     return
+  end
+  if page then
+    -- The browser shows it, so the answer keeps the window.
+    return links.open(link, page)
   end
   local answer = vim.api.nvim_get_current_win()
   vim.cmd('wincmd p')

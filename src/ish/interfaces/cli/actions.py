@@ -259,9 +259,10 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
 
     ``o N`` after an answer and ``/open N`` of the line chat both open
     a source here. A command that uses the terminal runs in it, and the
-    caller goes on when the command ends. When nothing opens, say why
-    on stderr, and write the link of the source on stdout, or its path
-    and lines when it has no link. Write the note of the opening on
+    caller goes on when the command ends. A source whose original is a web
+    page opens in the browser. When nothing opens, say why on stderr, and
+    write the address of the page or the link of the source on stdout, or its
+    path and lines when it has no link. Write the note of the opening on
     stderr, such as why a copy holds the lines of the source alone.
     """
     from ish.interfaces import editor
@@ -273,9 +274,10 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
     plan = editor.launch(
         found, editor=settings.editor, environ=os.environ, terminal=True
     )
-    if plan.file is None:
+    target = plan.target
+    if target is None:
         sys.stderr.write(f"{plain(plan.reason)}\n")
-        where = session.link(chunk)
+        where = plan.address or session.link(chunk)
         if not where:
             path = display_path(chunk.path, files=session.files)
             where = f"{path}{chunk.location.render()}"
@@ -285,13 +287,13 @@ def open_source(session: Session, settings: Settings, chunk: Chunk) -> None:
         if plan.foreground and plan.words:
             subprocess.run(programs.started(plan.words), check=False)
         else:
-            started = editor.start(plan.words, plan.file)
+            started = editor.start(plan.words, target)
             if started is not None:
                 # The terminal has nothing else to do, so it waits for the
                 # program to fail or to settle.
                 sys.stderr.write(f"{plain(started.failure() or started.said)}\n")
     except (OSError, editor.EditorError) as exc:
-        sys.stderr.write(f"{plain_line(f'Cannot open {plan.file}: {exc}')}\n")
+        sys.stderr.write(f"{plain_line(f'Cannot open {target}: {exc}')}\n")
 
 
 def wait(

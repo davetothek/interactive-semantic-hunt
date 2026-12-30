@@ -8,6 +8,22 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A source of a package of `extensions` can say that the original of its files is a web
+  page, with the member `web_original`. Each interface then opens the page in the
+  browser: the CLI, the terminal apps, the window, VS Code, and Neovim. A preview still
+  shows the text that ish read. On a machine with no desktop, ish shows the address of
+  the page. The replies of the MCP tools give the address as `page`. The server and the
+  client both need this release.
+- The `link` of a `[[sources]]` entry takes `{number}`, the number in round brackets at the
+  end of the name of a file, such as `12345` for `Start page (12345).md`.
+
+### Fixed
+
+- On Windows, the Neovim client gives a link to a program that is no shell. Neovim itself
+  uses `cmd.exe`, which can run the text after a `&` in a link of a server as a command.
+
 ## 0.33.0 - 2026-12-29
 
 ### Added

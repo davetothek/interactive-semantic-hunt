@@ -31,6 +31,7 @@ from ish.interfaces.busy import ProgressLine, Ticker
 from ish.interfaces.cli.args import CHAT, INDEX, LIST, LISTED, CliArgs
 from ish.interfaces.format import (
     CreditOf,
+    PageOf,
     SourceList,
     answer_footer,
     answer_text,
@@ -319,6 +320,7 @@ def answered(
         brief=brief,
         files=session.files,
         credit_of=session.credit_of,
+        page_of=session.page_of,
     )
     answer = session.ask(
         question,
@@ -364,6 +366,7 @@ def answer_markdown(
         kind_of=session.kind_of,
         files=session.files,
         credit_of=session.credit_of,
+        page_of=session.page_of,
     )
     return plain(text), cited
 
@@ -487,13 +490,15 @@ def streamed(
     brief: bool,
     files: "Files | None" = None,
     credit_of: CreditOf | None = None,
+    page_of: PageOf | None = None,
 ) -> "StreamedAnswer | None":
     """Return what shows a full answer on a terminal as it is written, or None.
 
     A pipe and a brief answer get the whole text at its end, as before.
     Write each block above the busy line, and draw it as ``show_answer``
     draws the rest of the answer. Name a file of a tree on a server
-    through *files*, and end the sources with what *credit_of* gives.
+    through *files*, and end the sources with what *credit_of* gives. Mark
+    the link of a source that has a page by *page_of*.
     """
     if brief or not sys.stdout.isatty():
         return None
@@ -514,6 +519,7 @@ def streamed(
         files=files,
         sources=not _lists_by_file(settings),
         credit_of=credit_of,
+        page_of=page_of,
     )
     return stream
 
@@ -822,11 +828,15 @@ def _root_of(now: "Opened", first: "Opened", path: Path | None) -> Path:
 def _print_selection(chunk: Chunk, now: "Opened") -> int:
     """Print where *chunk*, the result that the person picked in *now*, opens.
 
-    A path of a server names no file here, so print the copy that
+    A result whose original is a web page gives the address of the page. A
+    path of a server names no file here, so print the copy that
     ``copies.opening()`` writes. Return 1 when the server gives no text
     for one.
     """
-    if now.place.host is None:
+    page = now.session.page_of(chunk)
+    if page:
+        place = page
+    elif now.place.host is None:
         place = format_selection(chunk, now.session.files)
     else:
         found = now.session.opening(chunk)

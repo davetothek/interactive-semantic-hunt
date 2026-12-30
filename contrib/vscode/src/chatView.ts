@@ -1363,14 +1363,20 @@ export class ChatView implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Open every cited source of turn *index*. */
+  /** Open every cited source of turn *index*, and each web page once. */
   private async openCited(index: number): Promise<void> {
     const turn = this.book.current?.turns[index];
     if (turn === undefined) {
       return;
     }
+    const pages = new Set<string>();
     for (const source of sourcesOf(turn).filter((entry) => entry.cited)) {
-      await this.open(index, source.n);
+      if (source.page === undefined || !pages.has(source.page)) {
+        await this.open(index, source.n);
+      }
+      if (source.page !== undefined) {
+        pages.add(source.page);
+      }
     }
   }
 
@@ -1390,11 +1396,13 @@ export class ChatView implements vscode.WebviewViewProvider {
     if (cited === undefined) {
       return;
     }
-    const { path, symbol, line, end, lines } = cited;
+    const { path, symbol, line, end, lines, page } = cited;
     await openSource(
       {
         root: chat.root,
-        source: { path, symbol, startLine: line, endLine: end, lines },
+        source: {
+          path, symbol, startLine: line, endLine: end, lines, ...(page === undefined ? {} : { page }),
+        },
         onServer: !chat.local,
         query: turn.searched[0] ?? turn.question,
       },

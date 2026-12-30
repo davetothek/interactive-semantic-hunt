@@ -4,8 +4,9 @@ A tree on a server has a root on this machine that stays empty, so a
 link to a file under it opens nothing. Link to the page of the file on
 the host instead. A ``[[sources]]`` entry can give the page as a template,
 and ``page_template()`` writes one for the hosts it knows from the URL.
-A template holds ``{path}``, and may hold ``{start}`` and ``{end}``, the
-first and last line of the chunk.
+A template holds ``{path}``, the path of the file in the tree, or
+``{number}``, the digits in round brackets at the end of its name. It may
+hold ``{start}`` and ``{end}``, the first and last line of the chunk.
 """
 
 import re
@@ -18,6 +19,8 @@ from ish.application.ports.link import LinkResolver
 from ish.domain.chunk import Chunk
 
 _COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+# The number at the end of a file name with no suffix, as in ``Notes (12345)``.
+_NUMBER = re.compile(r"\(([0-9]+)\)\Z")
 
 
 def page_template(url: str, kind: str, revision: str = "") -> str:
@@ -100,17 +103,22 @@ class TreePage:
 def _filled(
     template: str, relative: Path, chunk: Chunk, documents: Collection[str]
 ) -> str:
-    """Return *template* with the path and the lines of *chunk*.
+    """Return *template* with the path, the number, and the lines of *chunk*.
 
-    A chunk of a document, such as a slide or a PDF read as one chunk,
+    Return "" when the template asks for a number and the file name ends with
+    none. A chunk of a document, such as a slide or a PDF read as one chunk,
     links to the page and ``DOCUMENT``, because a line anchor would
     point at the wrong place.
     """
+    number = _NUMBER.search(relative.stem)
+    if number is None and "{number}" in template:
+        return ""
     place = chunk.location.to_dict()
     if chunk.is_document(documents):
         template = f"{template.partition('#')[0]}#{DOCUMENT}"
     return (
         template.replace("{path}", urllib.parse.quote(relative.as_posix()))
+        .replace("{number}", number[1] if number else "")
         .replace("{start}", str(place.get("start", "")))
         .replace("{end}", str(place.get("end", "")))
     )

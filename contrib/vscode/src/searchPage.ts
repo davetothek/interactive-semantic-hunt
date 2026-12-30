@@ -146,7 +146,11 @@ function rowHtml(entry: Entry, index: number, selected: number, { version, asks 
   const prose = tag === "sec" || tag === "sld" || tag === "doc" ? " prose" : "";
   // The whole name and what the chunk holds, for a row that is cut.
   const held = result.summary === undefined ? result.symbol : `${result.symbol} — ${result.summary}`;
-  const about = result.credit === undefined ? held : `${held}\n${creditLine(result.credit)}`;
+  const about = [
+    held,
+    ...(result.credit === undefined ? [] : [creditLine(result.credit)]),
+    ...(result.page === undefined ? [] : ["Enter opens the web page"]),
+  ].join("\n");
   // The field keeps the focus and has a key for each button, so Tab passes them by.
   const actions = rowActions(
     asks ? ["openSide", "copyPlace", "askAbout"] : ["openSide", "copyPlace"], ` data-index="${index}"`, "",

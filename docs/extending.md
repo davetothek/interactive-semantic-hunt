@@ -200,7 +200,19 @@ class WikiSource:
   source](configuration.md#the-credit-of-a-source). Leave it out when no text
   asks for one. ish reads it once in a process, so send no request for it.
   A credit that fails counts as none, and the texts still show.
+- A source can also have the member `web_original`: `True` when each file is
+  the text of a web page, such as a page of a wiki. The page is then the
+  original. Each interface opens it in the browser, and a preview shows the text
+  that ish read. The address of a page comes from the `link` of the `sources`
+  entry. Without one, a file opens as a copy of its text. Leave the member out
+  when the file is the original, such as source code. ish reads it once in a
+  process, and a member that fails counts as `False`.
+- When the address of a page holds a number and not the path, end the name of
+  the file with that number in round brackets, such as
+  `pages/Start page (12345).md`. The `link` then takes `{number}`, such as
+  `link = "https://wiki.example.com/pages/viewpage.action?pageId={number}"`.
 - ish imports the source when it first lists or reads a tree of that kind, or
   when it lists the sources by name. A search that shows no text imports
-  nothing.
+  nothing when the `sources` entry has no `link`. With a `link`, the
+  `search_code` tool asks for `web_original`, which imports the source once.
 - A chunk links to a page only when the `sources` entry has a `link`.

@@ -460,3 +460,62 @@ class TestTheCreditOfAPackage:
         assert source.read("a.wiki") == b"text"
         (record,) = caplog.records
         assert "Cannot get the credit of" in record.getMessage()
+
+
+class TestTheOriginalOfAPackage:
+    """A source can say that the original of each file is a web page."""
+
+    def test_the_answer_builds_the_source_once(self) -> None:
+        inner = Inner()
+        inner.web_original = True
+        entry: Any = Entry(lambda url, revision: inner)
+        source = GuardedSource(entry, URL)
+        assert (source.web_original, source.web_original) == (True, True)
+        assert entry.loads == 1
+        assert inner.calls == []
+
+    def test_a_source_with_no_such_member_has_no_page(self) -> None:
+        source, _inner = guarded()
+        assert source.web_original is False
+
+    def test_an_answer_of_another_type_warns_once_and_counts_as_no(
+        self, caplog
+    ) -> None:
+        source, inner = guarded(read=b"text")
+        inner.web_original = "no"
+        with caplog.at_level("WARNING"):
+            assert (source.web_original, source.web_original) == (False, False)
+        (record,) = caplog.records
+        assert record.getMessage() == (
+            f"Cannot get the web_original of {SHOWN}: The 'wiki' source of {SHOWN} "
+            "gave a web_original of the type str"
+        )
+        assert source.read("a.wiki") == b"text"
+
+    def test_one_member_that_fails_leaves_the_other(self, caplog) -> None:
+        source, inner = guarded()
+        inner.credit, inner.web_original = 7, True
+        assert (source.credit, source.web_original) == ("", True)
+        assert len(caplog.records) == 1
+
+    def test_a_package_that_gives_no_source_is_built_once_for_the_question(
+        self, caplog
+    ) -> None:
+        """Each result of a search asks, and each new try would import it again."""
+        entry: Any = Entry(ImportError("no module"))
+        source = GuardedSource(entry, URL)
+        assert [source.web_original for _ in range(3)] == [False] * 3
+        assert entry.loads == 1
+        (record,) = caplog.records
+        assert "Cannot get the web_original of" in record.getMessage()
+
+    def test_a_read_that_builds_the_source_brings_the_answer(self) -> None:
+        entry: Any = Entry(ImportError("no module"))
+        source = GuardedSource(entry, URL)
+        assert source.web_original is False
+        inner = Inner()
+        inner.web_original, inner.answers = True, {"read": b"text"}
+        entry.made = lambda url, revision: inner
+        assert source.web_original is False
+        assert source.read("a.wiki") == b"text"
+        assert source.web_original is True

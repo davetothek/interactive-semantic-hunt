@@ -33,6 +33,7 @@ from ish.application.ports.chunk_source import (
     Found,
     SourceTooOld,
     credit_in,
+    page_in,
 )
 from ish.application.ports.language_model import LanguageModel
 from ish.application.preview import Whole
@@ -115,8 +116,10 @@ class RemoteIsh:
         # again without asking the server for it. One session can hold
         # several chats, as the chat tool of ``ish remote mcp`` does.
         self._chats: dict[str, dict[Chunk, str]] = {}
-        # The credit of each file whose whole text the server sent.
+        # The credit and the web page of each file whose whole text the
+        # server sent.
         self._credits: dict[Path, str] = {}
+        self._pages: dict[Path, str] = {}
         # The text of each chunk the last ``find`` returned, for a preview.
         self._shown: dict[Chunk, str] = {}
 
@@ -723,10 +726,17 @@ class RemoteIsh:
         """Return where *chunk* opens: a private copy of its file, from the server.
 
         Ask the server for the whole file. When the server cannot give
-        it, the copy holds the text of the chunk that the server sent.
+        it, the copy holds the text of the chunk that the server sent. A file
+        whose original is a web page opens that page, and asks for nothing.
         """
         text = self._sent(chunk, sent)
-        return _opening(self.settings, chunk, text, lambda: self._whole(chunk))
+        return _opening(
+            self.settings,
+            chunk,
+            text,
+            lambda: self._whole(chunk),
+            page=self.page_of(chunk),
+        )
 
     def part(self, chunk: Chunk) -> "Opening":
         """Return where the text of *chunk* alone opens: a private copy of it.
@@ -760,16 +770,17 @@ class RemoteIsh:
             return Whole(None, str(exc))
         try:
             sent = json.loads(reply)
-            text, credit = sent["text"], credit_in(sent)
+            text, credit, page = sent["text"], credit_in(sent), page_in(sent)
         except (ValueError, KeyError, TypeError, RecursionError):
-            text, credit = None, ""
+            text, credit, page = None, "", ""
         if not isinstance(text, str):
             return Whole(
                 None,
                 f"{self.host} answered {FILE_TOOL} in a shape this ish cannot read.",
             )
         self._credits[chunk.path] = credit
-        return Whole(text, credit=credit)
+        self._pages[chunk.path] = page
+        return Whole(text, credit=credit, page=page)
 
     def _sent(self, chunk: Chunk, sent: str | None) -> str:
         """Return the text the server sent of *chunk*, or an empty text."""
@@ -819,6 +830,15 @@ class RemoteIsh:
         """
         return self._credits.get(path) or self._source.credit_of(path)
 
+    def page_of(self, chunk: Chunk) -> str:
+        """Return the web page the server gave as the original of *chunk*, or "".
+
+        The address can name the lines, so ask for the one that came with the
+        chunk first. The page that came with a whole file opens at its start. A
+        server of an older release sends none.
+        """
+        return self._source.page_of(chunk) or self._pages.get(chunk.path, "")
+
     def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
         """Return the encodings of this machine. A server sends decoded text."""
         return self.settings.encodings
@@ -829,9 +849,17 @@ class RemoteIsh:
 
 
 def _opening(
-    settings: Settings, chunk: Chunk, text: str, whole: Callable[[], Whole] | None
+    settings: Settings,
+    chunk: Chunk,
+    text: str,
+    whole: Callable[[], Whole] | None,
+    page: str = "",
 ) -> "Opening":
-    """Ask ``copies.opening()`` where *chunk* of the server of *settings* opens."""
+    """Ask ``copies.opening()`` where *chunk* of the server of *settings* opens.
+
+    Give the *page* only for an open. A private copy that a client reads for a
+    preview takes none.
+    """
     from ish.interfaces.copies import opening
 
     return opening(
@@ -841,6 +869,7 @@ def _opening(
         text=text,
         whole=whole,
         origin=settings.remote,
+        page=page,
     )
 
 

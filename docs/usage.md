@@ -575,6 +575,13 @@ such as `foot nvim +{line} {file}`. After a program starts, the window
 says "Opened NAME with PROGRAM." An editor that stays open is not a
 failure, and ish does not wait for it.
 
+A source of a [package](extending.md) can say that the original of its files
+is a web page, such as a page of a wiki. Such a source opens its page in the
+browser of the desktop, in every interface, and no `editor` setting changes
+that. The preview shows the text that ish read. On a machine with no
+desktop, such as over ssh, ish shows the address of the page, so that you
+can open it yourself.
+
 A file of a tree of a git or Subversion repository, or of the tree of
 an ish server, has no file on this machine. It opens whole from a
 private copy, at the line of the source. Only you can read the copy,

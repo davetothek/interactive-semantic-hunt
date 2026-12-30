@@ -21,6 +21,8 @@
 -- An http or https link is read with curl into a buffer named after the
 -- link, so the filetype and the jump work as for a file on disk, and `:w`
 -- keeps a copy. With a place that names a document, the browser gets it.
+-- A link with the title "web page" is a source whose original is that page.
+-- `open_page` gives it to the browser, and is the one function that does.
 -- curl reads ~/.netrc, so a tree behind basic authentication needs one
 -- line there. Any other scheme goes to the system opener.
 --
@@ -49,6 +51,20 @@ M.token_origins = {}
 
 local URL = "%a[%w+.-]*://[^%s%)%]>\"'`]+"
 
+-- What follows the address of a link to a web page. `format.py` of ish writes
+-- this title, and `PAGE_TITLE` there names it.
+local PAGE_TITLE = ' "web page")'
+
+-- Return the next link of *line* from *from*, whether its title says that it
+-- is a web page, and where the link starts and stops. Return nil for none.
+local function next_link(line, from)
+  local start, stop = line:find(URL, from)
+  if not start then
+    return nil
+  end
+  return line:sub(start, stop), line:sub(stop + 1, stop + #PAGE_TITLE) == PAGE_TITLE, start, stop
+end
+
 -- Return the marker of a source, such as `1` for `[^1]`, when the cursor
 -- is on one in *line*.
 local function marker_at(line, column)
@@ -65,12 +81,13 @@ local function marker_at(line, column)
   end
 end
 
--- Return the link of the source that *label* marks in the current buffer.
+-- Return the link of the source that *label* marks in the current buffer, as
+-- `next_link` gives it.
 local function source_of(label)
   local head = "[^" .. label .. "]:"
   for _, line in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do
     if vim.startswith(line, head) then
-      return line:match(URL)
+      return next_link(line, 1)
     end
   end
   return nil
@@ -84,13 +101,14 @@ local function source_above(row)
   for above = row - 1, 1, -1 do
     local line = vim.api.nvim_buf_get_lines(0, above - 1, above, false)[1]
     if not line:match("^%s+%S") then
-      return line:match(URL)
+      return next_link(line, 1)
     end
   end
   return nil
 end
 
--- Return the link the cursor points at, or nil. In order: the link under
+-- Return the link the cursor points at, or nil, and whether it is the link of
+-- a web page. In order: the link under
 -- the cursor, the source of the marker under the cursor, the first link
 -- on the line, and the source that an indented line describes. The cursor
 -- often sits on the label of a Markdown link or on a marker in the prose,
@@ -99,26 +117,36 @@ local function link_at_cursor()
   local line = vim.api.nvim_get_current_line()
   local row, column = unpack(vim.api.nvim_win_get_cursor(0))
   column = column + 1
-  local first
+  local first, first_is_page
   local from = 1
   while true do
-    local start, stop = line:find(URL, from)
-    if not start then
+    local found, page, start, stop = next_link(line, from)
+    if not found then
       break
     end
-    local found = line:sub(start, stop)
     if column >= start and column <= stop then
-      return found
+      return found, page
     end
-    first = first or found
+    if not first then
+      first, first_is_page = found, page
+    end
     from = stop + 1
   end
   local label = marker_at(line, column)
-  local marked = label and source_of(label)
-  if marked or first then
-    return marked or first
+  if label then
+    local marked, page = source_of(label)
+    if marked then
+      return marked, page
+    end
   end
-  return line:match("^%s+%S") and source_above(row) or nil
+  if first then
+    return first, first_is_page
+  end
+  if line:match("^%s+%S") then
+    local above, page = source_above(row)
+    return above, page
+  end
+  return nil
 end
 
 local function decode(text)
@@ -215,8 +243,88 @@ end
 
 --- Return the link the cursor points at, or nil when it points at none.
 --- A mapping that shares its key uses this to decide what the key does.
+--- The second value says whether the link is the one of a web page, which
+--- `open` takes too.
 function M.link()
-  return link_at_cursor()
+  local link, page = link_at_cursor()
+  return link, page
+end
+
+--- Return *address* when it is the address of a web page, or nil.
+function M.page_of(address)
+  if type(address) == "string" and address:match("^https?://[^%s%c/][^%s%c]*$") then
+    return address
+  end
+  return nil
+end
+
+-- Whether a browser of this machine can show a page to the person. On Linux, a
+-- program finds the screen through `DISPLAY` or `WAYLAND_DISPLAY`. On macOS and
+-- Windows, a session over ssh would open the page on a screen far from the
+-- person. `has_desktop()` of `editor.py` holds the same rule but for WSL. There,
+-- `vim.ui.open` can find `wslview` or `explorer.exe`, which open a page on the
+-- screen of Windows. ish knows only `xdg-open`, which needs a screen of Linux.
+local function has_desktop()
+  local near = (vim.env.SSH_CONNECTION or "") == ""
+  if vim.fn.has("mac") == 1 or vim.fn.has("win32") == 1 then
+    return near
+  end
+  local screen = (vim.env.DISPLAY or "") ~= "" or (vim.env.WAYLAND_DISPLAY or "") ~= ""
+  return screen or (near and vim.fn.has("wsl") == 1)
+end
+
+-- Give *link* to the program of the system that opens it, and return what
+-- `vim.ui.open` returns. On Windows, Neovim gives a link to `cmd.exe`, which
+-- runs the text after a `&` as a command. A server can write the link, so name
+-- a program there that is no shell.
+local function to_system(link)
+  if vim.fn.has("win32") == 1 then
+    return vim.ui.open(link, { cmd = { "rundll32", "url.dll,FileProtocolHandler" } })
+  end
+  return vim.ui.open(link)
+end
+
+-- How long an opener has to fail before it counts as started, in milliseconds.
+-- `SETTLE_SECONDS` of `editor.py` is the same time.
+local SETTLE_MS = 1500
+
+-- Return why *opener*, which `vim.ui.open` returned, failed, or nil when it did
+-- not. An object of `vim.system` holds the result of a program that ended. Its
+-- `wait` would kill a program that still runs, such as a browser, so read the
+-- result alone. `explorer.exe` ends with code 1 after it opened a page too.
+local function failure_of(opener)
+  local state = type(opener) == "table" and opener._state
+  local result = type(state) == "table" and state.result
+  local program = result and vim.fs.basename(state.cmd[1])
+  if not result or program == "explorer.exe" then
+    return nil
+  end
+  local code = result.code ~= 0 and result.code or -result.signal
+  return code ~= 0 and ("%s ended with code %d"):format(program, code) or nil
+end
+
+--- Open the web page at *address* in the browser of the desktop. When none
+--- opens, or the opener fails soon after its start, show the address, so that
+--- the person can use it. No browser of the text terminal starts, because it
+--- would take the terminal of Neovim.
+function M.open_page(address)
+  local function tell(why)
+    vim.notify("ish: " .. why .. ". Open the page yourself: " .. address, vim.log.levels.WARN)
+  end
+  if not has_desktop() then
+    return tell("This session has no desktop with a browser")
+  end
+  local opener, failure = to_system(address)
+  if failure then
+    failure = failure:gsub("%c+", " "):gsub("%.%s*$", "")
+    return tell(failure:sub(1, 1):upper() .. failure:sub(2))
+  end
+  vim.defer_fn(function()
+    local why = failure_of(opener)
+    if why then
+      tell(why)
+    end
+  end, SETTLE_MS)
 end
 
 -- Return true when the cursor is on the name of a file that the built-in
@@ -230,9 +338,12 @@ end
 --- Open the link the cursor points at, as `gf`. The name of a file under
 --- the cursor, and a line with no link, go to the built-in `gf`.
 function M.follow()
-  local link = not on_file() and link_at_cursor()
+  local link, page
+  if not on_file() then
+    link, page = link_at_cursor()
+  end
   if link then
-    M.open(link)
+    M.open(link, page)
   else
     vim.api.nvim_feedkeys("gf", "n", false)
   end
@@ -504,12 +615,18 @@ function M.open_file(path, line, document)
   return buffer
 end
 
--- Open *link*, or the link under the cursor when none is given.
-function M.open(link)
-  link = link or link_at_cursor()
+-- Open *link*, or the link under the cursor when none is given. *page* says
+-- that *link* is the one of a web page, as `link()` gives it.
+function M.open(link, page)
+  if not link then
+    link, page = link_at_cursor()
+  end
   if not link then
     vim.notify("ish: no link under the cursor", vim.log.levels.WARN)
     return
+  end
+  if page and M.page_of(link) then
+    return M.open_page(link)
   end
   local base, line, document = split(link)
   local file = base:match("^file://")
@@ -520,11 +637,11 @@ function M.open(link)
   end
   if document then
     -- A browser reads the place, such as `#page=4` of a PDF.
-    vim.ui.open(link)
+    to_system(link)
     return
   end
   if not base:match("^https?://") then
-    vim.ui.open(link)
+    to_system(link)
     return
   end
   local command = { "curl", "--fail", "--silent", "--show-error", "--location", "--netrc-optional" }

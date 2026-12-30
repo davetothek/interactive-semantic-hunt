@@ -13,7 +13,9 @@ the URL and the revision of the ``sources`` entry:
         def prefetch(self, paths, stamps=None) -> None: ...
 
 A source whose texts ask for a credit has a ``credit`` too, the
-``Credited`` port. The guard passes the one of a package on.
+``Credited`` port. A source whose files hold the text of web pages has a
+``web_original``, the ``WebOriginal`` port. The guard passes both of a
+package on.
 
 To add a server to ish:
 

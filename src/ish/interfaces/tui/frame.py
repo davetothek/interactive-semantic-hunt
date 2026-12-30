@@ -84,6 +84,7 @@ from ish.interfaces.tui.theme import (
     syntax_theme,
 )
 from ish.interfaces.vocabulary import (
+    PAGE_BAR,
     SHARED,
     HelpGroup,
     Shared,
@@ -197,6 +198,9 @@ ResultList > .option-list--option-disabled {
 
 
 Run = Callable[..., subprocess.CompletedProcess]
+
+# Starts a program apart from the window for a file or a web page: ``editor.start``.
+Start = Callable[[list[str] | None, Path | str], Started | None]
 
 
 def discard_typed_keys() -> None:
@@ -366,12 +370,15 @@ def fitting[K: Sequence[Any]](
 
 
 def shared_hints(
-    keys: Mapping[Shared, str], actions: Mapping[Shared, str]
+    keys: Mapping[Shared, str], actions: Mapping[Shared, str], *, page: bool = False
 ) -> list[Hint]:
-    """Return each shared action that *keys* binds, for a key bar."""
+    """Return each shared action that *keys* binds, for a key bar.
+
+    With *page*, the key that opens says that it opens a web page.
+    """
     bound = [action for action in SHARED if action in keys]
     return [
-        Hint(key, does, actions[action])
+        Hint(key, PAGE_BAR if page and action is Shared.OPEN else does, actions[action])
         for action, (key, does) in zip(bound, shared_bar(keys), strict=True)
     ]
 
@@ -668,7 +675,7 @@ class Framed[R](App[R]):
         environ: Mapping[str, str] | None = None,
         run: Run = programs.run,
         leave: Callable[[], AbstractContextManager[Any]] | None = None,
-        open_default: Callable[[list[str] | None, Path], Started | None] = start,
+        open_default: Start = start,
         places: Places | None = None,
         carried: Carried = NOTHING,
     ) -> None:
@@ -718,6 +725,8 @@ class Framed[R](App[R]):
         self._previewed: Any = None
         self._preview_start: tuple[int, int] | None = None
         self.long_lines = LongLines()
+        # Whether the marked result or source opens as a web page.
+        self.opens_page = False
         self.places = places
         self.carried = carried
         # Whether the terminal is wide enough for the panes side by side,
@@ -1197,12 +1206,14 @@ class Framed[R](App[R]):
             terminal=True,
             environ=self._environ,
         )
-        if plan.file is None:
-            self.notify(plan.reason, severity="warning", markup=False)
+        target = plan.target
+        if target is None:
+            # The message holds the address of a page that no browser here opens.
+            self.notify(plan.refusal, severity="warning", markup=False, timeout=15)
             return
         if not (plan.foreground and plan.words):
             try:
-                started = self._open_default(plan.words, plan.file)
+                started = self._open_default(plan.words, target)
             except EditorError as exc:
                 self.notify(str(exc), severity="error", markup=False)
                 return
@@ -1558,6 +1569,15 @@ class Framed[R](App[R]):
         """Copy *text* to the clipboard of the terminal, and say what it was."""
         self.copy_to_clipboard(text)
         self.notify(copied(what), markup=False, timeout=COPIED_SECONDS)
+
+    def mark_page(self, page: str) -> None:
+        """Let the key bar say what the open of the marked source does.
+
+        *page* is the web page that is its original, "" for none.
+        """
+        if bool(page) != self.opens_page:
+            self.opens_page = bool(page)
+            self.show_keys()
 
     def key_bar(self, keys: Sequence[Hint], *, front: int = 0, back: int = 0) -> None:
         """Write *keys* in the key bar, cut to the width of the window.

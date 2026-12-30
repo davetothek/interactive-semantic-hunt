@@ -927,29 +927,34 @@ class Window:
         with what. Return None when nothing started.
         """
         plan = editor.launch(found, editor=self.editor, terminal=False)
-        if plan.file is None:
-            ui.notify(plan.reason, type="warning", multi_line=True)
+        target = plan.target
+        if target is None:
+            # The notice holds the address of a page that no browser here opens,
+            # so give a person the time to copy it.
+            long = {"timeout": 15000} if plan.address else {}
+            ui.notify(plan.refusal, type="warning", multi_line=True, **long)
             return None
         if found.note:
             ui.notify(found.note, multi_line=True)
-        file = plan.file
         # Start in the folder of the tree, so an editor started here opens
         # in it. The launcher of a menu runs the window in the home
-        # directory. A file of its own program opens in its folder.
-        if (
+        # directory. A file of its own program opens in its folder. A web
+        # page needs no folder.
+        folder = self.session.path
+        if plan.file is None:
+            folder = None
+        elif (
             found.own_program
             or self.remote_on
-            or not file.is_relative_to(self.session.path)
+            or not plan.file.is_relative_to(self.session.path)
         ):
-            folder = file.parent
-        else:
-            folder = self.session.path
+            folder = plan.file.parent
         try:
-            started = self._start(plan.words, file, folder)
+            started = self._start(plan.words, target, folder)
         except editor.EditorError as exc:
             ui.notify(str(exc), type="negative", multi_line=True)
             return None
-        return started, editor.opened_line(file, plan.words)
+        return started, editor.opened_line(target, plan.words)
 
     # ------------------------------------------------------------------
     # The keys and the copies

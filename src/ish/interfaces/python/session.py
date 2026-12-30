@@ -253,6 +253,15 @@ class Session(Protocol):
         """
         ...
 
+    def page_of(self, chunk: Chunk) -> str:
+        """Return the address of the web page that is the original of *chunk*, or "".
+
+        ``opening()`` opens that page in place of a file. A front end asks here
+        to name what Open does, and to send the address to a client. ``link()``
+        gives the address of any other page too, which nothing opens.
+        """
+        ...
+
     def encodings_of(self, path: Path, chunk: Chunk | None = None) -> tuple[str, ...]:
         """Return the encodings to read *path* in, after UTF-8.
 

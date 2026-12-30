@@ -70,6 +70,39 @@ def make_world(
     return World(project, settings, source)
 
 
+# A page of a made-up wiki, as a file source that reads a wiki gives it.
+PAGE_FILE = "Install guide/Flash the board (12345).md"
+PAGE_TEXT = b"# Flash the board\n\nHold the boot button.\n\n## Watchdog\n\nKick it.\n"
+PAGE_LINK = "https://wiki.example.com/pages/viewpage.action?pageId={number}"
+PAGE = PAGE_LINK.format(number=12345)
+
+
+class WikiSource(FakeSource):
+    """A source whose files hold the text of web pages."""
+
+    web_original = True
+
+
+def make_wiki(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: str = PAGE_LINK
+) -> World:
+    """Return a project and the tree ``specs`` of a wiki, both indexed.
+
+    *link* is the template of the address of a page.
+    """
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: _Embedder())
+    source = WikiSource({PAGE_FILE: PAGE_TEXT, "docs/guide.md": GUIDE})
+    monkeypatch.setitem(file_source.FILE_SOURCES, "svn", lambda url, rev: source)
+    project = tmp_path / "proj"
+    (project / "a").mkdir(parents=True)
+    (project / "a" / "one.py").write_text("def one():\n    pass\n")
+    entry = f"{TREE}=svn+https://wiki.example.com/DEMO=7={link}".rstrip("=")
+    settings = of_the_user(Settings(git=False, sources=(entry,)))
+    bootstrap.refresh_indexes(settings, project, create=True)
+    return World(project, settings, source)
+
+
 @dataclass
 class Folders:
     """A project and three trees, in the folders ``hwe`` and ``sys``.

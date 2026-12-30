@@ -742,6 +742,44 @@ class TestOpenSource:
         assert shown.err == "The server sent no text.\n"
         assert shown.out == "u\n"
 
+    PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345"
+
+    def test_a_web_page_opens_in_the_browser(self, runs, started, monkeypatch) -> None:
+        """A source of a wiki opened as a copy of the text that ish read."""
+        monkeypatch.setenv("DISPLAY", ":0")
+        monkeypatch.setenv("EDITOR", "vim")
+        monkeypatch.setattr(sys, "platform", "linux")
+        session = FakeSession(Opening(address=self.PAGE), url=self.PAGE)
+        actions.open_source(session, Settings(), _chunk(1))
+        assert started == [(["xdg-open", self.PAGE], self.PAGE)]
+        assert runs == []
+
+    def test_with_no_desktop_the_address_of_the_page_shows(
+        self, runs, started, monkeypatch, capsys
+    ) -> None:
+        from ish.interfaces.editor import NO_DESKTOP
+
+        monkeypatch.delenv("DISPLAY", raising=False)
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+        monkeypatch.setenv("SSH_CONNECTION", "192.0.2.1 1 192.0.2.2 22")
+        monkeypatch.setenv("EDITOR", "vim")
+        session = FakeSession(Opening(address=self.PAGE))
+        actions.open_source(session, Settings(), _chunk(1))
+        shown = capsys.readouterr()
+        assert shown.err == f"{NO_DESKTOP}\n"
+        assert shown.out == f"{self.PAGE}\n"
+        assert runs == [] and started == []
+
+    def test_an_opener_that_is_not_installed_leaves_the_address(
+        self, monkeypatch, capsys, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("DISPLAY", ":0")
+        monkeypatch.setenv("SSH_CONNECTION", "")
+        monkeypatch.setenv("PATH", str(tmp_path))
+        session = FakeSession(Opening(address=self.PAGE))
+        actions.open_source(session, Settings(), _chunk(1))
+        assert capsys.readouterr().err.startswith(f"Cannot open {self.PAGE}: ")
+
     def test_an_editor_that_does_not_start_says_so(self, monkeypatch, capsys) -> None:
         def missing(words, check):
             raise FileNotFoundError("no such file: vimx")

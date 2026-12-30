@@ -124,6 +124,7 @@ from ish.interfaces.format import (
 )
 from ish.interfaces.gui.home import (
     OPEN_IN_EDITOR,
+    OPEN_PAGE,
     TRY_AGAIN,
     Home,
     dialog_open,
@@ -1019,6 +1020,17 @@ def chat_meta(chat: StoredChat, now: float | None = None) -> str:
     asked = f"{count} question" + ("" if count == 1 else "s")
     form = "%H:%M" if day_of(chat.updated, now) == "Today" else "%Y-%m-%d"
     return f"{asked} · {time.strftime(form, time.localtime(chat.updated))}"
+
+
+def open_cited_label(pages: Sequence[bool]) -> str:
+    """Return what the button says that opens each source an answer cites.
+
+    *pages* says for each source whether its original is a web page.
+    """
+    where = "" if any(pages) else " in the editor"
+    if all(pages):
+        where = " in the browser"
+    return f"Open the {len(pages)} cited{where}"
 
 
 def quoted(text: str) -> str:
@@ -2515,9 +2527,9 @@ class ChatView:
         """
         with ui.row().classes("items-center no-wrap ish-actions"):
             if cited:
-                count = len(cited)
+                page_of = self.home.source.page_of
                 ui.button(
-                    f"Open the {count} cited in the editor",
+                    open_cited_label([bool(page_of(chunk)) for chunk in cited]),
                     icon="open_in_new",
                     on_click=lambda: self.open_cited(cited),
                 ).props("outline no-caps").mark("open-cited")
@@ -2531,7 +2543,10 @@ class ChatView:
                 )
 
     def open_cited(self, cited: Sequence[Chunk]) -> None:
-        """Open each file an answer cites in the editor, once, at its first source."""
+        """Open each file an answer cites once, at its first source.
+
+        A file opens in the editor, and a web page in the browser.
+        """
         opened: set[Path] = set()
         for chunk in cited:
             if chunk.path in opened:
@@ -2741,6 +2756,7 @@ class ChatView:
                 if credit not in shown.credits:
                     shown.credits.append(credit)
             read = found
+            page = home.source.page_of(read.chunk)
 
             def open_it() -> None:
                 source = home.source
@@ -2757,6 +2773,7 @@ class ChatView:
 
         else:
             code = home.source_html(chunk)
+            page = home.source.page_of(chunk)
 
             def open_it() -> None:
                 home.open_in_editor(chunk)
@@ -2774,7 +2791,8 @@ class ChatView:
             ui.button("Read file", icon="article", on_click=read_it).props(
                 "outline no-caps dense"
             ).mark("read-source")
-            ui.button(OPEN_IN_EDITOR, icon="open_in_new", on_click=open_it).props(
+            label = OPEN_PAGE if page else OPEN_IN_EDITOR
+            ui.button(label, icon="open_in_new", on_click=open_it).props(
                 "outline no-caps dense"
             ).mark("open-source")
 

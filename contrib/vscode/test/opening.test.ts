@@ -37,8 +37,8 @@ class Late {
     return new Promise((resolve) => this.waiting.set(path, resolve));
   }
 
-  arrive(path: string, note = ""): void {
-    this.waiting.get(path)?.({ file: `/run/${path}`, first: 7, last: 9, note });
+  arrive(path: string, note = "", more: Partial<Copy> = {}): void {
+    this.waiting.get(path)?.({ file: `/run/${path}`, first: 7, last: 9, note, ...more });
   }
 }
 
@@ -52,6 +52,8 @@ beforeEach(() => {
   goTo("/tree/first.py");
   vscode.documents.length = 0;
   vscode.shown.length = 0;
+  vscode.browsed.length = 0;
+  vscode.browser.opens = true;
 });
 
 test("a source of the server that arrives late does not cover a newer open", async () => {
@@ -119,4 +121,46 @@ test("a preview that is no longer current when its editor shows leaves no mark",
   const preview = previewSource(listed("a.py", false), late.host, () => ++asked === 1);
   assert.equal(await preview, true);
   assert.deepEqual(late.marked, []);
+});
+
+const PAGE = "https://wiki.example.com/pages/viewpage.action?pageId=12345";
+
+/** A result whose original is a web page, as `entries` gives it. */
+function wiki(path: string, onServer: boolean): Listed {
+  const found = listed(path, onServer);
+  return { ...found, source: { ...found.source, page: PAGE } };
+}
+
+test("a result with a page opens the page in the browser, and asks no server for a copy", async () => {
+  const late = new Late();
+  await openSource(wiki("Start (12345).md", false), late.host);
+  await openSource(wiki("Start (12345).md", true), late.host);
+  assert.deepEqual(vscode.browsed, [PAGE, PAGE]);
+  assert.deepEqual(opened(), []);
+  assert.deepEqual(vscode.shown, []);
+});
+
+test("a page that only the reply of open_source names opens in the browser", async () => {
+  // A kept chat gives a path alone, and the server says that it is a page.
+  const late = new Late();
+  const open = openSource(listed("Start (12345).md"), late.host);
+  late.arrive("Start (12345).md", "", { page: PAGE });
+  await open;
+  assert.deepEqual(vscode.browsed, [PAGE]);
+  assert.deepEqual(opened(), []);
+});
+
+test("a preview of a page still shows the text that ish read", async () => {
+  const late = new Late();
+  const preview = previewSource(wiki("Start (12345).md", true), late.host, always);
+  late.arrive("Start (12345).md", "", { page: PAGE });
+  assert.equal(await preview, true);
+  assert.deepEqual(opened(), ["/run/Start (12345).md"]);
+  assert.deepEqual(vscode.browsed, []);
+});
+
+test("a page that no browser opens shows its address", async () => {
+  vscode.browser.opens = false;
+  await openSource(wiki("Start (12345).md", true), new Late().host);
+  assert.deepEqual(vscode.shown, [`ish: the page did not open. Its address is ${PAGE}`]);
 });

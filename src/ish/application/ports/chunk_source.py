@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from ish.domain.address import credit_text
+from ish.domain.address import credit_text, web_address
 from ish.domain.chunk import Chunk
 from ish.domain.definition import Definition
 
@@ -67,6 +67,16 @@ def credit_in(sent: Mapping[str, Any]) -> str:
     """
     credit = sent.get("credit")
     return credit_text(credit) if isinstance(credit, str) else ""
+
+
+def page_in(sent: Mapping[str, Any]) -> str:
+    """Return the ``page`` that a server *sent*, or "" for none.
+
+    It is the web page that is the original of a file. A front end opens it in
+    a browser, so keep only what ``web_address()`` lets through.
+    """
+    page = sent.get("page")
+    return web_address(page) if isinstance(page, str) else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +195,10 @@ class ChunkSource(Protocol):
 
     def credit_of(self, path: Path) -> str:
         """Return the credit the source gave for the texts of *path*, or ""."""
+        ...
+
+    def page_of(self, chunk: Chunk) -> str:
+        """Return the web page the source gave as the original of *chunk*, or ""."""
         ...
 
     def kind_of(self, chunk: Chunk) -> str:

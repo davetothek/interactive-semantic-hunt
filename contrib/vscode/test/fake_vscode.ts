@@ -11,6 +11,10 @@ export const shown: string[] = [];
 /** Each text the view put on the clipboard. */
 export const clipboard: string[] = [];
 
+/** Each address the view gave to the browser, and whether the browser opens. */
+export const browsed: string[] = [];
+export const browser = { opens: true };
+
 /** Each command the view ran, with its arguments. */
 export const executed: Array<{ command: string; args: unknown[] }> = [];
 
@@ -133,6 +137,7 @@ export class Range {
 
 export const Uri = {
   file: (fsPath: string) => ({ fsPath }),
+  parse: (address: string) => ({ toString: () => address }),
 };
 
 export const window = {
@@ -174,5 +179,9 @@ export const env = {
     writeText: async (text: string) => {
       clipboard.push(text);
     },
+  },
+  openExternal: async (uri: unknown) => {
+    browsed.push(String(uri));
+    return browser.opens;
   },
 };

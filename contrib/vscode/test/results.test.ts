@@ -105,6 +105,17 @@ test("an entry with an empty summary or no score still reads", () => {
   assert.equal(result?.score, 0);
 });
 
+test("an entry gives the web page that is its original, for http and https alone", () => {
+  const page = (value: unknown) => parseEntry({ ...ENTRY, page: value })?.page;
+  assert.equal(page("https://wiki.example.com/a?pageId=12345"), "https://wiki.example.com/a?pageId=12345");
+  assert.equal(page("http://wiki.example.com/a"), "http://wiki.example.com/a");
+  for (const other of [undefined, "", 7, "file:///etc/passwd", "vscode://a/b", "javascript:alert(1)", "https://", "https:// a"]) {
+    assert.equal(page(other), undefined);
+  }
+  // An older ish sends none, and the result has no such field.
+  assert.ok(!("page" in (parseEntry(ENTRY) ?? {})));
+});
+
 test("an entry with a page, a slide, a section, or cells gives the place, and no line", () => {
   const read = (location: unknown) => parseEntry({ ...ENTRY, location });
   assert.equal(read({ kind: "page", start: 3, end: 3 })?.place, "page 3");

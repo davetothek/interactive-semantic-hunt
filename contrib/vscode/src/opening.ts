@@ -3,7 +3,9 @@
 // The picker, the Search view, and the Chat view preview and open a
 // source through these functions, so it opens the same way from each. A
 // source of this machine opens its file. A source of the server opens a
-// private copy, because its path names no file here.
+// private copy, because its path names no file here. A source whose
+// original is a web page opens that page in the browser, and its preview
+// shows the text that ish read.
 
 import * as path from "node:path";
 
@@ -37,6 +39,8 @@ interface Place {
   lines?: { first: number; last: number };
   /** Why a copy holds the source alone, or an empty text. */
   note: string;
+  /** The web page that opens in place of the file. */
+  page?: string;
 }
 
 /** Which open is the newest one. The window has one, whatever view asks. */
@@ -67,6 +71,7 @@ function placeOfCopy(copy: Copy): Place {
     uri: vscode.Uri.file(copy.file),
     lines: { first: copy.first, last: copy.last },
     note: copy.note,
+    page: copy.page,
   };
 }
 
@@ -168,10 +173,22 @@ export async function previewSource(
 }
 
 /**
+ * Open the web page *address* in the browser of the person. VS Code asks the
+ * person first for a site that it does not trust. Show the address when no
+ * page opens, so that the person can use it.
+ */
+async function openPage(address: string): Promise<void> {
+  if (!(await vscode.env.openExternal(vscode.Uri.parse(address)))) {
+    void vscode.window.showInformationMessage(`ish: the page did not open. Its address is ${address}`);
+  }
+}
+
+/**
  * Open a source for editing in *column*, with the cursor at its head.
  * Mark its lines until the next source opens or the file changes, and
  * leave no selection that a key would replace. Say in a warning why a
- * source does not open.
+ * source does not open. A source whose original is a web page opens in the
+ * browser, and no server is asked for its text.
  *
  * A source of the server takes a moment to arrive. It opens nothing when
  * a newer open started, or when the person went to another file.
@@ -185,13 +202,21 @@ export async function openSource(
   const current = opens.next();
   const moved = watchMove();
   try {
-    const { uri, lines, note } = await placeToOpen(listed, host);
+    if (listed.source.page !== undefined) {
+      await openPage(listed.source.page);
+      return;
+    }
+    const { uri, lines, note, page } = await placeToOpen(listed, host);
     if (!current()) {
       return;
     }
     if (moved()) {
       const why = "you went to another file before it arrived";
       vscode.window.setStatusBarMessage(`ish: did not open ${listed.source.path}: ${why}`, 4000);
+      return;
+    }
+    if (page !== undefined) {
+      await openPage(page);
       return;
     }
     if (note !== "") {

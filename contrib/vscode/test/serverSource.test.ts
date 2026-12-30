@@ -117,3 +117,11 @@ test("a reply that names no file opens nothing, and odd lines stay in the file",
   assert.equal(copyOfReply('{"file": "/a", "first": 5, "last": 2}').last, 5);
   assert.equal(copyOfReply('{"file": "/a", "note": "Too large."}').note, "Too large.");
 });
+
+test("the reply of open_source names the web page beside the copy", () => {
+  const page = "https://wiki.example.com/pages/viewpage.action?pageId=12345";
+  const copy = { file: "/run/ish/a.md", first: 1, last: 4, note: "" };
+  assert.deepEqual(copyOfReply(JSON.stringify({ ...copy, page })), { ...copy, page });
+  assert.deepEqual(copyOfReply(JSON.stringify({ ...copy, page: "file:///etc/passwd" })), copy);
+  assert.deepEqual(copyOfReply(JSON.stringify(copy)), copy);
+});
