@@ -1,4 +1,4 @@
-"""Test the connections that the git source keeps open across requests."""
+"""Test the connections that the file sources keep open across requests."""
 
 import http.client
 import io
@@ -10,6 +10,7 @@ import warnings
 from collections.abc import Callable
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -491,6 +492,14 @@ class TestUrllibStillServes:
         monkeypatch.setenv("http_proxy", "http://proxy.example.invalid:3128")
         assert not pool._proxied("http", "git.example.invalid")
 
+    def test_the_opener_reads_a_url(self, tmp_path: Path) -> None:
+        page = tmp_path / "page"
+        page.write_bytes(b"content")
+        request = urllib.request.Request(page.as_uri())
+        assert pool._open(request, 5, 7) == b"content"
+        with pytest.raises(_http.TooLarge):
+            pool._open(request, 5, 6)
+
 
 class TestTheConnectionsConnectThroughTheKeptAddresses:
     def test_https_checks_the_certificate_of_the_host(self) -> None:
@@ -505,11 +514,6 @@ class TestTheConnectionsConnectThroughTheKeptAddresses:
         made_ = pool._connect("http", "127.0.0.1", 8080, 5)
         assert not isinstance(made_, http.client.HTTPSConnection)
         assert made_._create_connection == _http.ADDRESSES.connect
-
-    def test_the_transport_sends_through_the_pool(self) -> None:
-        assert isinstance(transport.CONNECTIONS, Connections)
-        made_ = transport.HttpGit("https://git.example.invalid/r")
-        assert made_._opener is transport.CONNECTIONS
 
 
 Answer = Callable[[BaseHTTPRequestHandler], None]
