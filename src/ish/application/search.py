@@ -18,7 +18,7 @@ from ish.application.ports.vector_store import (
     file_test,
 )
 from ish.application.progress import ProgressCallback
-from ish.application.ranking import CANDIDATES, reorder
+from ish.application.ranking import CANDIDATES, ROWS_FIRST, reorder, with_rows
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -61,6 +61,7 @@ class Search:
         scope: Callable[[Path], bool] | None = None,
         kind_of: Categorizer = category_of,
         texts_of: Callable[[Sequence[Chunk], int], Mapping[Chunk, str]] | None = None,
+        rows: bool = True,
     ) -> None:
         """Search what *reader* holds, refreshed by *index* when there is one.
 
@@ -75,8 +76,10 @@ class Search:
 
         *kind_of* gives the type of a chunk, and *texts_of* reads chunks for
         the order of the results. Without *texts_of*, a search gives the
-        order of the reader.
+        order of the reader. With *rows*, a name in the query also finds the
+        chunks with a row of that name.
         """
+        self._rows = rows
         self._kind_of = kind_of
         self._texts_of = texts_of
         self.embedder = embedder
@@ -228,14 +231,21 @@ class Search:
         chosen = self._narrowed(keep)
         if not use_hybrid:
             return self._reader.search(query_vector, "", limit=limit, keep=chosen)
-        if self._texts_of is None:
-            return self._reader.search(query_vector, query, limit=limit, keep=chosen)
-        found = self._reader.search(
-            query_vector, query, limit=max(limit, CANDIDATES), keep=chosen
-        )
-        return reorder(
-            query, found, limit, kind_of=self._kind_of, texts_of=self._texts_of
-        )
+        kind_of, texts_of = self._kind_of, self._texts_of
+        width = limit if texts_of is None else max(limit, CANDIDATES)
+        found = self._reader.search(query_vector, query, limit=width, keep=chosen)
+        if texts_of is not None:
+            found = reorder(query, found, width, kind_of=kind_of, texts_of=texts_of)
+        if self._rows:
+            found = with_rows(
+                query,
+                found,
+                rows_of=lambda names: self._reader.rows_of(
+                    names, query_vector, ROWS_FIRST, chosen
+                ),
+                kind_of=kind_of,
+            )
+        return found[:limit]
 
     def _narrowed(self, keep: ResultFilter) -> ResultFilter:
         """Return the filter of one read: *keep*, or the default, inside the scope.

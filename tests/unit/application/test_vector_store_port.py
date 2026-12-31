@@ -7,6 +7,7 @@ from pathlib import Path
 from ish.application.ports.vector_store import VectorReader, VectorStore
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
+from ish.domain.match import Match
 from ish.domain.stamp import FileStamp
 
 
@@ -52,6 +53,11 @@ class FakeVectorStore:
         self, query_vector: Sequence[float], limit: int = 5
     ) -> Sequence[tuple[Chunk, float]]:
         return []
+
+    def rows_of(
+        self, names: Sequence[str], query_vector: Sequence[float], limit: int, keep=None
+    ) -> Sequence[Sequence[Match]]:
+        return [[] for _ in names]
 
     def clear(self) -> None:
         return None
@@ -108,6 +114,9 @@ class TestVectorStoreProtocol:
 
             def search(self, query_vector, query_text="", limit=5, keep=None):
                 return []
+
+            def rows_of(self, names, query_vector, limit, keep=None):
+                return [[] for _ in names]
 
             def vectors(self, hashes):
                 return {}

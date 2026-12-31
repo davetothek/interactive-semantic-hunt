@@ -18,6 +18,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Concatenate, NamedTuple, Self
 
+from ish.adapters.vector_store._words import row_key
 from ish.adapters.vector_store.sqlite._matrix import (
     FORMAT_1_SUFFIX,
     MATRIX_SUFFIX,
@@ -238,6 +239,8 @@ class Queries:
         # out of SQLite and joining it cost more than the arithmetic:
         # measured on 23,215 chunks, 118 ms a query against 2 ms.
         self._matrix_cache: _Kept | None = None
+        # The matrix and the query of the last scores, with the ids and the scores.
+        self._scores: tuple[Any, Any, Any, Any] | None = None
         # One Path for each file, shared by its chunks. A filtered search
         # builds a chunk for each row it walks, tens of thousands, and
         # parsing a path again for each cost more than the filter itself.
@@ -266,7 +269,7 @@ class Queries:
                 return
             self._closed = True
             self._before_close()
-            self._matrix_cache = None
+            self._matrix_cache = self._scores = None
             self._db.close()
 
     def _before_close(self) -> None:
@@ -295,12 +298,16 @@ class Queries:
 
     def _meta(self) -> dict[str, str] | None:
         """Return what the index says about itself, or None for a new file."""
-        found = self._db.execute(
-            "SELECT name FROM main.sqlite_master WHERE type='table' AND name='meta'"
-        ).fetchone()
-        if found is None:
+        if not self._has_table("meta"):
             return None
         return dict(self._db.execute("SELECT key, value FROM main.meta").fetchall())
+
+    def _has_table(self, name: str) -> bool:
+        """Return True when the index has the table *name*."""
+        found = self._db.execute(
+            "SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        return found is not None
 
     def _refuse_newer(self, meta: Mapping[str, str] | None) -> None:
         """Raise ``StoreTooNew`` when *meta* says that a newer ish wrote the index."""
@@ -411,6 +418,46 @@ class Queries:
             semantic=self._semantic,
             lexical=self._lexical,
         )
+
+    @_readable
+    @_in_one_state
+    def rows_of(
+        self,
+        names: Sequence[str],
+        query_vector: Sequence[float],
+        limit: int,
+        keep: ResultFilter = None,
+    ) -> Sequence[Sequence[Match]]:
+        """Return, for each name, the *limit* nearest chunks with a row of it.
+
+        Walk the chunks of each name on its own. One name can be in every chunk, and
+        each other name of a pasted log in one.
+        """
+        ids, scores = self._scored(query_vector)
+        if len(ids) == 0 or not self._has_table("row_names"):
+            return [[] for _ in names]
+
+        found = []
+        for name in names:
+            having = self._with_row(name)
+            at = ids.searchsorted(having)
+            # A chunk with no vector yet has no score.
+            at = at[ids.take(at, mode="clip") == having]
+            found.append(self._nearest(ids[at], scores[at], limit, keep))
+        return found
+
+    def _with_row(self, name: str) -> Any:
+        """Return the id of each chunk with a row of *name*.
+
+        One text of all ids takes a fifth of the time of a row for each.
+        """
+        import numpy
+
+        (ids,) = self._db.execute(
+            "SELECT group_concat(chunk_id) FROM main.row_names WHERE name = ?",
+            (row_key(name),),
+        ).fetchone()
+        return numpy.fromstring(ids or "", dtype=numpy.int64, sep=",")
 
     @_in_one_state
     def _lexical(
@@ -547,19 +594,42 @@ class Queries:
         measured on 7000 chunks, the multiplication took 1 ms while
         materializing every row took 60.
         """
-        norm = math.sqrt(sum(value * value for value in query_vector))
-        if norm == 0.0 or top <= 0:
+        if top <= 0:
             return []
+        return self._nearest(*self._scored(query_vector), top, keep)
 
+    def _scored(self, query_vector: Sequence[float]) -> tuple[Any, Any]:
+        """Return the id of each chunk with a vector, and how near it comes.
+
+        The ids rise. A query of zeros comes near nothing. Keep the last answer,
+        because a search asks for the nearest chunks, and then for the chunks with a
+        row of a name.
+        """
         import numpy
 
+        norm = math.sqrt(sum(value * value for value in query_vector))
+        if norm == 0.0:
+            return numpy.empty(0, numpy.int64), numpy.empty(0, numpy.float32)
         identifiers, matrix = self._scored_matrix(len(query_vector))
+        query = numpy.asarray(query_vector, dtype=numpy.float32) / norm
+        kept = self._scores
+        if (
+            kept is None
+            or kept[0] is not matrix
+            or not numpy.array_equal(kept[1], query)
+        ):
+            ids, scores = _best_of_each(identifiers, matrix @ query)
+            kept = self._scores = (matrix, query, numpy.asarray(ids), scores)
+        return kept[2], kept[3]
+
+    def _nearest(
+        self, identifiers: Any, scores: Any, top: int, keep: ResultFilter
+    ) -> list[Match]:
+        """Return the *top* chunks of *identifiers* that *keep* allows, best first."""
+        import numpy
+
         if len(identifiers) == 0:
             return []
-
-        query = numpy.asarray(query_vector, dtype=numpy.float32) / norm
-        identifiers, scores = _best_of_each(identifiers, matrix @ query)
-
         if keep is None:
             count = min(top, len(identifiers))
             best = numpy.argpartition(-scores, count - 1)[:count]

@@ -134,6 +134,17 @@ paths:
   caps. A refresh that finds another stamp reads every file again and
   keeps the vectors. Raise `CHUNKING_VERSION` when a parser changes where
   a file divides. Never lower it.
+- `row_names()` of `domain/rows.py` alone says which names the rows of a chunk
+  define. A store keeps `row_key()` of each name, a hash of 64 bits, and no
+  text. Raise `CHUNKING_VERSION` when a change gives other names.
+- `row_names()` takes all the chunks of one file, in their order, because a
+  table goes on from one piece to the next. `MOST_ROW_STEPS` bounds the lines,
+  the cells, and the names of the file, not of one chunk. A file can include
+  one part thousands of times.
+- Call `row_names()` before the transaction of `set_file()` starts. A hostile
+  file takes seconds, and another program cannot write in that time.
+- `EVERY_PART` does not name the table `row_names`. A reader of an index with
+  no such table finds no row, and still answers.
 - `reason_to_leave()` of `application/division.py` alone decides whether a
   run may divide the files of an index again. A stored chunking version
   above ours, or a package of `extensions` that the stored stamp names and

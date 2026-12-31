@@ -1,5 +1,6 @@
 """Test what a word is, for names and queries of any script."""
 
+import time
 import unicodedata
 
 import pytest
@@ -42,6 +43,19 @@ class TestWordsIn:
     )
     def test_words_with_underscores(self, text: str, expected: list[str]) -> None:
         assert words_in(text, underscores=True) == expected
+
+    @pytest.mark.parametrize("underscores", [False, True])
+    def test_a_word_keeps_each_of_its_marks(self, underscores: bool) -> None:
+        text = "q\u0302\u0316a কী \u0316b"
+        words = words_in(text, underscores=underscores)
+        assert words == ["q\u0316\u0302a", "কী", "\u0316b"]
+
+    def test_names_with_marks_of_their_own_take_no_time_each(self) -> None:
+        marks = [chr(code) for code in range(0x0300, 0x0341)]
+        names = [f"Q{one}{other}_" for one in marks for other in marks]
+        began = time.process_time()
+        assert all(len(words_in(name, underscores=True)) == 1 for name in names)
+        assert time.process_time() - began < 1
 
 
 class TestCamelWords:

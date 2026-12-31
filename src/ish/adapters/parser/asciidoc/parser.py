@@ -31,9 +31,12 @@ log = logging.getLogger(__name__)
 # Markdown fence of backticks or tildes.
 FENCE = re.compile(r"^\s*(`{3,}|~{3,}|-{4,}|\.{4,}|={4,}\s*$)")
 
-# A figure, and a block title: one dot and a word.
+# A figure, and a block title: one dot and a word. The dot can also start the
+# specifier of a cell, such as ``.4+|`` for a cell over four rows. Without its dot,
+# that cell covers four columns.
 _IMAGE = re.compile(r"^image::([^\[]+)\[([^\]]*)\]\s*$")
-_TITLE = re.compile(r"^\.([^.\s].*)$")
+_SPECIFIER = r"(?:\d+[+*](?:[<^>](?:\.[<^>]?)?|\.[<^>])?|[<^>])[a-z]?\|"
+_TITLE = re.compile(rf"^\.(?!{_SPECIFIER})([^.\s].*)$")
 
 
 class AsciiDocParser(SectionParser):

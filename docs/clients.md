@@ -953,7 +953,8 @@ it. A server that starts on one file serves that file alone, so each of
 its includes stays as a line. Start the server on the directory of the
 file to show them. The index of a tree above the served tree can hold
 more. A chunk of it can have a rank, or lines of its own, because of an
-include that the server does not show.
+include that the server does not show. So a server that searches such an
+index looks up no [name of a row](how-it-works.md#the-name-of-a-row).
 
 The server judges a file when it reads it, not only when the call
 starts. It reads the file that it judged, and follows no link on the way

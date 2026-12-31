@@ -124,7 +124,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Domain | `src/ish/domain/location.py` | `Location`, where a chunk sits: lines, pages, slides, cells, sections |
 | Domain | `src/ish/domain/definition.py` | `Definition`, one meaning of an acronym and the chunk that writes it |
 | Domain | `src/ish/domain/text.py` | `decode()`, the text of a source file: a byte order mark, UTF-8, then the `encodings` option. `split_lines()`, the lines of a text split at LF alone, which every parser uses, and `lines_of()`, the same for a few lines of a file, which every reader of the lines of a chunk uses. `fences()` and `fenced_lines()`, the fenced blocks of code of a Markdown text, which the parser of a model reply, the layout of an answer, the terminal, and the window read |
-| Domain | `src/ish/domain/words.py` | `words_in()` and `camel_words()`, the one definition of a word for names and queries of any script, and `nfc()` |
+| Domain | `src/ish/domain/words.py` | `words_in()` and `camel_words()`, the one definition of a word for names and queries of any script, `is_identifier()`, whether a word names something, and `nfc()` |
+| Domain | `src/ish/domain/rows.py` | `row_names()`, the names that the rows of the tables of each chunk of a file define |
 | Domain | `src/ish/domain/labels.py` | `is_label()`, the one rule of what a label is. `label_test()`, the one rule of whether the labels of a file pass a label filter, with a `-` before each label that it leaves out, and `label_words()` and `label_groups()`, the words of one group and of a whole filter |
 | Domain | `src/ish/domain/address.py` | `shown_url()` and `words_of()`: the address of a source and the words of a server as a message or a listing shows them, on one line, with no control character and no user part or query of a URL. `credit_text()`: the credit of a source on one line, which keeps all but a password |
 | Domain | `src/ish/domain/release.py` | `newer()`, the one order of two releases |
@@ -165,7 +166,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/freshness.py` | `freshness_of()`, the one decision of how old an index is and what a read says of it, the texts about the age and the state of an index, for every interface, `no_daemon()`, why no daemon answers, `old_service()`, and `ago()`, a span of time as text |
 | Application | `src/ish/application/starting.py` | `DaemonStarter`: start the daemon through its service, or else as a process of its own, unless the option `daemon` is `never` |
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
-| Application | `src/ish/application/ranking.py` | The one ranking policy every store runs, and `reorder()`, the last order of a search from the type, the words, and the name of each candidate |
+| Application | `src/ish/application/ranking.py` | The one ranking policy every store runs, `reorder()`, the order of the candidates from the type, the words, and the name of each one, and `with_rows()`, which puts the chunks with a row that the query names near the top |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
 | Application | `src/ish/application/grepable.py` | `Grepable`: paths the index leaves out, and what they hold, for a model to grep |
 | Application | `src/ish/application/categories.py` | `type:` — code, doc, test, config, and the types a rule names |
@@ -254,7 +255,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Adapter | `src/ish/adapters/vector_store/sqlite/_lock.py` | `writing()`: the lock file beside an index, which lets one writer in at a time, across processes and threads. `sweeping()`: the lock of the vectors store that indexes share |
 | Adapter | `src/ish/adapters/vector_store/pure_python.py` | In-memory vector store (`--no-cache`, tests) |
 | Adapter | `src/ish/adapters/vector_store/federated.py` | Read several indexes as one |
-| Adapter | `src/ish/adapters/vector_store/_words.py` | The words of a name that the lexical index holds |
+| Adapter | `src/ish/adapters/vector_store/_words.py` | The words of a name that the lexical index holds, and the key of the name of a row |
 | Adapter | `src/ish/adapters/vector_store/_catalog.py` | Which index file describes which tree |
 | Adapter | `src/ish/adapters/file_source/__init__.py` | `FILE_SOURCES` — every server a tree is read from, and the recipe for adding one |
 | Adapter | `src/ish/adapters/file_source/_names.py` | `is_name()`: whether a name that a server gives can name a file in its folder |
@@ -1425,6 +1426,20 @@ something broke. This is that record, so a rule is never argued from taste.
   sentence 4.8 and 41.6 ms. A query of 5,300 different words took 2.3 s in
   the step, and takes 35 ms with the first 64 words alone. Hence
   `MAX_FUSION_WIDTH` and `READ_WORDS`.
+- One chunk of a reference table holds dozens of names, and its vector
+  cannot tell them apart. With a fake embedder, 100 names of rows, found
+  among the first 5 results, the name alone and in a sentence: 5 and 3 on
+  1,000 tables of 60 names, 31 and 11 on a public API specification, and 12
+  and 1 on a public ISA specification. With the names in a table of their
+  own: 100 and 100, 88 and 86, and 94 and 68. The names in `chunks_fts` found
+  3 of 40, because the fusion gives the best keyword match place 124. Hence
+  `rows_of()`. On 60,000 chunks, a log of 100 names took 227 ms against 15
+  with one lookup for each name. With one lookup for all, it takes 10.4
+  against 8.8. An AsciiDoc file of 72 KB that includes one part 3,000 times
+  spent 19.5 s in `row_names()`, and spends 0.1 s with the steps of a file
+  counted. Hence `MOST_ROW_STEPS`. A server on a folder told by the place of
+  a result whether a file outside the folder has a row of a name, for 20 of
+  20 names. Hence no lookup in the index of a tree above it.
 
 ### Latency
 

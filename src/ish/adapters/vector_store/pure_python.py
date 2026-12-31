@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
-from ish.adapters.vector_store._words import split_identifier
+from ish.adapters.vector_store._words import row_key, split_identifier
 from ish.application.ports.vector_store import (
     STALE,
     DivisionTest,
@@ -20,6 +20,7 @@ from ish.application.ports.vector_store import (
 )
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
+from ish.domain.rows import row_names
 from ish.domain.stamp import FileStamp
 from ish.domain.words import words_in
 
@@ -74,6 +75,8 @@ class PurePythonVectorStore:
         self._vectors: dict[str, Sequence[float]] = {}
         # The window hashes of each chunk hash, by the file that holds it.
         self._windows: dict[Path, dict[str, tuple[str, ...]]] = {}
+        # The keys of the rows of each chunk, in the order of its file.
+        self._rows: dict[Path, list[frozenset[int]]] = {}
         self._chunking = ""
 
     # ------------------------------------------------------------------
@@ -128,6 +131,10 @@ class PurePythonVectorStore:
         self._windows[path] = {
             digest: tuple(held) for digest, held in (windows or {}).items()
         }
+        self._rows[path] = [
+            frozenset(map(row_key, names))
+            for names in row_names([chunk for chunk, _digest in chunks])
+        ]
 
     def remove_files(self, paths: Collection[Path]) -> None:
         """Drop everything held for *paths*."""
@@ -135,6 +142,7 @@ class PurePythonVectorStore:
             self._stamps.pop(path, None)
             self._chunks.pop(path, None)
             self._windows.pop(path, None)
+            self._rows.pop(path, None)
 
     def forget_stamps(self, paths: Collection[Path]) -> None:
         """Store ``STALE`` as the stamp of *paths*, and keep their chunks."""
@@ -147,6 +155,7 @@ class PurePythonVectorStore:
         self._stamps.clear()
         self._chunks.clear()
         self._windows.clear()
+        self._rows.clear()
 
     def renew_words(self) -> None:
         """Do nothing. A search splits each name as it reads it."""
@@ -206,6 +215,29 @@ class PurePythonVectorStore:
             semantic=self._semantic,
             lexical=self._lexical,
         )
+
+    def rows_of(
+        self,
+        names: Sequence[str],
+        query_vector: Sequence[float],
+        limit: int,
+        keep: ResultFilter = None,
+    ) -> Sequence[Sequence[Match]]:
+        """Return, for each name, the *limit* nearest chunks with a row of it."""
+        keys = [row_key(name) for name in names]
+        having: dict[int, set[Chunk]] = {key: set() for key in keys}
+        for path, rows in list(self._rows.items()):
+            chunks = self._chunks.get(path, ())
+            for (chunk, _digest), held in zip(chunks, rows, strict=False):
+                for key in held & having.keys():
+                    having[key].add(chunk)
+        each = set().union(*having.values())
+        if not each or not any(query_vector):
+            return [[] for _ in names]
+        found = self._semantic(
+            query_vector, len(each), lambda c: c in each and (keep is None or keep(c))
+        )
+        return [[m for m in found if m.chunk in having[key]][:limit] for key in keys]
 
     def _semantic(
         self, query_vector: Sequence[float], top: int, keep: ResultFilter = None

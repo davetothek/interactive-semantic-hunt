@@ -155,8 +155,26 @@ CREATE INDEX IF NOT EXISTS main.windows_by_chunk ON windows(chunk_id);
 CREATE INDEX IF NOT EXISTS main.windows_by_hash ON windows(content_hash);
 """
 
+# The rows of the tables that a chunk holds: a key for the name that each row
+# defines, and no text. ``row_key()`` makes the key. The names are apart from
+# ``chunks_fts``, so they change the BM25 score of no other query. An index made
+# before the table existed gets it when it opens for a write, and holds no row
+# until its files are read again. A reader of such an index finds no row. The
+# primary key finds the chunks of a name, and the index the rows of a chunk that
+# goes, also when an older ish deletes the chunk.
+ROWS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS main.row_names (
+    name     INTEGER NOT NULL,
+    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+    PRIMARY KEY (name, chunk_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS main.row_names_by_chunk ON row_names(chunk_id);
+"""
+
 # Name each part that an index of this schema gets later, when a writer
-# opens it. SQLite refuses the statement for an index that lacks one.
+# opens it, and that a reader needs. SQLite refuses the statement for an index
+# that lacks one. ``row_names`` is not here, because ``rows_of()`` looks for that
+# table itself, and a reader of an index with none finds no row.
 EVERY_PART = """
 SELECT place, version, chunk_id FROM main.chunks, main.files, main.windows LIMIT 0
 """

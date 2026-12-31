@@ -233,7 +233,8 @@ def joined(rows: Sequence[tuple[int, bytes, int, bytes]], width: int) -> Matrix:
     vectors = numpy.frombuffer(
         b"".join(row[3] for row in rows), dtype=numpy.float32
     ).reshape(len(rows), width)
-    return Matrix([int(row[0]) for row in rows], vectors, [row[1] for row in rows])
+    identifiers = numpy.asarray([row[0] for row in rows], dtype=numpy.int64)
+    return Matrix(identifiers, vectors, [row[1] for row in rows])
 
 
 def updated(
@@ -288,4 +289,4 @@ def updated(
     vectors[added] = numpy.frombuffer(
         b"".join(fetched[hashes[slot]] for slot in added), dtype=numpy.float32
     ).reshape(len(added), width)
-    return Matrix(identifiers, vectors, hashes)
+    return Matrix(numpy.asarray(identifiers, dtype=numpy.int64), vectors, hashes)

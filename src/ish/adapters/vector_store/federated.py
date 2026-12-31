@@ -135,6 +135,22 @@ class FederatedReader:
                 return found[:limit]
             width *= 2
 
+    def rows_of(
+        self,
+        names: Sequence[str],
+        query_vector: Sequence[float],
+        limit: int,
+        keep: ResultFilter = None,
+    ) -> Sequence[Sequence[Match]]:
+        """Merge the best chunks with a row of each name, each chunk once."""
+        answers = [
+            reader.rows_of(names, query_vector, limit, keep) for reader in self._readers
+        ]
+        return [
+            self._joined([answer[at] for answer in answers])[:limit]
+            for at in range(len(names))
+        ]
+
     def _joined(self, pages: Sequence[Sequence[Match]]) -> list[Match]:
         """Return each chunk of *pages* once, the best first.
 

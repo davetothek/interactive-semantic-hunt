@@ -34,7 +34,8 @@ flowchart LR
 
 A chunk is one named region of a file: a path, a line range, a kind, and a
 symbol. The index stores where a chunk is, never what it says. A preview
-reads the file again.
+reads the file again. For a chunk with a table, the index also stores one number for
+the name of each row. [The name of a row](#the-name-of-a-row) says which names.
 
 An Office file and a PDF have no lines. Their chunk also holds a place: a
 page range such as `#page=4-6`, a section such as
@@ -265,6 +266,53 @@ this step:
 The score that `ish` shows is still the similarity, so the scores of a list
 can be out of order. Questions that a guide answers lose a little. `type:doc` finds the guide.
 `--no-hybrid` gives the order of the vectors alone, and reads no file.
+
+### The name of a row
+
+A reference table has a row for each setting, and one chunk can hold dozens of
+rows. The vector of such a chunk cannot tell its names apart, and its symbol names
+none of them. So the index keeps the names of the rows in a table of its own, and
+the search looks up each name that the query gives:
+
+```text
+|PUMP_SPEED_MAX        ->  PUMP_SPEED_MAX finds this chunk
+|u8.0
+|The highest speed of the pump
+```
+
+| Query | Where the chunks with that row stand |
+|---|---|
+| The name alone | First, at most 10 of them, below code whose symbol is that name |
+| The name in a longer query | At places 2, 4, and 6, or higher where the search already has them |
+| A word of capitals alone in a longer query, such as `PID` | Where the search has them |
+| No name of a row | The order stays as it is |
+
+A row gives a name when its first cell is one identifier: a word with an underscore,
+of three or more capitals, or in mixed case. Marks such as backquotes around it do not
+count. The head of the table, a first cell with other text, and every other cell give no name.
+In rare cases a head gives a name, when the table divides at its head, or when two included
+files with such a head stand on lines right below each other.
+The names come from the tables of Markdown, AsciiDoc, Word, Excel, PowerPoint, and PDF
+files, and of wiki pages.
+
+A query gives a name when a whole word of it is one identifier, after marks such as
+`"`, `(`, and `?` around it. The name of the row must be the same, but for its case. A
+word that only holds a name asks for something else. So a file name, a path, a dotted
+name such as `Pump.pump_speed`, and `PUMP_SPEED=3` look up no row.
+
+The index stores no text of a row. It stores a 64-bit hash of each name, which takes
+about 40 bytes with its place in the table. A person who knows a name can ask whether the
+index has it. So a server over HTTP that serves a folder below the tree of its index
+looks up no name, because that index can hold names from outside the folder.
+[What the server refuses](clients.md#what-the-server-refuses) says more.
+
+A name of more than 200 characters gives none, and one chunk gives at most 2,000. ish
+reads at most 500,000 lines and cells of one file. The chunks of that file past
+the bound give no name, and a search finds them by their vector alone.
+
+The first refresh after an update to this release reads each file again for the names. It
+embeds again only the AsciiDoc chunks with a cell such as `.4+|` at the start of a line.
+`--no-hybrid` looks up no name.
 
 ## Filters
 
