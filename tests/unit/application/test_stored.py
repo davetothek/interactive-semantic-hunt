@@ -3,10 +3,12 @@
 import logging
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from ish.application import stored
 from ish.application.files import Files
 from ish.application.ports.index_catalog import (
     IndexCatalog,
@@ -14,27 +16,36 @@ from ish.application.ports.index_catalog import (
     RepositoryCheckout,
 )
 from ish.application.stored import (
+    above,
     below,
-    covered_by,
-    covering,
+    describes,
     forget_index,
     forget_own_index,
     indexes_for,
-    newer_trees,
-    owner,
     recorded_scope,
     rules_trees,
     sources_beside,
-    stored_trees,
     sweep_vectors,
+    takes_none,
     text_tree,
-    text_trees,
 )
 from ish.domain.chunk import Chunk
 from tests.unit.application.fake_source import FakeSource
 
 REPO = Path("/tmp/tree/repo")
 GIT = REPO / ".git"
+
+
+def not_asked(tree: Path, _checkout: Path | None, folder: Path) -> bool:
+    raise AssertionError(f"no other repository is at {folder} in {tree}")
+
+
+covering = partial(stored.covering, takes=not_asked)
+covered_by = partial(stored.covered_by, takes=not_asked)
+newer_trees = partial(stored.newer_trees, takes=not_asked)
+owner = partial(stored.owner, takes=not_asked)
+stored_trees = partial(stored.stored_trees, takes=not_asked)
+text_trees = partial(stored.text_trees, takes=not_asked)
 
 
 class FakeCatalog:
@@ -396,6 +407,157 @@ class TestCovering:
     def test_an_entry_with_no_checkout_covers_every_checkout(self) -> None:
         entries = [at(MAIN)]
         assert covering(entries, WORKTREE / "src", WORKTREE) == entries[0]
+
+
+class TestARepositoryInsideAnIndexedTree:
+    """The options of the tree decide whether its index describes a submodule."""
+
+    inner: RepositoryCheckout = (GIT / "modules" / "lib", SUBMODULE)
+
+    @pytest.fixture(autouse=True)
+    def questions(self) -> None:
+        self.asked: list[tuple[Path, Path | None, Path]] = []
+        # What each tree answers. No other tree takes the submodule.
+        self.answers: dict[Path, bool] = {MAIN: True}
+
+    def takes(self, tree: Path, checkout: Path | None, folder: Path) -> bool:
+        self.asked.append((tree, checkout, folder))
+        return self.answers.get(tree, False)
+
+    @staticmethod
+    def outer(tree: Path = MAIN, **fields) -> IndexEntry:
+        return at(tree, **{"repository": GIT, "checkout": MAIN} | fields)
+
+    def tree(self, entries, path: Path, identity=inner) -> Path | None:
+        repository, checkout = identity
+        found = covering(
+            entries, path, checkout, repository=repository, takes=self.takes
+        )
+        return found and found.tree
+
+    @pytest.mark.parametrize("path", [SUBMODULE, SUBMODULE / "src" / "new"])
+    @pytest.mark.parametrize(
+        ("answer", "tree"),
+        [
+            pytest.param(True, MAIN, id="a tree that takes it"),
+            pytest.param(False, None, id="a tree that does not"),
+        ],
+    )
+    def test_the_answer_about_its_top_decides_for_each_folder(
+        self, path: Path, answer: bool, tree: Path | None
+    ) -> None:
+        self.answers[MAIN] = answer
+        assert self.tree([self.outer()], path) == tree
+        assert self.asked == [(MAIN, MAIN, SUBMODULE)]
+
+    def test_the_nearest_tree_that_takes_it_covers_it(self) -> None:
+        near = SUBMODULE.parent
+        entries = [self.outer(), self.outer(near)]
+        assert self.tree(entries, SUBMODULE) == MAIN
+        self.asked.clear()
+        self.answers[near] = True
+        assert self.tree(entries, SUBMODULE) == near
+        assert self.asked == [(near, MAIN, SUBMODULE)]
+
+    def test_another_checkout_of_the_repository_is_never_covered(self) -> None:
+        """The index can hold the files of a worktree too, with ``git = false``."""
+        assert self.tree([self.outer()], WORKTREE, (GIT, WORKTREE)) is None
+        assert self.asked == []
+
+    @pytest.mark.parametrize(
+        ("identity", "fields"),
+        [
+            ((GIT, MAIN), {}),
+            ((None, None), {}),
+            (inner, {"repository": None, "checkout": None}),
+        ],
+        ids=["the same checkout", "a path in none", "an index that records none"],
+    )
+    def test_no_tree_is_asked_when_the_checkouts_decide(self, identity, fields) -> None:
+        assert self.tree([self.outer(**fields)], SUBMODULE, identity) == MAIN
+        assert self.asked == []
+
+    @pytest.mark.parametrize(
+        ("identity", "fields"),
+        [((None, SUBMODULE), {}), (inner, {"repository": None})],
+        ids=["the path", "the index"],
+    )
+    def test_a_checkout_of_no_known_repository_is_another_checkout(
+        self, identity, fields
+    ) -> None:
+        assert self.tree([self.outer(**fields)], SUBMODULE, identity) is None
+        assert self.asked == []
+
+    def test_a_path_in_no_known_checkout_is_not_that_of_a_checkout(self) -> None:
+        """A search takes the nearest index for it. What a daemon builds is unsure."""
+        nowhere = (None, None)
+        assert describes(MAIN, nowhere, nowhere, self.takes)
+        assert not describes(MAIN, (GIT, MAIN), nowhere, self.takes)
+        bare = (GIT / "modules" / "lib", None)
+        assert not describes(MAIN, (GIT, MAIN), bare, self.takes)
+        assert self.asked == []
+
+    @pytest.mark.parametrize("tree", [SUBMODULE, SUBMODULE / "src"])
+    def test_a_tree_in_the_inner_repository_describes_it(self, tree: Path) -> None:
+        """Its index still records the repository from before the inner one came."""
+        assert self.tree([self.outer(tree)], SUBMODULE / "src" / "a") == tree
+        assert self.asked == []
+
+    def test_a_checkout_that_git_spells_in_another_way_asks_no_tree(self) -> None:
+        """A disk can take two spellings of a folder for one."""
+        other = Path(str(SUBMODULE).upper())
+        identity = (other / ".git", other)
+        assert self.tree([self.outer()], SUBMODULE / "src", identity) is None
+        assert self.asked == []
+
+    @pytest.mark.parametrize("federate", [False, True])
+    def test_each_decision_takes_the_same_index(self, federate: bool) -> None:
+        given = ([self.outer()], SUBMODULE / "src", self.inner, Files())
+        options = {"federate": federate, "takes": self.takes}
+        assert owner(*given, **options) == MAIN
+        assert text_trees(*given, **options) == [MAIN]
+        assert stored_trees(*given, **options) == [MAIN]
+        newer = ([self.outer(newer=True)], *given[1:])
+        assert newer_trees(*newer, **options) == [MAIN]
+
+    @pytest.mark.parametrize("federate", [False, True])
+    def test_an_index_of_its_own_wins(self, federate: bool) -> None:
+        repository, checkout = self.inner
+        own = at(SUBMODULE, repository=repository, checkout=checkout)
+        entries = [self.outer(), own]
+        given = (self.inner, Files())
+        options = {"federate": federate, "takes": self.takes}
+        assert owner(entries, SUBMODULE, *given, **options) == SUBMODULE
+        assert covered_by(entries, SUBMODULE / "src", *given, **options) == own
+        assert self.asked == []
+
+    def test_no_decision_works_without_the_question(self) -> None:
+        """A caller that forgot it took a submodule for a tree with no index."""
+        path, given = SUBMODULE / "src", (self.inner, Files())
+        for decide in (
+            stored.covered_by,
+            stored.owner,
+            stored.text_trees,
+            stored.newer_trees,
+            stored.stored_trees,
+        ):
+            with pytest.raises(TypeError, match="takes"):
+                decide([], path, *given, federate=True)
+        with pytest.raises(TypeError, match="takes"):
+            stored.covering([], path)
+
+    def test_a_place_of_the_sources_asks_no_tree(self) -> None:
+        assert not describes(MAIN, (GIT, MAIN), self.inner, takes_none)
+
+
+class TestAbove:
+    """A caller asks it before git names the checkout of a path."""
+
+    def test_the_nearest_tree_comes_first(self) -> None:
+        near, far = at(REPO / "a"), at(REPO)
+        entries = [far, near, at(REPO / "b"), at(REPO.parent, present=False)]
+        assert above(entries, REPO / "a" / "x") == [near, far]
+        assert above(entries, REPO) == []
 
 
 class TestCoveredBy:

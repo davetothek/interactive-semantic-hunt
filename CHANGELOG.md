@@ -36,6 +36,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A search inside a git submodule reads the index of the tree around it, when the options
+  of that tree take the submodule as a whole. It said that the submodule has no index yet.
 - A search finds a C or C++ file that only defines values, such as a header with the stack
   size of each task. Such a file gave no chunk. It is now one chunk with the name of the
   file when it holds a constant or a macro with a body. ish divides a long file. A file

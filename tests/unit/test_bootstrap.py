@@ -2064,6 +2064,7 @@ class TestStoredTrees:
             (Path("/tmp/repo"), None),
             Files(),
             federate=settings.federate,
+            takes=bootstrap.OuterTrees(),
         )
         assert found == [nested.resolve()]
 
@@ -2083,6 +2084,7 @@ class TestStoredTrees:
             bootstrap.repository_identity(nested),
             Files(),
             federate=settings.federate,
+            takes=bootstrap.OuterTrees(),
         )
         assert found == [(nested / "child").resolve()]
 
@@ -3092,6 +3094,16 @@ class TestTreesOnAServer:
         return of_the_user(
             Settings(git=False, sources=("specs=svn+https://svn.example.invalid/hw=7",))
         )
+
+    def test_an_include_counts_from_the_root_of_the_tree(
+        self, project: Path, server
+    ) -> None:
+        """A config file above the directory of the indexes can hold the same one."""
+        (project.parent / "ish.toml").write_text('include = ["docs/"]\n')
+        settings = replace(self.settings(), include=("docs/",))
+        files = bootstrap.build_files(settings)
+        scan = bootstrap.build_scan(settings, self.root(), files=files)
+        assert scan.accepts(self.root() / "docs" / "spec.py")
 
     def root(self) -> Path:
         return bootstrap.tree_base(Settings()) / "specs"

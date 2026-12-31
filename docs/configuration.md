@@ -1106,6 +1106,21 @@ ISH_MAX_CHUNKS does not change a stored index. Set max_chunks in /src/fw/.ish/co
   `ish index` say so. They give the line to write when git can be the cause.
 - A repository inside a plain folder follows the index of the folder. The git
   rules of the repository then hide no file from that index.
+- A repository inside another one, such as a git submodule or a clone, is a part of
+  the outer tree when the options of the outer tree take it as a whole:
+  - With `git = true`, the default, name the submodule in `unignore`. git lists no
+    file of it. `unignore = ["specs"]` takes the submodule `specs`. A pattern for a
+    part of it, such as `specs/deep/`, does not take it as a whole.
+  - With `git = false`, it is a part of the tree. When you set `include`, a pattern
+    there must also take the whole submodule.
+  - An `ignore` name, an `exclude` pattern, or a `grepable` pattern that matches the
+    folder of the submodule leaves it out. A pattern that matches only a part of the
+    submodule leaves out that part, and the submodule stays a part of the tree.
+
+  A search and a refresh take a submodule that is a part of the tree as each other
+  folder of it, also before the index holds its files. Any other submodule is a tree
+  of its own, and `ish index` there makes its index. A git worktree inside its own
+  repository is always a tree of its own.
 - A folder with no index of its own can have indexes both above and below it. A
   search of the folder reads the ones below, unless `federate = false`. `ish
   index` there refreshes the indexes below, and says so. With `federate = false`, it

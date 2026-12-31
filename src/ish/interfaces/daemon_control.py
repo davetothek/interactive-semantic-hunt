@@ -27,6 +27,7 @@ from ish.application.ports.daemon import (
 )
 from ish.application.ports.service_manager import ServiceError, ServiceManager
 from ish.application.ports.starter import Starter
+from ish.application.stored import describes
 from ish.interfaces import processes
 from ish.interfaces.plain import plain_line
 from ish.interfaces.vocabulary import starter_words, state_in_daemon, state_line
@@ -147,11 +148,13 @@ def watched_line(tree: Path, states: Iterable[TreeState], now: float) -> str:
 def _of_path(tree: Path, states: Iterable[TreeState]) -> list[TreeState]:
     """Return those of *states* that are of the indexes of *tree*.
 
-    They are the indexes at or below it, or else the nearest one above it. A path
-    means no other checkout of its repository, and no index of a folder that is gone.
+    They are the indexes at or below it, or else the nearest one above it that
+    ``describes()`` it. A path means no other checkout of its repository, and no
+    index of a folder that is gone.
     """
     identity_of = bootstrap.repository_identity
     own = identity_of(tree)
+    takes = bootstrap.OuterTrees()
     found, above = [], []
     for state in states:
         if state.tree == tree:
@@ -159,9 +162,8 @@ def _of_path(tree: Path, states: Iterable[TreeState]) -> list[TreeState]:
         elif tree in state.tree.parents and not folder_gone(state.tree):
             if not are_checkouts(own, identity_of(state.tree)):
                 found.append(state)
-        elif state.tree in tree.parents and identity_of(state.tree)[1] in (
-            None,
-            own[1],
+        elif state.tree in tree.parents and describes(
+            state.tree, identity_of(state.tree), own, takes
         ):
             above.append(state)
     return found or sorted(above, key=lambda state: len(state.tree.parts))[-1:]

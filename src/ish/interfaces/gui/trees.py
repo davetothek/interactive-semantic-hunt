@@ -61,7 +61,7 @@ from ish.interfaces.vocabulary import (
 )
 from ish.interfaces.worker import DaemonWorker, in_thread
 from ish.paths import folder_gone
-from ish.settings import MCP_TOKEN_ENV_VAR
+from ish.settings import MCP_TOKEN_ENV_VAR, config_stamp
 
 # How often the window asks the daemon what it does. The answer is short, so a tick
 # runs while any view shows.
@@ -329,11 +329,12 @@ class TreesView:
     def _was_written(
         self, tree: Path, heard: Heard | None, stamp: frozenset[str]
     ) -> bool:
-        """Return whether a program beside the daemon changed an index of *tree*.
+        """Return whether something beside the daemon changed the index of *tree*.
 
-        Compare the last read with *stamp*, that of the catalog now, and with the
-        files beside the index, and open no index. A
-        check that *heard* knows is a round of the daemon.
+        Another program can write the index, and a person can edit the config of a
+        tree around a submodule. Compare the last read with *stamp*, that of the
+        catalog now, with those config files, and with the files beside the index.
+        Open no index. A check that *heard* knows is a round of the daemon.
         """
         read, session = self._reads.get(tree), self.home.session
         if read is None:
@@ -341,6 +342,8 @@ class TreesView:
         indexes = bootstrap.catalog(session.settings)
         if stamp != read.stamp:
             # An index appeared or went. A tree can read that of a tree around it.
+            return True
+        if any(config_stamp(outer) != then for outer, then in read.outer.items()):
             return True
         rounds = rounds_of(tree, read, heard)
         return any(
@@ -432,6 +435,7 @@ class TreesView:
             try:
                 session = self._open_session(tree)
                 try:
+                    outer = session.outer_configs()
                     chunks, checks = session.held(), session.checks()
                     reach = session.reach()
                 finally:
@@ -444,7 +448,12 @@ class TreesView:
                 found[tree] = Read(own=own, unread=reach.unread)
                 continue
             read = Read(
-                chunks, checks, stamp=stamp, own=own, missing=reach.missing or ""
+                chunks,
+                checks,
+                stamp=stamp,
+                outer=outer,
+                own=own,
+                missing=reach.missing or "",
             )
             found[tree] = replace(read, rounds=rounds_of(tree, read, heard))
         return found
@@ -1183,6 +1192,7 @@ class TreesView:
         indexes = await home.indexer.submit(loop, self._stamp)
         unread = None
         try:
+            outer = await home.indexer.submit(loop, session.outer_configs)
             status = await home.indexer.submit(loop, session.status)
             checks = await home.indexer.submit(loop, session.checks)
             reach = await home.indexer.submit(loop, session.reach)
@@ -1209,6 +1219,7 @@ class TreesView:
             int(status["chunks"]),
             checks,
             stamp=indexes,
+            outer=outer,
             own=own,
             missing=str(status.get("missing") or ""),
             left=reach.left,

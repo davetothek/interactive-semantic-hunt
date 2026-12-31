@@ -99,6 +99,7 @@ from ish.settings import (
     Settings,
     choices_of,
     config_names,
+    config_stamp,
     include_root,
     index_settings,
     may_be_config,
@@ -1486,6 +1487,7 @@ def build_stores(
     create: bool = False,
     reads: bool = False,
     entries: Sequence[IndexEntry] | None = None,
+    takes: stored.Takes | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
 ) -> tuple[VectorStore | None, VectorReader]:
     """Build what a search of *root* reads, and what a refresh of it writes.
@@ -1498,7 +1500,8 @@ def build_stores(
     the checkout of *root*, when the caller knows them. *files* names the
     trees on a server. Build a new index only with *create*, and with *reads*
     write to none. *entries* is a listing of the catalog the caller already
-    holds. *on_unread* gets the error of each index that the reader leaves out.
+    holds. *takes* is the ``OuterTrees`` of the caller, or None for a new one.
+    *on_unread* gets the error of each index that the reader leaves out.
     """
     if settings.no_cache:
         from ish.adapters.vector_store.pure_python import PurePythonVectorStore
@@ -1516,6 +1519,7 @@ def build_stores(
         federate=settings.federate,
         create=create,
         reads=reads,
+        takes=takes or OuterTrees(),
         known=entries,
         on_unread=on_unread,
     )
@@ -1677,20 +1681,84 @@ def build_scan(
     visible = None if mount else build_visible(settings, asked, checkout)
     return Scan(
         parsers=build_parsers(settings, files=includes),
-        ignored_dirs=settings.ignore,
-        include=settings.include,
-        exclude=settings.exclude,
+        **_scan_rules(settings, tree, checkout, on_a_server=mount is not None),
         ignored_by=None if visible is None else visible.ignores,
         empty_dir=None if visible is None else visible.empty,
-        unignore=settings.unignore,
-        grepable=[entry.path for entry in parse_grepable(settings.grepable)],
-        root=tree if mount else include_root(tree, settings.include) or tree,
-        anchor=checkout,
         encodings=settings.encodings,
         files=files,
-        sources=source_globs(settings),
         includes=includes,
     )
+
+
+def _scan_rules(
+    settings: Settings, tree: Path, checkout: Path | None, *, on_a_server: bool = False
+) -> dict[str, Any]:
+    """Return the names and the patterns by which a scan of *tree* takes a path.
+
+    *checkout* is the top of the checkout that *tree* belongs to.
+    """
+    within = None if on_a_server else include_root(tree, settings.include)
+    return {
+        "ignored_dirs": settings.ignore,
+        "include": settings.include,
+        "exclude": settings.exclude,
+        "unignore": settings.unignore,
+        "grepable": [entry.path for entry in parse_grepable(settings.grepable)],
+        "root": within or tree,
+        "anchor": checkout,
+        "sources": source_globs(settings),
+    }
+
+
+class OuterTrees:
+    """Say whether the index of a tree describes another repository inside it.
+
+    It is the ``Takes`` of ``application/stored.py``. The options of the outer tree
+    decide, as ``index_settings()`` reads them for that tree. Read its config files
+    when the first caller asks, and again only when one of them changed. So give
+    all decisions of one session the same object.
+
+    A config that nobody can read or use takes nothing, so it stops no work in the
+    other repository. After a change to such a config, keep the last answer that a
+    usable one gave.
+    """
+
+    def __init__(self) -> None:
+        # The scan of each tree and its checkout, or None with no config of use so
+        # far, with the stamp of the config files.
+        self._scans: dict[tuple[Path, Path | None], tuple[object, Scan | None]] = {}
+
+    def __call__(self, tree: Path, checkout: Path | None, folder: Path) -> bool:
+        """Return True when a walk of *tree*, in *checkout*, takes *folder*."""
+        asked, stamp = (tree, checkout), config_stamp(tree)
+        known, scan = self._scans.get(asked, (None, None))
+        if known != stamp:
+            scan = self._scan_of(tree, checkout) or scan
+            self._scans[asked] = (stamp, scan)
+        return scan is not None and scan.takes(tree, folder)
+
+    @property
+    def stamps(self) -> dict[Path, object]:
+        """Return the stamp of the config files of each tree that a caller asked about.
+
+        An answer can change once ``config_stamp()`` gives another one.
+        """
+        return {tree: stamp for (tree, _top), (stamp, _scan) in self._scans.items()}
+
+    @staticmethod
+    def _scan_of(tree: Path, checkout: Path | None) -> Scan | None:
+        """Return the scan of *tree* with no parser, or None for a config of no use."""
+        try:
+            settings = index_settings(Settings(), tree)
+            return Scan(
+                parsers=(),
+                **_scan_rules(settings, tree, checkout),
+                # The scan must know that git chooses the files. It asks git
+                # nothing about another repository.
+                ignored_by=(lambda _path: True) if settings.git else None,
+            )
+        except (ConfigError, ValueError):
+            return None
 
 
 def build_search(
@@ -1702,6 +1770,7 @@ def build_search(
     create: bool = False,
     reads: bool = False,
     entries: Sequence[IndexEntry] | None = None,
+    takes: stored.Takes | None = None,
     served: Callable[[Path], bool] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
     on_change: Callable[[], None] = lambda: None,
@@ -1717,7 +1786,8 @@ def build_search(
     build the index of *root* when none is stored. With *reads*, the search
     writes to no stored index and refreshes none. *entries* is a listing of
     the catalog the caller already holds, which the search and its
-    stores share. Without it, list the catalog once here.
+    stores share. Without it, list the catalog once here. *takes* is the
+    ``OuterTrees`` of the caller, or None for a new one.
 
     A search of a path in a tree on a server reads that tree alone,
     narrowed to the path. A search of a folder of names reads each
@@ -1744,7 +1814,7 @@ def build_search(
         identity = (None, None)
     elif identity is None:
         identity = repository_identity(resolved)
-    _repository, checkout = identity
+    repository, checkout = identity
     # The filter of each call hides the hidden types, and a call that
     # names one must still reach it.
     keep = build_result_filter(
@@ -1756,17 +1826,21 @@ def build_search(
     # the search reads beside it.
     inside = None
     cover = None
+    takes = takes or OuterTrees()
     if not settings.no_cache:
         if entries is None:
             entries = catalog(settings).entries()
         known = entries
-        if virtual or stored.covering(known, resolved, checkout) is not None:
+        above = stored.covering(
+            known, resolved, checkout, repository=repository, takes=takes
+        )
+        if virtual or above is not None:
             beside = stored.sources_beside(
                 known, resolved, files, federate=settings.federate
             )
             inside = _inside(resolved, list(beside))
         cover = stored.covered_by(
-            known, resolved, identity, files, federate=settings.federate
+            known, resolved, identity, files, federate=settings.federate, takes=takes
         )
     # What the index holds follows from its own tree and its own repository.
     tree, scope = resolved, identity
@@ -1785,6 +1859,7 @@ def build_search(
         create=create,
         reads=reads,
         entries=entries,
+        takes=takes,
         on_unread=on_unread,
     )
     index = None
@@ -1981,6 +2056,7 @@ def plan_refresh(
         repository_identity,
         lambda tree: any(may_be_config(path) for path in config_names(tree)),
         create=create,
+        takes=OuterTrees(),
         whole=whole,
         unnamed=partial(of_no_source, decided, files),
     )
@@ -2052,7 +2128,8 @@ def _open_to_refresh(
 
     from ish.application.refresh import Misconfigured
 
-    # Each tree writes to its own index, so federation must be off. The text of
+    # Each tree writes to its own index, so federation must be off, and no index
+    # around the tree counts: ``refresh.plan()`` chose the owner. The text of
     # the tree goes to the Ollama that the queries of *settings* use, and its
     # index to the directory that they read.
     per_tree = replace(
@@ -2072,6 +2149,7 @@ def _open_to_refresh(
                 tree,
                 identity=identity,
                 create=create,
+                takes=stored.takes_none,
                 on_change=on_change,
                 attempts=attempts,
             )

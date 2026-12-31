@@ -589,6 +589,17 @@ tree, sweeping the vectors no index referenced took a worktree from 100 %
 reuse to 87 %. Sweep them only on purpose, with `ish --sweep PATH`, which
 deletes the vectors no index of the repository references.
 
+A git submodule, or another repository that you cloned inside the tree, is not a
+checkout of the same repository. The options of the tree decide whether it is a part
+of the tree. If it is, then a search, a refresh, and `ish index` inside it use the
+index of the tree, as they do in each other folder. git lists no file of a submodule,
+so by default it is a tree of its own, and `ish index` there makes its index. To keep
+one index, name the submodule in `unignore` of the tree, or set `git = false` there.
+[Configure](configuration.md#options-that-decide-what-an-index-holds) says what makes
+a submodule a part of the tree. An index that the submodule has already stays in use
+until `ish --forget PATH` deletes it. A submodule that `sources` names also gets an
+index of its own, because a search of another tree reads that index.
+
 A Markdown or AsciiDoc file with no heading is one chunk, named after the
 file, when it holds a line of prose. A file of attribute definitions,
 includes, and table rows holds nothing a query asks for and stays out.
