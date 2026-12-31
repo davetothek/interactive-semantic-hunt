@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A `path` that named one file which git ignores gave the text of that file, in
+  `list_chunks` of a server over HTTP too. ish now asks git about the directory of the
+  file, so such a file stays out of each reply.
+
 ## 0.35.0 - 2026-12-31
 
 ### Added

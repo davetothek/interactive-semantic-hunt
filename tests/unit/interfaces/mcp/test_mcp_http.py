@@ -649,6 +649,40 @@ class TestReadFileOverHttp:
         assert all("read_file" not in line for line in made.calls)
 
 
+class TestAnIgnoredFileAsThePathStaysOutOfAReply:
+    """git lists nothing of one file, and each file of it then read as visible."""
+
+    @pytest.mark.parametrize(("tool", "asked"), [("list_chunks", {"format": "text"})])
+    @pytest.mark.parametrize("path", ["lost.key.py", "build/made.py"])
+    def test_a_reply_gives_no_line_of_it(
+        self, tmp_path, monkeypatch, path: str, tool: str, asked: dict
+    ) -> None:
+        import subprocess
+
+        from ish.settings import Settings
+        from tests.config_files import of_the_user
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        root = (tmp_path / "repo").resolve()
+        (root / "build").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / ".gitignore").write_text("*.key.py\n/build/\n")
+        for name in ("lost.key.py", "build/made.py", "seen.py"):
+            (root / name).write_text("def PUMP_KEY():\n    pass\n")
+        monkeypatch.chdir(root)
+        settings = of_the_user(Settings(no_cache=True))
+        tools = server_module.IshTools(settings, root, over_http=True)
+        running = Running(tools.tools())
+        try:
+            _failed, text = call_tool(running, tool, {**asked, "path": path})
+            _failed, seen = call_tool(running, tool, {**asked, "path": "seen.py"})
+        finally:
+            running.close()
+            tools.close()
+        assert "def PUMP_KEY" not in text
+        assert "PUMP_KEY" in seen
+
+
 class TestNoAskOverHttp:
     """A server over HTTP answers no question. Its clients answer."""
 

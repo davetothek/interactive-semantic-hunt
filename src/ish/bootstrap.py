@@ -1676,8 +1676,12 @@ def build_scan(
     elif identity is None:
         identity = repository_identity(tree)
     _repository, checkout = identity
-    # Without a checkout, the filter asks git itself, so ask about the tree.
+    # Without a checkout, the filter asks git itself, so ask about the tree. git
+    # runs in a directory, and with no answer of git no file is ignored. So ask
+    # about the directory of a root that is one file.
     asked = tree if checkout is None else root
+    if mount is None and asked.is_file():
+        asked = asked.parent
     visible = None if mount else build_visible(settings, asked, checkout)
     return Scan(
         parsers=build_parsers(settings, files=includes),
