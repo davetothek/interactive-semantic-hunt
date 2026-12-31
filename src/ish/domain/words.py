@@ -26,6 +26,9 @@ FILLER = frozenset(
     "was we were what when where which who why will with would you your".split()
 )
 
+# The combining mark that stands for each one of a text.
+_MARK = "\u0301"
+
 _ASCII_WORD = re.compile(r"[A-Za-z0-9]+")
 _ASCII_NAME = re.compile(r"[A-Za-z0-9_]+")
 
@@ -64,16 +67,31 @@ def words_in(text: str, *, underscores: bool = False) -> list[str]:
     if text.isascii():
         return (_ASCII_NAME if underscores else _ASCII_WORD).findall(text)
     text = nfc(text)
-    # ``re`` counts no combining mark as part of a word, so name the marks
-    # that this text holds.
-    marks = marks_in(text)
-    mark = f"|[{marks}]" if marks else ""
-    spaced = f"(?:[^\\W_{_UNSPACED}]{mark})+"
-    unspaced = f"(?:(?![\\W_])[{_UNSPACED}]{mark})+"
+    # ``re`` counts no combining mark as part of a word. So put one mark in the place
+    # of each mark of the text, and name that one. An expression with the marks of the
+    # text takes 3 ms to compile, and a table can have thousands of such names.
+    shape = text.translate(dict.fromkeys(map(ord, marks_in(text)), _MARK))
+    spaced = f"(?:[^\\W_{_UNSPACED}]|{_MARK})+"
+    unspaced = f"(?:(?![\\W_])[{_UNSPACED}]|{_MARK})+"
     run = f"(?:{spaced}|{unspaced})"
     if underscores:
-        return re.findall(f"_*{run}(?:_+{run})*_*|_+", text)
-    return re.findall(run, text)
+        run = f"_*{run}(?:_+{run})*_*|_+"
+    return [text[slice(*found.span())] for found in re.finditer(run, shape)]
+
+
+def is_identifier(word: str) -> bool:
+    """Return True when *word* names something, and is no word of prose.
+
+    *word* is one result of ``words_in()`` with underscores, from its first letter
+    or underscore. An identifier has an underscore, is a capital word of three
+    letters or more, or mixes its case, such as IshApp or HTTPServer. A short
+    capital word stays ordinary prose. A letter of any script counts.
+    """
+    return (
+        "_" in word
+        or (len(word) > 2 and word.isupper())
+        or (not word.isupper() and any(char.isupper() for char in word[1:]))
+    )
 
 
 def camel_words(word: str) -> list[str]:

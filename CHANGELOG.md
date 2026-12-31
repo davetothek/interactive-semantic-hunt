@@ -27,6 +27,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The exact name of a row finds its table. A query of one name, such as `PUMP_SPEED_MAX`,
+  gives each chunk with a row of that name first, and a longer query with the name gives
+  them near the top. A file name, a path, or a dotted name, such as `pump_speed.py`, asks
+  for no row. The names come from the first cell of each row, in every kind of document.
+  The first refresh reads each file again. It embeds again only the chunks that the next
+  item names.
+- A cell over several rows of an AsciiDoc table, such as `.4+|`, keeps its dot in the text
+  of its chunk. ish took a line that starts with such a cell for the title of a block, and
+  the text said that the cell covers four columns. The first refresh embeds the chunks with
+  such a line again.
 - A second `--label` on the line adds to the first one, so `--label hwe --label specs`
   keeps the files with both labels, as `--label hwe specs` does. The last `--label`
   replaced the ones before it.

@@ -223,6 +223,22 @@ class VectorReader(Protocol):
         """
         ...
 
+    def rows_of(
+        self,
+        names: Sequence[str],
+        query_vector: Sequence[float],
+        limit: int,
+        keep: ResultFilter = None,
+    ) -> Sequence[Sequence[Match]]:
+        """Return, for each of *names*, the chunks with a row that defines it.
+
+        ``domain.rows.row_names()`` says which names a chunk defines. Compare
+        the whole name, with no case. Give the *limit* best chunks of a name, the
+        best similarity first, and apply *keep* before the limit, as ``search()``
+        does. A pasted log holds dozens of names, so take them all in one call.
+        """
+        ...
+
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         """Return the stored vector of each of *hashes* that has one.
 

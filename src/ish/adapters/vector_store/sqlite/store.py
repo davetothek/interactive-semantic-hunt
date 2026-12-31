@@ -45,7 +45,7 @@ from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from ish.adapters.vector_store._words import terms_of
+from ish.adapters.vector_store._words import row_key, terms_of
 from ish.adapters.vector_store.sqlite._checked import checked_file, write_checked
 from ish.adapters.vector_store.sqlite._lock import sweeping, warn_once, writing
 from ish.adapters.vector_store.sqlite._matrix import (
@@ -66,6 +66,7 @@ from ish.adapters.vector_store.sqlite._schema import (
     FILE_VERSIONS_SCHEMA,
     MIGRATES_FROM,
     PLACES_SCHEMA,
+    ROWS_SCHEMA,
     SCHEMA,
     SCHEMA_VERSION,
     SHARED_META_SCHEMA,
@@ -90,6 +91,7 @@ from ish.application.ports.vector_store import (
     StoreUnwritable,
 )
 from ish.domain.chunk import Chunk
+from ish.domain.rows import row_names
 from ish.domain.stamp import FileStamp
 
 log = logging.getLogger(__name__)
@@ -425,7 +427,8 @@ class SqliteVectorStore(Queries):
                 ) from exc
         self._ensure_places()
         self._ensure_file_versions()
-        self._ensure_windows()
+        self._ensure_table("windows", WINDOWS_SCHEMA)
+        self._ensure_table("row_names", ROWS_SCHEMA)
         self._record_identity()
 
     def _bring_to_schema(self) -> bool:
@@ -458,6 +461,7 @@ class SqliteVectorStore(Queries):
                 "chunks_fts",
                 "vectors",
                 "windows",
+                "row_names",
                 "chunks",
                 "files",
                 "meta",
@@ -608,17 +612,14 @@ class SqliteVectorStore(Queries):
             with self._alone():
                 self._db.execute(FILE_VERSIONS_SCHEMA)
 
-    def _ensure_windows(self) -> None:
-        """Add the table of windows to an index made before it existed.
+    def _ensure_table(self, name: str, schema: str) -> None:
+        """Add the table *name*, by *schema*, to an index made before it existed.
 
         Write nothing when it is there, so opening an index stays free.
         """
-        made = self._db.execute(
-            "SELECT name FROM main.sqlite_master WHERE type='table' AND name='windows'"
-        ).fetchone()
-        if made is None:
+        if not self._has_table(name):
             with self._alone():
-                self._db.executescript(WINDOWS_SCHEMA)
+                self._db.executescript(schema)
 
     def _attach(self) -> None:
         """Reach the shared store, when this index has one, and make sure it exists."""
@@ -1049,8 +1050,13 @@ class SqliteVectorStore(Queries):
         windows: Mapping[str, Sequence[str]] | None = None,
         divides: DivisionTest | None = None,
     ) -> None:
-        """Replace everything held for *path*, the windows of its chunks with it."""
+        """Replace everything held for *path*, windows and rows of its chunks too."""
         text = str(path)
+        # A long table takes seconds to read. Read it before the lock of the index.
+        rows = [
+            [row_key(name) for name in names]
+            for names in row_names([chunk for chunk, _digest in chunks])
+        ]
         with self._lock, self._db:
             # This write takes the lock of the index. No other process can
             # then change the chunking stamp before the rows are stored.
@@ -1083,10 +1089,22 @@ class SqliteVectorStore(Queries):
                     for chunk, digest in chunks
                 ],
             )
+            if not windows and not any(rows):
+                return
+            held = self._db.execute(
+                "SELECT id, content_hash FROM chunks WHERE path = ? ORDER BY id",
+                (text,),
+            ).fetchall()
+            # The ids rise in the order of the chunks.
+            self._db.executemany(
+                "INSERT OR IGNORE INTO row_names (name, chunk_id) VALUES (?, ?)",
+                [
+                    (key, chunk_id)
+                    for (chunk_id, _digest), keys in zip(held, rows, strict=True)
+                    for key in keys
+                ],
+            )
             if windows:
-                held = self._db.execute(
-                    "SELECT id, content_hash FROM chunks WHERE path = ?", (text,)
-                ).fetchall()
                 self._db.executemany(
                     "INSERT INTO windows (chunk_id, content_hash) VALUES (?, ?)",
                     [

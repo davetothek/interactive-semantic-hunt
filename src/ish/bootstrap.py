@@ -1722,7 +1722,9 @@ def build_search(
     A search of a path in a tree on a server reads that tree alone,
     narrowed to the path. A search of a folder of names reads each
     source and place in it. With *served*, the gate of a server over
-    HTTP, a read gives only a chunk of a path that the gate passes.
+    HTTP, a read gives only a chunk of a path that the gate passes. Such a
+    search looks up no name of a row in the index of a tree above what the
+    server serves.
     *on_unread* gets the error of each index that the search leaves out.
     *on_change* is called after an index run that changed the index, before
     the search closes. *attempts* says which files such a run leaves.
@@ -1826,6 +1828,11 @@ def build_search(
             encodings=settings.encodings,
             files=reading or files,
         ),
+        # A chunk of a served file has the rows of what the file includes, and the
+        # includes stay in the tree of the index. From a tree above what a server
+        # serves, the place of such a chunk tells a client whether a file that the
+        # server does not serve has a row of a name.
+        rows=cover is None or served is None or served(cover.tree),
     )
 
 

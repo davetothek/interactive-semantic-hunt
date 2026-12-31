@@ -1,5 +1,7 @@
 """Test the ranking helpers shared by the vector store adapters."""
 
+import unicodedata
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from ish.application.ranking import (
     is_code_like,
     rank,
     reorder,
+    with_rows,
 )
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
@@ -490,3 +493,135 @@ class TestReorder:
             texts_of=lambda _c, _most: {},
         )
         assert kept == [nameless]
+
+
+class TestWithRows:
+    """The chunks with a row that defines a name of the query."""
+
+    def _order(
+        self,
+        query: str,
+        order: list[str],
+        rows: dict[str, list[str]],
+        kinds: dict[str, str] | None = None,
+    ) -> list[str]:
+        self.asked: list[str] = []
+
+        def rows_of(names: Sequence[str]) -> list[list[Match]]:
+            assert not self.asked, "one call takes every name"
+            self.asked += names
+            return [
+                [Match(chunk(symbol), 0.5) for symbol in rows.get(name, [])]
+                for name in names
+            ]
+
+        matches = [Match(chunk(symbol), 0.9) for symbol in order]
+        found = with_rows(
+            query,
+            matches,
+            rows_of=rows_of,
+            kind_of=lambda c: (kinds or {}).get(c.symbol, "doc"),
+        )
+        # A chunk that the search found keeps the match of the search.
+        assert [m.score for m in found] == [
+            0.9 if m.chunk.symbol in order else 0.5 for m in found
+        ]
+        return [str(match.chunk.symbol) for match in found]
+
+    @pytest.mark.parametrize("query", ["PUMP_MAX", "pump_max?", "`PUMP_MAX`"])
+    def test_a_query_of_one_name_puts_its_row_first(self, query: str) -> None:
+        name = query.strip("?`")
+        rows = {name: ["table"]}
+        assert self._order(query, ["a", "b", "table"], rows) == ["table", "a", "b"]
+        # The search itself can miss the table.
+        assert self._order(query, ["a", "b"], rows) == ["table", "a", "b"]
+        assert self._order(query, [], rows) == ["table"]
+
+    def test_each_copy_of_the_table_comes_first_in_the_order_of_the_search(
+        self,
+    ) -> None:
+        rows = {"PUMP_MAX": ["new", "three", "one", "two"]}
+        order = self._order("PUMP_MAX", ["one", "a", "two", "three"], rows)
+        assert order == ["one", "two", "three", "new", "a"]
+
+    def test_the_code_of_that_name_stays_above_the_row(self) -> None:
+        rows = {"PUMP_MAX": ["table"]}
+        order = ["x::PUMP_MAX", "PUMP_MAX_STEP", "PUMP_MAX", "table"]
+        kinds = {"x::PUMP_MAX": "code", "PUMP_MAX_STEP": "code"}
+        assert self._order("PUMP_MAX", order, rows, kinds) == [
+            "x::PUMP_MAX",
+            "table",
+            "PUMP_MAX_STEP",
+            "PUMP_MAX",
+        ]
+
+    def test_in_a_sentence_the_rows_take_turns_with_the_others(self) -> None:
+        rows = {"PUMP_MAX": ["t1", "t2", "t3", "t4"]}
+        order = self._order("why is PUMP_MAX low", ["a", "b", "c", "d", "t4"], rows)
+        assert order == ["a", "t4", "b", "t1", "c", "t2", "d"]
+
+    def test_a_row_at_its_place_or_above_it_moves_nothing(self) -> None:
+        rows = {"PUMP_MAX": ["table"]}
+        for order in (["table", "a", "b"], ["a", "table", "b"]):
+            assert self._order("why is PUMP_MAX low", order, rows) == order
+
+    def test_each_name_of_a_sentence_gets_a_row_before_a_second_one(self) -> None:
+        rows = {"PUMP_MAX": ["p1", "p2"], "FLOW_MIN": ["f1", "f2"]}
+        order = self._order("is PUMP_MAX above FLOW_MIN", ["a", "b", "c"], rows)
+        assert order == ["a", "p1", "b", "f1", "c", "p2"]
+
+    def test_a_query_with_no_such_name_keeps_its_order(self) -> None:
+        order = ["a", "PUMP_MAX", "b"]
+        for query in ("PUMP_MAX", "PUMP_MAX of the pump", "how fast is a pump", ""):
+            assert self._order(query, order, {}) == order
+
+    def test_plain_words_and_abbreviations_ask_for_no_row(self) -> None:
+        """A glossary has a row for each abbreviation, and prose is full of them."""
+        rows = {"PID": ["glossary"]}
+        assert self._order("how does the PID loop work", ["a"], rows) == ["a"]
+        assert self.asked == []
+        assert self._order("PID", ["a"], rows) == ["glossary", "a"]
+        self._order("read CTRL2 of the pump", ["a"], rows)
+        assert self.asked == ["CTRL2"]
+
+    @pytest.mark.parametrize("query", ["{}", "what does {} do"])
+    @pytest.mark.parametrize(
+        "word",
+        [
+            "pump_speed.py",
+            "src/pump_speed.py",
+            "src/pump_speed",
+            "plant\\pump_speed",
+            "Pump.pump_speed",
+            "Pump::pump_speed",
+            "pump_speed=3",
+            "pump_speed-max",
+            "3pump_speed",
+        ],
+    )
+    def test_a_word_that_only_holds_a_name_asks_for_no_row(
+        self, query: str, word: str
+    ) -> None:
+        rows = {"pump_speed": ["table"]}
+        assert self._order(query.format(word), ["a", "b"], rows) == ["a", "b"]
+        assert self.asked == []
+
+    @pytest.mark.parametrize(
+        "word", ["pump_speed.", "(pump_speed)", "`pump_speed`,", '"pump_speed"?']
+    )
+    def test_the_marks_around_a_name_do_not_count(self, word: str) -> None:
+        rows = {"pump_speed": ["table"]}
+        assert self._order(word, ["a", "b"], rows) == ["table", "a", "b"]
+        assert self._order(f"is {word} low", ["a", "b"], rows) == ["a", "table", "b"]
+
+    def test_a_name_in_either_form_of_unicode(self) -> None:
+        name = "M\u00c5LE_R\u00c5DE"
+        rows = {name: ["table"]}
+        for form in ("NFC", "NFD"):
+            query = unicodedata.normalize(form, name)
+            assert self._order(query, ["a"], rows) == ["table", "a"]
+
+    def test_a_pasted_log_asks_for_a_bounded_count_of_names(self) -> None:
+        names = " ".join(f"PUMP_{at}" for at in range(READ_WORDS * 2))
+        self._order(f"{names} {names}", ["a"], {})
+        assert len(self.asked) == READ_WORDS

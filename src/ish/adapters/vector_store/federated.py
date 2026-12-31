@@ -11,7 +11,7 @@ and the composition root hands that index to the refresh directly.
 """
 
 import logging
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ish.application.ports.vector_store import ResultFilter, VectorReader
@@ -102,15 +102,43 @@ class FederatedReader:
         under two. The first reader is the tree the search started in,
         so at an equal score its path is the one shown.
         """
+        return self._best(
+            (reader.search(query_vector, query_text, limit, keep), scope)
+            for reader, scope in zip(self._readers, self._scopes, strict=True)
+        )[:limit]
+
+    def rows_of(
+        self,
+        names: Sequence[str],
+        query_vector: Sequence[float],
+        limit: int,
+        keep: ResultFilter = None,
+    ) -> Sequence[Sequence[Match]]:
+        """Merge the best chunks with a row of each name, as ``search()`` does."""
+        answers = [
+            reader.rows_of(names, query_vector, limit, keep) for reader in self._readers
+        ]
+        return [
+            self._best(
+                (answer[at], scope)
+                for answer, scope in zip(answers, self._scopes, strict=True)
+            )[:limit]
+            for at in range(len(names))
+        ]
+
+    def _best(
+        self, answers: Iterable[tuple[Sequence[Match], tuple[Path | None, Path | None]]]
+    ) -> list[Match]:
+        """Return the matches of every index in one order, each chunk once."""
         best: dict[tuple, tuple[Chunk, float]] = {}
-        for reader, scope in zip(self._readers, self._scopes, strict=True):
-            for chunk, score in reader.search(query_vector, query_text, limit, keep):
+        for matches, scope in answers:
+            for chunk, score in matches:
                 key = _same_chunk(chunk, scope)
                 if score > best.get(key, (chunk, float("-inf")))[1]:
                     best[key] = (chunk, score)
 
         ranked = sorted(best.values(), key=lambda pair: pair[1], reverse=True)
-        return [Match(chunk, score) for chunk, score in ranked[:limit]]
+        return [Match(chunk, score) for chunk, score in ranked]
 
     def vectors(self, hashes: Collection[str]) -> Mapping[str, Sequence[float]]:
         """Return the vector of each of *hashes* that any index holds.

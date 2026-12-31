@@ -1,10 +1,11 @@
 """Rank chunks for a query, fusing a vector order with a lexical one.
 
-Every store scores the same way. A store supplies two primitives, the
-vector order and the lexical order, and this module decides when to run
-the lexical half, how wide a slice to fuse, and how to fuse it. Keeping
-the policy here means a ranking experiment changes one place and every
-store answers the same question the same way.
+Every store scores the same way. A store supplies two primitives to
+``rank()``, the vector order and the lexical order, and this module decides
+when to run the lexical half, how wide a slice to fuse, and how to fuse it.
+It also supplies one lookup, ``rows_of()``: the chunks with a row of a name.
+Keeping the policy here means a ranking experiment changes one place and
+every store answers the same question the same way.
 
 The lexical half runs only when the query names something. Measured on
 this repository over 20 queries, fusing a lexical order into a plain
@@ -13,17 +14,22 @@ is already the better signal there.
 
 ``reorder()`` then puts the candidates of a store in their last order. It
 sees what no store holds: the text of each candidate and its type.
+
+``with_rows()`` ends the order. A table has one vector and one symbol for dozens of
+names, so neither half finds the row of one name. This module decides which words of
+a query are such a name, and where the chunks that a store finds for it stand.
 """
 
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from itertools import chain, islice, zip_longest
 
 from ish.application.categories import DOC, TEST, Categorizer
 from ish.application.ports.vector_store import Lexical, ResultFilter, Semantic
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
-from ish.domain.words import FILLER, camel_words, words_in
+from ish.domain.words import FILLER, camel_words, is_identifier, nfc, words_in
 
 # Rank constant from the Reciprocal Rank Fusion paper. Large enough that
 # no single list can dominate on its top hit alone.
@@ -59,21 +65,14 @@ def is_code_like(query: str) -> bool:
 def identifiers_in(query: str) -> str:
     """Return the words of *query* that name something, one space apart.
 
-    A name has an underscore, is a capital word of three letters or more,
-    or mixes its case, such as IshApp or HTTPServer. A short capital word
-    stays ordinary prose. A letter of any script counts, and a name
-    starts at its first letter or underscore.
+    ``is_identifier()`` decides. A name starts at its first letter or underscore.
     """
     names = []
     for word in words_in(query, underscores=True):
         token = word
         while token and token[0].isdecimal():
             token = token[1:]
-        if (
-            "_" in token
-            or (len(token) > 2 and token.isupper())
-            or (not token.isupper() and any(char.isupper() for char in token[1:]))
-        ):
+        if is_identifier(token):
             names.append(token)
     return " ".join(names)
 
@@ -190,6 +189,15 @@ NAME_GAIN = 1.0
 PART_GAIN = 0.15
 NAMED_GAIN = 0.08
 
+# How many chunks with a row of the name that a query asks for come first, and how
+# many come near the top when the query is a sentence. A tree can hold a copy of a
+# table for each variant of a product.
+ROWS_FIRST = 10
+ROWS_NEAR = 3
+
+# What can stand around a name in a query.
+_MARKS = ".,:;?!()\"'`"
+
 _ASKS_FOR_A_TEST = re.compile(
     r"\b(?:tests|tested|testing|benchmarks)\b|(?<!\bto )\b(?:test|benchmark)\b", re.I
 )
@@ -251,12 +259,84 @@ def reorder(
         if kinds[at] == DOC:
             continue
         symbol = _dotted(matches[at].chunk.symbol or "")
-        if any(symbol == name or symbol.endswith(f".{name}") for name in names):
+        if _is_named(symbol, names):
             moved[at] += NAME_GAIN if single else NAMED_GAIN
         elif one_name and _holds(symbol, query):
             moved[at] += PART_GAIN
     order.sort(key=lambda at: -moved[at])
     return [matches[at] for at in order[:limit]]
+
+
+def with_rows(
+    query: str,
+    order: Sequence[Match],
+    *,
+    rows_of: Callable[[Sequence[str]], Sequence[Sequence[Match]]],
+    kind_of: Categorizer,
+) -> list[Match]:
+    """Return *order* with the chunks that hold a row of a name of *query* near the top.
+
+    *rows_of* gives, for each name, the chunks with a row that defines it, the nearest
+    first. With no such row, the order stays as it is.
+
+    A query of one word asks for that name. Its rows come first, after the code that
+    has the name. In a sentence, the rows take turns with the results, after the
+    first one, because the sentence can be about something else.
+    """
+    single = len(query.split()) == 1
+    names = _row_names_in(query)
+    place = {match.chunk: at for at, match in enumerate(order)}
+    # The order of the results knows more than the similarity alone.
+    each = [
+        sorted(rows, key=lambda row: place.get(row.chunk, len(order)))
+        for rows in (rows_of(names) if names else ())
+    ]
+    in_turn = _unique(chain.from_iterable(zip_longest(*each)))
+    if not in_turn:
+        return list(order)
+    rows = [
+        order[place[row.chunk]] if row.chunk in place else row
+        for row in in_turn[: ROWS_FIRST if single else ROWS_NEAR]
+    ]
+    if not single:
+        return _unique(chain.from_iterable(zip_longest(order, rows)))
+    asked = _names_in(query)
+    code = [
+        match
+        for match in order
+        if _is_named(_dotted(match.chunk.symbol or ""), asked)
+        and kind_of(match.chunk) != DOC
+    ]
+    return _unique([*code, *rows, *order])
+
+
+def _row_names_in(query: str) -> list[str]:
+    """Return each name of *query* that asks for a row, once, at most ``READ_WORDS``.
+
+    A name is a whole word, after the marks around it. A file name, a path, and a
+    dotted name, such as ``pump_speed.py``, only hold one, and ask for something else.
+    An abbreviation in a sentence asks for no row: each glossary has one, and prose
+    is full of them.
+    """
+    words = query.split()
+    names = dict.fromkeys(nfc(word.strip(_MARKS)) for word in words)
+    asked = (
+        name
+        for name in names
+        if name
+        and identifiers_in(name) == name
+        and (len(words) == 1 or not (name.isalpha() and name.isupper()))
+    )
+    return list(islice(asked, READ_WORDS))
+
+
+def _unique(matches: Iterable[Match | None]) -> list[Match]:
+    """Return each chunk of *matches* once, at its first place."""
+    first: dict[Chunk, Match] = {}
+    for match in matches:
+        if match is not None:
+            first.setdefault(match.chunk, match)
+    return list(first.values())
 
 
 def _move_of_a_test(query: str) -> float:
@@ -271,12 +351,17 @@ def _dotted(name: str) -> str:
     return name.replace("::", ".").replace(" > ", ".")
 
 
+def _is_named(symbol: str, names: Iterable[str]) -> bool:
+    """Return True when *symbol*, or its last part, is one of *names*."""
+    return any(symbol == name or symbol.endswith(f".{name}") for name in names)
+
+
 def _names_in(query: str) -> frozenset[str]:
     """Return each name that *query* gives, with a dot between its parts.
 
     A query of one word is a name, whatever its letters are.
     """
-    names = {word.strip(".,:;?!()\"'`") for word in query.split()}
+    names = {word.strip(_MARKS) for word in query.split()}
     if len(names) > 1:
         names = {name for name in names if is_code_like(name)}
     return frozenset(_dotted(name) for name in names if name)
