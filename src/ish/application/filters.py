@@ -8,7 +8,7 @@ filtered search still returns a full page.
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -281,6 +281,24 @@ def _under_test(directories: Sequence[str]) -> Callable[[str], bool] | None:
         return path.startswith(below) or path in whole
 
     return inside
+
+
+def under_reaches(value: str, shown: Iterable[str]) -> bool:
+    """Return True when a path of a tree can pass ``under`` of *value*.
+
+    *shown* is the path of the top of the tree, and of each named place in it, as
+    ``under`` compares a path. A caller asks before it lists a tree, because a
+    listing can cost a request to a server.
+    """
+    directories = parse_under(value)
+    inside = _under_test(directories)
+    if inside is None:
+        return True
+    tops = [nfc(top) for top in shown]
+    named = [nfc(f"/{directory}") for directory in directories]
+    return any(
+        inside(top) or name.startswith(f"{top}/") for top in tops for name in named
+    )
 
 
 def build_result_filter(

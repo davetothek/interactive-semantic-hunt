@@ -24,6 +24,8 @@ if TYPE_CHECKING:
         AnswerRow,
         AnswerTerm,
     )
+    from ish.application.filters import Filters
+    from ish.application.grep import Grepped
 
 # Lines and characters of a chunk that the text shape shows under its
 # result line. Enough for a heading and its first statements, so that a
@@ -176,6 +178,121 @@ def credit_lines(paths: Iterable[Path], credit_of: CreditOf | None) -> list[str]
         return []
     found = dict.fromkeys(credit_of(path) for path in dict.fromkeys(paths))
     return [plain_line(f"{CREDIT}{credit}") for credit in found if credit]
+
+
+def grep_reply(
+    found: "Grepped",
+    asked: str,
+    *,
+    base: Path,
+    files: Files,
+    credit_of: CreditOf | None = None,
+    narrowed: str = "",
+) -> str:
+    """Return *found*, the lines that hold *asked*, in the shape that grep writes.
+
+    A matching line is ``path:12:text``, a line around it ``path-11-text``, and
+    ``--`` stands between two groups with such lines. Name a path as a search does.
+    The last line gives the totals, and says what was not read. *narrowed* names the
+    filters of the grep, as ``narrowed_by()`` does.
+    """
+    around = any(not line.hit for group in found.groups for line in group)
+    lines: list[str] = []
+    for group in found.groups:
+        if around and lines:
+            lines.append("--")
+        for line in group:
+            sign = ":" if line.hit else "-"
+            path = display_path(line.path, base, files).as_posix()
+            lines.append(f"{path}{sign}{line.number}{sign}{line.text}")
+    paths = [group[0].path for group in found.groups]
+    credits = credit_lines(paths, credit_of)
+    return "\n".join([*lines, *credits, _grep_totals(found, asked, narrowed)])
+
+
+def narrowed_by(given: "Filters", used: "Filters") -> str:
+    """Return the words for the ``under`` and ``label`` that a grep applied.
+
+    *given* is what the call gave, and *used* what the grep applied. Name a filter
+    of the config without its value, because a config above the served tree can name
+    a path outside it.
+    """
+    parts = [f"under {given.under!r}"] if given.under else []
+    parts += [f"label {group!r}" for group in given.label]
+    configured = ["under"] if used.under and not given.under else []
+    configured += ["label"] if set(used.label) - set(given.label) else []
+    parts += [f"the {name!r} option of the config" for name in configured]
+    return " and ".join(parts)
+
+
+def _grep_totals(found: "Grepped", asked: str, narrowed: str) -> str:
+    """Return the last line of a grep: what it shows, and what it did not read.
+
+    A model must tell "no file holds the text" from "no file that was read". ish
+    knows of no file with a suffix that it does not index, and of no file that came
+    after the last refresh. So speak only of the files that it reads.
+    """
+    from ish.application.grep import MAX_LINES, SECONDS
+
+    apart = found.left or found.unread or found.unlisted or found.closed
+    apart = apart or found.directories
+    whole = not (apart or found.undecoded)
+    shown = sum(line.hit for group in found.groups for line in group)
+    if found.hits:
+        said = [f"Lines shown: {shown}. Files that hold the text: {found.hits}."]
+    elif not (found.read or found.no_text or apart):
+        passes = f"passes {narrowed}" if narrowed else "is there for a grep"
+        said = [f"Nothing was read, because no file {passes}."]
+        said.append(f"This does not tell whether a file holds {asked!r}.")
+    elif whole:
+        where = f" and that passes {narrowed}" if narrowed else ""
+        said = [f"No file that ish reads{where} holds {asked!r}."]
+    else:
+        said = [f"{asked!r} is not in the files that were read. Another can hold it."]
+    if found.more:
+        # A higher limit shows no more once the reply is full.
+        higher = shown < MAX_LINES and not found.full
+        limit = f"Give a higher limit, at most {MAX_LINES}, or narrow" if higher else ""
+        said.append(
+            "More lines hold it than this reply shows. "
+            f"{limit or 'Narrow'} the call with under or label."
+        )
+    every = ", each text file of the index and each grepable file"
+    every += f" that passes {narrowed}" if narrowed else ""
+    said.append(f"Files read: {found.read}{every if whole and found.read else ''}.")
+    if found.left:
+        again = (
+            "A later call can read further, because ish keeps the files that other "
+            "servers send. Or narrow it"
+            if found.further
+            else "The same call would leave them again, so narrow it"
+        )
+        said.append(
+            f"Files left: {found.left}, because ish starts no file after "
+            f"{SECONDS:.0f} seconds. {again} with under or label."
+        )
+    if found.unread:
+        said.append(f"Files that could not be read: {found.unread}.")
+    if found.directories:
+        said.append(f"Directories that could not be listed: {found.directories}.")
+    if found.unlisted:
+        said.append(
+            "Sources that gave no list of their files outside the index: "
+            f"{found.unlisted}. Send the call again in a minute to read those files."
+        )
+    if found.closed:
+        said.append(f"Trees whose index ish cannot read: {found.closed}.")
+    if found.undecoded:
+        said.append(
+            "Files in an encoding that the 'encodings' option does not name, which no "
+            f"grep reads: {found.undecoded}."
+        )
+    if found.no_text > found.undecoded:
+        said.append(
+            "Files with no lines of text, such as a PDF, which no grep reads: "
+            f"{found.no_text - found.undecoded}."
+        )
+    return " ".join(said)
 
 
 def with_credits(text: str, credits: Sequence[str]) -> str:

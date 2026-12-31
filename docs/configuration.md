@@ -947,8 +947,13 @@ holds = "one table per item: fields, bits, access, reset value"
 - An answer that can read the tree gets the list after its instruction to
   read, so the model can grep the files. An answer with no tools does not.
 - The MCP server lists the entries in the `instructions` of its handshake,
-  so an agent knows them. A server over HTTP does not, because its client
-  has no file of the tree to grep.
+  so an agent knows them. A server over HTTP does not, because a config
+  above the tree that it serves can name paths outside of that tree.
+- The `grep` tool of a server over HTTP reads the files, whatever their
+  suffix. So each user of the server can read each line of them. The other
+  rules still hold: a file that `ignore`, `exclude`, `include`, or git
+  leaves out stays unread. [Serve over HTTP](clients.md#serve-over-http) describes
+  the tool.
 - `index_status` and the `status()` of the Python API list the entries.
 - Do not also put the path in `ignore` or `exclude`. The grepable entry
   keeps the files out of the index by itself. A walk that meets an ignored

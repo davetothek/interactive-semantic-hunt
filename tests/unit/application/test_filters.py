@@ -14,6 +14,7 @@ from ish.application.filters import (
     parse_under,
     refused,
     under_path,
+    under_reaches,
     with_named_labels,
 )
 from ish.application.ports.vector_store import file_test
@@ -595,3 +596,28 @@ class TestALabelLeftOut:
     )
     def test_the_line_for_a_person(self, groups: tuple[str, ...], said: str) -> None:
         assert Filters(label=groups).describe() == said
+
+
+class TestUnderReachesATree:
+    """A grep of one file here waited for the list of each tree on a server."""
+
+    @pytest.mark.parametrize(
+        ("under", "reached"),
+        [
+            ("", True),
+            ("/", True),
+            ("plant", True),
+            ("plant/gen", True),
+            ("src,plant/gen/a.inc", True),
+            ("src", False),
+            ("plants", False),
+            ("plan", False),
+        ],
+    )
+    def test_a_tree_is_reached_from_above_and_from_below(
+        self, under: str, reached: bool
+    ) -> None:
+        assert under_reaches(under, ["/plant"]) is reached
+
+    def test_a_named_place_in_the_tree_counts(self) -> None:
+        assert under_reaches("valves", ["/plant", "/valves"])

@@ -34,6 +34,7 @@ from ish.application.beneath import (
     real_path,
 )
 from ish.application.ports.file_source import (
+    Caching,
     Credited,
     FileSource,
     Labeled,
@@ -235,6 +236,25 @@ class Files:
         """
         files = copy.copy(self)
         files._within = within
+        return files
+
+    def at(self, stamps: Mapping[Path, FileStamp]) -> "Files":
+        """Return the same files, with each read of a source at its version in *stamps*.
+
+        Read a path that *stamps* does not hold as these files do. A reader of
+        many files takes the stamps of an index once, and not once for each read.
+        The two share each source and its listing.
+        """
+        files = copy.copy(self)
+        otherwise = self._indexed
+
+        def version(path: Path) -> FileStamp | None:
+            stamp = stamps.get(path)
+            if stamp is None and otherwise is not None:
+                return otherwise(path)
+            return stamp
+
+        files._indexed = version
         return files
 
     @property
@@ -611,6 +631,12 @@ class Files:
                 source.prefetch(names)
             else:
                 source.prefetch(names, stamps)
+
+    def drop_fetched(self, root: Path | None) -> None:
+        """Let the source at *root* forget the files that it keeps, if it keeps any."""
+        source = None if root is None else self._mounts[root]
+        if isinstance(source, Caching):
+            source.drop()
 
     def _by_source(
         self, paths: Sequence[Path]

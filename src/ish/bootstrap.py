@@ -71,7 +71,7 @@ from ish.application.named_sources import (
 from ish.application.ports.embedder import Embedder, ModelUnavailable
 from ish.application.ports.index_catalog import IndexEntry, RepositoryCheckout
 from ish.application.ports.link import LinkResolver
-from ish.application.ports.parser import FileReader, Parser
+from ish.application.ports.parser import FileReader, Parser, is_binary
 from ish.application.ports.vector_store import (
     STALE,
     ResultFilter,
@@ -343,7 +343,6 @@ def build_reader(
     """
     from collections import OrderedDict
 
-    from ish.application.ports.parser import is_binary
     from ish.domain.text import decode
 
     reader = files or Files()
@@ -1203,6 +1202,17 @@ def build_documents(settings: Settings) -> frozenset[str]:
     return documents(all_parsers(settings))
 
 
+def document_suffixes(settings: Settings) -> frozenset[str]:
+    """Return each suffix of a document that is not text, such as ``.pdf``.
+
+    Name one that no enabled language reads too, because its file holds no lines.
+    """
+    parsers = (language.build() for language in all_parsers(settings).values())
+    return frozenset(
+        suffix for parser in parsers if is_binary(parser) for suffix in parser.suffixes
+    )
+
+
 def build_link_resolver(settings: Settings, root: Path) -> LinkResolver:
     """Link chunks under *root* to ``link_base``, or to their files on disk.
 
@@ -1477,6 +1487,23 @@ def build_files(settings: Settings, *, indexed: bool = False) -> Files:
     return named(sources, stamp_in_index)
 
 
+def indexed_versions(
+    settings: Settings, trees: Sequence[Path]
+) -> dict[Path, FileStamp]:
+    """Return the version that the index of each of *trees* holds of each file.
+
+    A reader of many files of a source on a server asks here once. The files of
+    ``build_files()`` ask the index again for each read.
+    """
+    from ish.adapters.vector_store.sqlite import SqliteVectorStore
+
+    indexes = catalog(settings)
+    found: dict[Path, FileStamp] = {}
+    for tree in trees:
+        found |= SqliteVectorStore.read_stamps(indexes.path_for(tree))
+    return found
+
+
 def build_stores(
     settings: Settings,
     root: Path,
@@ -1642,6 +1669,8 @@ def build_scan(
     files: Files | None = None,
     within: Within | None = None,
     tree: Path | None = None,
+    *,
+    parses: bool = True,
 ) -> Scan:
     """Wire the scan use case.
 
@@ -1666,6 +1695,9 @@ def build_scan(
 
     *within* says what the include of a file may read. Without it, an
     include stays in *root* and the sources.
+
+    Without *parses*, the scan finds the grepable files alone, so it loads no
+    parser.
     """
     tree = tree or root
     files = files if files is not None else build_files(settings)
@@ -1684,7 +1716,7 @@ def build_scan(
         asked = asked.parent
     visible = None if mount else build_visible(settings, asked, checkout)
     return Scan(
-        parsers=build_parsers(settings, files=includes),
+        parsers=build_parsers(settings, files=includes) if parses else (),
         **_scan_rules(settings, tree, checkout, on_a_server=mount is not None),
         ignored_by=None if visible is None else visible.ignores,
         empty_dir=None if visible is None else visible.empty,

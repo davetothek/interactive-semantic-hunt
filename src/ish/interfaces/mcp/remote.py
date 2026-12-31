@@ -39,6 +39,7 @@ from ish.interfaces.mcp.server import (
     complete_tool,
     credited,
     found_reply,
+    grep_tool,
     list_tool,
     listing_tool,
     narrowing_of,
@@ -307,6 +308,11 @@ class RemoteTools:
             str(arguments.get("kind") or ""), **narrowing_of(arguments)
         )
 
+    @_ignoring_path(UNDER_NARROWS)
+    def grep(self, arguments: Mapping[str, Any]) -> str:
+        """Return the lines of the server that hold an exact text, as it wrote them."""
+        return self._remote.grep(arguments)
+
     @_ignoring_path(PATH_IGNORED)
     def index_status(self, arguments: Mapping[str, Any]) -> str:
         """Return what the index of the server holds, as JSON."""
@@ -335,6 +341,7 @@ class RemoteTools:
             status_tool(self.index_status),
             complete_tool(self.complete_filter),
             about_tool(self.about_tool, both=False),
+            grep_tool(self.grep),
             open_tool(self.open_source),
         ]
 

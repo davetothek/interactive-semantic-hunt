@@ -14,7 +14,12 @@ from ish.adapters.file_source.confluence import source as source_module
 from ish.adapters.file_source.confluence._address import tree_of
 from ish.adapters.file_source.confluence._pages import stamp_of
 from ish.adapters.link.tree_page import page_template
-from ish.application.ports.file_source import FileSource, FileSourceError, WebOriginal
+from ish.application.ports.file_source import (
+    Caching,
+    FileSource,
+    FileSourceError,
+    WebOriginal,
+)
 from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.confluence.fake_wiki import (
     HANDBOOK,
@@ -241,6 +246,15 @@ class TestTheKeptTexts:
             "page 12347",
         ]
         assert source._held == sum(map(len, source._kept.values())) <= 80
+
+    def test_a_drop_gives_the_memory_back(self, wiki) -> None:
+        source = opened(wiki)
+        assert isinstance(source, Caching)
+        source.read(FLASH, stamp_of("12347", 1))
+        source.drop()
+        assert (source._held, len(source._kept)) == (0, 0)
+        source.read(FLASH, stamp_of("12347", 1))
+        assert wiki.asked == ["page 12347"] * 2
 
 
 class TestAPageThatIsTooLarge:

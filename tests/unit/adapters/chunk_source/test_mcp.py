@@ -604,6 +604,15 @@ class TestServerWithoutTheListTool:
         finally:
             running.close()
 
+    def test_a_server_older_than_grep_says_so_too(self) -> None:
+        running = _serving("search_code", lambda arguments: "")
+        try:
+            source = _source(running)
+            with pytest.raises(ChunkSourceError, match="has no grep tool. Update ish"):
+                source.read("grep", {"text": "PUMP_MAX"})
+        finally:
+            running.close()
+
     def test_another_failure_of_the_tool_keeps_its_message(self) -> None:
         def refuse(arguments: dict) -> str:
             raise ValueError("Cannot list 'files'.")

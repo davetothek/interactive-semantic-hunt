@@ -142,7 +142,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/vector_store.py` | `VectorReader`, `VectorStore`, and `Stores` Protocols, `ResultFilter`, `FileFilter`, a filter that also judges a whole file by its path, `Ranker`, the policy a store runs, and `StoreUnreadable`, the error of an index that this ish cannot read |
 | Port | `src/ish/application/ports/language_model.py` | `LanguageModel` Protocol, `Source`, `Reply`, and `Title`, the short name a model writes for a chat |
 | Port | `src/ish/application/ports/link.py` | `LinkResolver` Protocol |
-| Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server. `Credited`, the optional credit of a source, `WebOriginal`, a source whose files hold the text of web pages, `Labeled`, a source that gives each of its files labels of its own, and `Keeping`, a source that keeps its listing from one refresh to the next |
+| Port | `src/ish/application/ports/file_source.py` | `FileSource` Protocol and `FileSourceError`: the files of a tree on a server. `Credited`, the optional credit of a source, `WebOriginal`, a source whose files hold the text of web pages, `Labeled`, a source that gives each of its files labels of its own, `Keeping`, a source that keeps its listing from one refresh to the next, and `Caching`, a source that can drop the files that it fetched |
 | Port | `src/ish/application/ports/chunk_source.py` | `ChunkSource` Protocol, `ChunkSourceError`, and `Sources` with its `ChunkText` |
 | Port | `src/ish/application/ports/authenticator.py` | `Authenticator` and `SignIn` Protocols, `Identity`, and the two refusals of a sign-in |
 | Port | `src/ish/application/ports/login_store.py` | `LoginStore` Protocol and `Login`, the hash of a login token as a server keeps it |
@@ -169,6 +169,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/ranking.py` | The one ranking policy every store runs, `reorder()`, the order of the candidates from the type, the words, and the name of each one, and `with_rows()`, which puts the chunks with a row that the query names near the top |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
 | Application | `src/ish/application/grepable.py` | `Grepable`: paths the index leaves out, and what they hold, for a model to grep |
+| Application | `src/ish/application/grep.py` | Grep use case: find a literal text in the files of the indexes and in the grepable ones, within a time, and say what it did not read. `Common` is what the greps of one program share: `Kept`, the files of servers for the next call, `Listings`, the lists of their grepable files, and the turns |
 | Application | `src/ish/application/categories.py` | `type:` — code, doc, test, config, and the types a rule names |
 | Application | `src/ish/application/globs.py` | A glob of a path, and the labels the globs of `path_labels` give |
 | Application | `src/ish/application/languages.py` | Resolve a spelling to a registered language |
@@ -2038,3 +2039,32 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   the first frame on 11,023 chunks, 1,361 ms with the cap on the main
   thread, 1,335 ms with the cap on the two threads, median of 5. On
   70,000 chunks, 1,334, 1,357, and 1,334 ms. A search leaves 4 threads.
+- A client of a server could not show that no file holds a name, and a file of
+  `grepable` was out of its reach. `grep` over HTTP, on 3,001 synthetic files of
+  220 MB, half of them grepable, with the gate, warm, median of 5: a text on one line
+  took 0.61 s, a text in every file 0.53, and a text in no file 0.60. With `case`:
+  0.56, 0.48, and 0.53. A `word` that is only a part of words in every file took
+  0.64 s, and 0.58 with `case`. A folder of 100 files took 0.08 s. A search took
+  36 ms alone, and 86 ms beside a grep that ran without a pause, 138 at most. Hence
+  no index for a grep, and a literal text that `str.find` and one regex with a
+  literal start look for. To ask the index for the version of each file of a source
+  took 87 us a file, so `read_stamps()` reads all of them at once.
+- On the same files, a search beside 8 greps at once took 2,056 ms with no bound on
+  them, and 147 ms with at most two at one time. Hence `AT_ONCE`.
+- One git server that took 45 s for a request held a grep for 45.1 s with nothing
+  read, because the clock was read only between requests. With the request on a
+  thread: 20.0 s, with the files of the disk read, and a later call has the files
+  that the request brought. Hence `_Fetch`.
+- A session for each directory of a call kept its own copy of each file of a server.
+  With 154 MB of them, a grep in the root and in six directories took the server to
+  1,189 MB, and to 1,157 MB after its idle release, because the source objects kept
+  the files too. With one store: 248 MB, and 71 MB after the release. Hence `Common`.
+- That store did not bound the memory, because each git source object kept its files
+  too, up to 512 MB each. Two git sources with 300 MB of grepable files each took a
+  server to 731 MB for a store of 256 MB, one run. With the files dropped from the
+  source once the store took or refused them: 350 to 455 MB. The cost: a call that
+  repeats gets what the store has no room for from the server again, 10 s and more
+  against 0.8 s. Hence `Caching`.
+- A grep of a file of 59 MB with one emoji took a peak of 785 MB, and eight at once
+  3,548 MB. With the file decoded in pieces of 4 MB: 209 MB, and 340 MB for eight
+  calls, two at one time. Hence `PIECE_BYTES`.

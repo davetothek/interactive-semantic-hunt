@@ -21,7 +21,11 @@ from ish.adapters.file_source.git import source as source_module
 from ish.adapters.file_source.git._pack import GitObject, object_id
 from ish.adapters.file_source.git._protocol import pkt
 from ish.adapters.file_source.git._transport import AGENT, Answered, HttpGit
-from ish.application.ports.file_source import FileSource, FileSourceError
+from ish.application.ports.file_source import (
+    Caching,
+    FileSource,
+    FileSourceError,
+)
 from ish.domain.stamp import FileStamp
 from tests.unit.adapters.file_source.git.local_server import LocalServer, Repository
 from tests.unit.adapters.file_source.git.test_pack import pack_of_objects
@@ -247,6 +251,17 @@ class TestAFileReadBeforeIsKept:
         reader.read("b.md", stamps["b.md"])
         reader.read("docs/a.adoc", stamps["docs/a.adoc"])
         reader.read("b.md", stamps["b.md"])
+        assert server.requests == ["fetch", "fetch"]
+
+    def test_a_drop_gives_the_memory_back(self, repository) -> None:
+        stamps = opened(repository).listing()
+        server = LocalServer(repository)
+        reader = GitSource(URL, request=server)
+        assert isinstance(reader, Caching)
+        reader.read("b.md", stamps["b.md"])
+        reader.drop()
+        assert (reader._held, len(reader._blobs)) == (0, 0)
+        assert reader.read("b.md", stamps["b.md"]) == b"# B\n"
         assert server.requests == ["fetch", "fetch"]
 
     def test_the_oldest_file_goes_past_the_size(self, repository, monkeypatch) -> None:

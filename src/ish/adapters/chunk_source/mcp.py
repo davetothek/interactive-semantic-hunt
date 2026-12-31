@@ -44,7 +44,7 @@ UNKNOWN_TOOL = "Unknown tool:"
 # The tools that a server of an older release lacks, each with the
 # argument that it needs. A call checks the tool list of the server
 # first, so its refusal names the release of the server.
-NEWER_TOOLS = {"read_file": "file"}
+NEWER_TOOLS = {"read_file": "file", "grep": "text"}
 
 # The arguments that a tool of an older release ignores, by the tool. A call
 # checks the tool list of the server for each one that it gives.

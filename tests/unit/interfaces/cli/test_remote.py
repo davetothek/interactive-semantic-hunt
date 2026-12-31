@@ -222,6 +222,7 @@ class TestMcp:
             "index_status",
             "complete_filter",
             "about",
+            "grep",
             "open_source",
         ]
         assert built == [NOWHERE]

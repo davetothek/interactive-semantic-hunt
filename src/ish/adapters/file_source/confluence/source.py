@@ -550,5 +550,11 @@ class ConfluenceSource:
             while self._held > limits.KEPT_BYTES:
                 self._held -= len(self._kept.popitem(last=False)[1])
 
+    def drop(self) -> None:
+        """Forget each text that this source keeps."""
+        with self._lock:
+            self._kept.clear()
+            self._held = 0
+
     def _missing(self, path: str) -> FileNotFoundError:
         return FileNotFoundError(f"{words_of(path)} is not in {self._shown}")

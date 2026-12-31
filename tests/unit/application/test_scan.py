@@ -14,6 +14,8 @@ from ish.application.globs import SourceGlobs
 from ish.application.ports.parser import ParseError, ParserUnavailable
 from ish.application.scan import Scan, _is
 from ish.domain.chunk import Chunk
+from ish.domain.stamp import FileStamp
+from tests.read_only import needs_modes
 
 
 class FakeParser:
@@ -1374,6 +1376,138 @@ class TestGrepable:
     def test_an_invalid_expression_names_the_option(self) -> None:
         with pytest.raises(ValueError, match="'grepable'"):
             Scan(parsers=[FakeParser()], grepable=["(unclosed"])
+
+
+class TestTheFilesThatAGrepReads:
+    """A grep reads what a grepable entry alone keeps out of the index."""
+
+    TABLES = r"(?:^|/)res/tables(?:/|$)"
+
+    @pytest.fixture()
+    def tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "app.py").write_text("pass\n")
+        deep = tmp_path / "res" / "tables" / "detail"
+        deep.mkdir(parents=True)
+        (deep / "one.py").write_text("pass\n")
+        (tmp_path / "res" / "tables" / "map.inc").write_text("PUMP\n")
+        (tmp_path / "res" / "keep.py").write_text("pass\n")
+        return tmp_path
+
+    def _scan(self, tree: Path, **kwargs) -> Scan:
+        rules = {"grepable": [self.TABLES]} | kwargs
+        return Scan(parsers=[FakeParser()], root=tree, anchor=tree, **rules)
+
+    def _names(self, tree: Path, **kwargs) -> list[str]:
+        found = self._scan(tree, **kwargs).grepable_files(tree)
+        return [path.relative_to(tree).as_posix() for path in found]
+
+    def test_they_are_those_of_the_entry_with_any_suffix(self, tree: Path) -> None:
+        assert self._names(tree) == ["res/tables/detail/one.py", "res/tables/map.inc"]
+
+    def test_no_entry_gives_no_file(self, tree: Path) -> None:
+        assert self._names(tree, grepable=[]) == []
+
+    def test_no_file_is_both_in_the_index_and_grepable(self, tree: Path) -> None:
+        scan = self._scan(tree)
+        assert not set(scan.discover(tree)) & set(scan.grepable_files(tree))
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            {"exclude": [r"\.inc$"]},
+            {"exclude": [r"/map\."]},
+            {"ignored_by": lambda path: path.name == "map.inc"},
+            {"include": [r"res/tables/detail/"]},
+        ],
+    )
+    def test_a_rule_that_leaves_a_file_out_keeps_it_unread(
+        self, tree: Path, rule: dict
+    ) -> None:
+        assert self._names(tree, **rule) == ["res/tables/detail/one.py"]
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            {"ignored_dirs": ["detail"]},
+            {"exclude": ["/detail/"]},
+            {"empty_dir": lambda path: path.name == "detail"},
+        ],
+    )
+    def test_a_rule_that_prunes_a_directory_prunes_it_here(
+        self, tree: Path, rule: dict
+    ) -> None:
+        assert self._names(tree, **rule) == ["res/tables/map.inc"]
+
+    def test_unignore_takes_a_file_of_a_directory_that_git_ignores(
+        self, tree: Path
+    ) -> None:
+        found = self._names(
+            tree,
+            unignore=[r"res/tables/"],
+            ignored_by=lambda path: "tables" in path.parts,
+            empty_dir=lambda path: path.name == "tables",
+        )
+        assert found == ["res/tables/detail/one.py", "res/tables/map.inc"]
+
+    def test_a_glob_of_a_source_leaves_a_file_out(self, tree: Path) -> None:
+        globs = [SourceGlobs(tree, (), ("**/*.inc",))]
+        assert self._names(tree, sources=globs) == ["res/tables/detail/one.py"]
+
+    def test_a_link_to_a_directory_is_not_entered(self, tree: Path) -> None:
+        (tree / "more" / "res").mkdir(parents=True)
+        (tree / "more" / "res" / "tables").symlink_to(tree / "res" / "tables")
+        assert self._names(tree) == ["res/tables/detail/one.py", "res/tables/map.inc"]
+
+    @needs_modes
+    @pytest.mark.parametrize("name", ["res/tables/detail", "res", "."])
+    def test_a_directory_that_nobody_can_list_is_told(
+        self, tree: Path, name: str
+    ) -> None:
+        scan, shut = self._scan(tree), tree / name
+        shut.chmod(0)
+        try:
+            scan.grepable_files(tree)
+            assert scan.unlisted == [shut]
+        finally:
+            shut.chmod(0o755)
+        scan.grepable_files(tree)
+        assert scan.unlisted == []
+
+    def test_a_file_as_the_root_is_judged(self, tree: Path) -> None:
+        scan = self._scan(tree)
+        table = tree / "res" / "tables" / "map.inc"
+        assert scan.grepable_files(table) == [table]
+        assert scan.grepable_files(tree / "app.py") == []
+
+    def test_the_document_about_a_tree_stays_out(self, tree: Path) -> None:
+        (tree / ".ish").mkdir()
+        (tree / ".ish" / "about.md").write_text("About.\n")
+        assert self._names(tree, grepable=["about"], ignored_dirs=[]) == []
+
+    def test_what_hides_an_entry_is_not_reported(self, tree: Path, caplog) -> None:
+        """An index run reports it, and a grep walks in each call."""
+        self._scan(tree, ignored_dirs=["tables"]).grepable_files(tree)
+        assert not caplog.records
+
+    def test_a_tree_on_a_server_gives_them_from_its_listing(
+        self, tmp_path: Path
+    ) -> None:
+        from tests.unit.application.fake_source import FakeSource
+
+        names = ("a.py", "res/tables/b.inc", "res/tables/old/c.inc")
+        source = FakeSource(dict.fromkeys(names, b"PUMP"))
+        root = tmp_path / "trees" / "plant"
+        scan = Scan(
+            parsers=(),
+            root=root,
+            anchor=root,
+            grepable=[self.TABLES],
+            exclude=["/old/"],
+            files=Files({root: source}),
+        )
+        found = scan.grepable_files(root)
+        assert found == [root / "res/tables/b.inc"]
+        assert scan.stamps(found) == {found[0]: FileStamp(1, 4)}
 
 
 class TestAFileThatIsNotText:

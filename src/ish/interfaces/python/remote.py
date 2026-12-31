@@ -378,6 +378,17 @@ class RemoteIsh:
         """
         return self._source.read(tool, arguments)
 
+    def grep(self, arguments: Mapping[str, Any]) -> str:
+        """Return each line that holds an exact text, as the ``grep`` tool writes them.
+
+        *arguments* are those of the tool. Send each one that the call gives, so the
+        server applies its own defaults and bounds. A server of an older release has
+        no such tool, and ``ChunkSourceError`` then says so.
+        """
+        names = ("text", "case", "word", "under", "label", "limit", "context")
+        given = {n: arguments[n] for n in names if arguments.get(n) is not None}
+        return self._source.read("grep", given)
+
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text of *chunk* the server sent, or None.
 

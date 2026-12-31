@@ -11,6 +11,7 @@ A source can also give the credit that its texts ask for, the
 a web page, the ``WebOriginal`` port. A source that knows what its files are
 about can give each file its labels, the ``Labeled`` port. A source whose
 listing costs many requests can keep it for the next source, the ``Keeping``
+port. A source that keeps the files it fetched can drop them, the ``Caching``
 port. Most sources do none of these, so a source needs no such member.
 
 A source follows a branch or stays at one revision. A listing settles
@@ -158,5 +159,20 @@ class Keeping(Protocol):
         Read and write nothing in this call. Keep no text of a file and no
         secret. The directory is beside the indexes, and several processes can
         use it at one time.
+        """
+        ...
+
+
+@runtime_checkable
+class Caching(Protocol):
+    """Contract for a source that keeps the files that it fetched.
+
+    A reader with a store of its own would hold each of them twice.
+    """
+
+    def drop(self) -> None:
+        """Forget each file that this source keeps. The next read fetches it again.
+
+        Another thread can read at the same time, and still gets its file.
         """
         ...

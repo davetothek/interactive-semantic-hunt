@@ -37,6 +37,15 @@ from ish.application.chat import NothingToRead
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.freshness import last_check, no_daemon
+from ish.application.grep import (
+    CUT,
+    LINES,
+    MAX_CONTEXT,
+    MAX_LINES,
+    MAX_TEXT_CHARS,
+    MIN_TEXT_CHARS,
+    Common,
+)
 from ish.application.grepable import listing, parse_grepable
 from ish.application.overview import Part
 from ish.application.ports.channel import DaemonRecord, Unreachable
@@ -62,7 +71,9 @@ from ish.interfaces.format import (
     format_answer,
     format_brief,
     format_chat,
+    grep_reply,
     layout_data,
+    narrowed_by,
     quotes_by_chunk,
     render,
     result_summaries,
@@ -106,6 +117,7 @@ MAX_SESSIONS = 16
 BOUNDED_TEXTS = {
     "query": (MAX_QUERY_CHARS, "query or question", "Send a shorter one."),
     "under": (MAX_UNDER_CHARS, "under: filter", "Name fewer directories."),
+    "text": (MAX_TEXT_CHARS, "text to find", "Send a shorter one."),
 }
 
 SERVER_NAME = "ish"
@@ -125,7 +137,8 @@ code does. A field that names a queue does not show that the code \
 reads the queue.
 - A source that is not in the top results can still be in the tree. Before \
 you report that the tree does not say a thing, search again in other \
-words or with a type filter.
+words or with a type filter. When this server has a grep tool, use it to \
+find an exact name. The last line of its reply says which files it read.
 - Search for the subject, not for your conclusion. A query that states a \
 conclusion finds text that looks like the conclusion.
 - Mark each statement that you infer, and do not read in a source, as an \
@@ -151,8 +164,9 @@ This server reads two places: the tree on this machine, as source "here", \
 and the server that the config names, as source "server". Call about when \
 you do not know where a subject is. It says what each holds. Name the \
 source of a call when you know it. With no source, a call reads the tree \
-when it has an index, and the server when it has none. Say from which \
-place each claim comes.
+when it has an index, and the server when it has none. To find an exact \
+name on the server, call grep with source "server". Say from which place \
+each claim comes.
 """
 
 
@@ -198,6 +212,7 @@ ROUTED = (
     "list",
     "index_status",
     "complete_filter",
+    "grep",
 )
 
 # What a call that names the server is told when no server is set.
@@ -340,6 +355,8 @@ class IshTools:
         self._taken = threading.local()
         # When each index was last in use, whichever session read it.
         self._uses = Uses()
+        # What the greps of every session keep, one store for all of them.
+        self._greps = Common()
         # The index in memory of each session, with ``no_cache``.
         self._in_memory: dict[Path, InMemory] = {}
         # The idle release. A call passes the gate to start, and a
@@ -387,6 +404,7 @@ class IshTools:
         for session in self._by_root.values():
             session.close()
         self._by_root.clear()
+        self._greps.clear()
 
     # ------------------------------------------------------------------
     # The idle release
@@ -513,6 +531,7 @@ class IshTools:
             sessions = list(self._by_root.values())
         for session in sessions:
             session.release()
+        self._greps.clear()
         self._holding = False
         gc.collect()
         trimmed = self._trim()
@@ -661,6 +680,7 @@ class IshTools:
                     settings=self._settings,
                     served=self._served,
                     uses=self._uses,
+                    greps=self._greps,
                 )
                 if self._settings.no_cache:
                     seconds = self._settings.refresh_seconds
@@ -1158,6 +1178,44 @@ class IshTools:
             return json.dumps({"exists": True, "chunks": 0})
         return json.dumps({"exists": chunks > 0, "chunks": chunks})
 
+    def grep(self, arguments: Mapping[str, Any]) -> str:
+        """Return each line that holds a literal text, in the shape that grep writes.
+
+        It reads the files that the index holds and those that a grepable entry
+        keeps out of it, as ``Ish.grep()`` decides. The last line gives the totals,
+        so a model can tell that no file holds the text. The note of the index
+        follows on a line of its own.
+        """
+        asked = text_to_find(arguments)
+        case, word = flag_of(arguments, "case"), flag_of(arguments, "word")
+        root = self._resolve(arguments.get("path"))
+        given = arguments.get("limit")
+        limit = _limit(given, LINES, MAX_LINES, "lines")
+        session, reach = self._reading(root)
+        narrowing = narrowing_of(arguments)
+        under, label = narrowing["under"], narrowing["label"]
+        found = session.grep(
+            asked,
+            case=case,
+            word=word,
+            under=under,
+            label=label,
+            limit=limit,
+            context=context_of(arguments),
+        )
+        reply = grep_reply(
+            found,
+            asked,
+            base=root,
+            files=session.files,
+            credit_of=session.credit_of,
+            narrowed=narrowed_by(
+                Filters(under=under, label=label),
+                session.filters_of(under=under, label=label),
+            ),
+        )
+        return f"{reply}\n{reach.note}" if reach.note else reply
+
     def list_chunks(self, arguments: Mapping[str, Any]) -> str:
         """List every chunk the parsers find under a path."""
         root = self._resolve(arguments.get("path"))
@@ -1406,6 +1464,8 @@ class IshTools:
             offered.append(chats_tool(self.chats))
             offered.append(about_tool(self.about, both=bool(self._servers)))
             if self._servers:
+                # An agent greps the files of this machine with a tool of its own.
+                offered.append(grep_tool(self.grep))
                 offered = [self._with_source(tool) for tool in offered]
                 # It writes a file on this machine for the person here, so
                 # a server over HTTP never offers it.
@@ -1453,6 +1513,7 @@ class IshTools:
                 )
             )
             offered.append(file_tool(self.read_file))
+            offered.append(grep_tool(self.grep))
             offered = [_with_plain_path(tool) for tool in offered]
         return [self._counted(tool) for tool in offered]
 
@@ -1750,6 +1811,7 @@ _REMOTE_HANDLERS = {
     "list": "listing",
     "index_status": "index_status",
     "complete_filter": "complete_filter",
+    "grep": "grep",
 }
 
 
@@ -1779,6 +1841,74 @@ def file_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
                 },
             },
             "required": ["file"],
+        },
+        handler=handler,
+    )
+
+
+def grep_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe ``grep``, which *handler* answers."""
+    return Tool(
+        name="grep",
+        description=(
+            "Find an exact text in the files of the tree: a name, a macro, an error "
+            "code, or a number. Use it after or beside search_code, which ranks by "
+            "meaning and can miss an exact name. It reads each file of the index, "
+            "and also the files that the operator keeps out of the index, such as "
+            "generated ones, which no search returns. The text is literal: no "
+            "character of it is a pattern. Returns 'path:line:text' for each line, "
+            "as grep does, and 'path-line-text' for a line around it. The last line "
+            "gives the totals and what was not read, so read it before you report "
+            "that the tree does not hold a name. No count holds a file that ish "
+            "does not know: one of a type that it does not index, one that came "
+            "after the last refresh, or one that it could not read for the index. "
+            "Such a file can still hold the text. A cut in a long "
+            f"line shows as {CUT}. A line that starts with 'Credit:' names whom the "
+            "lines come from: keep it with a text that you pass on. A document, "
+            "such as a PDF, has no lines, so search it with search_code."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "text": {
+                    "type": "string",
+                    "description": (
+                        "The literal text to find, a part of one line. It needs "
+                        f"{MIN_TEXT_CHARS} characters that are not blank."
+                    ),
+                    "maxLength": MAX_TEXT_CHARS,
+                },
+                "case": {
+                    "type": "boolean",
+                    "description": (
+                        "Tell capital letters from small ones. Without it, a grep "
+                        "ignores the case."
+                    ),
+                },
+                "word": {
+                    "type": "boolean",
+                    "description": (
+                        "Find the text only as a whole word. An underscore is a "
+                        "part of a word, so PUMP does not find PUMP_MAX."
+                    ),
+                },
+                "path": _ROUTED_PATH_PROPERTY,
+                "under": _QUERY_PROPERTIES["under"],
+                "label": _QUERY_PROPERTIES["label"],
+                "limit": {
+                    "type": "integer",
+                    "description": f"The most lines to return. The default is {LINES}.",
+                    "minimum": 1,
+                    "maximum": MAX_LINES,
+                },
+                "context": {
+                    "type": "integer",
+                    "description": "The lines to return before and after each line.",
+                    "minimum": 0,
+                    "maximum": MAX_CONTEXT,
+                },
+            },
+            "required": ["text"],
         },
         handler=handler,
     )
@@ -2396,6 +2526,34 @@ def required(arguments: Mapping[str, Any], name: str) -> str:
     if not text:
         raise ValueError(f"The {name!r} argument is required.")
     return text
+
+
+def text_to_find(arguments: Mapping[str, Any]) -> str:
+    """Return the text that a call of ``grep`` looks for, with each space in it.
+
+    Raise ``ValueError`` for an empty text.
+    """
+    required(arguments, "text")
+    return str(arguments["text"])
+
+
+def flag_of(arguments: Mapping[str, Any], name: str) -> bool:
+    """Return the option *name* of a call, which is off without it.
+
+    Refuse a text such as "false", because Python reads it as true.
+    """
+    given = arguments.get(name)
+    if given is not None and not isinstance(given, bool):
+        raise ValueError(f"The option {name!r} must be true or false.")
+    return bool(given)
+
+
+def context_of(arguments: Mapping[str, Any]) -> int:
+    """Return the lines around each line that a call of ``grep`` asks for."""
+    given = arguments.get("context") or 0
+    if isinstance(given, bool) or not isinstance(given, int):
+        raise ValueError("The lines around each line must be a whole number.")
+    return given
 
 
 def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:

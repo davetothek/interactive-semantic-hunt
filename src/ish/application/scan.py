@@ -181,10 +181,13 @@ class Scan:
         # ignored file stays out of the index only without ``unignore``.
         # The walk reports a grepable entry that an ignored name hides, so
         # with ``grepable`` it must reach each directory that could do so.
-        self._empty_dir = None if unignore or grepable else empty_dir
+        # A walk for a grep reports none, so it asks the predicate too.
+        self._shows_none = None if unignore else empty_dir
+        self._empty_dir = None if grepable else self._shows_none
         self._unreadable: list[Path] = []
         self._unparsed: list[Path] = []
         self._unnamed: list[Path] = []
+        self._unlisted: list[Path] = []
         self._by_suffix: dict[str, Parser] = {}
         self._suffixes: tuple[str, ...] = ()
         for parser in parsers:
@@ -301,7 +304,26 @@ class Scan:
         """
         if path.suffix not in self._by_suffix:
             return False
-        if self._leaves_out(path) or not self._includes_path(path):
+        return not self._leaves_out(path) and self._joins(path)
+
+    def is_grepable(self, path: Path) -> bool:
+        """Return True when a grepable entry alone keeps *path* out of the index.
+
+        Each other rule must take the file: the ignored names, ``include`` and
+        ``exclude``, the globs of a source, and what git ignores. So a file that
+        one of them leaves out stays unread. Take every suffix, because the
+        operator named the files for a model to grep and not for a parser.
+        """
+        judged = self._judged(path)
+        return (
+            any(p.search(judged) for p in self._grepable)
+            and not self._hides(path, judged)
+            and self._joins(path)
+        )
+
+    def _joins(self, path: Path) -> bool:
+        """Return True when an include takes *path* and git does not keep it out."""
+        if not self._includes_path(path):
             return False
         if self._ignored_by is None or not self._ignored_by(path):
             return True
@@ -334,6 +356,15 @@ class Scan:
     def _leaves_out(self, path: Path) -> bool:
         """Return True when a name or a pattern keeps *path* out of the index."""
         judged = self._judged(path)
+        return self._hides(path, judged) or any(
+            p.search(judged) for p in self._grepable
+        )
+
+    def _hides(self, path: Path, judged: str) -> bool:
+        """Return True when a name or a pattern keeps *path* from the index and a grep.
+
+        *judged* is the path as ``_judged()`` gives it.
+        """
         if self._ignores_name(judged):
             return True
         if _ABOUT in judged and _DOC_OF_A_TREE.search(judged):
@@ -344,9 +375,7 @@ class Scan:
         # Search the path from the top of the checkout, written with a
         # leading slash, so "/vendor/" matches at any depth and
         # "^/vendor/" at the top.
-        return any(p.search(judged) for p in self._exclude) or any(
-            p.search(judged) for p in self._grepable
-        )
+        return any(p.search(judged) for p in self._exclude)
 
     def _includes_path(self, path: Path) -> bool:
         """Return True when an include takes *path*, or when none applies to it.
@@ -588,21 +617,47 @@ class Scan:
         a tree that comes from a source, and walk any other tree.
         """
         self._walked, self._answered = root, True
+        self._hidden = {}
+        found = self._found(root, grepable=False)
+        self._report_hidden()
+        return found
+
+    def grepable_files(self, root: Path) -> list[Path]:
+        """Return the files under *root* that ``is_grepable()`` takes, sorted.
+
+        Find them as ``discover()`` does, but enter a directory that a grepable
+        entry names. Warn of nothing, because an index run does. ``unlisted`` then
+        gives each directory that can hold more of them.
+        """
+        return self._found(root, grepable=True)
+
+    @property
+    def unlisted(self) -> Sequence[Path]:
+        """Return each directory that the last walk of the disk could not list."""
+        return self._unlisted
+
+    def _found(self, root: Path, *, grepable: bool) -> list[Path]:
+        """Return each file to index under *root*, or each *grepable* one, sorted.
+
+        List a tree that comes from a source, and walk any other tree.
+        """
+        takes = self.is_grepable if grepable else self.accepts
         mount = self._files.mount_of(root)
         if mount is not None:
             listed = self._files.listing(mount)
             return sorted(
                 path
                 for path in listed
-                if (path == root or root in path.parents) and self.accepts(path)
+                if (path == root or root in path.parents) and takes(path)
             )
         if root.is_file():
-            return [root] if self.accepts(root) else []
+            return [root] if takes(root) else []
 
         result: list[Path] = []
-        self._hidden = {}
-        self._walk(root, result)
-        self._report_hidden()
+        if grepable:
+            self._walk(root, result, grepable=True)
+        else:
+            self._walk(root, result)
         result.sort()
         return result
 
@@ -628,28 +683,39 @@ class Scan:
         """Note the files the next calls of ``parse_file()`` read, in order."""
         self._files.prepare(paths)
 
-    def _walk(self, directory: Path, result: list[Path]) -> None:
+    def _walk(
+        self, directory: Path, result: list[Path], *, grepable: bool = False
+    ) -> None:
         """Add each accepted file below *directory*, depth first, each level sorted.
+
+        With *grepable*, add each grepable file, which can have any suffix.
 
         Keep the rest of each open directory in a list, so the depth of a
         tree is not bound by the call stack. Take the type of an entry
         from the listing, and build a ``Path`` only for a directory that
         the walk may enter and for a file that a parser may claim.
         """
+        takes = self.is_grepable if grepable else self.accepts
+        enters = self._enters_for_a_grep if grepable else self._enters
+        suffixes = ("",) if grepable else self._suffixes
         top = self._entries_of(directory)
         self._answered = top is not None
+        self._unlisted = [] if self._answered else [directory]
         open_dirs = [(directory, top or iter(()))]
         while open_dirs:
             here, entries = open_dirs[-1]
             for entry in entries:
                 if _is(entry.is_dir):
                     found = here / entry.name
-                    if self._enters(found):
-                        open_dirs.append((found, self._entries_of(found) or iter(())))
+                    if enters(found):
+                        below = self._entries_of(found)
+                        if below is None:
+                            self._unlisted.append(found)
+                        open_dirs.append((found, below or iter(())))
                         break
-                elif entry.name.endswith(self._suffixes) and _is(entry.is_file):
+                elif entry.name.endswith(suffixes) and _is(entry.is_file):
                     found = here / entry.name
-                    if self.accepts(found):
+                    if takes(found):
                         result.append(found)
             else:
                 open_dirs.pop()
@@ -691,6 +757,15 @@ class Scan:
         else:
             return True
         return False
+
+    def _enters_for_a_grep(self, directory: Path) -> bool:
+        """Return True unless a rule other than ``grepable`` prunes *directory*."""
+        return not (
+            is_link(directory)
+            or directory.name in self._ignored_dirs
+            or self._excluding(directory)
+            or (self._shows_none is not None and self._shows_none(directory))
+        )
 
     def _excluding(self, directory: Path) -> str:
         """Return the exclude pattern that rejects the whole directory, or "".
