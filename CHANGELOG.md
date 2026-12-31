@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.35.0 - 2026-12-31
+
 ### Added
 
 - A `-` before a label leaves out the files with that label. `label:-old` searches
