@@ -133,6 +133,20 @@ class TestAFolderInsideAnIndexedTree:
             assert [chunk.symbol for chunk, _ in ish.search("kick")] == ["kick"]
         assert calls == [("query", "of-the-tree")]
 
+    def test_git_is_asked_of_a_path_only_when_an_index_is_around_it(
+        self, tree: Path, monkeypatch
+    ) -> None:
+        asked: list[Path] = []
+        monkeypatch.setattr(
+            bootstrap,
+            "repository_identity",
+            lambda at: asked.append(at) or (None, None),
+        )
+        for path in (tree, tree / "sub"):
+            with Ish(path) as ish:
+                assert ish.owner == tree
+        assert asked == [tree / "sub"]
+
     def test_no_round_writes_the_index_again(self, tree: Path, calls) -> None:
         before, stored = _generation(tree), _databases()
         for path in (tree / "sub", tree, tree / "sub"):

@@ -89,7 +89,8 @@ class Read:
     *checks* are those of ``Ish.checks()``. *rounds* holds the end of the last round
     of each index that the daemon knew at the read, so a tick finds a newer one.
     *stamp* is ``IndexCatalog.stamp()`` before the read. *own* marks a tree with an
-    index of its own, which a row offers to delete.
+    index of its own, which a row offers to delete. *outer* is
+    ``Ish.outer_configs()`` before the read.
     *missing* is the text of a tree with no index. *left* says why this ish must not
     write the index, and *unread* why nobody here can read it.
     """
@@ -98,6 +99,7 @@ class Read:
     checks: Mapping[Path, float | None] = field(default_factory=dict)
     rounds: Mapping[Path, float] = field(default_factory=dict)
     stamp: frozenset[str] = frozenset()
+    outer: Mapping[Path, object] = field(default_factory=dict)
     own: bool = False
     missing: str = ""
     left: str | None = None

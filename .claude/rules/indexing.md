@@ -374,6 +374,23 @@ paths:
 - A search reads the indexes of its own checkout. `indexes_for()` applies
   the rule for the search, the refresh, and the status alike, and leaves
   out an index whose tree is gone.
+- `describes()` of `application/stored.py` alone decides whether the index of a
+  tree describes a path in another checkout inside it. It never describes a
+  worktree of the same repository. It describes a submodule or a clone when the
+  options of the tree take the top of it as a whole, through `Scan.takes()`. What
+  the index holds decides nothing. Options that nobody can read or use take
+  nothing.
+- The list of the daemon does not follow `describes()`. The daemon still drops a
+  watched path inside another watched one, unless it is a worktree. So it builds no
+  index for a watched submodule inside a watched tree.
+- `Scan.takes()` asks the patterns that `Scan.accepts()` asks. Change the two
+  together, with a row in `TestTheRuleIsWhatTheWalkDoes`.
+- `OuterTrees` of `bootstrap` gives that answer to the application as `takes`.
+  Give `takes` no default, so a caller that forgets it fails. Keep one
+  `OuterTrees` for a session, because it reads the config of a tree once for each
+  stamp. Ask it about another repository only.
+- A place of `sources` in another repository has an index of its own. A search of
+  another tree reads a place only from the index of exactly that place.
 
 ## Repositories and checkouts
 

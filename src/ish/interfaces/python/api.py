@@ -402,6 +402,10 @@ class Ish:
         self._decided: tuple[Path, Settings] | None = None
         # The stamp of the catalog when the owner was decided.
         self._decided_on: frozenset[str] = frozenset()
+        # It says whether a tree around this path takes another repository in it.
+        # Below it, each answer that the owner was decided on, by its question.
+        self._takes = bootstrap.OuterTrees()
+        self._taken: dict[tuple[Path, Path | None, Path], bool] = {}
         # The settings of each other index that a read takes a text from, or
         # None for a config of no use, with the stamp of the config files.
         self._rules: dict[Path, tuple[object, Settings | None]] = {}
@@ -520,10 +524,16 @@ class Ish:
         """
         if self._given.no_cache:
             return self.path, self._given
+        taken: dict[tuple[Path, Path | None, Path], bool] = {}
+
+        def takes(tree: Path, checkout: Path | None, folder: Path) -> bool:
+            answer = taken[tree, checkout, folder] = self._takes(tree, checkout, folder)
+            return answer
+
         entries = self._entries()
         owner = self.path
         # Ask git only when an index above this path can hold it.
-        if stored.covering(entries, self.path) is not None:
+        if stored.above(entries, self.path):
             with suppress(ValueError):
                 owner = stored.owner(
                     entries,
@@ -531,8 +541,33 @@ class Ish:
                     self.identity,
                     self._index_files,
                     federate=self._given.federate,
+                    takes=takes,
                 )
-        return owner, index_settings(self._given, owner)
+        settings = index_settings(self._given, owner)
+        self._taken = taken
+        return owner, settings
+
+    def outer_configs(self) -> dict[Path, object]:
+        """Return the stamp of the config files of each tree that decided the owner.
+
+        It is empty for a path in no other repository than the trees around it. Once
+        ``config_stamp()`` gives another one, this path can have another owner. A
+        front end takes them before it reads what it shows of this path.
+        """
+        self._decision()
+        return {tree: self._takes.stamps[tree] for tree, *_asked in self._taken}
+
+    def _owner_moved(self) -> bool:
+        """Return True when the options of a tree around this path decide otherwise now.
+
+        They decide whether the index of that tree describes the repository of this
+        path, and an edit of them changes no index file. Ask only what the last
+        decision asked, which is nothing for a path in no other repository. A config
+        that nobody can read now changes nothing, as in a folder of the tree.
+        """
+        return any(
+            self._takes(*asked) is not before for asked, before in self._taken.items()
+        )
 
     def _decide_again(self, before: Path) -> None:
         """Take the owner that the stored indexes give now, in place of *before*.
@@ -759,6 +794,7 @@ class Ish:
                     files=self.files if in_memory else self._index_files,
                     reads=not in_memory,
                     entries=entries,
+                    takes=self._takes,
                     served=self._served,
                     on_unread=self._unread.append,
                     reading=self.files,
@@ -780,11 +816,11 @@ class Ish:
 
         The caller holds ``_building``.
         """
-        stamp = self._catalog_stamp()
-        if self._search is not None and self._outdated(self._search, stamp):
+        stamp, moved = self._catalog_stamp(), self._owner_moved()
+        if self._search is not None and (moved or self._outdated(self._search, stamp)):
             log.info("The stored indexes changed. Opening them again.")
             self._drop(self._search)
-        if self._decided is not None and stamp != self._decided_on:
+        if self._decided is not None and (moved or stamp != self._decided_on):
             self._decide_again(self._decided[0])
 
     def _warn_of_unheeded(self) -> None:
@@ -878,6 +914,7 @@ class Ish:
                 self.identity,
                 self._index_files,
                 federate=self._given.federate,
+                takes=self._takes,
             )
             trees = {self.owner, *read}
             files = [entry.path for entry in entries if entry.tree in trees]
@@ -927,12 +964,24 @@ class Ish:
         for path in bootstrap.build_watch_list().trees():
             tree = path.resolve()
             own = any(entry.tree == tree for entry in entries)
-            above = None if own else stored.covering(entries, tree)
+            above = None if own else self._above(entries, tree)
             goes = (tree if above is None else above.tree) in trees
             if goes or tree == self.path or (below and self.path in tree.parents):
                 raise StoreBusy(is_watched(path))
         with suppress(NoDaemon), closing(bootstrap.build_daemon(self._given)) as daemon:
             daemon.unwatch(trees)
+
+    def _above(self, entries: Sequence[IndexEntry], tree: Path) -> IndexEntry | None:
+        """Return the entry of the index above *tree* that describes it, or None.
+
+        Ask git about *tree* only when an index above it can describe it.
+        """
+        if not stored.above(entries, tree):
+            return None
+        repository, checkout = bootstrap.repository_identity(tree)
+        return stored.covering(
+            entries, tree, checkout, repository=repository, takes=self._takes
+        )
 
     def has_own_index(self) -> bool:
         """Return True when a stored index describes this tree itself.
@@ -1360,6 +1409,7 @@ class Ish:
             self.identity,
             self._index_files,
             federate=self._given.federate,
+            takes=self._takes,
         )
         return list(dict.fromkeys([*own, *read]))
 
@@ -1484,7 +1534,12 @@ class Ish:
             return True
         entries = self._entries()
         above = stored.covered_by(
-            entries, self.path, self.identity, self._index_files, federate=False
+            entries,
+            self.path,
+            self.identity,
+            self._index_files,
+            federate=False,
+            takes=self._takes,
         )
         return bool(stored.below(entries, self.path)) or above is not None
 
@@ -1526,12 +1581,17 @@ class Ish:
             if exc.kind is not Absence.NONE:
                 self._deaf_until = time.time() + HEARD_SECONDS
             return False
-        checkouts = (None, self.identity[1])
+
         return any(
             state.phase is not Phase.IDLE
             and state.checked is None
             and self.path.is_relative_to(state.tree)
-            and bootstrap.repository_identity(state.tree)[1] in checkouts
+            and stored.describes(
+                state.tree,
+                bootstrap.repository_identity(state.tree),
+                self.identity,
+                self._takes,
+            )
             for state in states
         )
 
@@ -1554,6 +1614,7 @@ class Ish:
             self.identity,
             self._index_files,
             federate=self._given.federate,
+            takes=self._takes,
         )
         return self._checks_of(trees)
 
@@ -1670,6 +1731,7 @@ class Ish:
             self.identity,
             self._index_files,
             federate=self._given.federate,
+            takes=self._takes,
         )
         return left.issuperset(own)
 
@@ -1690,6 +1752,7 @@ class Ish:
                 self.identity,
                 self.files,
                 federate=self._given.federate,
+                takes=self._takes,
             )
             found = [StoreTooNew(tree) for tree in newer]
         return found
@@ -2290,6 +2353,7 @@ class Ish:
                         self.identity,
                         self.files,
                         federate=self._given.federate,
+                        takes=self._takes,
                     )
                 )
             return self._text_trees
@@ -2885,7 +2949,7 @@ class Ish:
         return (
             self.files.mount_of(root) is not None
             or any(entry.tree == root for entry in entries)
-            or stored.covering(entries, root) is None
+            or self._above(entries, root) is None
         )
 
     def _sources_listed(

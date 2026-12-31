@@ -31,6 +31,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   keeps the files with both labels, as `--label hwe specs` does. The last `--label`
   replaced the ones before it.
 
+### Fixed
+
+- A search inside a git submodule reads the index of the tree around it, when the options
+  of that tree take the submodule as a whole. It said that the submodule has no index yet.
+
 ## 0.34.0 - 2026-12-30
 
 ### Added
