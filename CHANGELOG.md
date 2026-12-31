@@ -44,6 +44,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   that only declares variables still gives no chunk. A large generated header, such as a
   register map, now gives chunks too. Leave it out with `exclude` or `grepable`. The next
   refresh reads every file again, and embeds only the new text.
+- A search above a git submodule shows each place once. When the submodule and the
+  repository around it each had an index with its files, each result of the submodule
+  came twice, so a page of results held as few as half of the places that it can.
 
 ## 0.34.0 - 2026-12-30
 

@@ -233,9 +233,9 @@ def indexes_for(
     under the main checkout, as ``.claude/worktrees/`` keeps them, would
     otherwise join every search of the main tree and answer with the
     same chunk once more for each checkout. An index of another
-    repository inside the tree, such as a submodule, stays: it holds
-    other text. A path inside no checkout reads them all, and the reader
-    shows each chunk once.
+    repository inside the tree, such as a submodule, stays, because the
+    index of the tree can leave out its files. A path inside no checkout
+    reads them all. The reader shows each chunk once.
 
     *identity* is the repository and the checkout *path* belongs to.
     """
