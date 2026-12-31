@@ -29,7 +29,13 @@ from ish.application.progress import (
     ProgressCallback,
 )
 from ish.application.search import Search, again_when_replaced
-from ish.application.stored import covered_by, covering, indexes_for
+from ish.application.stored import (
+    Takes,
+    above,
+    covered_by,
+    indexes_for,
+    takes_none,
+)
 from ish.domain.address import words_of
 
 log = logging.getLogger(__name__)
@@ -107,6 +113,7 @@ def plan(
     has_own_config: Callable[[Path], bool],
     *,
     create: bool,
+    takes: Takes,
     whole: bool = False,
     unnamed: Callable[[Path], bool] = lambda _tree: False,
 ) -> tuple[list[Path], dict[Path, RepositoryCheckout]]:
@@ -135,6 +142,9 @@ def plan(
     With *whole* too, add the owner in each case. A search that reads no index
     below needs that one.
 
+    *takes* is that of ``stored.describes()``, which decides for *resolved*. With
+    ``takes_none()``, a place in another repository is its own owner.
+
     *unnamed* tells the tree of a source that the user file does not name.
     Take such a tree as not stored, so it does not count as an index below
     *resolved*, and visit none.
@@ -150,18 +160,20 @@ def plan(
     identities = {e.tree: (e.repository, e.checkout) for e in entries}
     local = sorted(t for t in identities if files.mount_of(t) is None)
 
-    def owner_of(tree: Path, belongs: Callable[[], RepositoryCheckout]) -> Path:
+    def owner_of(
+        tree: Path, belongs: Callable[[], RepositoryCheckout], takes: Takes
+    ) -> Path:
         # Ask *belongs* only when an index above the tree can hold it,
         # because the answer costs a process of git.
-        if covering(known, tree) is None:
+        if not above(known, tree):
             return tree
-        above = covered_by(known, tree, belongs(), files, federate=False)
-        if above is None:
+        cover = covered_by(known, tree, belongs(), files, federate=False, takes=takes)
+        if cover is None:
             return tree
-        identities[above.tree] = (above.repository, above.checkout)
-        return above.tree
+        identities[cover.tree] = (cover.repository, cover.checkout)
+        return cover.tree
 
-    owner = owner_of(resolved, lambda: identity)
+    owner = owner_of(resolved, lambda: identity, takes)
     if create and (
         whole or not below or (resolved not in local and has_own_config(resolved))
     ):
@@ -173,7 +185,7 @@ def plan(
         present = {e.tree for e in known if e.present}
         places = tuple(tree for tree in places if tree in present)
         roots = tuple(tree for tree in roots if tree in present)
-    owners = [owner_of(tree, partial(identity_of, tree)) for tree in places]
+    owners = [owner_of(tree, partial(identity_of, tree), takes_none) for tree in places]
     # Keep the order, and visit each tree once.
     return list(dict.fromkeys([*local, *owners, *roots])), identities
 

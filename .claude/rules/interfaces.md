@@ -816,9 +816,21 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `list`, `index_status`, and `complete_filter`. It adds `open_source`,
   which writes a private copy of one result through `RemoteIsh.open_at()`
   and `copies.opening()`. `refresh_index` changes the
-  server, so it does not travel, and `ChunkSource.read` refuses it. A
-  call with a `path` is refused. `ish mcp` takes no option that names a
-  server: it reads those that `remote` and `remotes` name.
+  server, so it does not travel, and `ChunkSource.read` refuses it.
+  `ish mcp` takes no option that names a server: it reads those that
+  `remote` and `remotes` name.
+- A tool of `RemoteTools` ignores a `path`, and the note of its reply says
+  so. `_ignoring_path()` of `mcp/remote.py` alone takes the path away and
+  adds the note. The note never says whether the path exists. `open_source`,
+  and `chats` with an `action`, refuse a `path`, and so does `read_file`
+  over HTTP.
+- In `ish mcp`, a tool of `ROUTED` gives that note or that refusal only to
+  a call that names a server in `source`. `_routed()` of `mcp/server.py`
+  drops the `path` of each other call that reads a server, and the reply
+  says nothing. An editor gives the path of its tree with each call.
+- The schema of `path` says that a call to another server ignores it, in each
+  tool on stdio that can read one. A tool over HTTP uses its `path`, so
+  `_with_plain_path()` gives it a schema with no such sentence.
 - `ish remote login` asks for the password with no echo, only after
   `password_problem()` allows it, and keeps no password. A command of
   `ish remote` sends the token of the environment, or else the login token

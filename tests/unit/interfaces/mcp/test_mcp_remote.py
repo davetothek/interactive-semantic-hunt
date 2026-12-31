@@ -13,8 +13,14 @@ from ish.application.ports.chunk_source import (
 )
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import CHAT_COMMANDS
-from ish.interfaces.mcp.remote import NO_PATH, RemoteTools
+from ish.interfaces.mcp.remote import (
+    NO_PATH,
+    PATH_IGNORED,
+    UNDER_NARROWS,
+    RemoteTools,
+)
 from ish.interfaces.mcp.server import IshTools
+from ish.interfaces.protocol import Tool
 from ish.interfaces.python import api as session_api
 from ish.settings import Settings
 from tests.unit.interfaces.python.test_remote import (
@@ -165,13 +171,6 @@ class TestSearch:
         """Such a server sends text alone, so a client reads the lines of it."""
         assert not hasattr(_tools().search({"query": "exposure"}), "meta")
 
-    @pytest.mark.parametrize("name", ["search", "ask"])
-    def test_a_path_is_refused(self, name: str, server: Server) -> None:
-        text = {"search": "query", "ask": "question"}[name]
-        with pytest.raises(ValueError, match=NO_PATH):
-            getattr(_tools(), name)({text: "exposure", "path": "/srv/docs"})
-        assert server.searches == server.calls == []
-
     @pytest.mark.parametrize(
         ("name", "text"), [("search", "query"), ("ask", "question")]
     )
@@ -206,11 +205,6 @@ class TestChat:
         ]
         full = json.loads(tools.chats({"chat": reply["chat"]}))
         assert full["turns"][0]["question"] == QUESTION
-
-    def test_a_path_is_refused(self, server: Server, model: Model) -> None:
-        with pytest.raises(ValueError, match="takes no path"):
-            _tools().chat({"question": QUESTION, "path": "/srv/tree"})
-        assert server.calls == []
 
     def test_each_source_names_a_copy_of_the_text_the_server_sent(
         self, server: Server, model: Model, tmp_path, monkeypatch
@@ -433,14 +427,6 @@ class TestTheToolsThatRead:
             ("complete_filter", {"query": ""}),
         ]
 
-    @pytest.mark.parametrize(
-        "name", ["list_chunks", "listing", "index_status", "complete_filter"]
-    )
-    def test_a_path_is_refused(self, name: str, server: Server) -> None:
-        with pytest.raises(ValueError, match=NO_PATH):
-            getattr(_tools(), name)({"path": "/srv/docs", "query": "x"})
-        assert server.reads == []
-
 
 class TestAbout:
     """The server says what it holds, so an agent knows where to search."""
@@ -550,9 +536,199 @@ class TestAbout:
         with pytest.raises(ChunkSourceError, match="Cannot reach"):
             _tools().about()
 
-    def test_a_path_is_refused(self, server: Server, model: Model) -> None:
-        with pytest.raises(ValueError, match="takes no path"):
-            _tools().about_tool({"path": "/srv/tree"})
+
+# The parts of an answer that differ from one run to the next.
+TIMED = ("seconds", "timings", "chat")
+
+
+class TestAPathOnTheServer:
+    """An agent passes the path of its working tree with each call, by habit.
+
+    The path carries no wish that the server can meet.
+    """
+
+    # One call of each tool that takes a path.
+    CALLS = {
+        "search_code": {"query": "exposure"},
+        "ask": {"question": QUESTION},
+        "chat": {"question": QUESTION},
+        "chats": {},
+        "list_chunks": {"format": "grep"},
+        "list": {"kind": "labels"},
+        "index_status": {},
+        "complete_filter": {"query": "ty"},
+        "about": {},
+    }
+    TEXTS = ("search_code", "list_chunks", "index_status")
+    REPLIES = {
+        "list_chunks": "docs/pump.md:4:1:Pump  section",
+        "list": json.dumps({"kind": "labels", "entries": []}),
+        "index_status": "Index for the tree\n  refreshing: no\n  chunks   : 9\n",
+        "complete_filter": json.dumps({"text": "type:", "candidates": []}),
+        "about": json.dumps({"about": "Workshop manuals", "chunks": 9}),
+    }
+
+    @pytest.fixture(autouse=True)
+    def replies(self, server: Server, model: Model, monkeypatch) -> None:
+        def read(tool, arguments):
+            server.reads.append((tool, dict(arguments)))
+            return self.REPLIES[tool]
+
+        monkeypatch.setattr(server, "read", read)
+
+    @staticmethod
+    def _tool(name: str) -> Tool:
+        return next(tool for tool in _tools().tools() if tool.name == name)
+
+    def _call(self, name: str, **more) -> str:
+        return self._tool(name).handler(self.CALLS[name] | more)
+
+    def _note(self, name: str, reply: str) -> str:
+        """Return the note of *reply*, where a client and an agent read it."""
+        if name in self.TEXTS:
+            return reply.splitlines()[-1]
+        return json.loads(reply)["note"]
+
+    def test_each_tool_that_takes_a_path_has_a_call_here(self) -> None:
+        taking = {t.name for t in _tools().tools() if "path" in t.schema["properties"]}
+        assert taking == set(self.CALLS)
+
+    @pytest.mark.parametrize("name", CALLS)
+    def test_the_call_answers_as_with_no_path_and_says_so(
+        self, name: str, server: Server
+    ) -> None:
+        plain = self._call(name)
+        sent = (server.searches[:], server.calls[:], server.reads[:])
+        for seen in (server.searches, server.calls, server.reads):
+            seen.clear()
+
+        reply = self._call(name, path="/srv/workshop")
+
+        assert (server.searches, server.calls, server.reads) == sent
+        note = self._note(name, reply)
+        assert "ignored the path" in note
+        assert "whole tree of the server" in note
+        assert reply.count(note) == 1
+        if name in self.TEXTS:
+            assert reply.splitlines()[:-1] == plain.splitlines()
+        else:
+            told, before = json.loads(reply), json.loads(plain)
+            for part in TIMED:
+                told.pop(part, None)
+                before.pop(part, None)
+            assert told == before | {"note": note}
+        assert reply.meta["note"] == note
+
+    @pytest.mark.parametrize("name", CALLS)
+    def test_the_note_names_under_where_the_tool_takes_it(self, name: str) -> None:
+        note = self._note(name, self._call(name, path="/srv/workshop"))
+        takes_under = "under" in self._tool(name).schema["properties"]
+        assert ("'under'" in note) is takes_under
+
+    @pytest.mark.parametrize("name", CALLS)
+    def test_the_note_does_not_say_whether_the_path_exists(
+        self, name: str, tmp_path: Path
+    ) -> None:
+        there = self._note(name, self._call(name, path=str(tmp_path)))
+        gone = self._note(name, self._call(name, path=str(tmp_path / "gone")))
+        assert there == gone
+        assert str(tmp_path) not in there
+
+    @pytest.mark.parametrize("path", ["", None])
+    def test_an_empty_path_is_no_path(self, path) -> None:
+        assert self._call("index_status", path=path) == self.REPLIES["index_status"]
+
+    def test_the_schema_says_that_a_server_ignores_the_path(self) -> None:
+        for name in self.CALLS:
+            says = self._tool(name).schema["properties"]["path"]["description"]
+            assert "ignores the path" in says, name
+            assert "unless 'auto' or 'mcp_source' chose the server" in says, name
+
+    @pytest.mark.parametrize("note", [PATH_IGNORED, UNDER_NARROWS])
+    def test_no_client_reads_the_note_as_a_result_or_a_field(self, note: str) -> None:
+        """A line of a result holds a colon or starts with [. A field holds a colon."""
+        assert ":" not in note
+        assert not note.startswith("[")
+        assert note.splitlines() == [note]
+
+    def test_a_search_keeps_the_note_of_the_server_on_the_last_line(
+        self, server: Server
+    ) -> None:
+        old = "The last check of the files was 3 h ago."
+        line = server.lines
+        server.lines = f"{line}\n{old}"
+        server.beside = {"results": (line,), "entries": ({"path": "a"},), "note": old}
+        reply = self._call("search_code", path="/srv/workshop")
+        first, last = reply.splitlines()
+        assert first == line
+        assert last.startswith(f"{old} ish ignored the path.")
+        assert reply.meta["note"] == last
+        # An editor takes its results from here, and none of them is a note.
+        assert reply.meta["results"] == (line,)
+        assert reply.meta["entries"] == ({"path": "a"},)
+
+    def test_the_note_gets_a_line_when_the_last_line_is_no_note(
+        self, server: Server
+    ) -> None:
+        """The last line can go on after the old note, or be a result."""
+        old = "The last check of the files was 3 h ago."
+        server.lines = f"{server.lines}\n{old} Ask the operator."
+        server.beside = {"note": old}
+        reply = self._call("search_code", path="/srv/workshop")
+        above, last = reply.rsplit("\n", 1)
+        assert above == server.lines
+        assert last.startswith("ish ignored the path.")
+        assert reply.meta["note"].startswith(f"{old} ish ignored the path.")
+
+    def test_a_search_that_finds_nothing_says_so_first(self, server: Server) -> None:
+        server.lines = ""
+        reply = self._call("search_code", path="/srv/workshop")
+        first, last = reply.splitlines()
+        assert first == "No results for 'exposure' on docs.example.invalid."
+        assert reply.meta == {"results": [], "note": last}
+
+    @pytest.mark.parametrize("name", ["ask", "chat"])
+    def test_a_partial_answer_keeps_its_note(self, name: str, server: Server) -> None:
+        old = "The tree has no index. This answer reads the sources beside it."
+        server.found[QUESTION] = Sources(_found(EXPOSURE).chunks, (), old)
+        reply = self._call(name, path="/srv/workshop")
+        assert json.loads(reply)["note"].startswith(f"{old} ish ignored the path.")
+        assert reply.meta["note"] == json.loads(reply)["note"]
+
+    @pytest.mark.parametrize("sent", [None, "", 7, ["a"]])
+    def test_a_note_of_the_server_that_is_no_text_is_replaced(
+        self, sent, server: Server, monkeypatch
+    ) -> None:
+        listed = json.dumps({"kind": "labels", "entries": [], "note": sent})
+        monkeypatch.setattr(server, "read", lambda tool, arguments: listed)
+        note = json.loads(self._call("list", path="/srv/workshop"))["note"]
+        assert note.startswith("ish ignored the path.")
+
+    @pytest.mark.parametrize(
+        "sent", ["read", "[" * 100_000, "[1]"], ids=["prose", "deep", "list"]
+    )
+    def test_a_reply_that_is_no_json_object_keeps_its_text(
+        self, sent: str, server: Server, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(server, "read", lambda tool, arguments: sent)
+        first, last = self._call("list", path="/srv/workshop").splitlines()
+        assert first == sent
+        assert last.startswith("ish ignored the path.")
+
+    def test_a_call_that_fails_says_nothing_of_the_path(self) -> None:
+        with pytest.raises(ValueError) as refused:
+            self._tool("search_code").handler({"query": " ", "path": "/srv/workshop"})
+        assert str(refused.value) == "The 'query' argument is required."
+
+    @pytest.mark.parametrize("action", ["pin", "unpin", "delete"])
+    def test_a_change_of_a_kept_chat_refuses_a_path(self, action: str) -> None:
+        """The path names another place than the chat, and no delete comes back."""
+        tools = _tools()
+        chat = json.loads(tools.chat({"question": QUESTION}))["chat"]
+        with pytest.raises(ValueError, match=NO_PATH):
+            tools.chats({"chat": chat, "action": action, "path": "/srv/workshop"})
+        (kept,) = json.loads(tools.chats({}))["chats"]
+        assert (kept["chat"], kept["pinned"]) == (chat, False)
 
 
 class TestTheNoteOfAPartialAnswer:

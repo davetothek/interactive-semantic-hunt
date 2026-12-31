@@ -27,12 +27,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A call of an MCP tool that names a server in `source` ignores a `path`, and its note
+  says so. The tools of `ish remote mcp` do the same. The call failed before.
+  `open_source`, `read_file`, and `chats` with an `action` still refuse a `path`.
 - A second `--label` on the line adds to the first one, so `--label hwe --label specs`
   keeps the files with both labels, as `--label hwe specs` does. The last `--label`
   replaced the ones before it.
 
 ### Fixed
 
+- A search inside a git submodule reads the index of the tree around it, when the options
+  of that tree take the submodule as a whole. It said that the submodule has no index yet.
+- A search finds a C or C++ file that only defines values, such as a header with the stack
+  size of each task. Such a file gave no chunk. It is now one chunk with the name of the
+  file when it holds a constant or a macro with a body. ish divides a long file. A file
+  that only declares variables still gives no chunk. A large generated header, such as a
+  register map, now gives chunks too. Leave it out with `exclude` or `grepable`. The next
+  refresh reads every file again, and embeds only the new text.
 - A search above a git submodule shows each place once. When the submodule and the
   repository around it each had an index with its files, each result of the submodule
   came twice, so a page of results held as few as half of the places that it can.

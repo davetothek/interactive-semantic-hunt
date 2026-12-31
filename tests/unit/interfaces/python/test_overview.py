@@ -1,6 +1,7 @@
 """Test what both sessions say of a whole tree: what they count, and what they read."""
 
 import json
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -525,6 +526,27 @@ def test_a_tree_with_no_index_beside_sources_gives_no_table(
         assert ish.reach().empty
         answer = ish.ask(QUESTION)
     assert (answer.covered, answer.blocks, model.questions) == (False, (), [])
+
+
+@pytest.mark.parametrize(("git", "shown"), [(False, []), (True, ["`manual`"])])
+def test_a_repository_inside_the_tree_is_a_source_that_can_have_an_index(
+    repository: Path, model: Model, tmp_path: Path, monkeypatch, git: bool, shown
+) -> None:
+    """The table of a folder beside it had no row for a source with no index.
+
+    git lists no file of the inner repository, so the index of the tree holds
+    none, and a search reads the source once it has an index. With ``git`` off,
+    that index holds its files.
+    """
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    manual = repository.resolve() / "docs"
+    for top in (repository, manual):
+        subprocess.run(["git", "-C", str(top), "init", "-q"], check=True)
+    bootstrap.refresh_indexes(of_the_user(Settings(git=git)), repository, create=True)
+    settings = of_the_user(Settings(git=git, sources=(f"manual={manual}",)))
+    with Ish(repository / "src", settings=settings) as ish:
+        named = [row for row in rows(ish.ask(QUESTION)) if row[0] == "`manual`"]
+    assert named == [(name, "0") for name in shown]
 
 
 def test_a_directory_with_a_name_counts_as_the_source_alone(

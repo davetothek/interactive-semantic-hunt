@@ -21,7 +21,9 @@ of a chunk is always the text of the file.
 
 A language may also name a kind for a file that holds code but no
 definition, such as a Verilog header of parameters. Such a file is one
-chunk of that kind, named after the file.
+chunk of that kind, named after the file. A language may ask for more
+than code, such as a value in a C header, so that a file of includes
+gives no chunk.
 
 A tree can be as deep as the file is long, because each term of a sum
 nests one level. So each walk here is a loop, and not a function that
@@ -206,6 +208,7 @@ class TreeSitterParser:
         comments: frozenset[str] = frozenset({"comment"}),
         wrappers: frozenset[str] = frozenset(),
         whole_file: str = "",
+        worth_a_chunk: Callable[[Any, bytes], bool] | None = None,
         rewrite: Callable[[str], str] | None = None,
     ) -> None:
         self.language = language
@@ -233,6 +236,9 @@ class TreeSitterParser:
         # The kind of the one chunk of a file that holds code and no
         # definition. Empty when such a file gives no chunk.
         self._whole_file = whole_file
+        # What the tree of such a file must hold, and the text it is made
+        # of. Any code is enough when a language gives no function.
+        self._worth_a_chunk = worth_a_chunk or self._holds_code
         # The source as the grammar reads it, with the same line breaks.
         self._rewrite = rewrite
 
@@ -257,7 +263,11 @@ class TreeSitterParser:
                 ) >= len(chunks):
                     tree, chunks = other
 
-        if not chunks and self._whole_file and self._holds_code(tree.root_node):
+        if (
+            not chunks
+            and self._whole_file
+            and self._worth_a_chunk(tree.root_node, data)
+        ):
             return [
                 Chunk(
                     path=path,
@@ -273,7 +283,7 @@ class TreeSitterParser:
             raise ParseError(f"No definition could be read from {path}")
         return chunks
 
-    def _holds_code(self, root: Any) -> bool:
+    def _holds_code(self, root: Any, _data: bytes) -> bool:
         """Return True when the grammar read a node of *root* that is not a comment."""
         return any(
             child.is_named and not child.is_error and child.type not in self._comments

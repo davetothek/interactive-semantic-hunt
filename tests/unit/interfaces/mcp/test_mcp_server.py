@@ -1586,6 +1586,55 @@ class TestBoundsOverHttp:
         assert bounds(tools.tools()) == (None, None)
 
 
+class TestWhatTheSchemaOfPathSays:
+    """An agent reads the schema before it passes the path of its working tree."""
+
+    @staticmethod
+    def _paths(offered) -> dict[str, str]:
+        """Return what each tool says of its ``path``, by the name of the tool."""
+        return {
+            tool.name: tool.schema["properties"]["path"]["description"]
+            for tool in offered
+            if "path" in tool.schema["properties"]
+        }
+
+    def test_a_server_over_http_does_not_say_that_it_ignores_a_path(
+        self, tools: IshTools
+    ) -> None:
+        """A path narrows a call there, and a path outside the tree fails it."""
+        said = self._paths(http_tools(tools))
+        assert {"search_code", "sources", "about", "list_chunks"} <= set(said)
+        assert [name for name, text in said.items() if "ignores" in text] == []
+
+    def test_a_tool_over_http_keeps_the_rest_of_its_schema(
+        self, tools: IshTools
+    ) -> None:
+        def others(offered) -> dict:
+            (listed,) = [t for t in offered if t.name == "list_chunks"]
+            named = dict(listed.schema["properties"])
+            del named["path"]
+            return listed.schema | {"properties": named}
+
+        assert others(http_tools(tools)) == others(tools.tools())
+
+    def test_about_of_both_places_uses_its_path(self, project: Path) -> None:
+        """The path names the part of the tree on this machine that it counts."""
+        both = Settings(
+            remote="https://docs.example.invalid/mcp", no_cache=True, git=False
+        )
+        said = self._paths(IshTools(both, project).tools())
+        assert "ignores the path" in said["search_code"]
+        assert "ignores the path" not in said["about"]
+
+    def test_the_action_of_a_chat_says_that_it_takes_no_path(
+        self, tools: IshTools
+    ) -> None:
+        """The refusal is no part of what ``path`` says."""
+        (chats,) = [t for t in tools.tools() if t.name == "chats"]
+        action = chats.schema["properties"]["action"]["description"]
+        assert "Give no 'path' for a chat about a server." in action
+
+
 class TestWarmReader:
     """ish-mcp parses its tree for answers on a thread, with ask_warm."""
 
@@ -2133,6 +2182,18 @@ class FakeServer:
         return {"host": "docs.example.invalid", "about": "Board specifications"}
 
 
+def _through_remote_tools(tools: IshTools, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Have *tools* read each server through ``RemoteTools``. Return what that reads."""
+    from ish.interfaces.mcp.remote import RemoteTools
+    from tests.unit.interfaces.python.test_remote import Server
+
+    source = Server()
+    monkeypatch.setattr(bootstrap, "build_chunk_source", lambda _settings: source)
+    reader = RemoteTools(tools._settings)
+    monkeypatch.setattr(tools, "_server", lambda _url: reader)
+    return source
+
+
 class TestOneServerForBothPlaces:
     """Claude installed two servers, ish and ish-remote, with the same tools."""
 
@@ -2181,12 +2242,90 @@ class TestOneServerForBothPlaces:
         listing({"kind": "labels", "source": "server"})
         assert server.calls[-1] == ("listing", {"kind": "labels"})
 
-    def test_a_path_with_source_server_is_refused(self, made, project: Path) -> None:
-        tools, server = made
-        call = {"query": "config", "source": "server", "path": str(project)}
-        with pytest.raises(ValueError, match="takes no"):
-            self.handler(tools, "search_code")(call)
-        assert server.calls == []
+    @pytest.fixture()
+    def far(self, made, monkeypatch):
+        tools, _stand_in = made
+        return tools, _through_remote_tools(tools, monkeypatch)
+
+    def test_a_path_with_source_server_is_ignored_and_the_reply_says_so(
+        self, far, project: Path
+    ) -> None:
+        """An agent passes the path of its tree with each call, by habit."""
+        tools, source = far
+        search = self.handler(tools, "search_code")
+        call = {"query": "config", "source": "server"}
+        for path in (project, project / "gone"):
+            reply = search(call | {"path": str(path)})
+            line, note = reply.splitlines()
+            assert line == source.lines
+            assert note.startswith("ish ignored the path.")
+            assert str(project) not in reply
+        search(call)
+        assert len(source.searches) == 3
+        assert len(set(source.searches)) == 1
+
+    def test_a_server_that_the_setting_chose_says_nothing_of_the_path(
+        self, far, project: Path
+    ) -> None:
+        """An editor gives the path of its tree with each call, and no source."""
+        tools, source = far
+        tools._settings = replace(tools._settings, mcp_source="server")
+        search = self.handler(tools, "search_code")
+        for path in (project, project / "gone"):
+            assert search({"query": "config", "path": str(path)}) == source.lines
+
+    @pytest.fixture()
+    def kept(self, far, monkeypatch) -> tuple[IshTools, str]:
+        """Keep a chat about the server. Return the tools and the id of the chat."""
+        from tests.unit.interfaces.python import test_remote as remote
+
+        tools, source = far
+        source.found[remote.QUESTION] = remote._found(remote.EXPOSURE)
+        model = remote.Model()
+        monkeypatch.setattr(bootstrap, "build_language_model", lambda s, **_: model)
+        monkeypatch.setattr(bootstrap, "build_reranker", lambda s: None)
+        asked = {"question": remote.QUESTION, "source": "server"}
+        return tools, json.loads(self.handler(tools, "chat")(asked))["chat"]
+
+    @pytest.mark.parametrize("setting", ["server", "auto"])
+    @pytest.mark.parametrize(
+        ("before", "action", "pins"),
+        [("unpin", "pin", [True]), ("pin", "unpin", [False]), ("pin", "delete", [])],
+    )
+    def test_a_call_with_no_source_and_a_path_changes_a_chat_of_the_server(
+        self, setting: str, before: str, action: str, pins: list, kept, project: Path
+    ) -> None:
+        """The Chat view of VS Code gives the path of its tree, and no source."""
+        tools, chat = kept
+        tools._settings = replace(tools._settings, mcp_source=setting)
+        chats = self.handler(tools, "chats")
+        chats({"chat": chat, "action": before, "source": "server"})
+
+        reply = chats({"chat": chat, "action": action, "path": str(project)})
+
+        assert json.loads(reply)["chat"] == chat
+        left = json.loads(chats({"source": "server"}))["chats"]
+        assert [entry["pinned"] for entry in left] == pins
+
+    @pytest.mark.parametrize("action", ["pin", "unpin", "delete"])
+    def test_a_call_that_names_the_server_changes_no_chat_with_a_path(
+        self, action: str, kept, project: Path
+    ) -> None:
+        tools, chat = kept
+        chats = self.handler(tools, "chats")
+        call = {"chat": chat, "action": action, "source": "server"}
+        with pytest.raises(ValueError, match="takes no path"):
+            chats(call | {"path": str(project)})
+        (left,) = json.loads(chats({"source": "server"}))["chats"]
+        assert (left["chat"], left["pinned"]) == (chat, False)
+
+    @pytest.mark.parametrize("named", [{}, {"source": "auto"}])
+    def test_auto_says_nothing_of_the_path_that_chose_the_server(
+        self, named: dict, far, project: Path
+    ) -> None:
+        tools, source = far
+        call = {"query": "config", "path": str(project)} | named
+        assert self.handler(tools, "search_code")(call) == source.lines
 
     def test_source_here_reads_this_tree(
         self, made, project: Path, stub_backend
@@ -3038,11 +3177,15 @@ class TestSeveralServers:
         self.tool(tools, "open_source").handler({**call, "source": "lab"})
         assert servers[self.LAB].calls == [("open_source", call)]
 
-    def test_a_path_with_a_name_is_refused(self, project, monkeypatch) -> None:
-        tools, _servers = self.made(project, monkeypatch)
+    def test_a_path_with_a_name_is_ignored_and_the_reply_says_so(
+        self, project, monkeypatch
+    ) -> None:
+        tools, _servers = self.made(project, monkeypatch, self.LAB)
+        source = _through_remote_tools(tools, monkeypatch)
         call = {"query": "gain", "source": "lab", "path": str(project)}
-        with pytest.raises(ValueError, match="takes no"):
-            self.tool(tools, "search_code").handler(call)
+        line, note = self.tool(tools, "search_code").handler(call).splitlines()
+        assert line == source.lines
+        assert note.startswith("ish ignored the path.")
 
     def test_server_with_none_chosen_asks_for_a_name(
         self, project, monkeypatch

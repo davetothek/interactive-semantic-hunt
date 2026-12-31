@@ -253,6 +253,27 @@ class TestForgetIndex:
         assert not top.has_own_index()
         assert child.has_own_index()
 
+    def test_git_is_asked_of_a_watched_path_only_beside_an_index_around_it(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Each question of git is one more process for a path of the list."""
+        settings, stores, _shared = self._repo_with_two_trees(
+            tmp_path, layout=(("", ["top"]), ("one", ["common"]))
+        )
+        inside, away = tmp_path / "repo" / "docs", tmp_path / "away"
+        for path in (inside, away):
+            path.mkdir()
+            bootstrap.build_watch_list().add(path)
+        asked, real = [], bootstrap.repository_identity
+        monkeypatch.setattr(
+            bootstrap,
+            "repository_identity",
+            lambda root: asked.append(root) or real(root),
+        )
+        with Ish(tmp_path / "repo" / "one", settings=settings) as child:
+            assert list(child.forget_own()) == [child.path]
+        assert inside in asked and away not in asked
+
     def test_a_tree_with_an_index_only_below_it_has_none_of_its_own(
         self, tmp_path
     ) -> None:

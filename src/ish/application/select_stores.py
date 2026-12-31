@@ -25,6 +25,7 @@ from ish.application.ports.vector_store import (
 )
 from ish.application.refresh import note_not_ours
 from ish.application.stored import (
+    Takes,
     covered_by,
     indexes_for,
     recorded_scope,
@@ -46,6 +47,7 @@ def select_stores(
     federate: bool,
     create: bool,
     reads: bool,
+    takes: Takes,
     known: Sequence[IndexEntry] | None = None,
     on_unread: Callable[[StoreUnreadable], None] = lambda _exc: None,
 ) -> tuple[VectorStore | None, VectorReader]:
@@ -66,7 +68,7 @@ def select_stores(
     checkout of *resolved*, when the caller knows them. *identity_of*
     asks for them otherwise, and for a tree whose index records none.
     *files* names the trees on a server. A search of the disk reads the stored
-    index of each beside its own.
+    index of each beside its own. *takes* is that of ``stored.describes()``.
 
     Open the index of the named tree only when it exists, unless
     *create* asks for a new one. A read of a tree with no index then
@@ -199,7 +201,9 @@ def select_stores(
         log.warning("%s", no_index(resolved, on_a_server=True))
         return None, joined([], federated=True)
     if not folder and (resolved in existing or not existing):
-        cover = covered_by(known, resolved, identity, files, federate=federate)
+        cover = covered_by(
+            known, resolved, identity, files, federate=federate, takes=takes
+        )
         if cover is not None:
             log.info(
                 "Reading the index for %s, which already covers %s",

@@ -38,6 +38,7 @@ def below_of(catalog, path: Path) -> dict[Path, Path]:
 def covering_of(catalog, path: Path, checkout: Path | None = None):
     """Return the tree and the index file that cover *path*, or None."""
     from ish.application import stored
+    from ish.bootstrap import OuterTrees
 
-    found = stored.covering(catalog.entries(), path, checkout)
+    found = stored.covering(catalog.entries(), path, checkout, takes=OuterTrees())
     return None if found is None else (found.tree, found.path)

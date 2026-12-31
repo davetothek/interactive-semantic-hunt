@@ -249,6 +249,9 @@ class FakeSession:
     def index_stamp(self) -> int:
         return 0
 
+    def outer_configs(self) -> dict[Path, object]:
+        return {}
+
     def reach(self) -> Reach:
         missing = None if self._stored else no_index(self.path)
         return Reach(missing, missing is not None and self._beside, left=self.left)
