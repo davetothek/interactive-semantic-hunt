@@ -69,33 +69,90 @@ def below(entries: Sequence[IndexEntry], path: Path) -> list[IndexEntry]:
     ]
 
 
+Takes = Callable[[Path, Path | None, Path], bool]
+"""Whether a walk of a tree takes the top of another repository in it as a whole.
+
+The first two are the tree and the top of its checkout. The options of that tree
+decide.
+"""
+
+
+def takes_none(_tree: Path, _checkout: Path | None, _folder: Path) -> bool:
+    """Take no other repository. It is the ``Takes`` for a place of ``sources``.
+
+    A search of another tree reads a place from an index of exactly that place. So
+    a place in a submodule needs an index of its own, also when the index around it
+    holds the same files. The refresh of such an index must write to it.
+    """
+    return False
+
+
+def describes(
+    tree: Path, outer: RepositoryCheckout, inner: RepositoryCheckout, takes: Takes
+) -> bool:
+    """Return True when an index of *tree* describes a path of *inner* inside it.
+
+    *outer* and *inner* are the repository and the checkout of the tree and of the
+    path. A tree in no checkout describes each path inside it, and so does a tree
+    of the same checkout. A path in no known checkout can be in another one, so a
+    tree of a checkout does not describe it.
+
+    A worktree kept under the main checkout is another checkout of the same
+    repository, at a commit of its own. The index of the main checkout does not
+    describe it, also when it holds its files. A checkout with no repository on
+    record counts as such a worktree.
+
+    A submodule, or a clone inside the tree, is another repository. Ask *takes*
+    about the top of it. When the tree takes it, each folder of it is a folder of
+    the tree, also one that the index does not hold yet or that a pattern leaves
+    out. When the tree takes a part of it, or nothing, it is a tree of its own.
+    """
+    repository, checkout = inner
+    if outer[1] in (None, checkout):
+        return True
+    if checkout is None or None in (repository, outer[0]) or repository == outer[0]:
+        return False
+    if tree.is_relative_to(checkout):
+        # The index records a repository from before the inner one came around it.
+        return True
+    # Git can spell the checkout in another way than the tree, which says nothing.
+    return checkout.is_relative_to(tree) and takes(tree, outer[1], checkout)
+
+
+def above(entries: Sequence[IndexEntry], path: Path) -> list[IndexEntry]:
+    """Return each entry whose tree is present and contains *path*, the nearest first.
+
+    It is empty for most paths. So ask it before git names the checkout of *path*,
+    which costs a process.
+    """
+    wanted = path.resolve()
+    found = [e for e in entries if e.present and e.tree in wanted.parents]
+    return sorted(found, key=lambda e: len(e.tree.parts), reverse=True)
+
+
 def covering(
-    entries: Sequence[IndexEntry], path: Path, checkout: Path | None = None
+    entries: Sequence[IndexEntry],
+    path: Path,
+    checkout: Path | None = None,
+    *,
+    repository: Path | None = None,
+    takes: Takes,
 ) -> IndexEntry | None:
-    """Return the entry of the nearest stored index whose tree contains *path*.
+    """Return the entry of the nearest stored index that describes *path*.
 
     Asking about a directory inside an indexed tree should read what is
     already there, rather than building a second index for it. Prefer
     the closest ancestor, which describes the path best.
 
-    A worktree kept under the main checkout lies inside its tree and is
-    another checkout all the same. Name the *checkout* of *path*, and an
-    index of another checkout does not cover it.
+    ``describes()`` decides for each tree that contains the path, by the
+    *checkout* and the *repository* of the path, and by *takes*. For a path in no
+    known checkout, take the nearest of these trees.
     """
-    wanted = path.resolve()
-    best: IndexEntry | None = None
-    for entry in entries:
-        if not entry.present or entry.tree not in wanted.parents:
-            continue
-        if (
-            checkout is not None
-            and entry.checkout is not None
-            and entry.checkout != checkout
-        ):
-            continue
-        if best is None or len(entry.tree.parts) > len(best.tree.parts):
-            best = entry
-    return best
+    for entry in above(entries, path):
+        outer, inner = (entry.repository, entry.checkout), (repository, checkout)
+        if checkout is None or describes(entry.tree, outer, inner, takes):
+            return entry
+    return None
 
 
 def covered_by(
@@ -105,13 +162,14 @@ def covered_by(
     files: Files,
     *,
     federate: bool,
+    takes: Takes,
 ) -> IndexEntry | None:
     """Return the entry above *path* that a search of it reads and writes.
 
     Return None when *path* has an index of its own, or one below it,
     because a search then reads those. With *federate* off, a search
     looks for none below it. *identity* is the repository and the checkout
-    of *path*.
+    of *path*, and *takes* is that of ``describes()``.
 
     The root of a tree on a server sits in the directory of the indexes,
     which can be inside an indexed tree such as a home directory. *files*
@@ -125,7 +183,8 @@ def covered_by(
     mount = files.mount_of(wanted)
     if mount is not None:
         entries = [e for e in entries if e.tree.is_relative_to(mount)]
-    return covering(entries, wanted, identity[1])
+    repository, checkout = identity
+    return covering(entries, wanted, checkout, repository=repository, takes=takes)
 
 
 def owner(
@@ -135,6 +194,7 @@ def owner(
     files: Files,
     *,
     federate: bool,
+    takes: Takes,
 ) -> Path:
     """Return the tree whose index holds the text of *path*, or *path* for none.
 
@@ -146,8 +206,8 @@ def owner(
     *path*. A search then reads the indexes below and not the one above, so
     the files of that one do not count.
     """
-    above = covered_by(entries, path, identity, files, federate=federate)
-    return path.resolve() if above is None else above.tree
+    cover = covered_by(entries, path, identity, files, federate=federate, takes=takes)
+    return path.resolve() if cover is None else cover.tree
 
 
 def recorded_scope(
@@ -173,9 +233,9 @@ def indexes_for(
     under the main checkout, as ``.claude/worktrees/`` keeps them, would
     otherwise join every search of the main tree and answer with the
     same chunk once more for each checkout. An index of another
-    repository inside the tree, such as a submodule, stays: it holds
-    other text. A path inside no checkout reads them all, and the reader
-    shows each chunk once.
+    repository inside the tree, such as a submodule, stays, because the
+    index of the tree can leave out its files. A path inside no checkout
+    reads them all. The reader shows each chunk once.
 
     *identity* is the repository and the checkout *path* belongs to.
     """
@@ -197,6 +257,7 @@ def text_trees(
     files: Files,
     *,
     federate: bool,
+    takes: Takes,
 ) -> list[Path]:
     """Return the tree of each index a search of *resolved* takes a chunk from.
 
@@ -205,9 +266,11 @@ def text_trees(
     file belongs to.
     """
     own = indexes_for(entries, resolved, identity) if federate else []
-    above = covered_by(entries, resolved, identity, files, federate=federate)
+    cover = covered_by(
+        entries, resolved, identity, files, federate=federate, takes=takes
+    )
     beside = sources_beside(entries, resolved, files, federate=federate)
-    return [*(e.tree for e in own), *([above.tree] if above else []), *beside]
+    return [*(e.tree for e in own), *([cover.tree] if cover else []), *beside]
 
 
 def newer_trees(
@@ -217,13 +280,16 @@ def newer_trees(
     files: Files,
     *,
     federate: bool,
+    takes: Takes,
 ) -> list[Path]:
     """Return the trees whose index a search of *resolved* must leave out.
 
     A newer ish wrote each of these indexes, so no store of this ish opens
     one. The search still reads the others.
     """
-    read = text_trees(entries, resolved, identity, files, federate=federate)
+    read = text_trees(
+        entries, resolved, identity, files, federate=federate, takes=takes
+    )
     return [e.tree for e in entries if e.newer and e.tree in (resolved, *read)]
 
 
@@ -280,6 +346,7 @@ def stored_trees(
     files: Files,
     *,
     federate: bool,
+    takes: Takes,
 ) -> list[Path]:
     """Return each stored tree a search of *root* reads.
 
@@ -287,7 +354,7 @@ def stored_trees(
     build writes. With *federate* off, a search reads the owner alone.
     """
     resolved = root.resolve()
-    own = [owner(entries, resolved, identity, files, federate=federate)]
+    own = [owner(entries, resolved, identity, files, federate=federate, takes=takes)]
     if not federate:
         return own
     return [e.tree for e in indexes_for(entries, resolved, identity)] or own

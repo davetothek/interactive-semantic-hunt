@@ -49,6 +49,13 @@ DEFAULT_IGNORED_DIRS = frozenset({".git", ".venv", "venv", "__pycache__"})
 _ABOUT = ".ish/about"
 _DOC_OF_A_TREE = re.compile(r"(?:\A|/)\.ish/about(?:\.md\Z|/)")
 
+# A file of a folder that no pattern names: right in the folder, and one deeper. A
+# pattern that takes both takes the folder as a whole.
+_ANY_FILE = ("x0x0x", "x0x0x/x0x0x")
+# The same with a suffix and with no digit. A pattern that leaves out these too
+# leaves out the folder as a whole, and not only each file of one form.
+_ANY_FORM = (*_ANY_FILE, "xqxqx.xqx", "xqxqx/xqxqx.xqx")
+
 
 def _storable_chunk(chunk: Chunk) -> Chunk:
     """Return *chunk* with a text and a symbol that UTF-8 can hold."""
@@ -294,36 +301,71 @@ class Scan:
         """
         if path.suffix not in self._by_suffix:
             return False
-        judged = self._judged(path)
-        if self._ignores_name(judged):
-            return False
-        if _ABOUT in judged and _DOC_OF_A_TREE.search(judged):
-            return False
-
-        # An include pattern is anchored at the root of the tree. One
-        # firmware tree kept fourteen worktrees, each holding a copy of
-        # the directory the pattern named, and a pattern that matched at
-        # any depth admitted 168,763 files for a corpus of a tenth that.
-        held = self._source_of(path)
-        if held is not None:
-            in_source, include, exclude = held
-            if include and not any(p.fullmatch(in_source) for p in include):
-                return False
-            if any(p.fullmatch(in_source) for p in exclude):
-                return False
-        if self._include and (held is None or not held[1]):
-            inside = self._relative(path)
-            if not any(p.match(inside) for p in self._include):
-                return False
-        # Search the path from the top of the checkout, written with a
-        # leading slash, so "/vendor/" matches at any depth and
-        # "^/vendor/" at the top.
-        if any(p.search(judged) for p in self._exclude):
-            return False
-        if any(p.search(judged) for p in self._grepable):
+        if self._leaves_out(path) or not self._includes_path(path):
             return False
         if self._ignored_by is None or not self._ignored_by(path):
             return True
+        return self._unignores(path)
+
+    def takes(self, top: Path, folder: Path) -> bool:
+        """Return True when a walk of *top* takes *folder* as a whole.
+
+        *folder* is the top of another repository inside *top*, such as a
+        submodule. Answer from the options alone, without touching the
+        filesystem, so the answer holds before the first walk too.
+
+        The walk must enter *folder*, and the ``include`` patterns must take each
+        file of it. With git, the ``unignore`` patterns must take each file too,
+        because git lists none of another repository, or only the few that the
+        repository of *top* tracks there. A pattern of ``exclude`` or
+        ``grepable`` that leaves out a part of the folder changes nothing.
+        """
+        inside = folder.relative_to(top).parts
+        way = [top.joinpath(*inside[: end + 1]) for end in range(len(inside))]
+        if any(self._excluding(part) or self._is_grepable_dir(part) for part in way):
+            return False
+        if all(self._leaves_out(folder / name) for name in _ANY_FORM):
+            return False
+        files = [folder / name for name in _ANY_FILE]
+        if not all(map(self._includes_path, files)):
+            return False
+        return self._ignored_by is None or all(map(self._unignores, files))
+
+    def _leaves_out(self, path: Path) -> bool:
+        """Return True when a name or a pattern keeps *path* out of the index."""
+        judged = self._judged(path)
+        if self._ignores_name(judged):
+            return True
+        if _ABOUT in judged and _DOC_OF_A_TREE.search(judged):
+            return True
+        held = self._source_of(path)
+        if held is not None and any(p.fullmatch(held[0]) for p in held[2]):
+            return True
+        # Search the path from the top of the checkout, written with a
+        # leading slash, so "/vendor/" matches at any depth and
+        # "^/vendor/" at the top.
+        return any(p.search(judged) for p in self._exclude) or any(
+            p.search(judged) for p in self._grepable
+        )
+
+    def _includes_path(self, path: Path) -> bool:
+        """Return True when an include takes *path*, or when none applies to it.
+
+        An include pattern is anchored at the root of the tree. One firmware
+        tree kept fourteen worktrees, each holding a copy of the directory the
+        pattern named, and a pattern that matched at any depth admitted 168,763
+        files for a corpus of a tenth that.
+        """
+        held = self._source_of(path)
+        if held is not None and held[1]:
+            return any(p.fullmatch(held[0]) for p in held[1])
+        if not self._include:
+            return True
+        inside = self._relative(path)
+        return any(p.match(inside) for p in self._include)
+
+    def _unignores(self, path: Path) -> bool:
+        """Return True when *path* joins the index although git ignores it."""
         if not self._unignore:
             return False
         inside = self._relative(path)

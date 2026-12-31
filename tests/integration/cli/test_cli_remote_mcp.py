@@ -134,17 +134,24 @@ class TestRemoteMcp:
         assert code == 0
         assert json.loads(results[1]["content"][0]["text"])["covered"] is True
 
-    def test_a_call_with_a_path_reaches_no_server(
+    def test_a_call_with_a_path_answers_and_sends_no_path(
         self, served: Served, monkeypatch
     ) -> None:
         code, results = _serve(
             monkeypatch,
             ["remote", "mcp"],
-            _call(1, "search_code", {"query": "watchdog", "path": "/srv/docs"}),
+            _call(1, "search_code", {"query": "watchdog"}),
+            _call(2, "search_code", {"query": "watchdog", "path": "/srv/docs"}),
         )
         assert code == 0
-        assert results[1]["isError"] is True
-        assert served.calls == []
+        plain, given = (results[number] for number in (1, 2))
+        assert given["isError"] is False
+        *lines, note = given["content"][0]["text"].splitlines()
+        assert lines == plain["content"][0]["text"].splitlines()
+        assert note.startswith("ish ignored the path.")
+        assert given["_meta"] == plain["_meta"] | {"note": note}
+        first, second = served.calls
+        assert first == second
 
     def test_no_token_stops_the_server_before_a_request(
         self, served: Served, monkeypatch, caplog

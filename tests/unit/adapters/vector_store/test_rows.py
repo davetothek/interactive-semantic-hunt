@@ -373,3 +373,16 @@ class TestFederatedReader:
         scopes = [(Path("/git"), top) for top in tops]
         reader = FederatedReader(stores, scopes=scopes)
         assert paths(reader, "PUMP_MAX") == ["/one/a.adoc"]
+
+    def test_an_index_with_two_paths_of_one_table_shows_it_once(self) -> None:
+        """An index can hold the files of a checkout inside its own tree too."""
+        stores = [PurePythonVectorStore(ranker=rank) for _ in range(2)]
+        tops = [Path("/one"), Path("/one/two")]
+        outer, inner = (
+            replace(table(f"{top}/a.adoc", "PUMP_MAX"), symbol="Pumps") for top in tops
+        )
+        put(stores[0], (outer, NEAR), (inner, NEAR))
+        put(stores[1], (inner, NEAR))
+        reader = FederatedReader(stores, scopes=[(Path("/git"), top) for top in tops])
+        assert paths(reader, "PUMP_MAX") == ["/one/a.adoc"]
+        assert [str(m.chunk.path) for m in reader.search(NEAR)] == ["/one/a.adoc"]

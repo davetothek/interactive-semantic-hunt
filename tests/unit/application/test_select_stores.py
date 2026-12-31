@@ -24,7 +24,7 @@ from ish.application.ports.vector_store import (
 )
 from ish.application.select_stores import nests, select_stores
 from tests.unit.application.fake_source import FakeSource
-from tests.unit.application.test_stored import FakeCatalog
+from tests.unit.application.test_stored import FakeCatalog, not_asked
 
 REPO = Path("/tmp/tree/repo")
 GIT = REPO / ".git"
@@ -134,6 +134,7 @@ def select(catalog, path, stores=None, files=None, asked=None, **values):
         "federate": True,
         "create": False,
         "reads": False,
+        "takes": not_asked,
     } | values
     return select_stores(
         catalog,
@@ -188,6 +189,24 @@ class TestBelowAnIndexedTree:
         assert isinstance(reader, Federated)
         assert reader.trees == [REPO / "src" / "deep"]
         assert catalog.listings == 1
+
+    def test_a_submodule_reads_the_cover_with_its_vectors(self) -> None:
+        """The vectors of the submodule alone are in another shared store."""
+        library = REPO / "vendor" / "lib"
+        catalog = FakeCatalog(at(REPO, repository=GIT, checkout=REPO))
+        stores, inner = FakeStores(), Asked((GIT / "modules" / "lib", library))
+        select(
+            catalog,
+            library / "src",
+            stores,
+            asked=inner,
+            create=True,
+            takes=lambda tree, _top, folder: (tree, folder) == (REPO, library),
+        )
+        (opened,) = stores.opened
+        assert isinstance(opened, FakeStore)
+        assert (opened.tree, opened.scope) == (REPO, (GIT, REPO))
+        assert opened.shared == catalog.shared_store_for(GIT)
 
     def test_a_path_with_nothing_below_reads_the_cover(self, caplog) -> None:
         catalog = FakeCatalog(at(REPO))

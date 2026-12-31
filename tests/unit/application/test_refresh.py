@@ -1,6 +1,7 @@
 """Verify which trees a refresh visits, and how it visits each, with fakes."""
 
 import logging
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -23,13 +24,12 @@ from ish.application.refresh import (
     LONGEST_LOOK_SECONDS,
     Misconfigured,
     next_look,
-    plan,
     refresh_tree,
     refresh_trees,
 )
 from ish.application.search import OPENS
 from tests.unit.application.fake_source import FakeSource
-from tests.unit.application.test_stored import FakeCatalog
+from tests.unit.application.test_stored import FakeCatalog, not_asked
 
 REPO = Path("/tmp/tree/repo")
 GIT = REPO / ".git"
@@ -37,6 +37,8 @@ OTHER = Path("/tmp/tree/other-checkout")
 BASE = Path("/tmp/idx/trees")
 SPECS = BASE / "hwe" / "specs"
 DOCS = Path("/tmp/tree/docs")
+
+plan = partial(refresh.plan, takes=not_asked)
 
 
 def at(tree: Path, **fields) -> IndexEntry:
@@ -249,6 +251,54 @@ class TestPlan:
             create=True,
         )
         assert trees == [REPO, apart]
+
+    @pytest.mark.parametrize("asked", [REPO, REPO / "src", Path("/tmp/tree/other")])
+    def test_a_place_in_another_repository_is_visited_for_itself(
+        self, asked: Path
+    ) -> None:
+        """A search of another tree read no index of it, whatever the root holds."""
+        library = REPO / "lib"
+        trees, _ = plan(
+            FakeCatalog(at(REPO, repository=REPO / ".git", checkout=REPO)),
+            asked,
+            Files(places={library: "library"}),
+            lambda tree: (
+                (library / ".git", library)
+                if tree == library
+                else (REPO / ".git", REPO)
+            ),
+            no_config,
+            create=True,
+        )
+        assert trees == [asked if asked.name == "other" else REPO, library]
+
+    def test_git_is_asked_of_a_place_only_beside_an_index_around_it(self) -> None:
+        inside, away = REPO / "docs", REPO.parent / "away"
+        asked = Asked((REPO / ".git", REPO))
+        trees, _ = plan(
+            FakeCatalog(at(REPO, repository=REPO / ".git", checkout=REPO)),
+            REPO,
+            Files(places={inside: "docs", away: "away"}),
+            asked,
+            no_config,
+            create=True,
+        )
+        assert trees == [REPO, away]
+        assert asked.paths == [REPO, inside]
+
+    @pytest.mark.parametrize("takes", [True, False])
+    def test_the_options_of_the_root_decide_for_a_submodule(self, takes: bool) -> None:
+        library = REPO / "lib"
+        trees, _ = refresh.plan(
+            FakeCatalog(at(REPO, repository=REPO / ".git", checkout=REPO)),
+            library / "src",
+            Files(),
+            Asked((library / ".git", library)),
+            no_config,
+            create=True,
+            takes=lambda *asked: takes and asked == (REPO, REPO, library),
+        )
+        assert trees == [REPO if takes else library / "src"]
 
     @pytest.mark.parametrize("asked", [BASE.parent, BASE, SPECS, SPECS / "docs"])
     def test_a_source_that_nobody_names_is_not_stored(self, asked: Path) -> None:
