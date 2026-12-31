@@ -231,10 +231,29 @@ class TestFilesWithoutADefinition:
         assert (chunk.start_line, chunk.end_line) == (1, 2)
         assert chunk.text == source
 
+    def test_a_long_header_divides_at_its_blank_lines(self, parser) -> None:
+        pump, valve = (
+            f"// The {name}s.\n"
+            + "".join(f"localparam int {name}Width{n} = {n};\n" for n in range(30))
+            for name in ("Pump", "Valve")
+        )
+        chunks = parser.parse(Path("rtl/defs.svh"), f"{pump}\n{valve}")
+        assert [c.text for c in chunks] == [pump, valve]
+        assert {(c.kind, c.symbol) for c in chunks} == {("file", "defs")}
+        assert [(c.start_line, c.end_line) for c in chunks] == [(1, 31), (33, 63)]
+
     def test_a_file_with_an_error_and_no_definition_is_one_chunk(self, parser) -> None:
         source = "parameter int XLEN = 32;\nfoo bar[$] = {;\n"
         (chunk,) = parser.parse(SRC, source)
         assert chunk.kind == "file"
+
+    def test_a_long_file_keeps_the_text_that_the_grammar_cannot_read(
+        self, parser
+    ) -> None:
+        widths = "".join(f"localparam int Width{n} = {n};\n" for n in range(30))
+        broken = "$$$ @@@ )(\n"
+        chunks = parser.parse(SRC, f"{widths}\n{broken}")
+        assert "".join(c.text for c in chunks) == widths + broken
 
     def test_a_file_of_comments_is_empty(self, parser) -> None:
         assert parser.parse(SRC, "// Nothing here.\n/* Nor here. */\n") == []

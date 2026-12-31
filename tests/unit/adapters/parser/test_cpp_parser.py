@@ -754,6 +754,112 @@ class TestFilesThatOnlyDefineValues:
         unknown = [name for name in names if not grammar.id_for_node_kind(name, True)]
         assert unknown == []
 
+    @staticmethod
+    def group(name: str, lines: int = 20) -> str:
+        """Return a comment with the values below it. 20 lines fill a block."""
+        rows = (
+            f"#define {name}_{n:02}_STACK_SIZE (0x{n:04X}U)\n" for n in range(lines)
+        )
+        text = f"/* The stacks of each {name} task, in bytes. */\n{''.join(rows)}"
+        assert (len(text) > _tree_sitter.BLOCK_CHARS) == (lines >= 20)
+        return text
+
+    def blocks(self, parser, source: str) -> list[str]:
+        """Return the text of each chunk, and check its name and its lines."""
+        chunks = parser.parse(Path("include/plant.h"), source)
+        assert {(c.kind, c.symbol) for c in chunks} == {("file", "plant")}
+        lines = source.splitlines(keepends=True)
+        for chunk in chunks:
+            own = lines[chunk.start_line - 1 : chunk.end_line]
+            assert chunk.text == "".join(own)
+        return [c.text for c in chunks]
+
+    def test_a_long_header_divides_at_its_blank_lines(self, parser) -> None:
+        """One vector for a hundred values stands for none of them."""
+        pump, valve, tank = map(self.group, ("PUMP", "VALVE", "TANK"))
+        source = f"{pump}\n{valve}\n\n{tank}"
+        assert self.blocks(parser, source) == [pump, valve, tank]
+
+    def test_a_short_block_goes_on_to_the_next_one(self, parser) -> None:
+        pump, valve, tank = (self.group(name, 3) for name in ("PUMP", "VALVE", "TANK"))
+        flow = self.group("FLOW")
+        source = "\n".join((pump, valve, flow, tank))
+        assert self.blocks(parser, source) == [f"{pump}\n{valve}\n{flow}", tank]
+
+    def test_lines_with_no_value_are_in_no_block(self, parser) -> None:
+        """The text of a license in a block hides the values below it."""
+        text = "/* Use it as you like.\n * There is no warranty. */\n"
+        includes = '#include "valve.h"\nextern int pump_count;\n'
+        guard = "#ifndef PLANT_H\n#define PLANT_H 1\n"
+        pump, valve = self.group("PUMP"), self.group("VALVE")
+        source = (
+            f"{text}\n{guard}\n{includes}\n\n{pump}\n{includes}\n\n{valve}\n"
+            f"#endif /* PLANT_H */\n"
+        )
+        assert self.blocks(parser, source) == [pump, valve]
+
+    @pytest.mark.parametrize("lines", [0, 3, 20])
+    def test_a_blank_line_inside_a_value_divides_nothing(
+        self, parser, lines: int
+    ) -> None:
+        rows = "".join(f"    {n}, {n + 1}, {n + 2},\n\n" for n in range(100, 180))
+        above = self.group("PUMP", lines)
+        table = f"{above}const int curve[] = {{\n{rows}}};\n"
+        assert self.blocks(parser, f"{table}\n{table}") == [table, table]
+
+    @pytest.mark.parametrize("end", ["\n", "\r\n"])
+    def test_a_header_with_a_flag_divides_too(self, parser, end: str) -> None:
+        pump, valve = self.group("PUMP"), self.group("VALVE")
+        source = (
+            f"#ifndef PLANT_H\n#define PLANT_H\n\n#if BIG\n{pump}  \n"
+            f"#else\n{valve}\t\n#endif\n\n{pump}#endif\n"
+        )
+        assert self.blocks(parser, source.replace("\n", end)) == [
+            text.replace("\n", end)
+            for text in (f"#if BIG\n{pump}", f"#else\n{valve}", f"{pump}#endif\n")
+        ]
+
+    @pytest.mark.parametrize(
+        ("groups", "limit"), [(400, 500), (1_100, 500), (6_600, 1_000)]
+    )
+    def test_a_very_large_header_keeps_each_value(
+        self, groups: int, limit: int
+    ) -> None:
+        """A file past the limit of chunks is one chunk with its head alone."""
+        from ish.adapters.parser._limits import CountLimited, SizeLimited
+
+        source = "\n".join(
+            self.group(f"PUMP_{n}", 20 + n % 7 * 2) for n in range(groups)
+        )
+        limited = CountLimited(SizeLimited(cpp_parser()), limit)
+        chunks = limited.parse(SRC, source)
+        values = source.count("STACK_SIZE")
+        assert sum(c.text.count("STACK_SIZE") for c in chunks) == values
+
+    def test_a_short_block_takes_no_long_text_below_it(self, parser) -> None:
+        """A license below the version would hide the values of both."""
+        version = "#define PLANT_VERSION 2\n"
+        text = f"/*\n{' * There is no warranty.\n' * 20} */\n"
+        note = "/* The pumps. */\n"
+        pump = self.group("PUMP")
+        assert self.blocks(parser, f"{version}\n{text}\n{pump}") == [version, pump]
+        source = f"{version}\n{note}\n{pump}"
+        assert self.blocks(parser, source) == [source]
+
+    def test_each_line_is_read_a_few_times_at_most(self, parser, monkeypatch) -> None:
+        """A run read again for each of its values costs the square of its length."""
+        seen = []
+        real = _tree_sitter.Lines.is_blank
+
+        def is_blank(lines, number: int) -> bool:
+            seen.append(number)
+            return real(lines, number)
+
+        monkeypatch.setattr(_tree_sitter.Lines, "is_blank", is_blank)
+        source = self.group("PUMP", 2_000)
+        assert self.blocks(parser, source) == [source]
+        assert len(seen) <= 2 * source.count("\n")
+
     def test_a_long_generated_header_is_divided(self) -> None:
         from ish.adapters.parser._limits import CountLimited, SizeLimited
 

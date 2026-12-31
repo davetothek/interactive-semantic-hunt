@@ -10,11 +10,12 @@ file, so a module is a struct named ``fir`` and its constructor and
 processes are its methods.
 
 A header can hold nothing but values, such as the stack size of each
-task. No definition names them, so ``_holds_value()`` finds such a file,
-and it becomes one chunk with the name of the file.
+task. No definition names them, so ``_values()`` finds them, and the file
+becomes chunks with the name of the file.
 """
 
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from ish.adapters.parser._tree_sitter import TreeSitterParser
@@ -72,9 +73,9 @@ def cpp_parser() -> TreeSitterParser:
         fallbacks={".c": tree_sitter_c.language()},
         rewrite=systemc,
         # A header of macros and constants holds the values a reader looks
-        # for, so it is one chunk rather than none.
+        # for, so it gives chunks although it defines nothing else.
         whole_file="file",
-        worth_a_chunk=_holds_value,
+        values=_values,
         kinds={
             "function_definition": "function",
             "class_specifier": "class",
@@ -127,8 +128,8 @@ def _expand(code: str) -> str:
     return _SC_HAS_PROCESS.sub("", code)
 
 
-def _holds_value(root: Any, data: bytes) -> bool:
-    """Return True when a file defines a value at its own scope.
+def _values(root: Any, data: bytes) -> Iterator[Any]:
+    """Yield each node that defines a value at the scope of the file, in order.
 
     A value is a constant, or a macro with a body. A macro with parameters
     counts too. Its body says how to make a value, such as the address of a
@@ -141,13 +142,12 @@ def _holds_value(root: Any, data: bytes) -> bool:
         node = waiting.pop()
         if node.type in _MACROS:
             if _body(node, data) and node != guard:
-                return True
+                yield node
         elif node.type == _VARIABLE:
             if _is_constant(node, data):
-                return True
+                yield node
         elif node.type in _FILE_SCOPE:
             waiting.extend(reversed(node.children))
-    return False
 
 
 def _is_constant(declaration: Any, data: bytes) -> bool:

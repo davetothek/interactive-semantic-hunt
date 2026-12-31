@@ -106,7 +106,7 @@ def systemverilog_parser() -> TreeSitterParser:
         comments=frozenset({"one_line_comment", "block_comment"}),
         wrappers=_WRAPPERS_OF_DEFINITIONS,
         # A header of parameters and macros holds the values a reader
-        # looks for, so it is one chunk rather than none.
+        # looks for, so it gives chunks although it defines nothing else.
         whole_file="file",
     )
 
