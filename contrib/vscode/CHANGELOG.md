@@ -7,6 +7,8 @@ from. The extension talks to whichever `ish-mcp` it finds on PATH.
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-31
+
 ### Added
 
 - A `-` before a label leaves out the files with that label, such as `label:-old` in a
