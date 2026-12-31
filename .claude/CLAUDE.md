@@ -415,6 +415,15 @@ something broke. This is that record, so a rule is never argued from taste.
   wider window is not yet measured, so the default stays at 2048.
 - A header is mostly declarations. Emitting a chunk for a function
   declaration took `widget.h` from 1 chunk to 5.
+- A C header of macros has no definition, so it gave no chunk, and no
+  search found a stack size in it. Of 18,844 C and C++ files of six public
+  trees, 2,394 gave none. With one `file` chunk for a file that defines a
+  value, 1,421 of them give 1,902 chunks, and no other chunk moved. 158
+  more files hold an include guard with the body `1` and no value, and
+  still give none. In a private firmware tree, 421 of 470 such files give
+  2,826 chunks, 1,486 of them from 23 generated headers. A refresh of
+  2,212 public headers embedded 154 texts, against 21,648 for the whole
+  index. Hence `_holds_value()` in `cpp.py`.
 - One generated JSON register map of 26.3 MB produced 32,768 chunks in 76 s.
   One index run logged 12,795 warnings for values that could not be divided,
   which is why the parser now reports once per file.

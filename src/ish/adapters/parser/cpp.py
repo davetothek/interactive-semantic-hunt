@@ -8,9 +8,14 @@ SystemC is C++ with macros the grammar cannot expand. It reads
 writes each macro as the C++ it stands for before the grammar reads the
 file, so a module is a struct named ``fir`` and its constructor and
 processes are its methods.
+
+A header can hold nothing but values, such as the stack size of each
+task. No definition names them, so ``_holds_value()`` finds such a file,
+and it becomes one chunk with the name of the file.
 """
 
 import re
+from typing import Any
 
 from ish.adapters.parser._tree_sitter import TreeSitterParser
 
@@ -24,6 +29,28 @@ _SC_HAS_PROCESS = re.compile(r"\bSC_HAS_PROCESS[ \t]*\([ \t]*\w+[ \t]*\)[ \t]*;"
 # A directive line defines the macros, so it stays as it is. Each pattern
 # matches inside one line, so a rewrite never adds or drops a line break.
 _DIRECTIVE = re.compile(r"^[ \t]*#.*$", re.MULTILINE)
+
+# The nodes whose children are at the scope of the file. A declaration
+# below any other node is a local variable or a member of a type.
+_FILE_SCOPE = frozenset(
+    {
+        "translation_unit",
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_elif",
+        "preproc_elifdef",
+        "preproc_else",
+        "linkage_specification",
+        "declaration_list",
+        "template_declaration",
+        "ERROR",
+    }
+)
+_MACROS = frozenset({"preproc_def", "preproc_function_def"})
+_VARIABLE = "declaration"
+_CONSTANT = frozenset({b"const", b"constexpr"})
+# The end of a line that a backslash does not continue.
+_LINE_END = re.compile(rb"(?<!\\)(?<!\\\r)\n")
 
 
 def cpp_parser() -> TreeSitterParser:
@@ -44,6 +71,10 @@ def cpp_parser() -> TreeSitterParser:
         grammar=tree_sitter_cpp.language(),
         fallbacks={".c": tree_sitter_c.language()},
         rewrite=systemc,
+        # A header of macros and constants holds the values a reader looks
+        # for, so it is one chunk rather than none.
+        whole_file="file",
+        worth_a_chunk=_holds_value,
         kinds={
             "function_definition": "function",
             "class_specifier": "class",
@@ -94,3 +125,103 @@ def _expand(code: str) -> str:
     code = _SC_MODULE.sub(r"struct \1", code)
     code = _SC_CTOR.sub(lambda m: f"{m[1]}({m[2] or ''})", code)
     return _SC_HAS_PROCESS.sub("", code)
+
+
+def _holds_value(root: Any, data: bytes) -> bool:
+    """Return True when a file defines a value at its own scope.
+
+    A value is a constant, or a macro with a body. A macro with parameters
+    counts too. Its body says how to make a value, such as the address of a
+    register, and no other chunk holds it. The macro of an include guard is
+    no value, with or without a body.
+    """
+    guard = _guard(root, data)
+    waiting = [root]
+    while waiting:
+        node = waiting.pop()
+        if node.type in _MACROS:
+            if _body(node, data) and node != guard:
+                return True
+        elif node.type == _VARIABLE:
+            if _is_constant(node, data):
+                return True
+        elif node.type in _FILE_SCOPE:
+            waiting.extend(reversed(node.children))
+    return False
+
+
+def _is_constant(declaration: Any, data: bytes) -> bool:
+    """Return True when *declaration* gives a constant its first value.
+
+    A variable that can change is state, and a constant with no first value
+    gets it in another file. The constant can be the name, or what the name
+    points to. In plain words, the grammar reads `Close valve;` as a
+    variable, and such text has no constant.
+    """
+    node = next((n for n in declaration.children if n.type == "init_declarator"), None)
+    if node is None:
+        return False
+    around = [declaration]
+    while node is not None:
+        around.append(node)
+        node = node.child_by_field_name("declarator")
+    return any(
+        child.type == "type_qualifier" and _text(child, data) in _CONSTANT
+        for node in around
+        for child in node.children
+    )
+
+
+def _body(macro: Any, data: bytes) -> bytes:
+    """Return the body of *macro* with no comment, empty when it has none.
+
+    When a blank follows the name of a macro with no body, the grammar takes
+    the next line as the body. A real body starts on the line of the name, or
+    after a backslash at the end of that line.
+    """
+    value = macro.child_by_field_name("value")
+    if value is None:
+        return b""
+    before = macro.children[macro.children.index(value) - 1]
+    if _LINE_END.search(data[before.end_byte : value.start_byte]):
+        return b""
+    return _text(value, data).split(b"//", 1)[0].strip()
+
+
+def _guard(root: Any, data: bytes) -> Any:
+    """Return the macro of the include guard of a file, or None.
+
+    The guard is the first `#ifndef` at the top of the file that gives its own
+    macro the body `1`. A second one is a flag with a default, and so is one
+    inside another `#if`. A guard whose macro has no body needs
+    no answer here. An `#ifndef` around a macro with another body gives the
+    macro its default value.
+    """
+    return next(
+        (
+            macro
+            for block in root.children
+            if (name := _undefined(block)) is not None
+            for macro in block.children
+            if macro.type == "preproc_def"
+            and _text(macro.child_by_field_name("name"), data) == _text(name, data)
+            and _body(macro, data) == b"1"
+        ),
+        None,
+    )
+
+
+def _undefined(node: Any) -> Any:
+    """Return the macro that `#ifndef` or `#if !defined()` asks for, or None."""
+    if node.type == "preproc_ifdef":
+        asks = node.children[0].type == "#ifndef"
+        return node.child_by_field_name("name") if asks else None
+    test = node.child_by_field_name("condition")
+    if test is None or test.type != "unary_expression":
+        return None
+    asked = test.child_by_field_name("argument").children
+    return next((child for child in asked if child.type == "identifier"), None)
+
+
+def _text(node: Any, data: bytes) -> bytes:
+    return data[node.start_byte : node.end_byte]
