@@ -30,7 +30,7 @@ export interface ServerOptions {
   timeoutMs?: number;
   /**
    * Whether a call names the tree, true by default. A server searches
-   * its own tree, so `ish remote mcp` takes no path and refuses one.
+   * its own tree, so `ish remote mcp` ignores a path and adds a note.
    */
   paths?: boolean;
   /**

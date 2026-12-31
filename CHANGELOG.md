@@ -27,6 +27,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A call of an MCP tool that names a server in `source` ignores a `path`, and its note
+  says so. The tools of `ish remote mcp` do the same. The call failed before.
+  `open_source`, `read_file`, and `chats` with an `action` still refuse a `path`.
 - A second `--label` on the line adds to the first one, so `--label hwe --label specs`
   keeps the files with both labels, as `--label hwe specs` does. The last `--label`
   replaced the ones before it.
