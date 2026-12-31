@@ -613,9 +613,19 @@ When `remote` names a server, `ish mcp` reads both places, and no second
 server is needed. Each tool that reads takes `source`: `here`, the tree
 on this machine, `server`, the server, or `auto`, the tree when it has
 an index and the server when it has none. A call with no `source` takes
-the setting `mcp_source`, `auto` by default. A call to the server takes
-no `path`: the server searches its own tree. `refresh_index` and
+the setting `mcp_source`, `auto` by default. `refresh_index` and
 `index_exists` read this tree alone.
+
+A server has a tree of its own, so a call that reads it ignores a `path`, and
+sends it nowhere. `under` narrows such a call to a part of the tree of the
+server. When the `source` of the call names the server, the reply says that ish
+ignored the path. The note says it: the last line of a text, and `note` of a JSON
+reply. With `auto`, or with no `source`, ish chose the server, so the reply says
+nothing of the path.
+
+Two calls refuse a `path`, because each one names one file or one chat of the
+server: `open_source`, and `chats` with a `source` that names the server and an
+`action`.
 
 `about` says what each place holds, so an agent knows where to search:
 the sentence of its owner, and what its index counts, the chunks, the
@@ -1141,11 +1151,11 @@ preview or open that result. `ish mcp` on stdio with `remote` set offers it
 too, and a server over HTTP never does. `refresh_index` changes the server,
 so it stays with its operator, and `ish remote mcp` does not list it.
 
-The tools take the arguments of the local tools, except `path`: the
-server searches its own tree, so a call with a `path` gets an error. Use
-`under` to narrow a search. Each call brings its own query and filters, so
-the line of `ish remote mcp` takes neither. `--limit`, `--format`, and
-`--ask-turns` on the line set the default of each call. The reply of
-`ask` names the host and the version of the server in `server`.
+The tools take the arguments of the local tools. The server searches its own
+tree, so a call ignores a `path`, and its note says so. `open_source`, and
+`chats` with an `action`, refuse one. Use `under` to narrow a search. Each call
+brings its own query and filters, so the line of `ish remote mcp` takes neither.
+`--limit`, `--format`, and `--ask-turns` on the line set the default of each
+call. The reply of `ask` names the host and the version of the server in `server`.
 Choose the model on this machine, as for a local answer. See
 [Answer questions](configuration.md#answer-questions).

@@ -49,5 +49,5 @@ of what the source says.
 
 ## A tree on a server
 
-A call with `source: "server"` reads the tree of the server. It takes no
-path. Say from which place each claim comes.
+A call with `source: "server"` reads the tree of the server. It ignores a
+path, so narrow it with `under`. Say from which place each claim comes.
