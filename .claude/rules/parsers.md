@@ -154,6 +154,10 @@ The `add-language` skill walks through it.
   lost, so a clean file is parsed once. A
   type is a definition only when it has a body. A declaration is a chunk only
   when it declares a function, and is dropped when the same file defines it.
+  A file with no definition that holds a macro with a body, or a constant
+  with a first value, is one `file` chunk, named after the file. The macro
+  of an include guard, a variable that can change, and an `extern`
+  declaration with no first value are no value.
   `systemc()` writes `SC_MODULE`, `SC_CTOR`, and `SC_HAS_PROCESS` as the
   C++ they stand for before the grammar reads a file. A rewrite passed to
   the walk keeps every line break, because the walk takes the lines of a
