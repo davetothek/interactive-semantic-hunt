@@ -48,6 +48,10 @@ class Lines:
         end = len(self._lines)
         return self._before[min(last, end)] - self._before[min(first - 1, end)]
 
+    def is_blank(self, number: int) -> bool:
+        """Return True when line *number* holds nothing but spaces."""
+        return not self._lines[number - 1].strip()
+
     def text(self, first: int, last: int) -> str:
         """Return the text from line *first* to line *last*.
 

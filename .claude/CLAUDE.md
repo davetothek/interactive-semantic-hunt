@@ -424,7 +424,35 @@ something broke. This is that record, so a rule is never argued from taste.
   still give none. In a private firmware tree, 421 of 470 such files give
   2,826 chunks, 1,486 of them from 23 generated headers. A refresh of
   2,212 public headers embedded 154 texts, against 21,648 for the whole
-  index. Hence `_holds_value()` in `cpp.py`.
+  index. Hence `_values()` in `cpp.py`.
+- One vector for a whole file of values stood for none of them. In a private
+  firmware tree, 245 such headers gave 782 chunks beside 58,189 others. 150
+  random values, asked for by name, by the words of the name, and in a
+  question, with embeddinggemma-2:270m. The first number counts the first
+  places, the second the first five:
+
+  | a header is | chunks | name | words | question |
+  |---|---|---|---|---|
+  | one chunk | 782 | 50, 82 | 39, 59 | 41, 62 |
+  | cut at blank lines, every line kept, 600 characters | 938 | 76, 123 | 62, 96 | 62, 91 |
+  | blocks with a value, 1,500 characters | 857 | 91, 120 | 84, 110 | 75, 110 |
+  | the same, 800 characters | 900 | 95, 126 | 86, 115 | 76, 117 |
+  | the same, 400 characters | 946 | 96, 133 | 90, 119 | 83, 118 |
+  | the same, no least length | 1,146 | 102, 133 | 87, 120 | 87, 125 |
+
+  The other sizes also took a comment across a blank line, which moved at
+  most 4 of the 150. 17 other questions kept each of their ten results.
+  Over 7,987 files of public headers, 1,300 changed, 1,814 chunks became
+  5,403, no other chunk moved, and none of the files lost all of its
+  chunks. Hence `_blocks()`, and 400 characters, because a chunk for each
+  short run adds 200 chunks for 6 more, 3 fewer, and 4 more first places.
+  Text that the grammar reads as no value, such as a function declared
+  through a macro, is in no block.
+- A header of 7.0 MB with a blank line between its groups gave 880 chunks
+  as pieces of 8,000 characters, and 1 chunk as blocks, because the blocks
+  came on top of the pieces and passed `max_chunks`. The largest public
+  header that gains by its blocks has 0.4 MB. Hence `MOST_BLOCKS` and
+  `MOST_DIVIDED`.
 - One generated JSON register map of 26.3 MB produced 32,768 chunks in 76 s.
   One index run logged 12,795 warnings for values that could not be divided,
   which is why the parser now reports once per file.

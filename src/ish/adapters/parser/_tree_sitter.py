@@ -20,10 +20,12 @@ break, so the lines of the tree are the lines of the file, and the text
 of a chunk is always the text of the file.
 
 A language may also name a kind for a file that holds code but no
-definition, such as a Verilog header of parameters. Such a file is one
-chunk of that kind, named after the file. A language may ask for more
-than code, such as a value in a C header, so that a file of includes
-gives no chunk.
+definition, such as a Verilog header of parameters. Such a file gives
+chunks of that kind, named after the file. A short file is one chunk. A
+longer one divides at its blank lines, because one vector cannot stand
+for each of a hundred values. A language may name the nodes that such a
+file is read for, such as each value of a C header. A file of includes
+then gives no chunk.
 
 A tree can be as deep as the file is long, because each term of a sum
 nests one level. So each walk here is a loop, and not a function that
@@ -44,7 +46,7 @@ each parse gets a parser of its own.
 import logging
 import signal
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +59,16 @@ from ish.application.ports.parser import ParseError, PastBound
 from ish.domain.chunk import Chunk
 
 log = logging.getLogger(__name__)
+
+# Divide a file of values with no definition at its blank lines. A block goes
+# on until it holds this many characters, and a file of no more stays whole.
+BLOCK_CHARS = 400
+# Give a longer file longer blocks, so it has about this many at most. A file
+# past ``max_chunks`` keeps its head alone.
+MOST_BLOCKS = 250
+# Keep a file of more characters than this whole. ``SizeLimited`` divides it by
+# length alone, because the blocks on top of its pieces could pass the limit.
+MOST_DIVIDED = 1024 * 1024
 
 # The calls that Tree-sitter may make to its progress callback while it
 # reads one file. It makes one call for each 100 steps. So the bound is a
@@ -208,7 +220,7 @@ class TreeSitterParser:
         comments: frozenset[str] = frozenset({"comment"}),
         wrappers: frozenset[str] = frozenset(),
         whole_file: str = "",
-        worth_a_chunk: Callable[[Any, bytes], bool] | None = None,
+        values: Callable[[Any, bytes], Iterable[Any]] | None = None,
         rewrite: Callable[[str], str] | None = None,
     ) -> None:
         self.language = language
@@ -233,12 +245,13 @@ class TreeSitterParser:
         # comments above a definition are siblings of its outermost
         # wrapper, so the search for them starts there.
         self._wrappers = wrappers
-        # The kind of the one chunk of a file that holds code and no
+        # The kind of the chunks of a file that holds code and no
         # definition. Empty when such a file gives no chunk.
         self._whole_file = whole_file
-        # What the tree of such a file must hold, and the text it is made
-        # of. Any code is enough when a language gives no function.
-        self._worth_a_chunk = worth_a_chunk or self._holds_code
+        # The nodes that such a file is read for, from its tree and the text
+        # the tree is made of. A file with none gives no chunk. They are all
+        # the code when a language gives no function.
+        self._values = values or self._code
         # The source as the grammar reads it, with the same line breaks.
         self._rewrite = rewrite
 
@@ -263,32 +276,34 @@ class TreeSitterParser:
                 ) >= len(chunks):
                     tree, chunks = other
 
-        if (
-            not chunks
-            and self._whole_file
-            and self._worth_a_chunk(tree.root_node, data)
-        ):
-            return [
+        if not chunks and self._whole_file:
+            chunks = [
                 Chunk(
                     path=path,
-                    text=source,
+                    text=lines.text(first, last),
                     kind=self._whole_file,
                     language=self.language,
                     symbol=path.stem,
-                    start_line=1,
-                    end_line=max(1, len(lines)),
+                    start_line=first,
+                    end_line=last,
                 )
+                for first, last in _blocks(lines, self._values(tree.root_node, data))
             ]
         if not chunks and tree.root_node.has_error:
             raise ParseError(f"No definition could be read from {path}")
         return chunks
 
-    def _holds_code(self, root: Any, _data: bytes) -> bool:
-        """Return True when the grammar read a node of *root* that is not a comment."""
-        return any(
-            child.is_named and not child.is_error and child.type not in self._comments
+    def _code(self, root: Any, _data: bytes) -> list[Any]:
+        """Return each node of *root* that is not a comment.
+
+        Return none when the grammar read none of them.
+        """
+        code = [
+            child
             for child in root.children
-        )
+            if child.is_named and child.type not in self._comments
+        ]
+        return code if any(not child.is_error for child in code) else []
 
     def _read(
         self,
@@ -418,6 +433,41 @@ def _build_parser(grammar: Any) -> Any:
     from tree_sitter import Language, Parser
 
     return Parser(Language(grammar))
+
+
+def _blocks(lines: Lines, values: Iterable[Any]) -> list[tuple[int, int]]:
+    """Return the first and the last line of each block of a file with *values*.
+
+    A block is a run of lines with a value and no blank line, so it holds the
+    comment lines right above the value. A blank line inside a value, such as a
+    table of numbers, ends no block. A short block goes on to the end of the
+    next one, with the lines between, while it stays short up to there. Any
+    other run with no value, such as the text of a license, is in no block,
+    because it hides the values beside it. A short file is one block, and so is
+    a very long one. A file with no value has none.
+    """
+    size = lines.size(1, len(lines))
+    enough = max(BLOCK_CHARS, size // MOST_BLOCKS)
+    blocks: list[tuple[int, int]] = []
+    for value in values:
+        if size <= enough or size > MOST_DIVIDED:
+            return [(1, len(lines))]
+        first = value.start_point[0] + 1
+        # A macro ends at the start of the line below it.
+        row, column = value.end_point
+        last = row + bool(column)
+        start, end = blocks[-1] if blocks else (0, 0)
+        if last <= end:
+            continue
+        while first > end + 1 and not lines.is_blank(first - 1):
+            first -= 1
+        while last < len(lines) and not lines.is_blank(last + 1):
+            last += 1
+        if blocks and (first <= end or lines.size(start, first - 1) < enough):
+            blocks[-1] = start, last
+        else:
+            blocks.append((first, last))
+    return blocks
 
 
 def _errors(root: Any) -> int:

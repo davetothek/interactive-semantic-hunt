@@ -155,20 +155,28 @@ The `add-language` skill walks through it.
   type is a definition only when it has a body. A declaration is a chunk only
   when it declares a function, and is dropped when the same file defines it.
   A file with no definition that holds a macro with a body, or a constant
-  with a first value, is one `file` chunk, named after the file. The macro
+  with a first value, gives `file` chunks, named after the file. The macro
   of an include guard, a variable that can change, and an `extern`
   declaration with no first value are no value.
   `systemc()` writes `SC_MODULE`, `SC_CTOR`, and `SC_HAS_PROCESS` as the
   C++ they stand for before the grammar reads a file. A rewrite passed to
   the walk keeps every line break, because the walk takes the lines of a
   chunk from the tree and its text from the file.
+- `_blocks()` in `_tree_sitter.py` divides such a file for each language. A
+  block is a run of lines with a value and no blank line, with the comment
+  right above it. A block of fewer than `BLOCK_CHARS` goes on to the next
+  one, unless the lines between make it longer than that. A file that short
+  stays whole. Keep each other run with no value, such as a license, out of
+  the blocks. A block adds to the pieces that `SizeLimited` makes, and a
+  file past `max_chunks` keeps its head alone. So `MOST_BLOCKS` makes the
+  blocks of a large file longer, and a file past `MOST_DIVIDED` stays whole.
 - `systemverilog.py` configures the walk for Verilog and SystemVerilog as
   one parser, `systemverilog`, with the SystemVerilog grammar alone. It
   passes a namer, because the grammar keeps a name in a header or a block
   label. It passes the wrappers whose siblings hold the comments of a
   definition. A procedural block is named by its label, or by its keyword.
-  A file of parameters and macros and no definition is one `file` chunk,
-  named after the file.
+  A file of parameters and macros and no definition gives `file` chunks,
+  named after the file, one for each block.
 - `_ooxml.py` reads an Office package for `docx.py`, `pptx.py`, and
   `xlsx.py`, with the standard library. `Package` finds a part in one
   lookup, and counts the bytes of every part it reads, up to `MAX_RATIO`
