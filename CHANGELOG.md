@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.36.0 - 2027-01-01
+
 ### Added
 
 - A server over HTTP offers `grep`, which finds an exact text in the files that it
