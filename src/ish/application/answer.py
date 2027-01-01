@@ -78,6 +78,7 @@ CITED_BEFORE = "cited before"
 READ_BEFORE = "read before"
 FRONT_PAGE = "front page"
 FOLLOW_UP = "follow-up search"
+EXACT_NAME = "exact name"
 LOOKED_UP = "looked up"
 
 
@@ -371,6 +372,7 @@ class AnswerQuestion:
         clock: Callable[[], float] = time.monotonic,
         glossary: Glossary | None = None,
         kind_of: Callable[[Chunk], str] | None = None,
+        judged_as: Callable[[Chunk], str] | None = None,
         on_block: Callable[["AnswerBlock"], None] | None = None,
         judge: LanguageModel | None = None,
         repairs: int = 1,
@@ -418,9 +420,9 @@ class AnswerQuestion:
         and a server fills it from its whole tree.
 
         Name the type of each source in its title through *kind_of*, so
-        the model can tell a specification from a test or code. Read one
-        copy of a text that several chunks hold, and name the others in
-        its title.
+        the model can tell a specification from a test or code. The rerank
+        model reads what *judged_as* gives in its place. Read one copy of a
+        text that several chunks hold, and name the others in its title.
 
         Give *on_block* each block of the answer as the model writes it,
         with its citations as chunks, when the backend streams. The
@@ -485,6 +487,7 @@ class AnswerQuestion:
         self._spent: dict[str, float] = {}
         self._glossary = Glossary() if glossary is None else glossary
         self._kind_of = kind_of
+        self._judged_as = judged_as or kind_of
         self._on_block = on_block
         self._judge = judge
         self._repairs = repairs
@@ -823,13 +826,23 @@ class AnswerQuestion:
         """Return *texts* as the sources the model reads, each under its id."""
         return [self._titled(i, c, t) for i, (c, t) in self._numbered(texts).items()]
 
-    def _titled(self, source_id: str, chunk: Chunk, text: str) -> Source:
-        """Return *chunk* as a source the model reads, with its type and copies."""
+    def _titled(
+        self,
+        source_id: str,
+        chunk: Chunk,
+        text: str,
+        kind_of: Callable[[Chunk], str] | None = None,
+    ) -> Source:
+        """Return *chunk* as a source the model reads, with its type and copies.
+
+        *kind_of* gives the type in place of that of the use case.
+        """
+        kind_of = kind_of or self._kind_of
         title = f"{chunk.path}{chunk.location.render()}"
         if chunk.symbol:
             title = f"{title} {chunk.symbol}"
-        if self._kind_of is not None:
-            title = f"{self._kind_of(chunk)}: {title}"
+        if kind_of is not None:
+            title = f"{kind_of(chunk)}: {title}"
         copies = self._copies.get(chunk)
         if copies:
             places = ", ".join(f"{c.path}{c.location.render()}" for c in copies)
@@ -961,7 +974,7 @@ class AnswerQuestion:
             if not text or not text.strip():
                 continue
             start = " ".join(text.split())[: self._preview_chars]
-            previews.append(self._titled(str(n), chunk, start))
+            previews.append(self._titled(str(n), chunk, start, self._judged_as))
             by_id[str(n)] = chunk
         if not previews:
             return None

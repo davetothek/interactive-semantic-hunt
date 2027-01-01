@@ -251,6 +251,23 @@ class TestLimit:
         found = run(on_disk(tmp_path, a="pump\npump\n", b="x"), Asked("pump", limit=2))
         assert not found.more
 
+    def test_past_that_bound_a_line_with_the_text_is_context(self, tmp_path) -> None:
+        """A record can name a thing three times above the value of it."""
+        record = "name pump\nalias pump\nfield pump\nreset 0x28\n"
+        files = on_disk(tmp_path, a=record)
+        found = run(files, Asked("pump", context=12, each=2))
+        assert shown(found) == [
+            ["1:name pump", "2:alias pump", "3-field pump", "4-reset 0x28"]
+        ]
+
+    def test_a_bound_for_each_file_leaves_room_for_the_next_one(
+        self, tmp_path: Path
+    ) -> None:
+        files = on_disk(tmp_path, a="pump\n" * 9, b="pump\n")
+        found = run(files, Asked("pump", each=2))
+        assert shown(found) == [["1:pump", "2:pump"], ["1:pump"]]
+        assert (found.hits, found.more, found.full) == (2, True, False)
+
     def test_a_full_reply_takes_no_further_line(
         self, tmp_path: Path, monkeypatch
     ) -> None:

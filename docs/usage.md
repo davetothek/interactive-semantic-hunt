@@ -969,8 +969,9 @@ The slot of `/why` says what offered a source to the answer: `doc`,
 every type, `pinned`, `cited before` for a source of the last answer
 that no search found now, `follow-up search`, `read before` for a
 source that `/more` read again, `looked up` for lines the model
-read in a file by their path, or `front page` for the README of a part of
-[a whole tree](#ask-what-a-tree-holds). `chosen by` names the rerank model only
+read in a file by their path, `front page` for the README of a part of
+[a whole tree](#ask-what-a-tree-holds), or `exact name` for the lines around
+a name of the question, which [a server](#ask-a-server) found. `chosen by` names the rerank model only
 for a source it chose. A source it passed over, which a follow-up
 search found again, shows the slot and the score of that search. A
 rerank model gives no reason for its choice, so `/why` says so, and
@@ -1258,6 +1259,18 @@ chunks with their text. The language model of this machine picks the chunks
 and writes the answer, so this machine needs no index and the server runs
 no model. Choose the model on this machine, as for a local answer. With
 `--ask-turns N`, the model can search the server again before it answers.
+
+A question can name a register, a macro, or a function, such as `PUMP_MAX`. The
+server then also looks for that name as its [`grep` tool](clients.md#serve-over-http)
+does, and sends the lines around it beside the chunks. So an answer can read a
+generated table that the server keeps out of its index with
+[`grepable`](configuration.md#leave-tables-out-and-let-the-model-grep-them). ish does
+this for at most three names of a question, and for each new name that the model
+searches for. A chat with the server does the same. A name has an underscore, as
+`PUMP_MAX`, a capital inside the word, as `setSpeed`, or capitals and a digit, as
+`RAW12`. An abbreviation such as `HTTP` is no name here, because too many files hold
+one. The server reads files for about 5 seconds at most. When it runs out of time, the
+answer goes on with what it found. A server of 0.35.0 or before sends no such lines.
 
 The filter words in the query travel to the server, and so do the `--lang`,
 `--under`, `--type`, and `--label` flags of the line. A filter from the environment or

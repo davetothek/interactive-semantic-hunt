@@ -1364,6 +1364,31 @@ class TestSources:
         with pytest.raises(ValueError, match="limit"):
             tools.sources({"query": "config", "limit": limit})
 
+    def test_a_call_gets_the_lines_around_a_name(
+        self, tools: IshTools, project: Path, stub_backend
+    ) -> None:
+        """No chunk of the index holds a constant of a module."""
+        (project / "limits.py").write_text("PUMP_LOW = 3\n")
+        reply = self._sources(tools, query="what is PUMP_LOW", excerpts=4)
+        (excerpt,) = reply["excerpts"]
+        assert (excerpt["path"], excerpt["text"]) == ("limits.py", "PUMP_LOW = 3")
+        assert (excerpt["symbol"], excerpt["kind"]) == ("PUMP_LOW", "lines")
+        assert excerpt["type"] == "code"
+        assert reply["sources"]
+
+    def test_an_older_client_gets_no_excerpt(
+        self, tools: IshTools, project: Path, stub_backend
+    ) -> None:
+        (project / "limits.py").write_text("PUMP_LOW = 3\n")
+        assert self._sources(tools, query="what is PUMP_LOW")["excerpts"] == []
+
+    @pytest.mark.parametrize("count", [0, 21, "3", True])
+    def test_a_count_of_excerpts_out_of_bounds_fails_the_call(
+        self, tools: IshTools, stub_backend, count
+    ) -> None:
+        with pytest.raises(ValueError, match="limit"):
+            tools.sources({"query": "config", "excerpts": count})
+
     def test_no_limit_takes_the_setting_of_the_server_within_the_bound(self) -> None:
         from ish.interfaces.mcp.server import _limit
 
@@ -1429,6 +1454,7 @@ class TestSources:
             "under",
             "type",
             "label",
+            "excerpts",
         }
         assert sources.schema["properties"]["limit"]["maximum"] == MAX_SOURCES
         assert len(sources.description) > 40

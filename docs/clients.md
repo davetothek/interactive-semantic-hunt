@@ -799,7 +799,10 @@ the chunk that spells it out. A chunk of an Office file has a `location` of
 another kind, such as `{"kind": "slide", "start": 4, "end": 4}`, and also
 `lines`, which tell two chunks of one file apart. The tool runs no language
 model. A client reads it to write an answer with a model of its own. One
-call returns at most 200 chunks.
+call returns at most 200 chunks. With `excerpts`, a count from 1 to 20, the
+reply also holds `excerpts`: the lines around each name of the query, such as
+`PUMP_MAX`, from the files that `grep` reads. An entry has the keys of a chunk, the
+name as its `symbol`, and a `score` of 0. A call without the argument gets none.
 
 Every user of a server over HTTP reads the same index, so one call has a
 bound. A `limit` of `search_code` is from 1 to 5000, and of `grep` from 1

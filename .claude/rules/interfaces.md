@@ -903,6 +903,19 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - A local search and a local `ish mcp` import no chunk source and no
   `remote` module. `tests/unit/interfaces/cli/test_run.py` checks it in a
   fresh interpreter.
+- An answer from a server reads excerpts beside the results of each search:
+  the lines around a name of the query. `RemoteIsh` asks for them in the one
+  call of a search that names no type of its own, and once for each name of
+  an answer, because each grep takes seconds. `names_of()` of `application/excerpts.py` is the one rule of
+  what a name is, for the client and the server. `Ish.around_names()` runs
+  through `_grepping()`, as `grep()` does, so the gate of what a server
+  serves holds for both. An excerpt has no score, and its symbol is the
+  name. An answer never waits for a turn longer than `SECONDS`, and goes
+  on without excerpts when none comes. `asking.ask()` adds the excerpts after
+  a chat merges and cuts its searches, so they take no place of a result. Only
+  the title that a rerank model reads says which source holds the name. The
+  title for the answer stays the same between turns, because `claude-cli`
+  starts its session again when the title of a source differs.
 
 ## Neovim
 

@@ -125,9 +125,9 @@ if TYPE_CHECKING:
     from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.asking import Fetched
     from ish.application.chat import Reading, Turn
-    from ish.application.grep import Common, Grepped, Part
+    from ish.application.grep import Asked, Common, Grepped, Part
     from ish.application.overview import Contents
-    from ish.application.ports.chunk_source import Sources
+    from ish.application.ports.chunk_source import ChunkText, Sources
     from ish.application.ports.language_model import LanguageModel
     from ish.interfaces.copies import Opening
 
@@ -2125,6 +2125,7 @@ class Ish:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
+        excerpts: int = 0,
     ) -> "Sources":
         """Return what a search of *query* finds, with the text of each chunk.
 
@@ -2132,7 +2133,8 @@ class Ish:
         with the reader answers share, and return the meaning of each
         acronym the texts use that the tree spells out. A client with a
         model of its own writes an answer from the result, so no model is
-        built here.
+        built here. Return at most *excerpts* excerpts that ``around_names()``
+        finds for *query*.
         """
         from ish.application.sources import read_sources
 
@@ -2140,7 +2142,63 @@ class Ish:
             query, limit, lang=lang, under=under, type=type, label=label
         )
         reader = self._reader_for_answers()
-        return read_sources(matches, reader, self._glossary, reader.prefetch)
+        found = read_sources(matches, reader, self._glossary, reader.prefetch)
+        if not excerpts:
+            return found
+        near = self.around_names(
+            query, excerpts, lang=lang, under=under, type=type, label=label
+        )
+        return replace(found, excerpts=tuple(near))
+
+    @_one_listing
+    def around_names(
+        self,
+        query: str,
+        count: int,
+        *,
+        lang: Sequence[str] = (),
+        under: str = "",
+        type: Sequence[str] = (),
+        label: Sequence[str] = (),
+    ) -> "list[ChunkText]":
+        """Return at most *count* excerpts that hold a name of *query*.
+
+        Read the files that ``grep()`` reads, under the filters of a search. An
+        answer goes on without them, so return none when other greps take the time.
+        The chunk of an excerpt has the name as its symbol.
+        """
+        from ish.application.excerpts import SECONDS, choose, names_of
+        from ish.application.grep import NoTurn
+        from ish.application.ports.chunk_source import ChunkText
+
+        names = names_of(query)
+        if not names:
+            return []
+        used = self.filters_of(query, lang=lang, under=under, type=type, label=label)
+        keep = bootstrap.build_result_filter(
+            self.settings, used, self._words, self.files, hide=False, root=self.path
+        )
+        found: list[ChunkText] = []
+        try:
+            with self._grepping(used.under, used.label, SECONDS) as run:
+                for excerpt in choose(names, run):
+                    first, last = excerpt.lines[0], excerpt.lines[-1]
+                    chunk = Chunk(
+                        path=first.path,
+                        text=excerpt.text,
+                        kind="lines",
+                        language=self._language_of(first.path),
+                        symbol=excerpt.name,
+                        start_line=first.number,
+                        end_line=last.number,
+                    )
+                    if keep is None or keep(chunk):
+                        found.append(ChunkText(chunk, 0.0, excerpt.text))
+                    if len(found) == count:
+                        break
+        except NoTurn as exc:
+            log.warning("Cannot look for the names of a question: %s", exc)
+        return found
 
     def text_of(self, chunk: Chunk) -> str | None:
         """Return the text of *chunk* as the index parsed it, or None.
@@ -2308,8 +2366,24 @@ class Ish:
         """
         from ish.application import grep
 
-        until = time.monotonic() + grep.SECONDS
         asked = grep.Asked(text, case, word, limit or grep.LINES, context)
+        with self._grepping(under, label, grep.SECONDS) as run:
+            return run(asked)
+
+    @contextmanager
+    def _grepping(
+        self, under: str, label: Sequence[str], seconds: float
+    ) -> "Iterator[Callable[..., Grepped]]":
+        """Give what runs one grep after another, all of them within *seconds*.
+
+        It takes what to look for, and whether to read the files of the index or the
+        grepable ones. Without that, it reads both. Find the files once, and wait for
+        the listing of a source at most half of the time. Raise ``NoTurn`` when other
+        greps run and no turn comes in time.
+        """
+        from ish.application import grep
+
+        until = time.monotonic() + seconds
         self._fill()
         if self._greps is None:
             self._greps = grep.Common()
@@ -2319,7 +2393,10 @@ class Ish:
             held = self._use_case.indexed_paths()
             passes, narrowed = self._to_grep(under, label)
             parts, unlisted, closed, directories = self._parts_to_grep(
-                greps, listing, narrowed.under, until
+                greps,
+                listing,
+                narrowed.under,
+                min(until, time.monotonic() + seconds / 2),
             )
             mount_of = self.files.mount_of
             on_servers = [p.tree for p in parts if mount_of(p.tree) is not None]
@@ -2330,16 +2407,26 @@ class Ish:
                 mounted=lambda path: mount_of(path) is not None,
                 passes=passes,
             )
-            found = grep.Grep(self.files, greps.kept, sources=sources).run(
-                wanted,
-                asked,
-                until=until,
-                unlisted=unlisted,
-                closed=closed,
-                directories=directories,
-            )
+            reader = grep.Grep(self.files, greps.kept, sources=sources)
+            known = frozenset(held)
+
+            def run(asked: "Asked", indexed: bool | None = None) -> "Grepped":
+                files = [
+                    file
+                    for file in wanted
+                    if indexed is None or (file.path in known) == indexed
+                ]
+                return reader.run(
+                    files,
+                    asked,
+                    until=until,
+                    unlisted=unlisted,
+                    closed=closed,
+                    directories=directories,
+                )
+
+            yield run
         self.used()
-        return found
 
     def _files_to_grep(self) -> Files:
         """Return files that a grep reads or lists the sources through."""

@@ -851,7 +851,11 @@ class TestAnIgnoredFileAsThePathStaysOutOfAReply:
 
     @pytest.mark.parametrize(
         ("tool", "asked"),
-        [("list_chunks", {"format": "text"}), ("grep", {"text": "PUMP_KEY"})],
+        [
+            ("list_chunks", {"format": "text"}),
+            ("grep", {"text": "PUMP_KEY"}),
+            ("sources", {"query": "PUMP_KEY", "excerpts": 9}),
+        ],
     )
     @pytest.mark.parametrize("path", ["lost.key.py", "build/made.py", "build/made.inc"])
     def test_a_reply_gives_no_line_of_it(
@@ -884,6 +888,9 @@ class TestAnIgnoredFileAsThePathStaysOutOfAReply:
             tools.close()
         assert "def PUMP_KEY" not in text
         assert "PUMP_KEY" in seen
+        if tool == "sources":
+            (near,) = json.loads(seen)["excerpts"]
+            assert near["text"].startswith("def PUMP_KEY")
 
 
 class TestNoAskOverHttp:

@@ -954,6 +954,8 @@ holds = "one table per item: fields, bits, access, reset value"
   rules still hold: a file that `ignore`, `exclude`, `include`, or git
   leaves out stays unread. [Serve over HTTP](clients.md#serve-over-http) describes
   the tool.
+- `ish remote ask` and a chat with that server read the lines around a name of
+  the question from these files, whatever model writes the answer.
 - `index_status` and the `status()` of the Python API list the entries.
 - Do not also put the path in `ignore` or `exclude`. The grepable entry
   keeps the files out of the index by itself. A walk that meets an ignored

@@ -100,13 +100,15 @@ class Sources:
     *note* says what the chunks leave out, such as the tree of a source with no
     index, and how old the index is. A source that sends no such text gives None.
     *complete* says that the chunks leave nothing out, so the note is about the age
-    alone.
+    alone. *excerpts* holds the lines around each name of the query, from files that
+    a search can miss. Its chunks have no score, and the name as the symbol.
     """
 
     chunks: tuple[ChunkText, ...]
     terms: tuple[Definition, ...]
     note: str | None = None
     complete: bool = False
+    excerpts: tuple[ChunkText, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,11 +176,14 @@ class ChunkSource(Protocol):
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
+        excerpts: int = 0,
     ) -> Sources:
         """Return the ranked chunks of *query* with the text of each.
 
         Return also the meaning of each acronym the texts use that the
-        tree spells out, with the chunk that writes it.
+        tree spells out, with the chunk that writes it. Return at most
+        *excerpts* excerpts that hold a name of *query*. A source of an
+        older release gives none.
         """
         ...
 
