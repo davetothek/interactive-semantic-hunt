@@ -859,9 +859,12 @@ class TestAnIgnoredFileAsThePathStaysOutOfAReply:
     ) -> None:
         import subprocess
 
+        from ish import bootstrap
         from ish.settings import Settings
         from tests.config_files import of_the_user
 
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
         root = (tmp_path / "repo").resolve()
         (root / "build").mkdir(parents=True)

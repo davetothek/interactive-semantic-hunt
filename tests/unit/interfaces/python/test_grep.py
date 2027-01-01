@@ -175,8 +175,11 @@ class TestWhatAGrepReads:
                 "gen/old/here.inc:1",
             ]
 
-    def test_an_index_in_memory_is_filled_first(self, project: Path) -> None:
+    def test_an_index_in_memory_is_filled_first(
+        self, project: Path, monkeypatch
+    ) -> None:
         """A grep is the first call of a session as often as a search is."""
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: _Embedder())
         with Ish(project, settings=Settings(no_cache=True, git=False)) as session:
             assert "a/one.py:2" in names(session.grep("PUMP_MAX"), session)
 

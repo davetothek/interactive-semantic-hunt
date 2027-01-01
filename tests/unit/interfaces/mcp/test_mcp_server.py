@@ -1629,7 +1629,9 @@ class TestGrep:
         assert 'call grep with source "server"' in SOURCE_INSTRUCTIONS
 
     @pytest.mark.parametrize("source", ["here", "auto"])
-    def test_the_tree_here_answers(self, beside: IshTools, source: str) -> None:
+    def test_the_tree_here_answers(
+        self, beside: IshTools, stub_backend, source: str
+    ) -> None:
         beside._session_for(beside._root).index()
         reply = self._grep(beside.tools()).handler(
             {"text": "PASS", "source": source, "context": 1}
@@ -1665,7 +1667,7 @@ class TestGrep:
         with pytest.raises(ValueError, match=said):
             self._grep(http_tools(tools)).handler(given)
 
-    def test_a_module_of_constants_is_read(self, tools: IshTools) -> None:
+    def test_a_module_of_constants_is_read(self, tools: IshTools, stub_backend) -> None:
         """No search returns it, and a grep left its names out."""
         (tools._root / "limits.py").write_text("PUMP_LOW = 3\n")
         tools._session_for(tools._root).index()
@@ -1677,7 +1679,7 @@ class TestGrep:
             "Files read: 2, each text file of the index and each grepable file."
         )
 
-    def test_a_reply_names_the_filter(self, tools: IshTools) -> None:
+    def test_a_reply_names_the_filter(self, tools: IshTools, stub_backend) -> None:
         tools._session_for(tools._root).index()
         said = self._grep(http_tools(tools)).handler({"text": "PUMP", "under": "ap"})
         assert said.startswith("Nothing was read, because no file passes under 'ap'.")
