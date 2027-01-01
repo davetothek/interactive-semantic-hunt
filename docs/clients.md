@@ -909,7 +909,9 @@ server can go on after the call, and a later call uses what it brought. The repl
 when a later call can read further.
 
 ish keeps up to 256 MB of the files of other servers in memory for all directories
-together, until the server is idle for `mcp_idle_seconds`. Each call gets the files past
+together, until the server is idle for `mcp_idle_seconds`. With
+[`ask_warm`](configuration.md#keep-the-files-parsed), it gets them when it starts and
+keeps them while it is idle. Each call gets the files past
 that size from their server again, so narrow such a call with `under` or `label`. ish asks
 such a source for the list of its grepable files at most once in 5 minutes. Two greps run
 at one time. Another one waits for its turn, and fails after 20 seconds with a text that

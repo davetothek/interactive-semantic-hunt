@@ -423,6 +423,86 @@ class TestATreeOnAServer:
         source.down = True
         assert session.grep("PUMP_MAX") == first
 
+    def test_the_first_grep_after_a_warm_up_asks_the_server_for_nothing(
+        self, session: Ish, source: FakeSource, monkeypatch
+    ) -> None:
+        """The first grep of a large tree ended at its limit, with files left."""
+        used: list[bool] = []
+        monkeypatch.setattr(session, "used", lambda: used.append(True))
+        assert session.warm_grep(pytest.fail) == 4
+        assert used == []
+        source.down = True
+        found = session.grep("PUMP_MAX")
+        assert (found.hits, found.read, found.left) == (6, 6, 0)
+
+    def test_a_warm_up_waits_for_a_listing_that_is_late(
+        self, session: Ish, source: FakeSource, monkeypatch
+    ) -> None:
+        """It ended with no grepable file, and nothing said so."""
+        go, listing = threading.Event(), source.listing
+
+        def late() -> dict:
+            assert go.wait(10)
+            return listing()
+
+        monkeypatch.setattr(source, "listing", late)
+        monkeypatch.setattr(grep, "LISTING_WAIT", 0.05)
+        waits: list[float] = []
+
+        def pause(seconds: float) -> bool:
+            waits.append(seconds)
+            go.set()
+            return time.sleep(0.05) is not None
+
+        assert session.warm_grep(pause) == 4
+        assert set(waits) == {grep.WARM_LISTING_PAUSE}
+
+    def test_a_warm_up_goes_on_after_the_greps_of_others(
+        self, session: Ish, monkeypatch
+    ) -> None:
+        """Two greps right after a start ended it for good."""
+        monkeypatch.setattr(grep, "SECONDS", 0.05)
+        session._greps = greps = Common()
+        turns = [greps.turn(float("inf")) for _ in range(grep.AT_ONCE)]
+        for turn in turns:
+            turn.__enter__()
+        waits: list[float] = []
+
+        def pause(seconds: float) -> bool:
+            waits.append(seconds)
+            monkeypatch.setattr(grep, "SECONDS", 20.0)
+            for turn in turns:
+                turn.__exit__(None, None, None)
+            return False
+
+        assert session.warm_grep(pause) == 4
+        assert waits == [grep.WARM_PAUSE]
+
+    def test_a_warm_up_holds_no_turn_while_it_pauses(
+        self, session: Ish, monkeypatch
+    ) -> None:
+        """A grep of a user that waited beside it never got a turn."""
+        session._greps = greps = Common()
+        monkeypatch.setattr(grep.Grep, "fetch", lambda self, wanted, until: True)
+        free: list[int] = []
+
+        def pause(seconds: float) -> bool:
+            with greps.turn(0.0), greps.turn(0.0):
+                free.append(grep.AT_ONCE)
+            return len(free) == 2
+
+        session.warm_grep(pause)
+        assert free == [2, 2]
+
+    def test_a_warm_up_of_a_silent_server_ends_and_says_so(
+        self, session: Ish, monkeypatch, caplog
+    ) -> None:
+        waits: list[float] = []
+        monkeypatch.setattr(grep.Grep, "fetch", lambda self, wanted, until: True)
+        session.warm_grep(lambda seconds: bool(waits.append(seconds)))
+        assert waits == [grep.WARM_PAUSE] * grep.WARM_ROUNDS
+        assert "Not every file of the other servers came" in caplog.text
+
     def test_a_release_gives_the_memory_back(
         self, session: Ish, source: FakeSource
     ) -> None:

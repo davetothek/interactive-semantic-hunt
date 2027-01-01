@@ -2,6 +2,7 @@
 
 import logging
 import random
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -107,6 +108,12 @@ class TestMatching:
             ["1:pump_max = 1", "2:PUMP = 2", "3:XPUMP PUMP."]
         ]
 
+    def test_case_finds_a_capital_beside_a_letter_past_ascii(
+        self, tmp_path: Path
+    ) -> None:
+        found = self._found(tmp_path, "særlig Pump", text="Pump", case=True)
+        assert found == [["1:særlig Pump"]]
+
     def test_case_tells_capitals_apart(self, tmp_path: Path) -> None:
         found = self._found(tmp_path, self.TEXT, text="pump", case=True)
         assert found == [["1:pump_max = 1"]]
@@ -161,6 +168,34 @@ class TestMatching:
         long = line + "." * 400
         ((first,),) = self._found(tmp_path, long, text=text)
         assert first == f"1:{long[:300]}…"
+
+    def test_a_letter_past_ascii_can_have_a_small_one_of_ascii(self) -> None:
+        """A text with one of these is never ruled out by its bytes."""
+        letters = [
+            letter
+            for letter in map(chr, range(128, sys.maxunicode + 1))
+            if any(part.isascii() for part in grep._folded(letter))
+        ]
+        assert letters == ["İ", grep.KELVIN]
+
+    @pytest.mark.parametrize("letter", ["İ", grep.KELVIN])
+    def test_such_a_letter_is_found(self, tmp_path: Path, letter: str) -> None:
+        text = grep._folded(letter) * 2
+        assert self._found(tmp_path, f"æ {letter}{letter}", text=text) == [
+            [f"1:æ {letter}{letter}"]
+        ]
+
+    def test_only_a_text_that_can_hold_it_loses_its_case(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A grep of a large tree spent a third of its time on the case of letters."""
+        files = on_disk(tmp_path, a="særlig valve", b="særlig PUMP")
+        folded, real = [], grep._folded
+        monkeypatch.setattr(
+            grep, "_folded", lambda text: folded.append(text) or real(text)
+        )
+        assert shown(run(files, Asked("pump"))) == [["1:særlig PUMP"]]
+        assert folded == ["pump", "særlig PUMP"]
 
     def test_a_cut_far_into_a_line_stands_around_the_text(self, tmp_path: Path) -> None:
         """Each capital I with a dot moved the cut by one character."""
@@ -635,6 +670,61 @@ class TestASourceOnAServer:
         wanted = [self.WANTED[0], Candidate(ROOT / "b.c", (), False, True)]
         found = run(wanted, Asked("pump"), files=Files({ROOT: source}))
         assert (found.read, found.unread) == (1, 1)
+
+
+class TestFetch:
+    """A server gets the files of other servers before the first grep."""
+
+    WANTED = TestASourceOnAServer.WANTED
+
+    @pytest.fixture()
+    def source(self) -> FakeSource:
+        return FakeSource({"a.c": b"pump old\n", "b.c": b"pump b\n"})
+
+    def _fetch(
+        self, source: FakeSource, kept: Kept, *more: Candidate, step: float = 0.0
+    ) -> bool:
+        made = Grep(Files({ROOT: source}), kept, Clock(step))
+        return made.fetch([*more, *self.WANTED], until=grep.SECONDS)
+
+    def test_it_keeps_each_file_and_nothing_is_left(self, source: FakeSource) -> None:
+        kept = Kept()
+        assert not self._fetch(source, kept)
+        assert kept.count == 2
+
+    def test_it_reads_no_file_that_nobody_can_keep(
+        self, source: FakeSource, tmp_path: Path, monkeypatch
+    ) -> None:
+        """One of the disk, a document, and one with no version."""
+        read: list[Path] = []
+        real = Files.read_bytes
+        monkeypatch.setattr(
+            Files,
+            "read_bytes",
+            lambda self, path, most=None: read.append(path) or real(self, path, most),
+        )
+        others = (
+            *on_disk(tmp_path, a="pump"),
+            Candidate(ROOT / "c.pdf", (), True, True, FileStamp(1, 1)),
+            Candidate(ROOT / "d.c", (), False, True),
+        )
+        assert not self._fetch(source, Kept(), *others)
+        assert read == [file.path for file in self.WANTED]
+
+    def test_a_full_store_ends_it(self, source: FakeSource) -> None:
+        """Each later part got the same files from the server again."""
+        kept = Kept(most=10)
+        assert not self._fetch(source, kept)
+        assert kept.count == 1
+
+    def test_a_file_that_does_not_read_ends_nothing(self, source: FakeSource) -> None:
+        source.lost = {"a.c"}
+        kept = Kept()
+        assert not self._fetch(source, kept)
+        assert kept.count == 1
+
+    def test_the_end_of_the_time_leaves_files(self, source: FakeSource) -> None:
+        assert self._fetch(source, Kept(), step=grep.SECONDS)
 
 
 class TestCommon:

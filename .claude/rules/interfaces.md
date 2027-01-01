@@ -883,6 +883,9 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   servers, the listings, the `Files` that read a source, and the turns.
   `IshTools` makes one and gives it to each session, so no directory of a call
   keeps a copy. Only its owner clears it, on the idle release and on close.
+  With `ask_warm`, a server over HTTP fills it through `Ish.warm_grep()` at its
+  start, and the idle release keeps it. Hold no turn between two parts of it, and
+  let no parse wait for it.
 - A grepable file is in no index, so a listing gives its version. Take the
   listing through the second `Files` of `Common.files()`, because a listing
   holds each later read of its source object at one commit. List a whole tree,
