@@ -802,7 +802,8 @@ model. A client reads it to write an answer with a model of its own. One
 call returns at most 200 chunks.
 
 Every user of a server over HTTP reads the same index, so one call has a
-bound. A `limit` of `search_code` is from 1 to 5000. A `query` of any
+bound. A `limit` of `search_code` is from 1 to 5000, and of `grep` from 1
+to 500. A `query` of any
 tool holds at most 32000 characters, room for a question with a log of a
 few hundred lines. An `under` holds at most 4000. A call past a bound
 fails, and the error says what is too long and what the most is. `ish
@@ -843,6 +844,73 @@ of another tool changes. A client checks the tool list of the server
 before the first call, so a server of an older release, which has no
 `read_file`, costs no failed call. The client then opens the copy of
 the text of the source alone, and says why in one line.
+
+A server over HTTP also offers `grep`, which finds an exact text. `search_code` ranks
+by meaning, so it can miss an exact name, and it cannot show that no file holds one.
+An agent calls `grep` through `ish remote mcp`. `ish mcp` offers it when your config names
+a server, with `source` as the other tools that read. For the files of your own machine,
+an agent has a grep of its own.
+
+| Argument | What it does |
+|---|---|
+| `text` | the text to find, a part of one line. It is literal, so no character of it is a pattern. It needs 2 characters that are not blank, and has at most 200 |
+| `case` | tell capital letters from small ones. Without it, `grep` ignores the case |
+| `word` | find whole words alone. An underscore is a part of a word, so `PUMP` does not find `PUMP_MAX` |
+| `under`, `label` | read only the files that a search with the same filter reads |
+| `limit` | the most lines to show, 50 by default and at most 500 |
+| `context` | the lines to show before and after each line, at most 20 |
+
+```text
+fw/src/pump.c:41:#define PUMP_MAX 40
+fw/gen/tables/pump.inc:7:PUMP_MAX, 0x28
+Lines shown: 2. Files that hold the text: 2. Files read: 812, each text file of the index and each grepable file.
+```
+
+`grep` reads two sets of files:
+
+- The files of each index that a search of the tree reads. A file that no search returns
+  is one of them, such as a Python module of constants alone.
+- The files that a [`grepable`](configuration.md#leave-tables-out-and-let-the-model-grep-them)
+  entry keeps out of such an index.
+
+It reads no other file. So a file that `ignore`, `exclude`, or git leaves out stays
+unknown to a client, also when `path` names it. It follows no link out of the trees that
+the server serves. It does not read a PDF, Word, PowerPoint, or Excel file, because such
+a file has no lines of text.
+
+The last line of a reply tells "no file that ish reads holds it" from "not found so far".
+It says how many files were read, and it counts what was not:
+
+- The files that were left when the time ended, and those that could not be read, such as
+  a file that is gone since the last refresh.
+- The files in an encoding that the [`encodings`](configuration.md) option does not name.
+- The trees whose index this ish cannot read.
+- The directories that ish cannot list, in a tree with a `grepable` entry.
+
+Some files are in no index and in no `grepable` entry, so ish does not read them, and no
+reply counts them. Such a file can still hold the text:
+
+- A file of a type that ish does not index, such as a shell script. Name it in `grepable`,
+  and a `grep` reads it.
+- A file that came after the last refresh.
+- A file that no refresh could read or decode. Name its encoding in `encodings`, and the
+  next refresh reads it.
+
+With `under` or `label`, the reply speaks only of the files that pass it. When no file
+passes, it says that nothing was read.
+
+ish starts no file after the first 20 seconds of a call. One slow read of the disk can
+take longer. A call reads the files of the disk first, and then gives each source that ish
+reads from another server an equal part of the time that is left. A request to such a
+server can go on after the call, and a later call uses what it brought. The reply says
+when a later call can read further.
+
+ish keeps up to 256 MB of the files of other servers in memory for all directories
+together, until the server is idle for `mcp_idle_seconds`. Each call gets the files past
+that size from their server again, so narrow such a call with `under` or `label`. ish asks
+such a source for the list of its grepable files at most once in 5 minutes. Two greps run
+at one time. Another one waits for its turn, and fails after 20 seconds with a text that
+says so.
 
 ### Sign users in
 
@@ -1144,7 +1212,7 @@ other commands of `ish remote`:
 }
 ```
 
-It also serves `list_chunks`, `index_status`, and `complete_filter` from the
+It also serves `list_chunks`, `index_status`, `complete_filter`, and `grep` from the
 server. `open_source` takes the `file`, the `line`, and the `symbol` of one
 result, writes a private copy of its source on this machine, and returns the
 path of the copy with the lines of the result in it. An editor calls it to

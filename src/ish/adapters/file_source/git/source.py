@@ -324,6 +324,12 @@ class GitSource:
                 "Cannot prefetch %d files of %s: %s", len(paths), self._shown, exc
             )
 
+    def drop(self) -> None:
+        """Forget each blob that this source keeps."""
+        with self._lock:
+            self._blobs.clear()
+            self._held = 0
+
     def _fetch_next(self, ids: Sequence[str]) -> list[str]:
         """Fetch one batch of *ids*, and return the ids that are left to fetch.
 

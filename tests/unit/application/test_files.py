@@ -1234,6 +1234,23 @@ class TestAReadAtTheIndexedVersion:
         assert source.prefetched == [["docs/a.adoc", "b.md"]]
         assert source.prefetch_stamps == [{"docs/a.adoc": FileStamp(1, 4)}]
 
+    def test_a_reader_of_many_files_names_the_versions_itself(self, source) -> None:
+        """An index is asked once, and not once for each file."""
+        path, other = ROOT / "docs/a.adoc", ROOT / "b.md"
+        source.put("docs/a.adoc", b"= A, again\n")
+        source.put("b.md", b"# B, again\n")
+        indexed = self._indexed(source, {other: FileStamp(1, 4)})
+        given = indexed.at({path: FileStamp(1, 4)})
+        assert given.version(path) == FileStamp(1, 4)
+        assert given.version(other) == FileStamp(1, 4)
+        assert given.read_bytes(path) == b"= A\n"
+        assert indexed.read_bytes(path) == b"= A, again\n"
+
+    def test_files_with_no_index_take_versions_too(self, source) -> None:
+        given = Files({ROOT: source}).at({ROOT / "docs/a.adoc": FileStamp(1, 4)})
+        assert given.version(ROOT / "docs/a.adoc") == FileStamp(1, 4)
+        assert given.version(ROOT / "b.md") is None
+
     def test_a_file_on_the_disk_reads_as_it_is(self, source, tmp_path) -> None:
         on_disk = tmp_path / "a.txt"
         on_disk.write_bytes(b"disk")

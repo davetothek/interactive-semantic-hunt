@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from ish.application.files import Files
+from ish.application.filters import Filters
+from ish.application.grep import Grepped, Line
 from ish.domain.chunk import Chunk
 from ish.domain.text import fenced_lines
 from ish.interfaces.format import (
@@ -19,8 +22,10 @@ from ish.interfaces.format import (
     format_grep_line,
     format_result_line,
     format_selection,
+    grep_reply,
     listing_lines,
     mark_citations,
+    narrowed_by,
     preview_title,
     render,
     result_summaries,
@@ -1773,6 +1778,133 @@ class TestControlCharacters:
             {"name": "d\x1b[2Joc", "chunks": 3, "server": "git\x9b", "labels": ["a\nb"]}
         ]
         assert listing_lines(entries) == ["d[2Joc  3  git  a b"]
+
+
+class TestGrepReply:
+    """The shape of grep, and a last line that says what was not read."""
+
+    BASE = Path("/w")
+
+    def _reply(self, *groups, credit_of=None, narrowed="", **found) -> list[str]:
+        found = {"hits": len(groups), "read": 4} | found
+        return grep_reply(
+            Grepped(groups, **found),
+            "PUMP",
+            base=self.BASE,
+            files=Files(),
+            credit_of=credit_of,
+            narrowed=narrowed,
+        ).split("\n")
+
+    def _line(self, number: int, text: str, hit: bool = True, name: str = "a.c"):
+        return Line(self.BASE / "src" / name, number, text, hit)
+
+    def test_a_line_reads_as_grep_writes_it(self) -> None:
+        lines = self._reply((self._line(3, "PUMP = 1"),), (self._line(9, "PUMP"),))
+        assert lines == [
+            "src/a.c:3:PUMP = 1",
+            "src/a.c:9:PUMP",
+            "Lines shown: 2. Files that hold the text: 2. "
+            "Files read: 4, each text file of the index and each grepable file.",
+        ]
+
+    def test_a_line_around_it_has_another_sign_and_groups_a_rule(self) -> None:
+        lines = self._reply(
+            (self._line(2, "", hit=False), self._line(3, "PUMP")),
+            (self._line(8, "PUMP"),),
+        )
+        assert lines[:4] == ["src/a.c-2-", "src/a.c:3:PUMP", "--", "src/a.c:8:PUMP"]
+        assert lines[4].startswith("Lines shown: 2. ")
+
+    def test_a_credit_stands_above_the_totals(self) -> None:
+        lines = self._reply(
+            (self._line(3, "PUMP"),), credit_of=lambda path: f"From {path.name}"
+        )
+        assert lines[1] == "Credit: From a.c"
+        assert lines[2].startswith("Lines shown: 1.")
+
+    def test_no_file_holds_it_when_every_file_was_read(self) -> None:
+        assert self._reply() == [
+            "No file that ish reads holds 'PUMP'. "
+            "Files read: 4, each text file of the index and each grepable file."
+        ]
+
+    @pytest.mark.parametrize(
+        ("found", "said"),
+        [
+            ({"left": 7}, "Files left: 7, because ish starts no file after 20 seconds"),
+            ({"unread": 3}, "Files that could not be read: 3."),
+            ({"directories": 2}, "Directories that could not be listed: 2."),
+            ({"unlisted": 1}, "no list of their files outside the index: 1."),
+            ({"closed": 1}, "Trees whose index ish cannot read: 1."),
+            ({"no_text": 1, "undecoded": 1}, "'encodings' option does not name"),
+        ],
+    )
+    def test_what_was_not_read_is_no_proof(self, found: dict, said: str) -> None:
+        (line,) = self._reply(**found)
+        assert line.startswith("'PUMP' is not in the files that were read.")
+        assert "No file that ish reads" not in line
+        assert "each text file" not in line
+        assert said in line
+
+    def test_a_document_leaves_the_answer_whole(self) -> None:
+        (line,) = self._reply(no_text=2)
+        assert line.startswith("No file that ish reads holds 'PUMP'.")
+        assert line.endswith("such as a PDF, which no grep reads: 2.")
+
+    def test_lines_that_the_limit_left_out_are_named(self) -> None:
+        line = self._reply((self._line(3, "PUMP"),), more=True)[-1]
+        assert "More lines hold it than this reply shows." in line
+        assert "at most 500" in line
+
+    def test_a_higher_limit_is_advised_only_when_it_shows_more(self) -> None:
+        most = tuple(self._line(number, "PUMP") for number in range(1, 501))
+        for group, full in ((most, False), (most[:1], True)):
+            line = self._reply(group, more=True, full=full)[-1]
+            assert "Narrow the call with under or label." in line
+            assert "higher limit" not in line
+
+    def test_a_later_call_is_advised_only_when_it_can_read_further(self) -> None:
+        """An agent sent the same call again and again to a server that hangs."""
+        (line,) = self._reply(left=7, further=True)
+        assert "A later call can read further" in line
+        assert "Send the same call again" not in line
+        (line,) = self._reply(left=7)
+        assert "A later call" not in line
+        assert "narrow it with under or label" in line
+
+    def test_a_grep_that_read_nothing_proves_nothing(self) -> None:
+        """A misspelled under gave "No file holds it"."""
+        (line,) = self._reply(read=0, narrowed="under 'scr'")
+        assert line == (
+            "Nothing was read, because no file passes under 'scr'. This does not "
+            "tell whether a file holds 'PUMP'. Files read: 0."
+        )
+        (line,) = self._reply(read=0)
+        assert line.startswith("Nothing was read, because no file is there for a grep.")
+
+    def test_a_narrowed_grep_speaks_of_its_part_alone(self) -> None:
+        assert self._reply(narrowed="under 'src'") == [
+            "No file that ish reads and that passes under 'src' holds 'PUMP'. "
+            "Files read: 4, each text file of the index and each grepable file "
+            "that passes under 'src'."
+        ]
+
+    def test_an_unknown_encoding_and_a_pdf_are_counted_apart(self) -> None:
+        (line,) = self._reply(no_text=3, undecoded=1)
+        assert "does not name, which no grep reads: 1." in line
+        assert line.endswith("such as a PDF, which no grep reads: 2.")
+
+    def test_a_filter_of_the_config_is_named_without_its_value(self) -> None:
+        """A config above the served tree can name a path outside it."""
+        given = Filters(label=("hwe",))
+        used = Filters(under="private/", label=("hwe", "secret"))
+        assert narrowed_by(given, used) == (
+            "label 'hwe' and the 'under' option of the config "
+            "and the 'label' option of the config"
+        )
+        both = Filters(under="src")
+        assert narrowed_by(both, both) == "under 'src'"
 
 
 class TestCreditLines:

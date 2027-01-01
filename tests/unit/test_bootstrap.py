@@ -3611,6 +3611,18 @@ class TestIncludeOfANestedTree:
         scan = bootstrap.build_scan(load_settings(start=nested), nested)
         assert scan.accepts(nested / "mod.py")
 
+    def test_a_root_that_is_one_file_asks_git_of_its_directory(
+        self, repo: Path
+    ) -> None:
+        """git lists nothing of a file, and an ignored file then read as visible."""
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / ".gitignore").write_text("*.key.py\n/build/\n")
+        (repo / "build").mkdir()
+        for name in ("lost.key.py", "build/made.py", "seen.py"):
+            (repo / name).write_text("def f():\n    pass\n")
+            scan = bootstrap.build_scan(Settings(), repo / name)
+            assert scan.accepts(repo / name) is (name == "seen.py"), name
+
     def test_the_root_reads_the_same_files(self, repo: Path) -> None:
         from ish.settings import load_settings
 

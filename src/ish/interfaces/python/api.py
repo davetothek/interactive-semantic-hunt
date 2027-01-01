@@ -30,7 +30,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager, suppress
 from dataclasses import replace
-from functools import cache, wraps
+from functools import cache, partial, wraps
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -46,7 +46,7 @@ from ish.application.files import (
     includes_within,
     readable,
 )
-from ish.application.filters import Filters, parse_query
+from ish.application.filters import Filters, parse_query, under_reaches
 from ish.application.freshness import (
     HEARD_SECONDS,
     Freshness,
@@ -79,10 +79,12 @@ from ish.application.ports.daemon import (
 from ish.application.ports.index_catalog import IndexEntry
 from ish.application.ports.link import LinkResolver
 from ish.application.ports.vector_store import (
+    FileTest,
     StoreBusy,
     StoreTooNew,
     StoreTooOld,
     StoreUnreadable,
+    file_test,
 )
 from ish.application.preview import Reader, Whole, load_text, read_whole
 from ish.application.problems import text_of
@@ -92,11 +94,13 @@ from ish.application.refresh import (
     cannot_refresh,
     note_left_out,
 )
+from ish.application.scan import Scan
 from ish.application.search import Search
 from ish.domain.address import shown_url, web_address
 from ish.domain.chunk import Chunk
 from ish.domain.labels import label_groups, leaves_out
 from ish.domain.match import Match
+from ish.domain.stamp import FileStamp
 from ish.domain.stop import Stop
 from ish.domain.text import decode, lines_of, split_lines
 from ish.interfaces import completion
@@ -121,6 +125,7 @@ if TYPE_CHECKING:
     from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.asking import Fetched
     from ish.application.chat import Reading, Turn
+    from ish.application.grep import Common, Grepped, Part
     from ish.application.overview import Contents
     from ish.application.ports.chunk_source import Sources
     from ish.application.ports.language_model import LanguageModel
@@ -371,6 +376,7 @@ class Ish:
         flags: Mapping[str, Any] | None = None,
         tells: bool = True,
         uses: Uses | None = None,
+        greps: "Common | None" = None,
         **overrides: object,
     ) -> None:
         """Open *path* for searching.
@@ -390,7 +396,8 @@ class Ish:
         an include reads only a file it passes.
 
         With *tells* off, no read tells the daemon of the use. The caller then
-        calls `use()` itself. A program with several sessions gives them one *uses*.
+        calls `use()` itself. A program with several sessions gives them one *uses*,
+        and one *greps*, which holds what `grep()` keeps. The program clears it.
         """
         self.path = Path(path).expanduser().resolve()
         base = settings if settings is not None else load_settings(start=self.path)
@@ -477,6 +484,10 @@ class Ish:
         self._files: Files | None = None
         # The same files, guarded by *served* when there is one.
         self._shown_files: Files | None = None
+        # What the greps keep, and whether another session keeps it too. The
+        # owner of a store that several sessions share gives its memory back.
+        self._greps = greps
+        self._shares_greps = greps is not None
 
     # ------------------------------------------------------------------
     # Settings
@@ -669,8 +680,12 @@ class Ish:
     def release(self) -> None:
         """Close the searches and their stores, and keep what the session knows.
 
-        Using the object again reopens the stores.
+        Using the object again reopens the stores. Drop the files that a grep keeps,
+        because they take much memory and only make the next grep faster. Leave
+        those that this session shares, because another one can read them now.
         """
+        if self._greps is not None and not self._shares_greps:
+            self._greps.clear()
         with self._building:
             if self._search is not None:
                 self._search.close()
@@ -2265,6 +2280,187 @@ class Ish:
         if found.text is None:
             return found
         return replace(found, credit=self.credit_of(path), page=self.page_of(whole))
+
+    @_one_listing
+    def grep(
+        self,
+        text: str,
+        *,
+        case: bool = False,
+        word: bool = False,
+        under: str = "",
+        label: Sequence[str] = (),
+        limit: int | None = None,
+        context: int = 0,
+    ) -> "Grepped":
+        """Return the lines that hold the literal *text*, from two sets of files.
+
+        They are the files that an index holds which a search of the tree reads, and
+        the files that a grepable entry keeps out of such an index. The first set has
+        each file with no chunk too, such as a module of constants. *under* and
+        *label* narrow both, as they narrow a search. With the gate of a server over
+        HTTP, read and count only a file that it passes. Raise ``ValueError`` for a
+        text or a count that ``Asked`` refuses.
+
+        Read a file of a tree on a server at the version that its index holds, or at
+        the version of a listing for a grepable file. Wait for a turn when other
+        greps run, and raise ``ValueError`` when none comes in time.
+        """
+        from ish.application import grep
+
+        until = time.monotonic() + grep.SECONDS
+        asked = grep.Asked(text, case, word, limit or grep.LINES, context)
+        self._fill()
+        if self._greps is None:
+            self._greps = grep.Common()
+        greps = self._greps
+        with greps.turn(until):
+            sources, listing = greps.files(self._files_to_grep)
+            held = self._use_case.indexed_paths()
+            passes, narrowed = self._to_grep(under, label)
+            parts, unlisted, closed, directories = self._parts_to_grep(
+                greps, listing, narrowed.under, until
+            )
+            mount_of = self.files.mount_of
+            on_servers = [p.tree for p in parts if mount_of(p.tree) is not None]
+            wanted = grep.candidates(
+                held,
+                parts,
+                stamps=bootstrap.indexed_versions(self._given, on_servers),
+                mounted=lambda path: mount_of(path) is not None,
+                passes=passes,
+            )
+            found = grep.Grep(self.files, greps.kept, sources=sources).run(
+                wanted,
+                asked,
+                until=until,
+                unlisted=unlisted,
+                closed=closed,
+                directories=directories,
+            )
+        self.used()
+        return found
+
+    def _files_to_grep(self) -> Files:
+        """Return files that a grep reads or lists the sources through."""
+        return bootstrap.build_files(index_settings(self._given, None))
+
+    def _to_grep(
+        self, under: str, label: Sequence[str]
+    ) -> tuple[Callable[[Path], bool], Filters]:
+        """Return the test of a file for a grep, and the filters that it applies."""
+        used = self.filters_of(under=under, label=label)
+        narrowed = Filters(under=used.under, label=used.label)
+        keep = bootstrap.build_result_filter(
+            self.settings, narrowed, self._words, self.files, hide=False, root=self.path
+        )
+        return self._in_reach(file_test(keep)), narrowed
+
+    def _parts_to_grep(
+        self, greps: "Common", listing: Files, under: str, until: float
+    ) -> "tuple[list[Part], int, int, int]":
+        """Return the trees of a grep, and what gives no file to it.
+
+        That is the count of sources with no listing, of closed trees, and of
+        directories that nobody can list.
+
+        Judge the files of each tree by the settings of its index. List a tree on a
+        server through *listing* before the time *until*, and walk a tree on the disk
+        in each call. Do neither for a tree that *under* does not reach.
+
+        A closed tree has an index that this ish cannot read. It still owns its
+        files, so the walk of a tree around it takes none that its config leaves out.
+        For the same reason, a directory counts for its innermost tree alone.
+        """
+        from ish.application.grep import Part
+
+        unread = _trees_of(self._unread)
+        trees = [self.path] if self._given.no_cache else self._trees_of_texts()
+        shown = bootstrap.shown_by(self.files, self.path)
+
+        def reached(tree: Path) -> bool:
+            if tree == self.path or tree in self.path.parents:
+                return True
+            places = [place for place in self.files.places if tree in place.parents]
+            return under_reaches(under, map(shown, (tree, *places)))
+
+        served = self._served
+
+        def counts(place: Path) -> bool:
+            return reached(place) and (served is None or served(place))
+
+        def owner(place: Path) -> Path:
+            around = [t for t in trees if t == place or t in place.parents]
+            return max(around, key=lambda tree: len(tree.parts))
+
+        closed = [Part(tree) for tree in trees if tree in unread]
+        rules = {tree: self._rules_of(tree) for tree in trees if tree not in unread}
+        roots = {
+            tree: self.path if tree in self.path.parents else tree for tree in rules
+        }
+        naming = {
+            t: given for t, given in rules.items() if given.grepable and reached(t)
+        }
+
+        def listed(tree: Path) -> dict[Path, FileStamp]:
+            # Another session can read another part of the tree from this listing.
+            scan = self._scan_for_a_grep(rules[tree], tree, tree, listing)
+            return scan.stamps(scan.grepable_files(tree))
+
+        on_servers = {
+            (tree, given): partial(listed, tree)
+            for tree, given in naming.items()
+            if listing.mount_of(tree) is not None
+        }
+        found = greps.listings.of(on_servers, until)
+        grepable: dict[Path, Mapping[Path, FileStamp | None]] = {}
+        directories = 0
+        for tree, given in naming.items():
+            if (tree, given) in on_servers:
+                grepable[tree] = found.get((tree, given), {})
+                continue
+            scan = self._scan_for_a_grep(given, tree, roots[tree], self.files)
+            grepable[tree] = dict.fromkeys(scan.grepable_files(roots[tree]))
+            directories += sum(owner(d) == tree and counts(d) for d in scan.unlisted)
+        parts = [
+            Part(
+                tree,
+                tuple(dict.fromkeys((*given.encodings, *self.settings.encodings))),
+                bootstrap.document_suffixes(given),
+                grepable.get(tree, {}),
+            )
+            for tree, given in rules.items()
+        ]
+        shut = sum(counts(part.tree) for part in closed)
+        return [*parts, *closed], len(on_servers) - len(found), shut, directories
+
+    @staticmethod
+    def _scan_for_a_grep(rules: Settings, tree: Path, root: Path, files: Files) -> Scan:
+        """Return the scan that finds the grepable files of *tree* below *root*."""
+        return bootstrap.build_scan(rules, root, files=files, tree=tree, parses=False)
+
+    def _in_reach(self, narrowed: FileTest | None) -> Callable[[Path], bool]:
+        """Return the test of a file that a grep may read.
+
+        The file must lie in a tree that a search reads, both by its path and once
+        each link is followed. It must pass *narrowed*, the filters of the call, and
+        the gate of a server over HTTP.
+        """
+        trees = self._trees()
+        named = [tree for tree in trees if self.files.virtual(tree)]
+        on_disk = Served([tree for tree in trees if tree not in named], Files())
+        served = self._served
+
+        def passes(path: Path) -> bool:
+            if not any(path == tree or tree in path.parents for tree in trees):
+                return False
+            if narrowed is not None and not narrowed(path):
+                return False
+            if self.files.mount_of(path) is None and not on_disk(path):
+                return False
+            return served is None or served(path)
+
+        return passes
 
     def _trees(self) -> list[Path]:
         """Return each tree whose files a name from outside may read.

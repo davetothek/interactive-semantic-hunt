@@ -26,6 +26,7 @@ READ_TOOLS = (
     "complete_filter",
     "about",
     "read_file",
+    "grep",
 )
 
 # The longest query that a source takes, in characters. A person pastes a

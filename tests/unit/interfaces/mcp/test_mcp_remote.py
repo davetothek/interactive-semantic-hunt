@@ -19,7 +19,7 @@ from ish.interfaces.mcp.remote import (
     UNDER_NARROWS,
     RemoteTools,
 )
-from ish.interfaces.mcp.server import IshTools
+from ish.interfaces.mcp.server import IshTools, grep_tool
 from ish.interfaces.protocol import Tool
 from ish.interfaces.python import api as session_api
 from ish.settings import Settings
@@ -78,6 +78,7 @@ class TestTools:
             "index_status",
             "complete_filter",
             "about",
+            "grep",
             "open_source",
         ]
 
@@ -92,9 +93,29 @@ class TestTools:
         assert "open_source" not in local
         both = IshTools(Settings(remote=URL, no_cache=True, git=False), tmp_path)
         local["open_source"] = both.tools()[-1]
+        # Beside a server, the tool here takes a source too.
+        assert "grep" not in local
+        local["grep"] = grep_tool(both.grep)
         for tool in _tools().tools():
             assert tool.schema == local[tool.name].schema
             assert tool.description == local[tool.name].description
+
+
+class TestGrep:
+    def test_the_arguments_of_a_call_travel_and_the_reply_comes_back(
+        self, server: Server
+    ) -> None:
+        call = {"text": " PUMP", "case": True, "word": False, "under": "docs"}
+        call |= {"label": ["hw"], "limit": 7, "context": 2}
+        assert _tools().grep(call) == "read"
+        assert server.reads == [("grep", call)]
+
+    def test_an_argument_that_the_call_leaves_out_is_not_sent(
+        self, server: Server
+    ) -> None:
+        """The server has defaults and filters of its own."""
+        _tools(under="src", label=("old",)).grep({"text": "PUMP", "under": None})
+        assert server.reads == [("grep", {"text": "PUMP"})]
 
 
 class TestSearch:
@@ -558,14 +579,16 @@ class TestAPathOnTheServer:
         "index_status": {},
         "complete_filter": {"query": "ty"},
         "about": {},
+        "grep": {"text": "PUMP_MAX"},
     }
-    TEXTS = ("search_code", "list_chunks", "index_status")
+    TEXTS = ("search_code", "list_chunks", "index_status", "grep")
     REPLIES = {
         "list_chunks": "docs/pump.md:4:1:Pump  section",
         "list": json.dumps({"kind": "labels", "entries": []}),
         "index_status": "Index for the tree\n  refreshing: no\n  chunks   : 9\n",
         "complete_filter": json.dumps({"text": "type:", "candidates": []}),
         "about": json.dumps({"about": "Workshop manuals", "chunks": 9}),
+        "grep": "docs/pump.md:4:PUMP_MAX\nLines shown: 1.",
     }
 
     @pytest.fixture(autouse=True)

@@ -1411,7 +1411,7 @@ class TestSources:
             name
             for name in local
             if name not in ("ask", "index_exists", "chat", "chats")
-        ] + ["sources", "read_file"]
+        ] + ["sources", "read_file", "grep"]
 
     def test_the_server_on_stdio_keeps_its_ask(self, tools: IshTools) -> None:
         assert "ask" in [t.name for t in tools.tools()]
@@ -1450,6 +1450,7 @@ class TestSources:
             "about",
             "ask",
             "chat",
+            "grep",
         }
         for label in named.values():
             assert "-old" in label["items"]["examples"]
@@ -1554,6 +1555,12 @@ class TestBoundsOverHttp:
             ("complete_filter", "query", QUERY_TOO_LONG),
             ("search_code", "under", UNDER_TOO_LONG),
             ("list_chunks", "under", UNDER_TOO_LONG),
+            (
+                "grep",
+                "text",
+                "The text to find holds 35000 characters. "
+                "This server takes at most 200. Send a shorter one.",
+            ),
         ],
     )
     def test_a_text_past_the_bound_fails_and_names_it(
@@ -1584,6 +1591,137 @@ class TestBoundsOverHttp:
 
         assert bounds(http_tools(tools)) == (5000, 32_000)
         assert bounds(tools.tools()) == (None, None)
+
+
+class TestGrep:
+    """A model finds an exact name in the files of a server."""
+
+    @staticmethod
+    def _grep(offered) -> Any:
+        (tool,) = [t for t in offered if t.name == "grep"]
+        return tool
+
+    @pytest.fixture()
+    def beside(self, tools: IshTools) -> IshTools:
+        """Return the tools of a tree here, with a server set."""
+        return IshTools(
+            replace(tools._settings, remote="https://ish.example.com/mcp"), tools._root
+        )
+
+    def test_stdio_offers_it_only_beside_a_server(
+        self, tools: IshTools, beside: IshTools
+    ) -> None:
+        """An agent greps the files of this machine with a tool of its own."""
+        assert "grep" not in [t.name for t in tools.tools()]
+        offered = beside.tools()
+        assert "source" in self._grep(offered).schema["properties"]
+        assert offered[-1].name == "open_source"
+
+    def test_the_description_says_when_to_use_it(self, tools: IshTools) -> None:
+        said = self._grep(http_tools(tools)).description
+        for part in ("exact text", "search_code", "literal", "generated", "totals"):
+            assert part in said
+
+    def test_the_instructions_name_it(self, beside: IshTools) -> None:
+        from ish.interfaces.mcp.server import SOURCE_INSTRUCTIONS, agent_instructions
+
+        assert "grep tool" in agent_instructions(Settings(), over_http=True)
+        assert 'call grep with source "server"' in SOURCE_INSTRUCTIONS
+
+    @pytest.mark.parametrize("source", ["here", "auto"])
+    def test_the_tree_here_answers(
+        self, beside: IshTools, stub_backend, source: str
+    ) -> None:
+        beside._session_for(beside._root).index()
+        reply = self._grep(beside.tools()).handler(
+            {"text": "PASS", "source": source, "context": 1}
+        )
+        assert reply == (
+            "app.py-6-    def go(self):\napp.py:7:        pass\n"
+            "Lines shown: 1. Files that hold the text: 1. "
+            "Files read: 1, each text file of the index and each grepable file."
+        )
+
+    def test_the_server_answers(self, beside: IshTools, monkeypatch) -> None:
+        source = _through_remote_tools(beside, monkeypatch)
+        asked = {"text": "PUMP_MAX", "source": "server"}
+        assert self._grep(beside.tools()).handler(asked) == "read"
+        assert source.reads == [("grep", {"text": "PUMP_MAX"})]
+
+    @pytest.mark.parametrize(
+        ("given", "said"),
+        [
+            ({}, "text"),
+            ({"text": "x"}, "at least 2 characters"),
+            ({"text": "ab", "context": "3"}, "must be a whole number"),
+            ({"text": "ab", "context": True}, "must be a whole number"),
+            ({"text": "ab", "context": 99}, "from 0 to 20 lines"),
+            ({"text": "ab", "limit": 501}, "gives from 1 to 500"),
+            ({"text": "ab", "case": "false"}, "'case' must be true or false"),
+            ({"text": "ab", "word": 0}, "'word' must be true or false"),
+        ],
+    )
+    def test_what_it_does_not_take_is_refused(
+        self, tools: IshTools, given: dict, said: str
+    ) -> None:
+        with pytest.raises(ValueError, match=said):
+            self._grep(http_tools(tools)).handler(given)
+
+    def test_a_module_of_constants_is_read(self, tools: IshTools, stub_backend) -> None:
+        """No search returns it, and a grep left its names out."""
+        (tools._root / "limits.py").write_text("PUMP_LOW = 3\n")
+        tools._session_for(tools._root).index()
+        assert tools._session_for(tools._root).chunks(under="limits.py") == []
+        said = self._grep(http_tools(tools)).handler({"text": "PUMP_LOW"})
+        assert said == (
+            "limits.py:1:PUMP_LOW = 3\n"
+            "Lines shown: 1. Files that hold the text: 1. "
+            "Files read: 2, each text file of the index and each grepable file."
+        )
+
+    def test_a_reply_names_the_filter(self, tools: IshTools, stub_backend) -> None:
+        tools._session_for(tools._root).index()
+        said = self._grep(http_tools(tools)).handler({"text": "PUMP", "under": "ap"})
+        assert said.startswith("Nothing was read, because no file passes under 'ap'.")
+
+    def test_an_idle_server_gives_back_the_files_of_its_sources(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A server held 1.1 GB of the files of others after its idle release."""
+        from tests.unit.interfaces.tree_world import make_world
+
+        world = make_world(tmp_path, monkeypatch)
+        world.source.reads.clear()
+        made = IshTools(world.settings, world.project)
+        try:
+            for path in (".", "a"):
+                made.grep({"text": "watchdog", "path": str(world.project / path)})
+            assert len(world.source.reads) == len(set(world.source.reads))
+            assert made._greps.kept._held > 0
+            made._release()
+            assert made._greps.kept._held == 0
+            assert made._greps._files is None
+        finally:
+            made.close()
+
+    def test_a_partial_reach_says_so_below_the_totals(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from tests.unit.interfaces.tree_world import make_world
+
+        world = make_world(tmp_path, monkeypatch)
+        bare = tmp_path / "bare"
+        bare.mkdir()
+        made = IshTools(world.settings, bare)
+        try:
+            lines = made.grep({"text": "watchdog"}).splitlines()
+            note = made._session_for(bare).reach().note
+        finally:
+            made.close()
+        assert lines[0] == "specs/docs/guide.md:3:The watchdog resets the chip."
+        assert lines[-2].startswith("Lines shown: 2.")
+        assert note
+        assert lines[-1] == note
 
 
 class TestWhatTheSchemaOfPathSays:

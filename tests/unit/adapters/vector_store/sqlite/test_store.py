@@ -10,7 +10,7 @@ import pytest
 
 from ish.adapters.vector_store.sqlite import SCHEMA_VERSION, SqliteVectorStore
 from ish.adapters.vector_store.sqlite._queries import _fts_query
-from ish.application.ports.vector_store import StoreBusy
+from ish.application.ports.vector_store import STALE, StoreBusy
 from ish.application.ranking import rank
 from ish.domain.chunk import Chunk
 from ish.domain.stamp import FileStamp
@@ -529,6 +529,30 @@ class TestAFileKeepsTheVersionItsServerReadsItBy:
             assert store.file_stamps() == {str(Path("/t/a.py")): STAMP}
             store.set_file(Path("/t/a.py"), FileStamp(1, 2, self.BLOB), [])
             assert store.file_stamps()[str(Path("/t/a.py"))].version == self.BLOB
+
+    def test_every_stamp_is_read_at_once(self, db_path: Path) -> None:
+        """A grep read the index once for each file of a source on a server."""
+        one = FileStamp(1, 2, self.BLOB)
+        with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
+            store.set_file(Path("/t/a.py"), one, [])
+            store.set_file(Path("/t/b.py"), STALE, [])
+            store.set_file(Path("/t/c.py"), STAMP, [])
+        assert SqliteVectorStore.read_stamps(db_path) == {
+            Path("/t/a.py"): one.unmarked(),
+            Path("/t/c.py"): STAMP,
+        }
+
+    def test_a_stamp_is_read_as_the_server_gave_it(self, db_path: Path) -> None:
+        """A server knows no version with a mark, so each such file did not read."""
+        given = FileStamp(1, 2, self.BLOB)
+        with SqliteVectorStore(db_path, model_id="m", ranker=rank) as store:
+            store.set_file(Path("/t/a.adoc"), given.marked("places"), [])
+        assert SqliteVectorStore.read_stamps(db_path) == {Path("/t/a.adoc"): given}
+
+    def test_an_index_that_cannot_be_read_gives_no_stamps(self, tmp_path: Path) -> None:
+        assert SqliteVectorStore.read_stamps(tmp_path / "no.db") == {}
+        (tmp_path / "junk.db").write_bytes(b"not a database" * 100)
+        assert SqliteVectorStore.read_stamps(tmp_path / "junk.db") == {}
 
     def test_no_index_holds_no_stamp(self, tmp_path: Path) -> None:
         assert SqliteVectorStore.read_stamp(tmp_path / "no.db", Path("a")) is None

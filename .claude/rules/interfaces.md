@@ -705,7 +705,8 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `Ish.whole_file()`. It reads the tree the server serves and refuses a
   `path`. It gives only a text file that `held_file()` finds among the
   `chunk_paths()` of the index and that `readable()` allows, never a
-  path as the call writes it, and never a document.
+  path as the call writes it, and never a document. It also offers `grep`,
+  as the section "A server" says.
   A transport in
   `interfaces/mcp/transport.py` frames messages and nothing else, so a new
   one changes no tool. A REST API stays out.
@@ -813,7 +814,7 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
   `remote` of the user, never from a file in a tree.
 - `ish remote mcp` offers every tool that reads the server, with the
   schemas of the local tools: `search_code`, `ask`, `chat`, `list_chunks`,
-  `list`, `index_status`, and `complete_filter`. It adds `open_source`,
+  `list`, `index_status`, `complete_filter`, and `grep`. It adds `open_source`,
   which writes a private copy of one result through `RemoteIsh.open_at()`
   and `copies.opening()`. `refresh_index` changes the
   server, so it does not travel, and `ChunkSource.read` refuses it.
@@ -869,6 +870,36 @@ There are five: CLI, TUI, GUI, MCP, and the Python `Ish` session.
 - Each tool call over HTTP writes one line to the `ish.audit` logger: the
   user and the tool, never the arguments. `ish mcp --http` shows it at
   every verbosity.
+- `grep` finds a literal text, never a pattern, because `re` can take
+  minutes for one and holds every other user. `Ish.grep()` reads the
+  `indexed_paths()` of an index that a search reads, so also a file with no
+  chunk, and the files that `Scan.is_grepable()` takes by the settings of
+  their index. It tells nothing of any other file. Each path passes the
+  gate, and each read of the disk goes through `Ish.files`.
+- An index that ish cannot read still owns the files of its tree. Give it to
+  `candidates()` as a `Part` with no grepable file, so the walk of a tree
+  around it shows no file that its own config leaves out.
+- `Common` of `application/grep.py` holds what greps keep: the files of
+  servers, the listings, the `Files` that read a source, and the turns.
+  `IshTools` makes one and gives it to each session, so no directory of a call
+  keeps a copy. Only its owner clears it, on the idle release and on close.
+- A grepable file is in no index, so a listing gives its version. Take the
+  listing through the second `Files` of `Common.files()`, because a listing
+  holds each later read of its source object at one commit. List a whole tree,
+  because each session shares the listing.
+- `SECONDS` bounds a grep whatever a server does. So only a thread of its own
+  asks a source, at most one for each source, and the call waits for it until
+  the time ends. Ask no source that `under` does not reach.
+- `Kept` is the one store of the files of servers. So once it took or refused
+  each file of a request, the source drops its own copy, the `Caching` port.
+- `grep` says in its last line what it did not read. It says "No file that ish
+  reads holds" only when it read every file in its reach. It never says that of
+  the tree, because ish knows of no file with a suffix that it does not index,
+  and of no file that came after the last refresh. `grep_tool()` says so.
+  Count a directory that the walk for grepable files cannot list.
+- A reply over HTTP to a `grep` gives no pattern of `grepable`, no `holds`
+  text, no filter value of the config, and no error of a source. On stdio,
+  offer the tool only when a server is set.
 - A local search and a local `ish mcp` import no chunk source and no
   `remote` module. `tests/unit/interfaces/cli/test_run.py` checks it in a
   fresh interpreter.

@@ -8,6 +8,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A server over HTTP offers `grep`, which finds an exact text in the files that it
+  serves: a macro, an error code, or a number. An agent calls it through `ish remote mcp`,
+  and through `ish mcp` with the source `server`. It reads the files of the index and also
+  those that `grepable` keeps out of the index, so an agent can now reach a generated
+  table on a server. The reply has the shape of grep. Its last line says how many files
+  were read and what was not, so an agent can tell "no file that ish reads holds it" from
+  "not found so far". `docs/clients.md` gives the options and the bounds. A server of
+  0.35.0 or before has no such tool, and the call says to update ish on the server.
+
+### Fixed
+
+- A `path` that named one file which git ignores gave the text of that file, in
+  `list_chunks` of a server over HTTP too. ish now asks git about the directory of the
+  file, so such a file stays out of each reply.
+
 ## 0.35.0 - 2026-12-31
 
 ### Added

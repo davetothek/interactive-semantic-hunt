@@ -776,6 +776,28 @@ class SqliteVectorStore(Queries):
         return FileStamp(found["mtime_ns"], found["size"], found.get("version") or "")
 
     @staticmethod
+    def read_stamps(db_path: Path) -> dict[Path, FileStamp]:
+        """Return the version an index holds of each file, without opening it fully.
+
+        A source on a server reads by it, so take the mark of a scan away, and leave
+        out a file that waits to be read again. Return none for an index that is not
+        there or that cannot be read.
+        """
+        if not db_path.exists():
+            return {}
+        try:
+            with contextlib.closing(read_only(db_path)) as db:
+                rows = db.execute(
+                    "SELECT path, mtime_ns, size, version FROM files"
+                ).fetchall()
+        except sqlite3.Error:
+            return {}
+        found = (
+            (path, FileStamp(when, size, mark or "")) for path, when, size, mark in rows
+        )
+        return {Path(path): stamp.unmarked() for path, stamp in found if stamp != STALE}
+
+    @staticmethod
     def read_root(db_path: Path) -> Path | None:
         """Return the tree an index was built from, without opening it fully."""
         return SqliteVectorStore.read_identity(db_path).get("root")

@@ -17,8 +17,9 @@ A source whose texts ask for a credit has a ``credit`` too, the
 ``web_original``, the ``WebOriginal`` port. A source that knows what each
 file is about has a ``labels()``, the ``Labeled`` port. The guard passes all
 three of a package on. A source of this table whose listing costs many
-requests has a ``keep_in()``, the ``Keeping`` port. ish gives no directory to
-a package.
+requests has a ``keep_in()``, the ``Keeping`` port. One that keeps the files it
+fetched has a ``drop()``, the ``Caching`` port. ish gives no directory to a
+package, and asks it to drop nothing.
 
 To add a server to ish:
 

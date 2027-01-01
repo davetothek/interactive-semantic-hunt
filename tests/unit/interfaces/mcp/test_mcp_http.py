@@ -649,6 +649,243 @@ class TestReadFileOverHttp:
         assert all("read_file" not in line for line in made.calls)
 
 
+class TestGrepOverHttp:
+    """No client could look for an exact name in the files of a server.
+
+    A file that ``grepable`` keeps out of the index was out of reach, and a
+    search that misses a name proves nothing about it.
+    """
+
+    HOLDS = "HOLDS_TEXT of the operator"
+
+    @pytest.fixture()
+    def parent(self, tmp_path, monkeypatch) -> Path:
+        """Return an indexed tree whose config names paths of the operator."""
+        from ish import bootstrap
+        from ish.settings import Settings
+        from tests.config_files import of_the_user
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+        parent = (tmp_path / "parent").resolve()
+        for name, text in {
+            "proj/pump.py": "def pump():\n    return PUMP_MAX\n",
+            "proj/gen/table.inc": "PUMP_MAX, 40\n",
+            "proj/vendor/old.py": "def old():\n    return PUMP_MAX\n",
+            "proj/vendor/limits.py": "PUMP_MAX = 98\n",
+            "private/gen/secret.inc": "PUMP_MAX, 99\n",
+            "private/limits.py": "PUMP_MAX = 99\n",
+        }.items():
+            (parent / name).parent.mkdir(parents=True, exist_ok=True)
+            (parent / name).write_text(text)
+        settings = of_the_user(
+            Settings(
+                git=False,
+                grepable=(f"/private/gen/={self.HOLDS}", f"/gen/={self.HOLDS}"),
+                exclude=("/vendor/",),
+            )
+        )
+        bootstrap.refresh_indexes(settings, parent, create=True)
+        return parent
+
+    @pytest.fixture()
+    def served(self, parent, monkeypatch) -> Iterator[Running]:
+        from ish.settings import load_settings
+
+        monkeypatch.chdir(parent / "proj")
+        settings = load_settings(start=parent / "proj")
+        tools = server_module.IshTools(settings, parent / "proj", over_http=True)
+        made = Running(tools.tools())
+        yield made
+        made.close()
+        tools.close()
+
+    def test_a_grepable_file_of_the_served_tree_is_read(self, served) -> None:
+        failed, text = call_tool(served, "grep", {"text": "pump_max"})
+        assert not failed, text
+        assert text.splitlines() == [
+            "gen/table.inc:1:PUMP_MAX, 40",
+            "pump.py:2:    return PUMP_MAX",
+            "Lines shown: 2. Files that hold the text: 2. "
+            "Files read: 2, each text file of the index and each grepable file.",
+        ]
+
+    @pytest.mark.parametrize("no_cache", [False, True])
+    def test_a_file_that_a_rule_leaves_out_is_not_read_or_counted(
+        self, tmp_path, monkeypatch, no_cache: bool
+    ) -> None:
+        """A module of constants is in reach only when an index run took it."""
+        import subprocess
+
+        from ish import bootstrap
+        from ish.settings import Settings
+        from tests.config_files import of_the_user
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+        root = (tmp_path / "repo").resolve()
+        hidden = ("node/a.py", "vendor/a.py", "build/a.py", "lost.key.py")
+        for name in ("limits.py", *hidden):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("PUMP_LOW = 3\n")
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / ".gitignore").write_text("*.key.py\n/build/\n")
+        monkeypatch.chdir(root)
+        settings = of_the_user(
+            Settings(no_cache=no_cache, ignore=("node",), exclude=("/vendor/",))
+        )
+        if not no_cache:
+            bootstrap.refresh_indexes(settings, root, create=True)
+        tools = server_module.IshTools(settings, root, over_http=True)
+        running = Running(tools.tools())
+        try:
+            _failed, text = call_tool(running, "grep", {"text": "PUMP_LOW"})
+            named = [
+                call_tool(running, "grep", {"text": "PUMP_LOW", "path": name})[1]
+                for name in hidden
+            ]
+        finally:
+            running.close()
+            tools.close()
+        assert text == (
+            "limits.py:1:PUMP_LOW = 3\n"
+            "Lines shown: 1. Files that hold the text: 1. "
+            "Files read: 1, each text file of the index and each grepable file."
+        )
+        for said in named:
+            assert "PUMP_LOW = 3" not in said
+            assert "Files read: 0." in said
+
+    @pytest.mark.parametrize("asked", ["PUMP_MAX", "PUMP_MIN"])
+    def test_no_reply_speaks_of_what_the_server_leaves_out(
+        self, served, parent, asked: str
+    ) -> None:
+        failed, text = call_tool(served, "grep", {"text": asked, "context": 5})
+        assert not failed, text
+        assert "Files read: 2, each" in text
+        for hidden in ("private", "secret", "vendor", "HOLDS_TEXT", str(parent)):
+            assert hidden not in text
+
+    def test_a_path_of_a_reply_narrows_the_next_call(self, served) -> None:
+        asked = {"text": "PUMP_MAX", "under": "gen/table.inc"}
+        failed, text = call_tool(served, "grep", asked)
+        assert not failed, text
+        assert "Lines shown: 1." in text
+
+    def test_a_source_that_fails_gives_no_word_of_its_error(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from tests.unit.interfaces.tree_world import make_world
+
+        world = make_world(tmp_path, monkeypatch)
+        monkeypatch.chdir(world.project)
+        tools = server_module.IshTools(world.settings, world.project, over_http=True)
+        running = Running(tools.tools())
+        try:
+            world.source.down = True
+            failed, text = call_tool(running, "grep", {"text": "watchdog"})
+        finally:
+            running.close()
+            tools.close()
+        assert not failed, text
+        assert text == (
+            "'watchdog' is not in the files that were read. Another can hold it. "
+            "Files read: 1. Files that could not be read: 2."
+        )
+
+    def test_another_call_is_answered_while_a_grep_runs(
+        self, served, monkeypatch
+    ) -> None:
+        from ish.application.grep import Grep
+
+        running, go = threading.Event(), threading.Event()
+        run = Grep.run
+
+        def slow(self, *given, **options):
+            running.set()
+            assert go.wait(10)
+            return run(self, *given, **options)
+
+        monkeypatch.setattr(Grep, "run", slow)
+        replies = []
+        call = threading.Thread(
+            target=lambda: replies.append(call_tool(served, "grep", {"text": "PUMP"}))
+        )
+        call.start()
+        try:
+            assert running.wait(10)
+            failed, text = call_tool(served, "search_code", {"query": "pump"})
+            assert not failed, text
+            assert "pump.py" in text
+            assert not replies
+        finally:
+            go.set()
+            call.join(10)
+        assert replies[0][0] is False
+
+    def test_a_credit_of_a_source_stands_in_the_reply(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from tests.unit.interfaces.tree_world import make_world
+
+        world = make_world(tmp_path, monkeypatch)
+        monkeypatch.chdir(world.project)
+        world.source.credit = "Example Valves"
+        tools = server_module.IshTools(world.settings, world.project, over_http=True)
+        running = Running(tools.tools())
+        try:
+            _failed, text = call_tool(running, "grep", {"text": "The watchdog"})
+        finally:
+            running.close()
+            tools.close()
+        assert text.splitlines()[:2] == [
+            "specs/docs/guide.md:3:The watchdog resets the chip.",
+            "Credit: Example Valves",
+        ]
+
+
+class TestAnIgnoredFileAsThePathStaysOutOfAReply:
+    """git lists nothing of one file, and each file of it then read as visible."""
+
+    @pytest.mark.parametrize(
+        ("tool", "asked"),
+        [("list_chunks", {"format": "text"}), ("grep", {"text": "PUMP_KEY"})],
+    )
+    @pytest.mark.parametrize("path", ["lost.key.py", "build/made.py", "build/made.inc"])
+    def test_a_reply_gives_no_line_of_it(
+        self, tmp_path, monkeypatch, path: str, tool: str, asked: dict
+    ) -> None:
+        import subprocess
+
+        from ish import bootstrap
+        from ish.settings import Settings
+        from tests.config_files import of_the_user
+
+        embedder = TestSourcesOverHttp.Embedder()
+        monkeypatch.setattr(bootstrap, "build_embedder", lambda settings: embedder)
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        root = (tmp_path / "repo").resolve()
+        (root / "build").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / ".gitignore").write_text("*.key.py\n/build/\n")
+        for name in ("lost.key.py", "build/made.py", "build/made.inc", "seen.py"):
+            (root / name).write_text("def PUMP_KEY():\n    pass\n")
+        monkeypatch.chdir(root)
+        settings = of_the_user(Settings(no_cache=True, grepable=(r"\.inc$=tables",)))
+        tools = server_module.IshTools(settings, root, over_http=True)
+        running = Running(tools.tools())
+        try:
+            _failed, text = call_tool(running, tool, {**asked, "path": path})
+            _failed, seen = call_tool(running, tool, {**asked, "path": "seen.py"})
+        finally:
+            running.close()
+            tools.close()
+        assert "def PUMP_KEY" not in text
+        assert "PUMP_KEY" in seen
+
+
 class TestNoAskOverHttp:
     """A server over HTTP answers no question. Its clients answer."""
 
@@ -799,6 +1036,7 @@ class TestAPathOutsideTheServedTreesIsRefused:
         "complete_filter": {"query": "ty"},
         "about": {},
         "sources": {"query": "watchdog"},
+        "grep": {"text": "watchdog"},
     }
 
     @pytest.fixture()
@@ -1082,6 +1320,9 @@ class TestAnIndexAboveTheServedTreeStaysOutOfAReply:
             ("search_code", {"query": "watchdog", "lang": ["markdown"]}),
             ("list", {"kind": "types", "under": "a"}),
             ("list", {"kind": "labels", "label": ["notes"]}),
+            ("grep", {"text": "The watchdog"}),
+            ("grep", {"text": "The watchdog", "under": "a"}),
+            ("grep", {"text": "The watchdog", "label": ["notes"]}),
             ("about", {}),
             ("index_status", {}),
         ],
@@ -1212,6 +1453,7 @@ class TestAnIncludeOutOfTheServedTreeStaysOutOfAReply:
         ("index_status", {}),
         ("complete_filter", {"query": "under:/"}),
         ("read_file", {"file": "spec.adoc"}),
+        ("grep", {"text": "row", "context": 20}),
     )
 
     @pytest.mark.parametrize("warm", [False, True])
@@ -1297,6 +1539,7 @@ class TestALinkOutOfTheServedTreeStaysOutOfAReply:
         [
             ("search_code", {"query": "watchdog", "format": "text", "limit": 50}),
             ("sources", {"query": "watchdog", "limit": 50}),
+            ("grep", {"text": "The watchdog"}),
             ("list_chunks", {"format": "text"}),
             ("list", {"kind": "types"}),
             ("list", {"kind": "sources"}),
@@ -1444,6 +1687,7 @@ class TestALinkThatComesDuringACallStaysOutOfAReply:
         ("search_code", {"query": "watchdog", "format": "json"}),
         ("sources", {"query": "watchdog"}),
         ("read_file", {"file": "sub/page.md"}),
+        ("grep", {"text": "The watchdog"}),
     )
 
     def reply(self, served: Running, name: str, arguments: dict) -> str:
