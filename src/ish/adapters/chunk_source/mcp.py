@@ -164,13 +164,18 @@ class McpChunkSource:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
+        excerpts: int = 0,
     ) -> Sources:
         """Return what the ``sources`` tool answers with, as chunks and terms.
+
+        A server of an older release ignores *excerpts*, and sends none.
 
         Raise ``ChunkSourceError`` for a server that has no such tool, and
         for an answer this client cannot read.
         """
         arguments = {"query": query, "limit": limit}
+        if excerpts:
+            arguments["excerpts"] = excerpts
         try:
             text = self._call(
                 "sources", arguments | _narrowing(lang, under, type, label)
@@ -183,9 +188,14 @@ class McpChunkSource:
             raise
         try:
             reply = json.loads(text)
-            chunks = tuple(
-                ChunkText(self._chunk(entry), float(entry["score"]), str(entry["text"]))
-                for entry in reply["sources"]
+            chunks, parts = (
+                tuple(
+                    ChunkText(
+                        self._chunk(entry), float(entry["score"]), str(entry["text"])
+                    )
+                    for entry in entries
+                )
+                for entries in (reply["sources"], reply.get("excerpts") or ())
             )
             terms = tuple(
                 Definition(
@@ -210,7 +220,7 @@ class McpChunkSource:
                 f"{self.host} answered the sources tool in a shape this ish "
                 "cannot read. Install the same ish release on both machines."
             ) from exc
-        return Sources(chunks, terms, note, complete)
+        return Sources(chunks, terms, note, complete, parts[:excerpts])
 
     def _call(self, tool: str, arguments: Mapping[str, Any]) -> str:
         """Return the text of *tool* for the ``_checked()`` *arguments*."""

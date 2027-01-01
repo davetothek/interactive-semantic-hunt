@@ -22,6 +22,12 @@ from ish import bootstrap
 from ish.application import asking, named_servers
 from ish.application.about import About, NoSuchPart, doc_from, no_part, part_name
 from ish.application.answer import Answer, AnswerBlock, AnswerCallback
+from ish.application.excerpts import (
+    MAX_EXCERPTS,
+    TO_JUDGE,
+    TO_READ,
+    names_of,
+)
 from ish.application.files import Files
 from ish.application.filters import (
     Filters,
@@ -250,12 +256,19 @@ class RemoteIsh:
         chat = reading.chat if reading is not None else ""
         before = self._chats.get(chat, {})
         texts = dict(before)
+        looked_for: set[str] = set()
 
         def fetch(
             text: str, kinds: Sequence[str], count: int, *, under: str = ""
         ) -> asking.Fetched:
             # The paths of the front pages come from the count, which knows only
             # the labels that a person typed now. *question* holds the history.
+            # One search of an answer is a call for each type. The one for no type of
+            # its own brings the excerpts, and each name needs them once an answer.
+            named = [] if under or tuple(kinds) != tuple(type) else names_of(text)
+            fresh = not looked_for.issuperset(named)
+            looked_for.update(named)
+            excerpts = (TO_JUDGE if self._reranker else TO_READ) if fresh else 0
             found = self._source.sources(
                 with_named_labels(text),
                 count,
@@ -263,13 +276,15 @@ class RemoteIsh:
                 under=under or given.under,
                 type=kinds,
                 label=_labels(text if under else question, given.label),
+                **({"excerpts": excerpts} if excerpts else {}),
             )
-            for entry in found.chunks:
+            for entry in (*found.chunks, *found.excerpts):
                 texts[entry.chunk] = entry.text
             for term in found.terms:
                 self._glossary.keep(term)
             matches = [Match(entry.chunk, entry.score) for entry in found.chunks]
-            return asking.Fetched(matches, found.note, found.complete)
+            near = [Match(entry.chunk, entry.score) for entry in found.excerpts]
+            return asking.Fetched(matches, found.note, found.complete, near)
 
         answer = asking.ask(
             question,
@@ -647,6 +662,9 @@ class RemoteIsh:
         asked = (symbol or chunk.path.name, Filters())
         try:
             entry, missing = self._held(chunk.path, lines, symbol, asked)
+            # A kept chat does not say that a source is an excerpt.
+            if entry is None and names_of(symbol):
+                entry = self._excerpt(chunk, symbol)
         except (ChunkSourceError, OSError) as exc:
             return Reread(None, f"The server did not answer: {exc}", down=True)
         if entry is None:
@@ -690,6 +708,18 @@ class RemoteIsh:
         if entry is None:
             return Opening(missing=f"{missing} {whole.reason}")
         return _opening(self.settings, entry.chunk, entry.text, lambda: whole)
+
+    def _excerpt(self, chunk: Chunk, name: str) -> ChunkText | None:
+        """Return the excerpt at the lines of *chunk* that holds *name*, or None."""
+        found = self._source.sources(
+            name, 1, under=under_path(chunk.path.as_posix()), excerpts=MAX_EXCERPTS
+        )
+        place = (chunk.path, chunk.start_line, chunk.end_line)
+        for entry in found.excerpts:
+            held = entry.chunk
+            if (held.path, held.start_line, held.end_line) == place:
+                return entry
+        return None
 
     def _held(
         self,

@@ -170,6 +170,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
 | Application | `src/ish/application/grepable.py` | `Grepable`: paths the index leaves out, and what they hold, for a model to grep |
 | Application | `src/ish/application/grep.py` | Grep use case: find a literal text in the files of the indexes and in the grepable ones, within a time, and say what it did not read. `Common` is what the greps of one program share: `Kept`, the files of servers for the next call, `Listings`, the lists of their grepable files, and the turns |
+| Application | `src/ish/application/excerpts.py` | The lines around a name of a question, for an answer from a server: which words are a name, which files come first, and how the excerpts stand among the results of the search |
 | Application | `src/ish/application/categories.py` | `type:` — code, doc, test, config, and the types a rule names |
 | Application | `src/ish/application/globs.py` | A glob of a path, and the labels the globs of `path_labels` give |
 | Application | `src/ish/application/languages.py` | Resolve a spelling to a registered language |
@@ -2005,6 +2006,22 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   the longest chunks. The `text` listing takes 497 bytes a chunk. With a
   bound of 128 MiB, the same reply stops at a peak of 157 MB. Hence
   `MAX_REPLY_BYTES`.
+- An answer from a server could not name the value of a register that only a generated
+  file holds, because `grepable` keeps such a file out of the index. 20 questions over a
+  private firmware tree of 10,138 files, set before any answer, claude-sonnet-5-5 with
+  claude-haiku-5-5 as the rerank model, `ask_turns = 1`, one run each. Of 10 registers
+  drawn at random, the answers gave the reset value, and the precision where asked, of
+  4 with the search alone and of 10 with the excerpts. They cost $0.027 against $0.085
+  and took 20 s against 35, median, because the model needs no second search. 6
+  questions about a name that prose or code explains: 5 answered against 4, at $0.10
+  against $0.08 and 55 s against 31. 4 names that no file holds: refused in both. The
+  excerpts add 0.8 to 3.5 s to a search of that tree. Hence `application/excerpts.py`.
+- In a chat with a rerank model, 8 excerpts pushed out 8 of the 10 code chunks that
+  `candidates.py` keeps, because a chat cuts its merged searches to 50. With the
+  excerpts added after the cut, all 10 stay. Hence `near_too()` in `asking.py`.
+- That tree holds a generated file in a folder for each document. In path order, the
+  8 excerpts of two names came from 3 file names, copies for the most part. With one
+  excerpt for each file name before any second one, the register maps are among them.
 - Each `ish-mcp` started 24 OpenBLAS threads, one for each core. A warm
   search of the 70k chunks, median of 25 in 5 processes: 38 ms and
   859 ms of CPU with no cap, 19 ms and 18 ms at 1 thread, 16 ms and

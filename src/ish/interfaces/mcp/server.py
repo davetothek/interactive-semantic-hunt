@@ -34,6 +34,7 @@ from ish.application.about import NoSuchPart
 from ish.application.answer import Answer
 from ish.application.categories import TYPES
 from ish.application.chat import NothingToRead
+from ish.application.excerpts import MAX_EXCERPTS
 from ish.application.files import Files
 from ish.application.filters import Filters, parse_query
 from ish.application.freshness import last_check, no_daemon
@@ -53,6 +54,7 @@ from ish.application.ports.chunk_source import (
     MAX_QUERY_CHARS,
     MAX_SOURCES,
     MAX_UNDER_CHARS,
+    ChunkText,
 )
 from ish.application.ports.daemon import Absence, NoDaemon, TreeState
 from ish.application.ports.vector_store import StoreTooOld, StoreUnreadable
@@ -1087,7 +1089,11 @@ class IshTools:
         limit = _limit(asked, self._settings.limit, MAX_SOURCES, SOURCES_COUNTED)
         session, reach = self._reading(root)
         narrowing = narrowing_of(arguments)
-        found = session.sources(query, limit, **narrowing)
+        # An older client sends no count, and reads no excerpt.
+        excerpts = 0
+        if arguments.get("excerpts") is not None:
+            excerpts = _limit(arguments["excerpts"], 0, MAX_EXCERPTS, "excerpts")
+        found = session.sources(query, limit, **narrowing, excerpts=excerpts)
         beside = (
             session.beside_results(query, label=narrowing["label"])
             if found.chunks
@@ -1107,15 +1113,19 @@ class IshTools:
             entry |= {"symbol": chunk.symbol, "language": chunk.language}
             return credited(entry, session.credit_of(chunk.path))
 
+        def texts(entries: Sequence[ChunkText]) -> list[dict[str, Any]]:
+            return [
+                sent(entry.chunk) | {"score": entry.score, "text": entry.text}
+                for entry in entries
+            ]
+
         return json.dumps(
             noted(
                 {
                     # A note can also give the age of the index alone.
                     "complete": reach.gaps is None,
-                    "sources": [
-                        sent(entry.chunk) | {"score": entry.score, "text": entry.text}
-                        for entry in found.chunks
-                    ],
+                    "sources": texts(found.chunks),
+                    "excerpts": texts(found.excerpts),
                     "terms": [
                         {
                             "term": term.short,
@@ -1485,7 +1495,9 @@ class IshTools:
                         "kind, symbol, language, score, link, and text, and "
                         "'terms' gives the meaning of each acronym the texts "
                         "use, with the chunk that spells it out. The text is "
-                        "empty for a chunk the server cannot read." + NOTE_IN_JSON
+                        "empty for a chunk the server cannot read. 'excerpts' "
+                        "gives the lines around each name of the query, such as a "
+                        "register, also from files that no search reads." + NOTE_IN_JSON
                     ),
                     schema={
                         "type": "object",
@@ -1501,6 +1513,14 @@ class IshTools:
                                 "description": "How many chunks to return.",
                                 "minimum": 1,
                                 "maximum": MAX_SOURCES,
+                            },
+                            "excerpts": {
+                                "type": "integer",
+                                "description": (
+                                    "How many excerpts to return. Without it, none."
+                                ),
+                                "minimum": 1,
+                                "maximum": MAX_EXCERPTS,
                             },
                             "lang": _QUERY_PROPERTIES["lang"],
                             "under": _QUERY_PROPERTIES["under"],

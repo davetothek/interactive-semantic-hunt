@@ -18,6 +18,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   were read and what was not, so an agent can tell "no file that ish reads holds it" from
   "not found so far". `docs/clients.md` gives the options and the bounds. A server of
   0.35.0 or before has no such tool, and the call says to update ish on the server.
+- `ish remote ask` and a chat with a server now find an exact name of the question, such
+  as a register or a macro. The server sends the lines around the name beside the results
+  of the search, also from files that `grepable` keeps out of its index. This works with
+  each language model. `/why` of a chat shows such a source as `exact name`. Both the
+  server and the machine that asks need this release.
 
 ### Fixed
 

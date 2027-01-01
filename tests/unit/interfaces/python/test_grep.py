@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -15,6 +16,7 @@ from ish.application import grep
 from ish.application.files import Files, Served
 from ish.application.grep import Common, Grepped
 from ish.application.scan import Scan
+from ish.interfaces.format import display_path
 from ish.interfaces.python.api import Ish
 from ish.settings import Settings
 from tests.config_files import of_the_user
@@ -27,8 +29,6 @@ TABLE = b"#define PUMP_MAX 40\n"
 
 def names(found: Grepped, session: Ish) -> list[str]:
     """Return each line as ``place:number``, with the place as a search names it."""
-    from ish.interfaces.format import display_path
-
     return [
         f"{display_path(line.path, session.path, session.files).as_posix()}"
         f":{line.number}"
@@ -549,3 +549,118 @@ class TestALinkOutOfTheTree:
             passes = part._in_reach(None)
             assert passes(project / "gen" / "here.inc")
             assert not passes(project / "a" / "one.py")
+
+
+class TestTheLinesAroundAName:
+    """What an answer of a client reads beside the results of a search."""
+
+    def _found(self, session: Ish, query: str, count: int = 9, **narrowing):
+        found = session.around_names(query, count, **narrowing)
+        return [
+            (display_path(e.chunk.path, session.path, session.files).as_posix(), e.text)
+            for e in found
+        ]
+
+    def test_a_grepable_file_comes_before_those_of_the_index(
+        self, session: Ish
+    ) -> None:
+        found = self._found(session, "what sets PUMP_MAX?")
+        assert found[0] == ("gen/here.inc", "PUMP_MAX here")
+        assert [path for path, _text in found] == [
+            "gen/here.inc",
+            "plant/gen/map.inc",
+            "plant/gen/table.py",
+            "a/one.py",
+            "plant/docs/guide.md",
+            "plant/docs/none.py",
+        ]
+
+    def test_a_chunk_says_where_the_lines_are(self, session: Ish) -> None:
+        (entry,) = session.around_names("what sets pump_max?", 1, under="a")
+        chunk = entry.chunk
+        assert (chunk.start_line, chunk.end_line) == (1, 2)
+        assert (chunk.kind, chunk.symbol, chunk.language) == (
+            "lines",
+            "pump_max",
+            "python",
+        )
+        assert entry.score == 0.0
+
+    def test_the_count_is_a_bound(self, session: Ish) -> None:
+        assert len(self._found(session, "what sets PUMP_MAX?", 2)) == 2
+
+    @pytest.mark.parametrize(
+        ("query", "narrowing"),
+        [
+            ("PUMP_MAX", {"type": ["doc"]}),
+            ("PUMP_MAX", {"lang": ["markdown"]}),
+            ("PUMP_MAX type:doc", {}),
+            ("PUMP_MAX under:plant/docs/guide.md", {}),
+        ],
+    )
+    def test_the_filters_of_the_search_narrow_them(
+        self, session: Ish, query: str, narrowing: dict
+    ) -> None:
+        found = self._found(session, query, **narrowing)
+        assert [path for path, _text in found] == ["plant/docs/guide.md"]
+
+    def test_a_query_with_no_name_reads_no_file(
+        self, session: Ish, monkeypatch
+    ) -> None:
+        def refuse(*_args, **_options):
+            raise AssertionError("the query names nothing")
+
+        monkeypatch.setattr(Ish, "_grepping", refuse)
+        assert self._found(session, "how does it start") == []
+
+    def test_an_answer_goes_on_when_other_greps_take_the_time(
+        self, session: Ish, monkeypatch, caplog
+    ) -> None:
+        from ish.application import excerpts
+
+        monkeypatch.setattr(excerpts, "SECONDS", 0.01)
+        session.grep("PUMP_MAX")
+        greps = session._greps
+        assert greps is not None
+        until = time.monotonic() + 9
+        with greps.turn(until), greps.turn(until):
+            assert self._found(session, "what sets PUMP_MAX?") == []
+        assert "Too many greps run now" in caplog.text
+
+    def test_many_files_of_the_index_hide_no_grepable_file(
+        self, session: Ish, monkeypatch
+    ) -> None:
+        """One grep of both ends at its most lines, in the order of the paths."""
+        from ish.application import excerpts
+
+        monkeypatch.setattr(excerpts, "MAX_LINES", 1)
+        found = self._found(session, "what sets PUMP_MAX?")
+        assert [path for path, _text in found] == ["gen/here.inc", "a/one.py"]
+
+    def test_a_slow_listing_leaves_time_for_the_files_of_the_disk(
+        self, session: Ish, monkeypatch
+    ) -> None:
+        """The listing took the whole time of the excerpts, and no file was read."""
+        from ish.application import excerpts
+
+        go = threading.Event()
+        listing = FakeSource.listing
+
+        def slow(self):
+            assert go.wait(10)
+            return listing(self)
+
+        monkeypatch.setattr(FakeSource, "listing", slow)
+        monkeypatch.setattr(excerpts, "SECONDS", 1.0)
+        try:
+            found = self._found(session, "what sets PUMP_MAX?")
+            assert found[0] == ("gen/here.inc", "PUMP_MAX here")
+        finally:
+            go.set()
+
+    def test_the_sources_of_a_search_carry_them(self, session: Ish) -> None:
+        found = session.sources("what sets PUMP_MAX?", 2, excerpts=1)
+        (entry,) = found.excerpts
+        assert entry.text == "PUMP_MAX here"
+        assert len(found.chunks) == 2
+        assert session.sources("what sets PUMP_MAX?", 2).excerpts == ()

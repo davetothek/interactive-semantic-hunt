@@ -294,6 +294,46 @@ class TestSources:
             "under": ".",
         }
 
+    def test_the_excerpts_arrive_with_their_text(self) -> None:
+        """A server can send more than the call asked for, or none at all."""
+        entry = {
+            "path": "gen/map.inc",
+            "type": "code",
+            "location": {"kind": "lines", "start": 3, "end": 9},
+            "kind": "lines",
+            "language": "",
+            "symbol": "PUMP_MAX",
+            "url": "",
+            "score": 0.0,
+            "text": "PUMP_MAX 40",
+        }
+        reply = json.dumps({"sources": [], "terms": [], "excerpts": [entry] * 3})
+        running = _serving("sources", lambda arguments: reply)
+        try:
+            source = _source(running)
+            found = source.sources("PUMP_MAX", 5, excerpts=2)
+            assert _arguments(running) == {
+                "query": "PUMP_MAX",
+                "limit": 5,
+                "excerpts": 2,
+            }
+            assert [e.text for e in found.excerpts] == ["PUMP_MAX 40"] * 2
+            chunk = found.excerpts[0].chunk
+            assert (chunk.path, chunk.symbol) == (Path("gen/map.inc"), "PUMP_MAX")
+            assert source.kind_of(chunk) == "code"
+            assert source.sources("PUMP_MAX", 5).excerpts == ()
+        finally:
+            running.close()
+
+    @pytest.mark.parametrize("more", ["", ', "excerpts": null'])
+    def test_an_older_server_sends_no_excerpt(self, more: str) -> None:
+        reply = f'{{"sources": [], "terms": []{more}}}'
+        running = _serving("sources", lambda _: reply)
+        try:
+            assert _source(running).sources("PUMP_MAX", 5, excerpts=2).excerpts == ()
+        finally:
+            running.close()
+
     def test_a_server_that_reads_no_label_gets_no_call(self) -> None:
         """A server of 0.14.1 ignores a label and returns results it did not narrow."""
         for tool in ("search_code", "sources", "list_chunks"):

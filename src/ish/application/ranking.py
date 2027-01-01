@@ -284,7 +284,7 @@ def with_rows(
     first one, because the sentence can be about something else.
     """
     single = len(query.split()) == 1
-    names = _row_names_in(query)
+    names = asked_names(query)
     place = {match.chunk: at for at, match in enumerate(order)}
     # The order of the results knows more than the similarity alone.
     each = [
@@ -310,12 +310,12 @@ def with_rows(
     return _unique([*code, *rows, *order])
 
 
-def _row_names_in(query: str) -> list[str]:
-    """Return each name of *query* that asks for a row, once, at most ``READ_WORDS``.
+def asked_names(query: str) -> list[str]:
+    """Return each name that *query* asks about, once, at most ``READ_WORDS``.
 
     A name is a whole word, after the marks around it. A file name, a path, and a
     dotted name, such as ``pump_speed.py``, only hold one, and ask for something else.
-    An abbreviation in a sentence asks for no row: each glossary has one, and prose
+    An abbreviation in a sentence asks for nothing: each glossary has one, and prose
     is full of them.
     """
     words = query.split()

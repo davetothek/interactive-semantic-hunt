@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from ish.application.answer import (
     CITED_BEFORE,
+    EXACT_NAME,
     FOLLOW_UP,
     FRONT_PAGE,
     LOOKED_UP,
@@ -36,6 +37,7 @@ from ish.application.answer import (
     Reason,
 )
 from ish.application.candidates import candidates, with_hidden
+from ish.application.excerpts import beside, holds
 from ish.application.filters import parse_query
 from ish.application.glossary import Glossary
 from ish.application.overview import (
@@ -61,12 +63,14 @@ class Fetched:
     """Hold the chunks one search found, and the note of that search.
 
     *note* and *complete* are those of ``Sources``. They belong to this search
-    alone, so a session keeps no note between calls.
+    alone, so a session keeps no note between calls. *excerpts* holds the lines
+    around each name of the text, as ``Sources`` gives them, or nothing.
     """
 
     matches: Sequence[Match]
     note: str | None = None
     complete: bool = False
+    excerpts: Sequence[Match] = ()
 
 
 class Fetch(Protocol):
@@ -133,6 +137,11 @@ def ask(
     chunk, so no other question calls it. *brief* says that the model was
     told to write a short answer alone.
 
+    The model also gets the excerpts of a search. A rerank model reads only the
+    start of a source, so the title that it reads says which source holds the name
+    of an excerpt. The title for the answer does not, because a model that resumes
+    a session starts again when the title of a source differs.
+
     *options* are the other keywords of ``AnswerQuestion``: the sizes,
     the checks of a claim, a ``prefetch``, and a ``lookup``.
     """
@@ -153,6 +162,9 @@ def ask(
         on_block(opening)
     # The notes of the searches of this call alone.
     noted: list[Fetched] = []
+    # The excerpts of one search, and the names of all of them.
+    near: dict[Chunk, float] = {}
+    names: dict[str, None] = {}
 
     def narrowed(
         text: str, kinds: Sequence[str], count: int, **under: str
@@ -160,6 +172,7 @@ def ask(
         found = fetch(text, kinds or type, count, **under)
         if found.note:
             noted.append(found)
+        near.update(found.excerpts)
         return found.matches
 
     # The slot of each chunk that a search of the type kept.
@@ -198,7 +211,17 @@ def ask(
         # no turn is left for a search.
         found, chosen, turns = (lambda _text: [match for match, _ in starts]), None, 0
     waited = 0.0 if held is None else time.monotonic() - began
-    offered = _Offered(found, slots, reading)
+
+    def near_too(text: str) -> Sequence[Match]:
+        # A chat merges several searches and cuts them to one limit. So add the
+        # excerpts after that, or they take the places of results.
+        near.clear()
+        results = found(text)
+        slots.update(dict.fromkeys(near, EXACT_NAME))
+        names.update(dict.fromkeys(chunk.symbol or "" for chunk in near))
+        return beside(results, [Match(*one) for one in near.items()], read)
+
+    offered = _Offered(near_too, slots, reading)
     pinned = reading.pinned if reading is not None and not reading.only else ()
     part_of = dict(pages)
     if opening is not None:
@@ -210,6 +233,11 @@ def ask(
     def titled(chunk: Chunk) -> str:
         page = f", front page of {part_of[chunk]}" if chunk in part_of else ""
         return f"{kind_of(chunk)}{page}"
+
+    def judged(chunk: Chunk) -> str:
+        held = [name for name in names if holds(read(chunk), name)]
+        said = f", holds {' and '.join(held)}" if held else ""
+        return f"{titled(chunk)}{said}"
 
     use_case = AnswerQuestion(
         # One conversation for the turns of this answer, or for the
@@ -223,6 +251,7 @@ def ask(
         read=read,
         glossary=glossary,
         kind_of=titled,
+        judged_as=judged,
         on_block=on_block,
         pinned=pinned,
         stop=reading.stop if reading else None,
@@ -329,6 +358,9 @@ class _Offered:
         if reading is not None and reading.only:
             # The chunks the last answer read, with a score of no search.
             return None, READ_BEFORE
+        if self._slots.get(chunk) == EXACT_NAME:
+            # No search ranked an excerpt, so it has no score.
+            return None, EXACT_NAME
         if chunk in self._slots:
             return score, self._slots[chunk]
         if reading is not None and chunk in reading.carry:
@@ -353,12 +385,15 @@ class _Offered:
         later = self._later.get(chunk)
         if chunk in pinned:
             score = first[0] if first is not None else later
-            return Reason(chunk, score, PINNED)
+            exact = self._slots.get(chunk) == EXACT_NAME
+            return Reason(chunk, None if exact else score, PINNED)
         if chunk in answer.reranked:
             assert first is not None
             return Reason(chunk, *first, answer.rerank_model)
         if first is not None and (not answer.rerank_model or later is None):
             return Reason(chunk, *first)
+        if later is not None and self._slots.get(chunk) == EXACT_NAME:
+            return Reason(chunk, None, EXACT_NAME)
         if later is not None:
             return Reason(chunk, later, FOLLOW_UP)
         return Reason(chunk, None, LOOKED_UP)

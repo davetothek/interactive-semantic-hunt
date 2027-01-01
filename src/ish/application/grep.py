@@ -84,6 +84,10 @@ PIECE_BYTES = 4 * 1024**2
 _HEAD_CHARS = 8192
 
 
+class NoTurn(ValueError):
+    """Report a grep that did not start, because others took its time."""
+
+
 @dataclass(frozen=True, slots=True)
 class Asked:
     """What one grep looks for, and how much of it the reply shows.
@@ -94,6 +98,7 @@ class Asked:
         word: Whether the text must stand as a whole word.
         limit: The most matching lines to show.
         context: The lines to show before and after each of them.
+        each: The most matching lines to show of one file, or None for no bound.
     """
 
     text: str
@@ -101,6 +106,7 @@ class Asked:
     word: bool = False
     limit: int = LINES
     context: int = 0
+    each: int | None = None
 
     def __post_init__(self) -> None:
         """Raise ``ValueError`` for a text or a count that no grep takes."""
@@ -419,10 +425,10 @@ class Common:
     def turn(self, until: float) -> Iterator[None]:
         """Let ``AT_ONCE`` greps run at one time, and wait for a turn.
 
-        Raise ``ValueError`` when none comes before the time *until*.
+        Raise ``NoTurn`` when none comes before the time *until*.
         """
         if not self._turns.acquire(timeout=max(0.0, until - self._clock())):
-            raise ValueError(
+            raise NoTurn(
                 "Too many greps run now, so this one did not start. Send the call "
                 "again in a minute."
             )
@@ -806,6 +812,7 @@ class _Run:
         self._matcher = matcher
         self._context = asked.context
         self._lines = asked.limit
+        self._each = asked.each
         self._chars = REPLY_CHARS
         self.groups: list[tuple[Line, ...]] = []
         self.hits = 0
@@ -817,7 +824,7 @@ class _Run:
 
         *pieces* is its text in order.
         """
-        holds, shown = False, 0
+        holds, shown, taken = False, 0, 0
         group: list[Line] = []
         for piece in pieces:
             text = piece.text
@@ -827,17 +834,25 @@ class _Run:
                 holds = True
                 self.hits += 1
             number, counted = piece.number, 0
-            while 0 <= at < piece.end and self._lines and self._chars > 0:
+            while (
+                0 <= at < piece.end
+                and taken != self._each
+                and self._lines
+                and self._chars > 0
+            ):
                 start = text.rfind("\n", 0, at) + 1
                 number += text.count("\n", counted, start)
                 counted = start
                 hit = _Hit(number, start, _end_of(text, at), at)
                 at = self._matcher.find(searched, hit.end)
                 line = self._cut(text[start : hit.end], hit.at - start)
+                taken += 1
+                # Past the bound of the file, a line that holds the text is context.
+                following = -1 if taken == self._each else at
                 lines = [
                     *self._before(path, text, hit, shown),
                     Line(path, number, line, True),
-                    *self._after(path, text, hit, at),
+                    *self._after(path, text, hit, following),
                 ]
                 if group and lines[0].number > shown + 1:
                     self.groups.append(tuple(group))
