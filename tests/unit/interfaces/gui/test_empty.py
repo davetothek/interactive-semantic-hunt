@@ -531,6 +531,20 @@ class TestTheCounts:
 
         simulate(with_server(), test, tmp_path, connect=FakeRemote)
 
+    def test_a_server_says_which_words_of_a_wordbook_it_added(
+        self, tmp_path: Path
+    ) -> None:
+        server = FakeRemote()
+        server.also = "Also searched: seal failure."
+
+        async def test(user: User, window: app.Window) -> None:
+            await ready(window)
+            await read_the_server(user, window)
+            await window.search_view.search_now("remote")
+            assert window.status.text == "1 result. Also searched: seal failure."
+
+        simulate(with_server(), test, tmp_path, connect=lambda: server)
+
 
 class TestAnEmptyChat:
     def test_it_says_what_it_reads_and_offers_three_questions(

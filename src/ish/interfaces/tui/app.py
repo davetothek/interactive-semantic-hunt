@@ -1257,11 +1257,11 @@ class IshApp(Framed[Match | AskThis | Switch | None]):
 
     async def _beside(self, query: str) -> str:
         """Return what follows the count of the results of *query*, or ""."""
-        if self._server or not leaves_out(self._filters_of(query).label):
-            # The names of the labels of a server are not at hand.
-            return ""
-        ask = partial(self.session.beside_results, query, offered=self._offered)
-        said = await self._off_loop(ask)
+        said = self.session.also_searched(query)
+        # The names of the labels of a server are not at hand.
+        if not self._server and leaves_out(self._filters_of(query).label):
+            ask = partial(self.session.beside_results, query, offered=self._offered)
+            said = await self._off_loop(ask)
         return f" · {plain_line(said)}" if said else ""
 
     async def _why_empty(self, query: str) -> Content:

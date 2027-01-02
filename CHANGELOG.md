@@ -8,6 +8,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A wordbook says which words mean the same, such as `leak = seal failure`. A search for
+  one also looks for the others, in each interface and for `ish ask`. Write it in
+  `.ish/words.txt` of a tree, or in `words.txt` beside your config file. `ish words` shows,
+  finds, adds, and removes the words, and suggests abbreviations that the documents spell
+  out. An agent does the same with the new `words` tool. ish says below the results which
+  words it added. A server reads its own book for each client, and takes the words of
+  yours that a query names.
+  [`docs/configuration.md`](docs/configuration.md#say-which-words-mean-the-same) has the
+  rules.
+
 ### Fixed
 
 - A search for an exact name, such as `PUMP_MAX`, now finds the table that defines it

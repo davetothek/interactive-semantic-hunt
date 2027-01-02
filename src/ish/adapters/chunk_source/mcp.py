@@ -11,6 +11,7 @@ it: the text, the link, and the type of each chunk come from the server.
 """
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from ish.application.ports.chunk_source import (
     ChunkText,
     Found,
     Sources,
+    SourceTooOld,
     credit_in,
     page_in,
 )
@@ -40,6 +42,8 @@ WEB_LINKS = ("http://", "https://")
 
 # What a server answers when it has no tool of the name asked for.
 UNKNOWN_TOOL = "Unknown tool:"
+
+log = logging.getLogger(__name__)
 
 # The tools that a server of an older release lacks, each with the
 # argument that it needs. A call checks the tool list of the server
@@ -99,6 +103,8 @@ class McpChunkSource:
         # the one that came last for each path.
         self._pages: dict[tuple[Path, int, int], str] = {}
         self._file_pages: dict[Path, str] = {}
+        # Whether a person knows that the server reads no wordbook.
+        self._said_old = False
 
     @property
     def version(self) -> str:
@@ -115,6 +121,7 @@ class McpChunkSource:
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
+        wordbook: Sequence[str] = (),
     ) -> Found:
         """Return the lines ``search_code`` answers with, and its ``_meta``.
 
@@ -122,6 +129,7 @@ class McpChunkSource:
         """
         arguments = {"query": query, "limit": limit, "format": shape}
         arguments |= _narrowing(lang, under, type, label)
+        arguments |= self._taken("search_code", wordbook)
         text, meta = self._client.answer(
             "search_code", self._checked("search_code", arguments)
         )
@@ -165,6 +173,7 @@ class McpChunkSource:
         type: Sequence[str] = (),
         label: Sequence[str] = (),
         excerpts: int = 0,
+        wordbook: Sequence[str] = (),
     ) -> Sources:
         """Return what the ``sources`` tool answers with, as chunks and terms.
 
@@ -176,6 +185,7 @@ class McpChunkSource:
         arguments = {"query": query, "limit": limit}
         if excerpts:
             arguments["excerpts"] = excerpts
+        arguments |= self._taken("sources", wordbook)
         try:
             text = self._call(
                 "sources", arguments | _narrowing(lang, under, type, label)
@@ -207,6 +217,7 @@ class McpChunkSource:
             note = reply.get("note")
             note = None if note is None else str(note)
             complete = reply.get("complete") is True
+            also = reply.get("also")
         except (
             # An entry that is no object, and a line number of Infinity.
             AttributeError,
@@ -220,7 +231,25 @@ class McpChunkSource:
                 f"{self.host} answered the sources tool in a shape this ish "
                 "cannot read. Install the same ish release on both machines."
             ) from exc
-        return Sources(chunks, terms, note, complete, parts[:excerpts])
+        also = also if isinstance(also, str) and also else None
+        return Sources(chunks, terms, note, complete, parts[:excerpts], also)
+
+    def _taken(self, tool: str, wordbook: Sequence[str]) -> dict[str, Any]:
+        """Return *wordbook* as the argument of *tool*, or nothing.
+
+        A server of an older release does not read it. The search still finds what it
+        found before, so say so once and go on.
+        """
+        if not wordbook:
+            return {}
+        try:
+            self._client.require(tool, "wordbook")
+        except SourceTooOld as exc:
+            if not self._said_old:
+                self._said_old = True
+                log.warning("The server does not read your wordbook: %s", exc)
+            return {}
+        return {"wordbook": list(wordbook)}
 
     def _call(self, tool: str, arguments: Mapping[str, Any]) -> str:
         """Return the text of *tool* for the ``_checked()`` *arguments*."""

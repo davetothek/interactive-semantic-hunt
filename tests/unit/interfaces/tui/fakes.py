@@ -134,6 +134,10 @@ class FakeSession:
         _text, typed = parse_query(query)
         return typed.or_else(self._configured)
 
+    def also_searched(self, query: str) -> str | None:
+        """Return nothing, because no wordbook is here."""
+        return None
+
     def beside_results(self, query: str, *, offered: Offered) -> str | None:
         return beside_results(self.filters_of(query), offered)
 

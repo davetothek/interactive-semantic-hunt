@@ -156,6 +156,10 @@ def _names_after(named: list[str]) -> list[str]:
         from ish.interfaces.cli.daemon import ACTIONS
 
         return list(ACTIONS)
+    if named == ["words"]:
+        from ish.interfaces.words import ACTIONS as WORD_ACTIONS
+
+        return list(WORD_ACTIONS)
     if named[0] in ("install", "uninstall"):
         from ish.interfaces.install import targets
 

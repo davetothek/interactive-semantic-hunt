@@ -130,6 +130,11 @@ def _clean(meaning: str) -> str:
     return _STOP.split(words, maxsplit=1)[0].strip(" .,;:")
 
 
+# How far before an acronym its long form can start. A file can hold one acronym after
+# another on a line of megabytes, and each would read the whole line again.
+BEFORE = 1_000
+
+
 def acronyms(text: str) -> list[str]:
     """Return each acronym that *text* uses, once, in the order of first use."""
     text = nfc(text)
@@ -143,7 +148,7 @@ def definitions(text: str) -> list[tuple[str, str]]:
     shapes = _shapes(text)
     for match in shapes.forward.finditer(text):
         short = match.group(1)
-        before = text[: match.start()].rstrip()
+        before = text[max(0, match.start() - BEFORE) : match.start()].rstrip()
         line = _CLAUSE_END.split(before.split("\n")[-1])[-1]
         # The long form is at most a few words longer than the acronym.
         words = line.split()[-min(len(short) + 5, len(short) * 2) :]

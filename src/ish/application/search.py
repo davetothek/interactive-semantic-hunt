@@ -18,7 +18,13 @@ from ish.application.ports.vector_store import (
     file_test,
 )
 from ish.application.progress import ProgressCallback
-from ish.application.ranking import CANDIDATES, ROWS_FIRST, reorder, with_rows
+from ish.application.ranking import (
+    CANDIDATES,
+    ROWS_FIRST,
+    asked_names,
+    reorder,
+    with_rows,
+)
 from ish.domain.chunk import Chunk
 from ish.domain.match import Match
 
@@ -216,6 +222,7 @@ class Search:
         keep: ResultFilter = None,
         hybrid: bool | None = None,
         named: ResultFilter = None,
+        widened: str = "",
     ) -> Sequence[Match]:
         """Query the vector store with the semantic query.
 
@@ -225,7 +232,15 @@ class Search:
         *named* is the filter of the chunks with a row of a name in the query. It
         is *keep* when a call gives none. A table that *keep* hides can hold the one
         row that the name asks for.
+
+        *widened* is the query with the words of a wordbook in it, and takes its
+        place. A query of one word can be a name, so its own rules still hold for it.
+        When it is no name, the words of the wordbook can hold one.
         """
+        asked = query
+        if widened:
+            query = widened
+            asked = asked if len(asked.split()) == 1 else widened
         log.info("Embedding search query...")
         query_vector = self.embedder.embed_query(query)
         if not query_vector:
@@ -241,10 +256,10 @@ class Search:
         width = limit if texts_of is None else max(limit, CANDIDATES)
         found = self._reader.search(query_vector, query, limit=width, keep=chosen)
         if texts_of is not None:
-            found = reorder(query, found, width, kind_of=kind_of, texts_of=texts_of)
+            found = reorder(asked, found, width, kind_of=kind_of, texts_of=texts_of)
         if self._rows:
             found = with_rows(
-                query,
+                asked if asked_names(asked) else query,
                 found,
                 rows_of=lambda names: self._reader.rows_of(
                     names, query_vector, ROWS_FIRST, in_rows

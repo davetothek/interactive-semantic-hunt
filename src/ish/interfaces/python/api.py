@@ -97,6 +97,7 @@ from ish.application.refresh import (
 )
 from ish.application.scan import Scan
 from ish.application.search import Search
+from ish.application.wordbook import Wordbook, said, sent
 from ish.domain.address import shown_url, web_address
 from ish.domain.chunk import Chunk
 from ish.domain.labels import label_groups, leaves_out
@@ -329,6 +330,11 @@ LISTINGS = ("sources", "labels", "types")
 """What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
 
+# The files where a tree spells out its abbreviations, and the most bytes of one.
+DOCUMENTS = (".adoc", ".asciidoc", ".md", ".markdown")
+MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
+
+
 def _each(_chunk: Chunk) -> bool:
     """Keep each chunk. A search takes no filter at all for the one of the settings."""
     return True
@@ -508,6 +514,9 @@ class Ish:
         self._bounds: dict[Path, Within] = {}
         # What the acronyms of the tree stand for, from every text read.
         self._glossary = Glossary()
+        self._books = bootstrap.build_wordbook(
+            self.path, None if served is None else served.within
+        )
         self._links: LinkResolver | None = None
         self._files: Files | None = None
         # The same files, guarded by *served* when there is one.
@@ -1885,23 +1894,62 @@ class Ish:
         *,
         label: Sequence[str] = (),
         offered: Offered | None = None,
+        wordbook: Sequence[str] = (),
     ) -> str | None:
         """Return what to show beside the results of *query*, or None for nothing.
 
-        It names each label to leave out that no file has. Ask for a search that
+        It names the words that the search also looked for, as ``also_searched()``
+        does, and each label to leave out that no file has. Ask for a search that
         found something: ``nothing_found()`` gives the reason of an empty list. A
         window that keeps the values of a filter gives them as *offered*.
 
         The user file is for every tree, and most trees do not have each of its
         labels. So name a label of that file only when this search gives it too.
         """
+        also = self.also_searched(query, wordbook)
         used = self.filters_of(query, label=label)
         if not leaves_out(used.label):
-            return None
+            return also
         chosen = label_groups((*parse_query(query)[1].label, *label))
         everywhere = set(label_groups(user_labels())).difference(chosen)
         checked = tuple(group for group in used.label if group not in everywhere)
-        return beside_results(replace(used, label=checked), offered or self.values)
+        unknown = beside_results(replace(used, label=checked), offered or self.values)
+        return joined(also, unknown)
+
+    def also_searched(self, query: str, wordbook: Sequence[str] = ()) -> str | None:
+        """Return the line that names the words a search of *query* adds, or None.
+
+        The words come from the wordbooks of this tree and of the user, and from
+        *wordbook*, the lines that a client of a server sends.
+        """
+        text, _typed = parse_query(query)
+        return said(self._book(text, wordbook).also(text))
+
+    def documents(self) -> Iterator[str]:
+        """Give the text of each AsciiDoc and Markdown file of the index on the disk.
+
+        They are where a tree spells out its abbreviations. A tree on a server is
+        left out, because a read of each file there takes a request.
+        """
+        for path in self._use_case.indexed_paths():
+            if path.suffix.lower() not in DOCUMENTS or self.files.virtual(path):
+                continue
+            # A file can go, or stop to be one that ish reads, after the last refresh.
+            text = ""
+            with suppress(OSError, UnicodeError):
+                held = self.files.read_bytes(path, MAX_DOCUMENT_BYTES)
+                text = decode(held, self.settings.encodings)
+            if text:
+                yield text
+
+    def _book(self, words: str, wordbook: Sequence[str]) -> Wordbook:
+        """Return the wordbook for a search of *words*, with the lines of a call in it.
+
+        The book of a server can be long. So join the lines of a call to the groups
+        that *words* name, and not to the whole book.
+        """
+        held = self._books.book()
+        return held.part_for(words).joined(sent(wordbook)) if wordbook else held
 
     @_one_listing
     def search(
@@ -1914,6 +1962,7 @@ class Ish:
         type: Sequence[str] = (),
         label: Sequence[str] = (),
         hybrid: bool | None = None,
+        wordbook: Sequence[str] = (),
     ) -> list[Match]:
         """Return the best matching chunks, best first.
 
@@ -1924,6 +1973,9 @@ class Ish:
         from the arguments, so a line typed by a person works unchanged.
         Raise ``ValueError`` when nothing is left to search for once the
         filter words are taken out, or when a filter is malformed.
+
+        Search also for the other words of each group that a wordbook has for
+        *query*. *wordbook* gives more groups, each a line of such a book.
         """
         text, _typed = parse_query(query)
         if not text:
@@ -1942,6 +1994,9 @@ class Ish:
         if self.settings.hidden_types:
             # A hidden type still gives the row that defines a name of the query.
             more["named"] = build(hide=False) or _each
+        widened = self._book(text, wordbook).widened(text)
+        if widened:
+            more["widened"] = widened
         self._fill()
         found = self._use_case.search(
             text,
@@ -2162,6 +2217,7 @@ class Ish:
         type: Sequence[str] = (),
         label: Sequence[str] = (),
         excerpts: int = 0,
+        wordbook: Sequence[str] = (),
     ) -> "Sources":
         """Return what a search of *query* finds, with the text of each chunk.
 
@@ -2170,12 +2226,18 @@ class Ish:
         acronym the texts use that the tree spells out. A client with a
         model of its own writes an answer from the result, so no model is
         built here. Return at most *excerpts* excerpts that ``around_names()``
-        finds for *query*.
+        finds for *query*. *wordbook* is that of ``search()``.
         """
         from ish.application.sources import read_sources
 
         matches = self.search(
-            query, limit, lang=lang, under=under, type=type, label=label
+            query,
+            limit,
+            lang=lang,
+            under=under,
+            type=type,
+            label=label,
+            wordbook=wordbook,
         )
         reader = self._reader_for_answers()
         found = read_sources(matches, reader, self._glossary, reader.prefetch)
@@ -2646,24 +2708,28 @@ class Ish:
             return [self.path]
         return [self.path, *self._indexes()]
 
-    def excerpt(self, chunk: Chunk, query: str = "") -> tuple[str | None, bool]:
+    def excerpt(
+        self, chunk: Chunk, query: str = "", wordbook: Sequence[str] = ()
+    ) -> tuple[str | None, bool]:
         """Return the text of a result, and whether it is the part that matched.
 
         Read the chunk as the index parsed it, so an AsciiDoc section shows
         the rows its includes bring and not the directives. Give the window
         nearest *query* when the chunk has windows, because the first lines
-        of a long section are seldom the ones that matched. Return None for
-        a chunk whose file cannot be read.
+        of a long section are seldom the ones that matched. *query* and
+        *wordbook* are those of the search, whose words can name the window.
+        Return None for a chunk whose file cannot be read.
         """
         text = self._reader_for_answers()(chunk)
         if text is None:
             return None, False
         words, _typed = parse_query(query)
+        words = self._book(words, wordbook).widened(words) or words
         part = self._use_case.passage(replace(chunk, text=text), words)
         return (part, True) if part is not None else (text, False)
 
     def excerpts(
-        self, chunks: Sequence[Chunk], query: str = ""
+        self, chunks: Sequence[Chunk], query: str = "", wordbook: Sequence[str] = ()
     ) -> list[tuple[str | None, bool]]:
         """Return the excerpt of each of *chunks*, as ``excerpt`` gives it.
 
@@ -2671,7 +2737,7 @@ class Ish:
         their files together and not one fetch for each result.
         """
         self._reader_for_answers().prefetch(chunks)
-        return [self.excerpt(chunk, query) for chunk in chunks]
+        return [self.excerpt(chunk, query, wordbook) for chunk in chunks]
 
     def _reader_for_answers(self) -> Reader:
         """Return the reader answers share, and build it on the first call.

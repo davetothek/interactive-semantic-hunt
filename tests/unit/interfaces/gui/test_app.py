@@ -2047,6 +2047,7 @@ class FakeRemote:
         self.found: list[tuple[str, int]] = []
         self.asked: list[str] = []
         self.links: dict[Chunk, str] = {}
+        self.also: str | None = None
         # The whole text of each file, as the read_file tool gives it.
         self.wholes: dict[Path, str] = {}
 
@@ -2054,6 +2055,10 @@ class FakeRemote:
         if chunk.path in self.wholes:
             return Whole(self.wholes[chunk.path])
         return Whole(None, "The server runs ish 0.22.1, which has no read_file tool.")
+
+    def also_searched(self, query: str) -> str | None:
+        """Return what the test says that a wordbook added."""
+        return self.also
 
     def find(self, query: str, limit: int | None = None) -> list[Match]:
         self.found.append((query, limit or 0))

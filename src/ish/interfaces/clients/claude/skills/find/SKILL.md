@@ -38,7 +38,9 @@ of what the source says.
 6. Before you report that the tree does not hold a thing, search again in
    other words and with a `type` filter. A source outside the top results
    can still be in the tree.
-7. Report each source as `path:start-end`. Mark a statement that you
+7. When other words found what the first ones missed, offer to add both to
+   the wordbook with the `words` tool. The next search then finds it.
+8. Report each source as `path:start-end`. Mark a statement that you
    infer, and did not read, as an inference.
 
 ## Where grep is the better tool
