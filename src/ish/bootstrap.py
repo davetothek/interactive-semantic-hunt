@@ -122,6 +122,7 @@ if TYPE_CHECKING:
     from ish.application.ports.service_manager import ServiceManager
     from ish.application.ports.watch_list import WatchList
     from ish.application.starting import DaemonStarter
+    from ish.application.wordbook import BookFile, Books
 
 log = logging.getLogger(__name__)
 
@@ -2253,6 +2254,49 @@ def build_indexer(verbosity: int = 0, *, for_a_file: bool = False) -> "Indexer":
     from ish.adapters.indexer.process import ChildIndexer
 
     return ChildIndexer(indexer_command(verbosity, for_a_file=for_a_file))
+
+
+# The lock of the one program that changes a wordbook, in the data directory.
+WORDBOOK_LOCK = "words.lock"
+
+
+def wordbook_files(
+    tree: Path | None, within: "Within | None" = None
+) -> "list[BookFile]":
+    """Return where the wordbooks of *tree* can be, the nearest first.
+
+    The one of the user is for every tree, and comes last. Without *tree*, give it
+    alone: the book of a tree is for that tree, so its words go to no server.
+
+    *within* is the rule of a server over HTTP. Each client can read a word of a book
+    there. So leave out the folders that the server does not serve, and the book of
+    the person who runs it.
+    """
+    from ish.application.wordbook import FILE_NAME, BookFile
+    from ish.paths import config_dir
+    from ish.settings import CONFIG_DIRNAME
+
+    above = [] if tree is None else [tree, *tree.parents]
+    books = [
+        BookFile(folder / CONFIG_DIRNAME / FILE_NAME, folder)
+        for folder in above
+        if within is None or within(folder) is not None
+    ]
+    return books if within is not None else [*books, BookFile(config_dir() / FILE_NAME)]
+
+
+def build_wordbook(tree: Path | None, within: "Within | None" = None) -> "Books":
+    """Construct the reader of the books that ``wordbook_files()`` gives."""
+    from ish.application.wordbook import Books
+
+    return Books(wordbook_files(tree, within))
+
+
+def build_wordbook_lock() -> "DaemonLock":
+    """Construct the lock of the one program that changes a wordbook. Take nothing."""
+    from ish.adapters.channel._daemon_lock import DaemonLock
+
+    return DaemonLock(data_dir() / WORDBOOK_LOCK)
 
 
 def extensions_outdated() -> bool:

@@ -902,6 +902,9 @@ class TestStaleWorkIsDropped:
     class Slow:
         """A use case whose search waits for the test to release it."""
 
+        def also_searched(self, query):
+            return None
+
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings
 
@@ -1196,6 +1199,9 @@ class TestTypingBeforeTheIndexOpens:
 
     class Slow:
         """A use case whose index takes a while to open."""
+
+        def also_searched(self, query):
+            return None
 
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings
@@ -1800,6 +1806,9 @@ class TestPaintBeforeTheScan:
 
     class Stored:
         """A session whose index already holds chunks, and refreshes slowly."""
+
+        def also_searched(self, query):
+            return None
 
         def encodings_of(self, path: Path, chunk: Chunk | None = None):
             return self.settings.encodings

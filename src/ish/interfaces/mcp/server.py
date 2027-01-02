@@ -60,6 +60,7 @@ from ish.application.ports.daemon import Absence, NoDaemon, TreeState
 from ish.application.ports.vector_store import StoreTooOld, StoreUnreadable
 from ish.application.preview import MAX_WHOLE_BYTES
 from ish.application.problems import text_of
+from ish.application.wordbook import MAX_USED, MAX_WORD_CHARS, MAX_WORDS
 from ish.domain.chunk import Chunk
 from ish.interfaces.conversation import turn_usage
 from ish.interfaces.format import (
@@ -93,6 +94,8 @@ from ish.interfaces.python.session import Reach, joined
 from ish.interfaces.results import query_words
 from ish.interfaces.signals import terminated_as_interrupt
 from ish.interfaces.threads import cap_blas_threads
+from ish.interfaces.words import ACTIONS as WORD_ACTIONS
+from ish.interfaces.words import run as change_words
 from ish.programs import parent_watched
 from ish.settings import ConfigError, Settings, choices_of, load_settings
 
@@ -765,7 +768,10 @@ class IshTools:
         session, reach = self._reading(root)
         # The session reads `lang:cpp type:doc` out of the query itself,
         # so an editor can pass the line as typed.
-        results = session.search(query, limit, **narrowing_of(arguments))
+        wordbook = wordbook_of(arguments)
+        results = session.search(
+            query, limit, **narrowing_of(arguments), wordbook=wordbook
+        )
         # A source beside the tree can give each result.
         found = [chunk for chunk, _ in results]
         note = joined(reach.note, session.left_out(found))
@@ -782,12 +788,13 @@ class IshTools:
         # working directory of a shared server means nothing to it.
         shape = str(arguments.get("format") or self._settings.format)
         excerpts = (
-            session.excerpts(found, query)
+            session.excerpts(found, query, wordbook)
             if shape == "text"
             else [(None, False)] * len(found)
         )
         lines = []
-        beside = session.beside_results(query, label=narrowing_of(arguments)["label"])
+        label = narrowing_of(arguments)["label"]
+        beside = session.beside_results(query, label=label, wordbook=wordbook)
         for (chunk, score), (text, matched) in zip(results, excerpts, strict=True):
             lines.append(
                 render(
@@ -1132,12 +1139,17 @@ class IshTools:
         excerpts = 0
         if arguments.get("excerpts") is not None:
             excerpts = _limit(arguments["excerpts"], 0, MAX_EXCERPTS, "excerpts")
-        found = session.sources(query, limit, **narrowing, excerpts=excerpts)
+        wordbook = wordbook_of(arguments)
+        found = session.sources(
+            query, limit, **narrowing, excerpts=excerpts, wordbook=wordbook
+        )
         beside = (
-            session.beside_results(query, label=narrowing["label"])
+            session.beside_results(query, label=narrowing["label"], wordbook=wordbook)
             if found.chunks
             else None
         )
+
+        also = session.also_searched(query, wordbook)
 
         def sent(chunk: Chunk) -> dict[str, Any]:
             entry = described(
@@ -1175,7 +1187,8 @@ class IshTools:
                     ],
                 },
                 joined(reach.note, beside),
-            ),
+            )
+            | ({"also": also} if also else {}),
             ensure_ascii=False,
         )
 
@@ -1463,6 +1476,19 @@ class IshTools:
             {"text": session.complete(query), "candidates": session.candidates(query)}
         )
 
+    def words(self, arguments: Mapping[str, Any]) -> str:
+        """Find, add, remove, or suggest words that mean the same."""
+        action = required(arguments, "action")
+        if action not in WORD_ACTIONS:
+            raise ValueError(f"'action' must be one of: {', '.join(WORD_ACTIONS)}.")
+        root = self._resolve(arguments.get("path"))
+        return change_words(
+            action,
+            _texts_of(arguments, "words"),
+            tree=root,
+            texts=lambda: self._reading(root)[0].documents(),
+        )
+
     def open_source(self, arguments: Mapping[str, Any]) -> str:
         """Return where one result of the server that the call names opens."""
         given = {key: value for key, value in arguments.items() if key != "source"}
@@ -1511,6 +1537,8 @@ class IshTools:
             # A chat is answers of the model of this machine, as ask is.
             offered.append(chat_tool(self.chat))
             offered.append(chats_tool(self.chats))
+            # A server over HTTP lets no client change what the others search for.
+            offered.append(words_tool(self.words))
             offered.append(about_tool(self.about, both=bool(self._servers)))
             if self._servers:
                 # An agent greps the files of this machine with a tool of its own.
@@ -1565,6 +1593,7 @@ class IshTools:
                             "under": _QUERY_PROPERTIES["under"],
                             "type": _QUERY_PROPERTIES["type"],
                             "label": _QUERY_PROPERTIES["label"],
+                            "wordbook": WORDBOOK_PROPERTY,
                         },
                         "required": ["query"],
                     },
@@ -1642,6 +1671,16 @@ NOTE_IN_JSON = (
 )
 
 
+# A client sends the groups of the wordbook of its user that a query names. Only a
+# server over HTTP takes them, because each other one reads that book itself.
+WORDBOOK_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "string", "maxLength": MAX_WORDS * (MAX_WORD_CHARS + 3)},
+    "maxItems": MAX_USED,
+    "description": "Words that mean the same, as 'word = other word' lines.",
+}
+
+
 def search_tool(
     handler: Callable[[Mapping[str, Any]], str], *, over_http: bool = False
 ) -> Tool:
@@ -1657,6 +1696,7 @@ def search_tool(
     if over_http:
         query["maxLength"] = MAX_QUERY_CHARS
         narrowing["limit"] = {**narrowing["limit"], "maximum": MAX_RESULTS}
+        narrowing["wordbook"] = WORDBOOK_PROPERTY
     return Tool(
         name="search_code",
         description=(
@@ -2037,6 +2077,31 @@ def answers_here(settings: Settings) -> bool:
     """Return True when the settings allow a language model to answer here."""
     return bool(settings.language_model) and (
         settings.language_model in settings.allowed_language_models
+    )
+
+
+def words_tool(handler: Callable[[Mapping[str, Any]], str]) -> Tool:
+    """Describe ``words``, which *handler* answers."""
+    return Tool(
+        name="words",
+        description=(
+            "Keep the wordbook: words that mean the same, so a search for one also "
+            "looks for the others. Add a group when a search missed a source that "
+            "uses another word. Remove a word that leads a search astray."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(WORD_ACTIONS)},
+                "words": {"type": "array", "items": {"type": "string"}},
+                "path": {
+                    "type": "string",
+                    "description": "The tree. The default is this one.",
+                },
+            },
+            "required": ["action"],
+        },
+        handler=handler,
     )
 
 
@@ -2623,6 +2688,22 @@ def narrowing_of(arguments: Mapping[str, Any]) -> dict[str, Any]:
         "type": tuple(str(item) for item in arguments.get("type") or ()),
         "label": tuple(str(item) for item in arguments.get("label") or ()),
     }
+
+
+def _texts_of(arguments: Mapping[str, Any], key: str) -> tuple[str, ...]:
+    """Return the list of texts that a call passed as *key*.
+
+    Raise ``ValueError`` for another value. A text alone would give its letters.
+    """
+    given = arguments.get(key) or []
+    if not isinstance(given, list) or not all(isinstance(text, str) for text in given):
+        raise ValueError(f"'{key}' must be a list of texts.")
+    return tuple(given)
+
+
+def wordbook_of(arguments: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the lines of a wordbook that a call passed."""
+    return _texts_of(arguments, "wordbook")
 
 
 def about_of(arguments: Mapping[str, Any]) -> dict[str, Any]:

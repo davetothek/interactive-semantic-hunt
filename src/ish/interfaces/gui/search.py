@@ -714,7 +714,8 @@ class SearchView:
         self._answered = query
         shown = len(results)
         if remote is not None:
-            home.show_found(counted(shown, "result") if words else "")
+            said = counted(shown, "result") if words else ""
+            home.show_found(f"{said}. {found.beside}" if found.beside else said)
             return
         said = counted(shown, "result") if words else f"{shown} of {total} chunks"
         notes = joined(home.note or None, found.beside)
@@ -759,9 +760,11 @@ class SearchView:
         )
         if found:
             kinds = [source.kind_of(chunk) for chunk, _score in found]
-            beside = None
-            if remote is None:
-                # The names of the labels of a server are not at hand.
+            if remote is not None:
+                # The names of the labels of a server are not at hand, so the
+                # window names the words of a wordbook alone.
+                beside = remote.also_searched(text)
+            else:
                 beside = home.session.beside_results(text, offered=self._offered)
             return Found(text, found, total, kinds, beside=beside)
         if remote is not None and not words:

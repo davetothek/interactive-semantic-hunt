@@ -101,7 +101,8 @@ class Sources:
     index, and how old the index is. A source that sends no such text gives None.
     *complete* says that the chunks leave nothing out, so the note is about the age
     alone. *excerpts* holds the lines around each name of the query, from files that
-    a search can miss. Its chunks have no score, and the name as the symbol.
+    a search can miss. Its chunks have no score, and the name as the symbol. *also*
+    names the words of a wordbook that the source looked for too.
     """
 
     chunks: tuple[ChunkText, ...]
@@ -109,6 +110,7 @@ class Sources:
     note: str | None = None
     complete: bool = False
     excerpts: tuple[ChunkText, ...] = ()
+    also: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,11 +161,13 @@ class ChunkSource(Protocol):
         under: str = "",
         type: Sequence[str] = (),
         label: Sequence[str] = (),
+        wordbook: Sequence[str] = (),
     ) -> Found:
         """Return the ranked results of *query* as lines in *shape*, and as data.
 
         The source writes each line, because it knows the tree. Give an
-        empty text when nothing matches.
+        empty text when nothing matches. *wordbook* gives groups of words
+        that mean the same. A source of an older release does not take them.
         """
         ...
 
@@ -177,13 +181,14 @@ class ChunkSource(Protocol):
         type: Sequence[str] = (),
         label: Sequence[str] = (),
         excerpts: int = 0,
+        wordbook: Sequence[str] = (),
     ) -> Sources:
         """Return the ranked chunks of *query* with the text of each.
 
         Return also the meaning of each acronym the texts use that the
         tree spells out, with the chunk that writes it. Return at most
         *excerpts* excerpts that hold a name of *query*. A source of an
-        older release gives none.
+        older release gives none. *wordbook* is that of ``search()``.
         """
         ...
 

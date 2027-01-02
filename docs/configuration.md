@@ -930,6 +930,59 @@ ish treats a doc as text that a stranger can have written:
 
 No search finds these files, because ish makes no chunk of them.
 
+## Say which words mean the same
+
+A person often searches with another word than the documents use. A wordbook says which
+words mean the same, one group on each line:
+
+```text
+# .ish/words.txt
+leak = seal failure
+RPM = pump speed = shaft speed
+```
+
+A search for one also looks for the others. So "why does it leak" searches for "why does
+it leak (seal failure)". A search with no word of the book stays as it is. Below the
+results, ish says what it added: `Also searched: seal failure.`
+
+ish reads these files, and a change counts in the next search, with no new index:
+
+| file | for |
+|---|---|
+| `.ish/words.txt` of the tree, and of each folder above it | that tree |
+| `words.txt` beside [your config file](#where-ish-keeps-its-files) | each tree and each server |
+
+Edit a file, or use the command:
+
+```sh
+ish words                               # show each line
+ish words add leak "seal failure"       # a new group, or one more word of a group
+ish words add --user leak drip          # your own book
+ish words find seal                     # the lines that hold a word
+ish words remove leak
+ish words suggest                       # abbreviations that the documents spell out
+```
+
+`add` writes to the nearest book of the tree. A tree with no `.ish` folder gets none, so
+the group goes to your own book. An agent does the same with the `words` tool. ish reads
+the book itself, so a long book costs an agent no token.
+
+- Add a word when a search misses a text that uses another one. A group that is wrong
+  moves good results down, so read `Also searched` and remove such a word.
+- `suggest` adds nothing. An abbreviation can mean two things in one tree, so choose.
+- A word in capitals, such as `RPM`, matches capitals alone. Any other word matches in
+  each case. ish takes whole words, so `leak` does not match `leaking`.
+- A group holds at most 8 words, and a search uses at most 4 groups. A query of more than
+  1,000 characters is a pasted text, and ish adds nothing to it.
+- ish follows no link to the book of a tree, because another person can have written the
+  tree. Your own book can be a link.
+
+A server over HTTP reads the book of its own tree for each client. It reads no book of a
+folder above the tree, and not the one of the person who runs it, because each client can
+see the words. No client can change the book. The words of your own book that a query
+names travel with the query. The book of a tree on your machine never does. A server of
+0.37.0 or before does not read your words, and ish says so once.
+
 ## Leave tables out, and let the model grep them
 
 Some generated files hold facts that a question needs, such as one table

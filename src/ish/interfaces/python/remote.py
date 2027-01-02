@@ -120,6 +120,10 @@ class RemoteIsh:
         self._titles = Titles()
         # What the acronyms of the tree stand for, as the server sent them.
         self._glossary = Glossary()
+        # The wordbook of the user, and what the server said that it added to the
+        # query of the last ``find()``.
+        self._books = bootstrap.build_wordbook(None)
+        self._also: tuple[str, str | None] = ("", None)
         # The text of each chunk the last answer read, which a front end
         # shows beside the answer.
         self._texts: dict[Chunk, str] = {}
@@ -199,6 +203,7 @@ class RemoteIsh:
             under=under,
             type=type,
             label=_labels(query, label),
+            **self._wordbook(query),
         )
         typing = found.typing or typing_filter(query, lambda _key: ())
         return replace(found, typing=typing)
@@ -214,9 +219,24 @@ class RemoteIsh:
             with_named_labels(query),
             limit if limit is not None else self.settings.limit,
             label=_labels(query, ()),
+            **self._wordbook(query),
         )
+        self._also = (query, found.also)
         self._shown = {entry.chunk: entry.text for entry in found.chunks}
         return [Match(entry.chunk, entry.score) for entry in found.chunks]
+
+    def also_searched(self, query: str) -> str | None:
+        """Return the line that names the words the server added to *query*, or None.
+
+        Ask it after ``find()``, because the server has a wordbook of its own.
+        """
+        found, said = self._also
+        return said if found == query else None
+
+    def _wordbook(self, query: str) -> dict[str, Any]:
+        """Return the groups of the user that *query* names, as an argument."""
+        lines = self._books.book().part_for(parse_query(query)[0]).lines
+        return {"wordbook": lines} if lines else {}
 
     def ask(
         self,
@@ -277,6 +297,7 @@ class RemoteIsh:
                 type=kinds,
                 label=_labels(text if under else question, given.label),
                 **({"excerpts": excerpts} if excerpts else {}),
+                **self._wordbook(text),
             )
             for entry in (*found.chunks, *found.excerpts):
                 texts[entry.chunk] = entry.text

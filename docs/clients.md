@@ -848,6 +848,11 @@ before the first call, so a server of an older release, which has no
 `read_file`, costs no failed call. The client then opens the copy of
 the text of the source alone, and says why in one line.
 
+`ish mcp` also offers `words`, which finds, adds, removes, and suggests
+[words that mean the same](configuration.md#say-which-words-mean-the-same). A server over
+HTTP does not offer it. There, `search_code` and `sources` take `wordbook`, at most 4
+lines such as `leak = seal failure`, which hold for that call alone.
+
 A server over HTTP also offers `grep`, which finds an exact text. `search_code` ranks
 by meaning, so it can miss an exact name, and it cannot show that no file holds one.
 An agent calls `grep` through `ish remote mcp`. `ish mcp` offers it when your config names

@@ -375,6 +375,21 @@ class TestAFilterWordAfterASearchThatStillRuns:
 
         play(session, script)
 
+    def test_a_server_says_which_words_of_a_wordbook_it_added(
+        self, tmp_path: Path
+    ) -> None:
+        machine = Pickers(tmp_path, side="")
+        machine.server.also = "Also searched: seal failure."
+
+        async def act(app: Any, pilot: Any) -> None:
+            field(app).value = "leak"
+            await _until(lambda: names(app) == ["remote_reset"])
+            await _idle(app)
+            assert count_of(app).endswith(" · Also searched: seal failure.")
+            app.exit()
+
+        machine.run(act)
+
     def test_a_server_shows_it_too_and_its_count(self, tmp_path: Path) -> None:
         """The count said ``searching HOST`` for good."""
         machine = Pickers(tmp_path, side="")

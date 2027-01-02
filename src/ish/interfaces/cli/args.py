@@ -65,6 +65,7 @@ _DESCRIPTION = {
         "  watch [PATH ...]      Keep the index of a folder current with ish\n"
         "                        daemon, or list the folders.\n"
         "  unwatch PATH ...      Stop that, and leave the index.\n"
+        "  words [ACTION ...]    Say which words mean the same, for a search.\n"
         "  setup [STEP]          Set up search, answers, and a server.\n"
         "  doctor [PATH]         Check the setup, and say how to fix it.\n"
         "  update [--check]      Install the newest ish, as it was installed.\n"

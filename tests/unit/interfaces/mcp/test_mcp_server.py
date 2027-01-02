@@ -270,6 +270,7 @@ class TestToolDefinitions:
             "index_exists",
             "chat",
             "chats",
+            "words",
             "about",
         ]
 
@@ -629,8 +630,11 @@ class TestOnlyQueryScopeIsOverridable:
             "chat",
             "more",
             "command",
-            # The chats tool: pin, unpin, or delete a kept chat.
+            # The chats tool: pin, unpin, or delete a kept chat. The words
+            # tool: find, add, remove, or suggest.
             "action",
+            # The words tool: the words that mean the same.
+            "words",
         }
         assert self._properties(tools) <= allowed
 
@@ -1436,7 +1440,7 @@ class TestSources:
         assert offered == [
             name
             for name in local
-            if name not in ("ask", "index_exists", "chat", "chats")
+            if name not in ("ask", "index_exists", "chat", "chats", "words")
         ] + ["sources", "read_file", "grep"]
 
     def test_the_server_on_stdio_keeps_its_ask(self, tools: IshTools) -> None:
@@ -1456,6 +1460,7 @@ class TestSources:
             "type",
             "label",
             "excerpts",
+            "wordbook",
         }
         assert sources.schema["properties"]["limit"]["maximum"] == MAX_SOURCES
         assert len(sources.description) > 40

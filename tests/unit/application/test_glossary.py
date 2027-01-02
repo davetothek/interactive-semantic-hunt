@@ -4,6 +4,7 @@ Every meaning must come from a text of the tree. A shape that only looks
 like a definition, such as ``the block (AE)``, must define nothing.
 """
 
+import time
 from pathlib import Path
 
 import pytest
@@ -179,3 +180,15 @@ class TestKeep:
         found = glossary.lookup("AE", [chunk("y/d.adoc")])
         assert found is not None
         assert found.meaning == "Application Engineer"
+
+
+def test_a_long_line_of_acronyms_takes_no_time_of_its_square() -> None:
+    """The text before each acronym was split again from the start of the line."""
+    started = time.process_time()
+    definitions("word (ABC) " * 20_000)
+    assert time.process_time() - started < 2
+
+
+def test_a_meaning_far_into_a_long_line_is_found() -> None:
+    text = "word " * 5_000 + "top dead centre (TDC)"
+    assert definitions(text) == [("TDC", "top dead centre")]

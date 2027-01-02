@@ -99,10 +99,15 @@ class Far(FakeSession):
         self.sent = SENT
         self.found = chunk("remote_reset", line=40)
         self.requests: list[str] = []
+        self.also: str | None = None
 
     def read(self, tool: str, _arguments: dict) -> str:
         self.requests.append(tool)
         return "{}"
+
+    def also_searched(self, query: str) -> str | None:
+        """Return what the test says that a wordbook added."""
+        return self.also
 
     def find(self, query: str, _limit: int) -> list[Match]:
         self.requests.append(query)

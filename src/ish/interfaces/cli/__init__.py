@@ -27,6 +27,7 @@ PROGRAMS = (
     "uninstall",
     "watch",
     "unwatch",
+    "words",
     "setup",
     "doctor",
     "update",
@@ -42,7 +43,8 @@ def run(argv: list[str] | None = None) -> int:
     ``mcp``, ``daemon``, ``complete``, ``gui``, and ``doctor`` are programs of
     their own, which ``ish-mcp``, ``ish-daemon``, ``ish-complete``, and
     ``ish-gui`` also start. ``watch`` and ``unwatch`` choose the paths of
-    ``ish daemon``. ``install`` and ``uninstall`` set up what works beside ish.
+    ``ish daemon``. ``words`` changes a wordbook. ``install`` and
+    ``uninstall`` set up what works beside ish.
     ``update`` installs a newer ish. ``remote`` is the program that reads the
     tree of a server.
     ``--version`` alone prints the version, with no search behind it.
@@ -92,6 +94,10 @@ def _program(words: list[str]) -> int:
         from ish.interfaces.cli import watch
 
         return watch.main(words[1:], remove=command == "unwatch")
+    if command == "words":
+        from ish.interfaces.cli import words as wordbook
+
+        return wordbook.main(words[1:])
     if command in ("install", "uninstall"):
         from ish.interfaces.cli import install
 

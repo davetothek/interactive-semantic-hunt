@@ -168,6 +168,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Application | `src/ish/application/search.py` | Search use case: refresh once, then query |
 | Application | `src/ish/application/ranking.py` | The one ranking policy every store runs, `reorder()`, the order of the candidates from the type, the words, and the name of each one, and `with_rows()`, which puts the chunks with a row that the query names near the top |
 | Application | `src/ish/application/filters.py` | `Filters`, `parse_query()`, the result filter |
+| Application | `src/ish/application/wordbook.py` | `Wordbook`: words that mean the same, as a person writes them in `words.txt`, and the query with the other words in it. `Books`, the books of a tree as one, and the edits of a book. `BookFile`, where a book is, which follows no link in a tree |
 | Application | `src/ish/application/grepable.py` | `Grepable`: paths the index leaves out, and what they hold, for a model to grep |
 | Application | `src/ish/application/grep.py` | Grep use case: find a literal text in the files of the indexes and in the grepable ones, within a time, and say what it did not read. `Common` is what the greps of one program share: `Kept`, the files of servers for the next call, `Listings`, the lists of their grepable files, and the turns |
 | Application | `src/ish/application/excerpts.py` | The lines around a name of a question, for an answer from a server: which words are a name, which files come first, and how the excerpts stand among the results of the search |
@@ -327,6 +328,8 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Interface | `src/ish/interfaces/chat_log.py` | Keep each chat of every front end, list the kept chats, go on with one, fork a chat, export it as Markdown or JSON, and pin, unpin, or delete a kept chat |
 | Interface | `src/ish/interfaces/cli/daemon.py` | `ish daemon` entry point: with no word the daemon itself, else `status`, `stop`, or `restart` of the one that runs |
 | Interface | `src/ish/interfaces/daemon_control.py` | End, start, restart, and describe the daemon, for `ish daemon` and the Daemon card, and hold its lock during an update. The paths of `watch_trees`, what the daemon does with each one, and whether a daemon runs |
+| Interface | `src/ish/interfaces/words.py` | Find, add, remove, and suggest the words of a wordbook, for `ish words` and the `words` tool |
+| Interface | `src/ish/interfaces/cli/words.py` | `ish words` entry point |
 | Interface | `src/ish/interfaces/cli/watch.py` | `ish watch` and `ish unwatch` entry point |
 | Interface | `src/ish/interfaces/doctor.py` | The checks of `ish doctor` and of the Embedder and Health cards of the GUI, each with an end in time |
 | Interface | `src/ish/interfaces/processes.py` | The processes of ish that stay, for `ish doctor`: each `ish-mcp`, the daemon, and its indexer, and whether a pid is an ish daemon of the user: from `/proc` on Linux, from `ps` on macOS |
@@ -1399,6 +1402,31 @@ something broke. This is that record, so a rule is never argued from taste.
 
 ### Ranking
 
+- A person often searches with another word than the documents use. Over 61
+  labeled questions on a private tree, a wordbook of 8 groups touched 24. The
+  expected place was in the first ten for 39 against 37, and the MRR of the 41
+  older questions was 0.572 against 0.563. 6 places moved up and 9 down, most
+  of these by a few places. For 7 missed questions with words chosen for them,
+  the widened query found 2 in the first ten against 0. Joined with the order
+  of the plain query, by the places in both, it found 1, and took two searches.
+  Hence one search, for the widened query alone. To read the words of a book
+  of 2,000 groups takes 6 us a query.
+- The abbreviations that a tree spells out, added with nobody to choose, moved
+  10 places up and 8 down. One of them was a pun that the text makes of a
+  product name, and the question with that name lost its place. Hence
+  `ish words suggest`, which adds nothing.
+- The first wordbook of a tree followed a link. A server over HTTP then gave
+  `Also searched: hunter2.` for a link to a file with `PASSWORD = hunter2`, and
+  `ish words add` wrote a line to the goal of a link in a cloned tree. Hence
+  `BookFile.real()`.
+- `definitions()` split the text before each acronym from the start of the
+  file. One line of 200 KB took 34.8 s. With at most 1,000 characters read
+  before each, 220 KB take 0.3 s. Hence `BEFORE`.
+- `hidden_types` also hid the one table that defines the name a query gives.
+  On an index of 28,700 chunks, 28 questions: with the lookup of a row past
+  the hidden types, one question found its place at 2, where the first 50
+  did not hold it, and one other moved from 34 to 35. With the whole type
+  shown, 11 of 20 places moved down and 1 moved up.
 - Removing filler words, such as "how", "the", and "please", from 27
   labeled questions moved the expected section lower for 8 and higher
   for 3: MRR 0.628 against 0.607, 25 against 24 in the top 50. The
