@@ -203,15 +203,20 @@ class Scan:
         # A file whose name ends with none of these has no parser.
         self._suffixes = tuple(self._by_suffix)
 
-    def run(self, root: Path) -> Sequence[Chunk]:
+    def run(
+        self, root: Path, *, wanted: Callable[[Path], bool] | None = None
+    ) -> Sequence[Chunk]:
         """Discover parseable files under *root*, parse each, return all chunks.
 
+        With *wanted*, parse only the files that it takes.
         Report per-file read and parse errors to stderr and continue with
         the next file.
         """
         chunks: list[Chunk] = []
         self._unreadable, self._unparsed = [], []
         files = self.discover(root)
+        if wanted is not None:
+            files = [path for path in files if wanted(path)]
         log.info("Found %d source files to scan under %s", len(files), root)
 
         for source_file in files:

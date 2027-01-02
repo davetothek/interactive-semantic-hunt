@@ -265,6 +265,25 @@ class TestSharedSession:
     def test_scan_applies_the_result_filter(self, project: Path) -> None:
         assert {c.path.name for c in _ish(project).scan(type=["doc"])} == {"guide.md"}
 
+    def test_a_scan_of_one_folder_parses_no_other_file(
+        self, project: Path, monkeypatch
+    ) -> None:
+        """A list of the chunks of one file parsed the whole tree first."""
+        from ish.application.scan import Scan
+
+        (project / "deep").mkdir()
+        (project / "deep" / "one.md").write_text("# One\n\nText.\n")
+        parsed: list[str] = []
+        real = Scan.parse_file
+        monkeypatch.setattr(
+            Scan,
+            "parse_file",
+            lambda self, path: parsed.append(path.name) or real(self, path),
+        )
+        found = _ish(project).scan(under="deep/")
+        assert [c.path.name for c in found] == ["one.md"]
+        assert parsed == ["one.md"]
+
 
 class TestListing:
     """A listing names each source, label, and type, with its chunks."""
