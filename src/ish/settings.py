@@ -440,7 +440,8 @@ class Settings:
         metadata=_opt(
             FILTERS,
             "Leave these types out of a search and a listing of chunks, "
-            "unless type: names them. An answer still reads the best of each.",
+            "unless type: names them. A search for an exact name still shows the "
+            "table that defines it, and an answer reads the best of each.",
             tree=True,
             scope="query",
             nargs="+",

@@ -10,6 +10,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A search for an exact name, such as `PUMP_MAX`, now finds the table that defines it
+  when `hidden_types` keeps the type of the table out of a search. The rest of the type
+  stays out, and a filter of the search still holds.
 - `ish list chunks` with `--under` or `--label`, and the `list_chunks` tool, parse only the
   files that the filter takes. Before, a list of the chunks of one file parsed the whole
   tree.

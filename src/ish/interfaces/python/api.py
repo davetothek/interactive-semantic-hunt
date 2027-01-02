@@ -329,6 +329,11 @@ LISTINGS = ("sources", "labels", "types")
 """What ``Ish.listing()`` lists. A listing of chunks is ``Ish.chunks()``."""
 
 
+def _each(_chunk: Chunk) -> bool:
+    """Keep each chunk. A search takes no filter at all for the one of the settings."""
+    return True
+
+
 def _trees_of(unread: Sequence[StoreUnreadable]) -> set[Path]:
     """Return the tree of each index that *unread* is about."""
     return {tree for exc in unread for tree in exc.reasons}
@@ -1923,19 +1928,27 @@ class Ish:
         text, _typed = parse_query(query)
         if not text:
             raise ValueError("The query holds only filters. Add words to search for.")
-        keep = bootstrap.build_result_filter(
+        used = self.filters_of(query, lang=lang, under=under, type=type, label=label)
+        build = partial(
+            bootstrap.build_result_filter,
             self.settings,
-            self.filters_of(query, lang=lang, under=under, type=type, label=label),
+            used,
             self._words,
             self.files,
             root=self.path,
         )
+        keep = build()
+        more: dict[str, Any] = {}
+        if self.settings.hidden_types:
+            # A hidden type still gives the row that defines a name of the query.
+            more["named"] = build(hide=False) or _each
         self._fill()
         found = self._use_case.search(
             text,
             limit if limit is not None else self.settings.limit,
             keep=keep,
             hybrid=hybrid,
+            **more,
         )
         self.used()
         return list(found)

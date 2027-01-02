@@ -410,6 +410,39 @@ class TestHiddenTypes:
         assert found["doc"] == 1
 
 
+class TestANameInAHiddenType:
+    """A search for a name missed the one table that defines it, of a hidden type."""
+
+    @pytest.fixture()
+    def found(self, project: Path, offline):
+        (project / "docs" / "pumps.adoc").write_text(
+            '== Pumps\n\n[cols="1,2"]\n|===\n|PUMP_MAX |The top speed\n'
+            "|VALVE_MIN |The least flow\n|===\n"
+        )
+        settings = Settings(no_cache=True, git=False, hidden_types=("doc",))
+
+        with Ish(project, settings=settings) as ish:
+            yield lambda query, **given: [
+                match.chunk.path.name for match in ish.search(query, 10, **given)
+            ]
+
+    @pytest.mark.parametrize("query", ["PUMP_MAX", "what does PUMP_MAX limit"])
+    def test_the_table_that_defines_the_name_is_found(self, found, query) -> None:
+        assert "pumps.adoc" in found(query)
+
+    def test_the_rest_of_the_hidden_type_stays_out(self, found) -> None:
+        assert "guide.md" not in found("what does PUMP_MAX limit")
+
+    @pytest.mark.parametrize("query", ["the top speed", "PUMP_MIN"])
+    def test_a_query_with_no_name_of_a_row_shows_none(self, found, query) -> None:
+        assert "pumps.adoc" not in found(query)
+
+    def test_a_filter_of_the_call_holds_for_it(self, found) -> None:
+        assert "pumps.adoc" not in found("PUMP_MAX", under="/src")
+        assert "pumps.adoc" not in found("PUMP_MAX type:code")
+        assert "pumps.adoc" in found("PUMP_MAX", under="/docs")
+
+
 class TestStatus:
     def test_status_counts_what_is_indexed(self, project: Path, offline) -> None:
         with _ish(project) as ish:

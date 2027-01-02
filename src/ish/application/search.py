@@ -215,11 +215,16 @@ class Search:
         limit: int = 5,
         keep: ResultFilter = None,
         hybrid: bool | None = None,
+        named: ResultFilter = None,
     ) -> Sequence[Match]:
         """Query the vector store with the semantic query.
 
         Accept a filter for this call alone, so a long-lived interface
         can narrow one search without rebuilding anything.
+
+        *named* is the filter of the chunks with a row of a name in the query. It
+        is *keep* when a call gives none. A table that *keep* hides can hold the one
+        row that the name asks for.
         """
         log.info("Embedding search query...")
         query_vector = self.embedder.embed_query(query)
@@ -229,6 +234,7 @@ class Search:
         log.info("Searching vector store...")
         use_hybrid = self._hybrid if hybrid is None else hybrid
         chosen = self._narrowed(keep)
+        in_rows = chosen if named is None else self._narrowed(named)
         if not use_hybrid:
             return self._reader.search(query_vector, "", limit=limit, keep=chosen)
         kind_of, texts_of = self._kind_of, self._texts_of
@@ -241,7 +247,7 @@ class Search:
                 query,
                 found,
                 rows_of=lambda names: self._reader.rows_of(
-                    names, query_vector, ROWS_FIRST, chosen
+                    names, query_vector, ROWS_FIRST, in_rows
                 ),
                 kind_of=kind_of,
             )
