@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A search for an exact name, such as `PUMP_MAX`, now finds the table that defines it
+  when `hidden_types` keeps the type of the table out of a search. The rest of the type
+  stays out, and a filter of the search still holds.
+
 ## 0.37.0 - 2027-01-02
 
 ### Changed

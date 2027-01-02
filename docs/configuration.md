@@ -481,6 +481,9 @@ hidden_types = ["regmap"]
 
 - A type filter that names a hidden type shows it: `type:regmap`, or
   `--type regmap`.
+- A search for an exact name, such as `PUMP_MAX`, still shows the table with
+  the row that defines it. ish finds such a row in a table of AsciiDoc or
+  Markdown. The other chunks of the hidden type stay out.
 - `ish list types` still counts the chunks of a hidden type.
 - An answer still reads the best chunks of each hidden type. With a
   rerank model, each hidden type gets a share of the candidates, as doc,
