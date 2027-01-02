@@ -2855,7 +2855,7 @@ class Ish:
             within=includes_within([self._text_tree_of(self.path)], files)
             if served is None
             else served.within,
-        ).run(self.path)
+        ).run(self.path, wanted=file_test(keep))
         return [
             chunk
             for chunk in found

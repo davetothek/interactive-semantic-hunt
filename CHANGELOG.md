@@ -8,6 +8,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- `ish list chunks` with `--under` or `--label`, and the `list_chunks` tool, parse only the
+  files that the filter takes. Before, a list of the chunks of one file parsed the whole
+  tree.
+
 ## 0.37.0 - 2027-01-02
 
 ### Changed
