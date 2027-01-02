@@ -8,6 +8,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.37.0 - 2027-01-02
+
 ### Changed
 
 - With `ask_warm`, a server over HTTP gets the files that `grep` reads from other servers
