@@ -527,13 +527,15 @@ class IshTools:
         Call it under the gate. Keep each session object with what it
         learned: the files that ``ask_warm`` parsed, the glossary, and the
         files of a tree on a server. Each of them costs seconds to minutes to
-        read again, and a chat holds its session.
+        read again, and a chat holds its session. For the same reason, keep the
+        files that ``ask_warm`` got for the greps.
         """
         with self._lock:
             sessions = list(self._by_root.values())
         for session in sessions:
             session.release()
-        self._greps.clear()
+        if not self._warms_greps:
+            self._greps.clear()
         self._holding = False
         gc.collect()
         trimmed = self._trim()
@@ -597,14 +599,16 @@ class IshTools:
 
         Open the session and plan the files here, so a question that
         arrives at once meets one session. The thread only reads, through
-        the reader every answer shares. Return the thread, or None when
-        ``ask_warm`` is off.
+        the reader every answer shares. Over HTTP, ``warm_greps()`` runs beside
+        it. Return the thread, or None when ``ask_warm`` is off.
         """
         if not self._settings.ask_warm:
             return None
         tree = root or self._root
         session = self._session_for(tree)
         plan = session.warm_reader_plan()
+        if self._warms_greps:
+            self.warm_greps(session, tree)
 
         def run() -> None:
             start = time.monotonic()
@@ -622,6 +626,41 @@ class IshTools:
             )
 
         thread = threading.Thread(target=run, name="ish-warm", daemon=True)
+        thread.start()
+        return thread
+
+    @property
+    def _warms_greps(self) -> bool:
+        """Whether to get the files of a grep before the first one, and keep them.
+
+        On stdio, an agent greps the files of this machine with a tool of its own.
+        """
+        return self._over_http and self._settings.ask_warm
+
+    def warm_greps(self, session: Ish, tree: Path) -> threading.Thread:
+        """Get the files of other servers that a grep of *tree* reads, on a thread.
+
+        A server that sends nothing takes minutes, so no parse waits for this. Stop
+        between two parts once this server closes.
+        """
+
+        def run() -> None:
+            start = time.monotonic()
+            try:
+                count = session.warm_grep(self._closing.wait)
+            except Exception:
+                log.warning(
+                    "Could not get the files of %s for a grep", tree, exc_info=True
+                )
+                return
+            log.info(
+                "Got %d files of %s from other servers for a grep in %.1f s",
+                count,
+                tree,
+                time.monotonic() - start,
+            )
+
+        thread = threading.Thread(target=run, name="ish-warm-grep", daemon=True)
         thread.start()
         return thread
 

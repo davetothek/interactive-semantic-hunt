@@ -21,7 +21,7 @@ import logging
 import os
 import stat
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -172,6 +172,27 @@ def held_file(
     return None
 
 
+class Holders:
+    """Find which of some directories holds a path.
+
+    Compare the text of the paths. A grep and a search ask for each file of a large
+    tree, and ``Path.parents`` makes an object for each directory above a file.
+    """
+
+    def __init__(self, roots: Iterable[Path]) -> None:
+        """Look in *roots*, in their order."""
+        texts = ((os.path.normcase(root), root) for root in roots)
+        self._roots = [(text, os.path.join(text, ""), root) for text, root in texts]
+
+    def of(self, path: Path) -> Path | None:
+        """Return the first directory that is *path* or holds it, or None."""
+        text = os.path.normcase(path)
+        for own, top, root in self._roots:
+            if text == own or text.startswith(top):
+                return root
+        return None
+
+
 class Files:
     """Read a file from the disk, or from the source whose root holds it."""
 
@@ -196,6 +217,7 @@ class Files:
         credit that the user wrote for one.
         """
         self._mounts = dict(mounts or {})
+        self._holders = Holders(self._mounts)
         self._indexed = indexed
         if base is None and self._mounts:
             base = Path(os.path.commonpath([root.parent for root in self._mounts]))
@@ -279,10 +301,7 @@ class Files:
 
     def mount_of(self, path: Path) -> Path | None:
         """Return the root of the source that holds *path*, or None for the disk."""
-        for root in self._mounts:
-            if path == root or root in path.parents:
-                return root
-        return None
+        return self._holders.of(path)
 
     def virtual(self, path: Path) -> bool:
         """Return True for a path in a tree on a server, or for a folder of names.
@@ -682,6 +701,8 @@ class Within:
         self._virtual = files.virtual
         self._trees = _all_real(trees)
         self.roots = self._trees | _all_real(files.places)
+        # The outermost root first, which ``_judged()`` starts from.
+        self._tops = Holders(sorted(self.roots, key=lambda root: len(root.parts)))
         # Names what an include may read, and gives no path away. The name
         # of a directory can be any bytes but NUL, a line end included.
         named = sorted(os.fsencode(root) for root in (*self.roots, *files.roots))
@@ -699,9 +720,7 @@ class Within:
 
     def holds(self, real: Path) -> bool:
         """Return True when *real*, a path with no link in it, lies inside."""
-        return self._virtual(real) or any(
-            real.is_relative_to(root) for root in self.roots
-        )
+        return self._virtual(real) or self._tops.of(real) is not None
 
     def in_a_tree(self, real: Path) -> bool:
         """Return True when *real* lies in one of the trees, whatever the sources."""
@@ -735,14 +754,10 @@ class Within:
         ``PermissionError`` for a path outside, and do not name the path.
         """
         real = _real(path)
-        tops = [
-            root
-            for root in self.roots
-            if real is not None and real.is_relative_to(root)
-        ]
-        if real is None or not tops:
+        top = None if real is None else self._tops.of(real)
+        if real is None or top is None:
             raise PermissionError("The file lies outside what may be read")
-        return min(tops, key=lambda root: len(root.parts)), real
+        return top, real
 
 
 def includes_within(trees: Sequence[Path], files: Files) -> Within:

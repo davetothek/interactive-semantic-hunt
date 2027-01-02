@@ -29,7 +29,7 @@ import weakref
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager, suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import cache, partial, wraps
 from pathlib import Path
 from types import TracebackType
@@ -40,6 +40,7 @@ from ish.application import following, stored
 from ish.application.division import IndexLeft
 from ish.application.files import (
     Files,
+    Holders,
     Served,
     Within,
     held_file,
@@ -125,7 +126,14 @@ if TYPE_CHECKING:
     from ish.application.answer import Answer, AnswerBlock, AnswerCallback
     from ish.application.asking import Fetched
     from ish.application.chat import Reading, Turn
-    from ish.application.grep import Asked, Common, Grepped, Part
+    from ish.application.grep import (
+        Asked,
+        Candidate,
+        Common,
+        Grep,
+        Grepped,
+        Part,
+    )
     from ish.application.overview import Contents
     from ish.application.ports.chunk_source import ChunkText, Sources
     from ish.application.ports.language_model import LanguageModel
@@ -329,6 +337,21 @@ def _trees_of(unread: Sequence[StoreUnreadable]) -> set[Path]:
 def _text_of(unread: Sequence[StoreUnreadable]) -> str | None:
     """Return the text of *unread* as one, or None for none."""
     return str(stored.together(unread)) if unread else None
+
+
+@dataclass(frozen=True, slots=True)
+class _ToGrep:
+    """What a grep reads, and the counts of what gives no file to it.
+
+    *held* is each file of an index. ``Grepped`` says what the counts are.
+    """
+
+    reader: "Grep"
+    wanted: "Sequence[Candidate]"
+    held: frozenset[Path]
+    unlisted: int
+    closed: int
+    directories: int
 
 
 def _one_listing[**P, R](method: Callable[P, R]) -> Callable[P, R]:
@@ -2370,6 +2393,43 @@ class Ish:
         with self._grepping(under, label, grep.SECONDS) as run:
             return run(asked)
 
+    def warm_grep(self, pause: Callable[[float], bool]) -> int:
+        """Get the files of servers that a grep reads, and return how many are kept.
+
+        The first grep then asks no server for them. Get them in parts. *pause* waits
+        the seconds that it gets between two parts, so that a grep of a user has its
+        turn, and returns True to stop. Tell the daemon of no use.
+        """
+        from ish.application import grep
+
+        for _ in range(grep.WARM_ROUNDS):
+            wait = self._fetch_for_a_grep(grep.SECONDS)
+            if wait is None or pause(wait):
+                break
+        else:
+            log.warning(
+                "Not every file of the other servers came before the first grep. A "
+                "grep gets the files that are missing."
+            )
+        return 0 if self._greps is None else self._greps.kept.count
+
+    @_one_listing
+    def _fetch_for_a_grep(self, seconds: float) -> float | None:
+        """Get files of servers for *seconds*.
+
+        Return how long to wait before the next part, or None when no part can follow.
+        """
+        from ish.application import grep
+
+        until = time.monotonic() + seconds
+        try:
+            with self._files_of_a_grep("", (), seconds, until) as found:
+                if found.reader.fetch(found.wanted, until=until):
+                    return grep.WARM_PAUSE
+                return grep.WARM_LISTING_PAUSE if found.unlisted else None
+        except grep.NoTurn:
+            return grep.WARM_PAUSE
+
     @contextmanager
     def _grepping(
         self, under: str, label: Sequence[str], seconds: float
@@ -2377,13 +2437,42 @@ class Ish:
         """Give what runs one grep after another, all of them within *seconds*.
 
         It takes what to look for, and whether to read the files of the index or the
-        grepable ones. Without that, it reads both. Find the files once, and wait for
-        the listing of a source at most half of the time. Raise ``NoTurn`` when other
+        grepable ones. Without that, it reads both. Raise ``NoTurn`` as
+        ``_files_of_a_grep()`` does.
+        """
+        until = time.monotonic() + seconds
+        with self._files_of_a_grep(under, label, seconds, until) as found:
+
+            def run(asked: "Asked", indexed: bool | None = None) -> "Grepped":
+                files = [
+                    file
+                    for file in found.wanted
+                    if indexed is None or (file.path in found.held) == indexed
+                ]
+                return found.reader.run(
+                    files,
+                    asked,
+                    until=until,
+                    unlisted=found.unlisted,
+                    closed=found.closed,
+                    directories=found.directories,
+                )
+
+            yield run
+        self.used()
+
+    @contextmanager
+    def _files_of_a_grep(
+        self, under: str, label: Sequence[str], seconds: float, until: float
+    ) -> "Iterator[_ToGrep]":
+        """Give the files of a grep that ends at the time *until*, and its reader.
+
+        Find the files once, and wait for the listing of a source at most half of
+        *seconds*. Hold a turn until the caller is done. Raise ``NoTurn`` when other
         greps run and no turn comes in time.
         """
         from ish.application import grep
 
-        until = time.monotonic() + seconds
         self._fill()
         if self._greps is None:
             self._greps = grep.Common()
@@ -2408,25 +2497,9 @@ class Ish:
                 passes=passes,
             )
             reader = grep.Grep(self.files, greps.kept, sources=sources)
-            known = frozenset(held)
-
-            def run(asked: "Asked", indexed: bool | None = None) -> "Grepped":
-                files = [
-                    file
-                    for file in wanted
-                    if indexed is None or (file.path in known) == indexed
-                ]
-                return reader.run(
-                    files,
-                    asked,
-                    until=until,
-                    unlisted=unlisted,
-                    closed=closed,
-                    directories=directories,
-                )
-
-            yield run
-        self.used()
+            yield _ToGrep(
+                reader, wanted, frozenset(held), unlisted, closed, directories
+            )
 
     def _files_to_grep(self) -> Files:
         """Return files that a grep reads or lists the sources through."""
@@ -2536,10 +2609,11 @@ class Ish:
         trees = self._trees()
         named = [tree for tree in trees if self.files.virtual(tree)]
         on_disk = Served([tree for tree in trees if tree not in named], Files())
+        holders = Holders(trees)
         served = self._served
 
         def passes(path: Path) -> bool:
-            if not any(path == tree or tree in path.parents for tree in trees):
+            if holders.of(path) is None:
                 return False
             if narrowed is not None and not narrowed(path):
                 return False

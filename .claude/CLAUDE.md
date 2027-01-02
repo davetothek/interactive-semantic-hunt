@@ -155,7 +155,7 @@ and an underscore is machinery. `.claude/rules/architecture.md` has the rule.
 | Port | `src/ish/application/ports/starter.py` | `Starter` Protocol and `CannotStart`: start the program that keeps the indexes current |
 | Port | `src/ish/application/ports/service_manager.py` | `ServiceManager` Protocol, a `Starter` that also installs, removes, restarts, and reads the service of the user, with `ServiceState` and `ServiceError` |
 | Port | `src/ish/application/ports/watch_list.py` | `WatchList` Protocol: the paths that the daemon keeps current |
-| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `credit_of()`: whom the text of a path comes from. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds. `Within`, the rule of what a server serves and what an include may read, and `Confined`, the reader that keeps an include to it |
+| Application | `src/ish/application/files.py` | `Files`: read a file from the disk, or from the source whose root holds it, and name each source, place, and folder. `credit_of()`: whom the text of a path comes from. `readable()`: whether a path that a kept chat names may be read. `served()` and `find_served()`: whether a server over HTTP serves a path that a call names. `Served`: the one gate of what a reply over HTTP holds. `Within`, the rule of what a server serves and what an include may read, and `Confined`, the reader that keeps an include to it. `Holders`, which of some directories holds a path |
 | Application | `src/ish/application/beneath.py` | Open a file of the disk for a read, and refuse a pipe or a device. `open_beneath()` and `directories_beneath()`: follow no link on the way, for each read and each name that a reply over HTTP shows. `open_found()`: the file that a walk found, for an index run |
 | Application | `src/ish/application/named_sources.py` | `NamedSource`, `parse_sources()`: the places of the `sources` option |
 | Application | `src/ish/application/named_servers.py` | `NamedServer`, `parse_servers()`: the servers of the `remotes` option, the one that `remote` chooses, and the token variable and login line of each |
@@ -2068,6 +2068,22 @@ Profiled against a real 7,834-chunk index across three federated indexes:
   took 87 us a file, so `read_stamps()` reads all of them at once.
 - On the same files, a search beside 8 greps at once took 2,056 ms with no bound on
   them, and 147 ms with at most two at one time. Hence `AT_ONCE`.
+- A grep of a tree of 4,664 files in six sources, three of them on a git server,
+  took 5.55 s with each file in memory, and 4.9 s of 12.0 s under a profiler went to
+  one question: which tree and which source holds a file. `Path.parents` makes an
+  object for each directory above it. The names of a question have 5 s, and that
+  search took 5.2 s. With the text of the paths compared, and no letter made small in
+  a file that cannot hold the name: 2.32 s and 2.69 s, median of 5, with the same
+  excerpts. Hence `Holders` and `_Matcher.misses()`.
+- The first grep of that server after a start took 20.1 s, its limit, and left 906
+  files. So did the first one after 10 idle minutes. With the files of the git server
+  read at the start, and kept while nobody calls: 2.4 s, and no file left. The read
+  took 23.4 s on a thread beside the parse of `ask_warm`. A grep 5 s after the start
+  took 18.1 s and left no file. Hence `Ish.warm_grep()`, with `ask_warm` as its option.
+- The first form of that warm-up went on while a store was full. With 384 files and
+  room for about 70, it read 2,142 files in 15 rounds. It also took its turn back at
+  once, so a grep of a user beside it got none in 5 of 5 tries. Hence the end at the
+  first file with no room, and `WARM_PAUSE`.
 - One git server that took 45 s for a request held a grep for 45.1 s with nothing
   read, because the clock was read only between requests. With the request on a
   thread: 20.0 s, with the files of the disk read, and a later call has the files

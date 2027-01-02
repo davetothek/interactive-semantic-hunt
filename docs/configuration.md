@@ -1522,6 +1522,11 @@ Measured on a 4-vCPU server with a tree of AsciiDoc specifications:
 reading the chunks of one answer took 8 to 20 s before. The text of a
 whole tree of a few thousand files fits in tens of megabytes.
 
+With `ask_warm`, a server over HTTP also gets the files that `grep` reads from the
+servers of its [sources](#index-a-tree-on-a-server). It
+keeps up to 256 MB of them while nobody calls it. The first `grep` then asks no other
+server for the files that fit.
+
 ### Change what the model is told
 
 The instructions a language model receives are text files that ship with

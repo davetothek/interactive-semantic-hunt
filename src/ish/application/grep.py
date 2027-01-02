@@ -11,7 +11,6 @@ alone. Python counts only the lines that a reply shows.
 """
 
 import logging
-import os
 import queue
 import re
 import threading
@@ -31,7 +30,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
 
-from ish.application.files import Files
+from ish.application.files import Files, Holders
 from ish.application.ports.parser import MAX_TEXT_BYTES
 from ish.domain.stamp import FileStamp
 from ish.domain.text import decode
@@ -73,12 +72,22 @@ BATCH = 64
 LISTING_SECONDS = 300.0
 LISTING_WAIT = SECONDS / 2
 
+# How often a server tries to get the files for the greps to come, each time for
+# ``SECONDS``. The bound ends it when a source sends nothing. Between two tries a grep
+# of a user gets its turn. A try that lacks only a listing waits longer for it.
+WARM_ROUNDS = 15
+WARM_PAUSE = 1.0
+WARM_LISTING_PAUSE = LISTING_WAIT
+
 # The most bytes of the files of servers that the greps of one program keep.
 KEPT_BYTES = 256 * 1024**2
 
 # The bytes of a file that a grep decodes at once. Python holds a text with one
 # emoji in four bytes for each character, and a copy with no case beside it.
 PIECE_BYTES = 4 * 1024**2
+
+# The sign of the unit kelvin. Its small letter is the k of ASCII.
+KELVIN = "\u212a"
 
 # The characters at the start of a file in which a NUL says that it is no text.
 _HEAD_CHARS = 8192
@@ -229,19 +238,13 @@ def candidates(
     trees of the search, and the gate of a server over HTTP.
     """
     inner = sorted(parts, key=lambda part: -len(part.tree.parts))
-    starts = [(str(part.tree), os.path.join(part.tree, ""), part) for part in inner]
+    by_tree = {part.tree: part for part in reversed(inner)}
+    holders = Holders(part.tree for part in inner)
     nowhere = Part(Path())
 
     def part_of(path: Path) -> Part:
-        text = str(path)
-        return next(
-            (
-                part
-                for tree, top, part in starts
-                if text == tree or text.startswith(top)
-            ),
-            nowhere,
-        )
+        tree = holders.of(path)
+        return nowhere if tree is None else by_tree[tree]
 
     versions: dict[Path, tuple[Part, FileStamp | None]] = {
         path: (part_of(path), stamps.get(path)) for path in held
@@ -314,6 +317,12 @@ class Kept:
             self._files[file.path] = file.stamp, raw
             self._held += len(raw)
             return True
+
+    @property
+    def count(self) -> int:
+        """Return how many files are here."""
+        with self._lock:
+            return len(self._files)
 
     def clear(self) -> None:
         """Drop every file."""
@@ -463,6 +472,8 @@ class _Matcher:
         self._case = asked.case
         self._text = asked.text if asked.case else _folded(asked.text)
         self.length = len(self._text)
+        # Its bytes, when a byte of each character tells the two cases apart.
+        self._bytes = self._text.encode() if self._text.isascii() else b""
         # Test the end of the text and then the character before its start. The
         # pattern then starts with the literal text, which ``re`` finds in C.
         self._word = (
@@ -476,6 +487,19 @@ class _Matcher:
     def searched(self, text: str) -> str:
         """Return *text* as ``find()`` compares it. Each character keeps its place."""
         return text if self._case else _folded(text)
+
+    def misses(self, text: str) -> bool:
+        """Return True when *text* is known not to hold the text in any case.
+
+        ``_folded()`` takes two to three times as long for a text past ASCII, and most
+        files do not hold the text. Two letters past ASCII have a small letter of
+        ASCII, so let ``find()`` judge a text with one of them.
+        """
+        if self._case or not self._bytes or text.isascii():
+            return False
+        if "İ" in text or KELVIN in text:
+            return False
+        return self._bytes not in text.encode("utf-8", "surrogatepass").lower()
 
     def find(self, searched: str, start: int = 0) -> int:
         """Return where the text is at or after *start*, or -1."""
@@ -717,6 +741,24 @@ class Grep:
             directories,
         )
 
+    def fetch(self, wanted: Sequence[Candidate], *, until: float) -> bool:
+        """Get the files of servers among *wanted*, and search none of them.
+
+        Stop at the time *until*, and when what is kept has no room for a file. Return
+        whether the time ended first, so a later call can get more.
+        """
+        texts = [
+            file
+            for file in wanted
+            if file.mounted and not file.document and file.stamp is not None
+        ]
+        given = 0
+        for file, raw in self._contents(texts, _Turn(until)):
+            if isinstance(raw, bytes) and self._kept.get(file) is None:
+                return False
+            given += 1
+        return given < len(texts)
+
     def _contents(
         self, texts: Sequence[Candidate], turn: "_Turn"
     ) -> Iterator[tuple[Candidate, bytes | Exception]]:
@@ -828,6 +870,8 @@ class _Run:
         group: list[Line] = []
         for piece in pieces:
             text = piece.text
+            if self._matcher.misses(text):
+                continue
             searched = self._matcher.searched(text)
             at = self._matcher.find(searched, piece.start)
             if not holds and 0 <= at < piece.end:

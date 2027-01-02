@@ -8,6 +8,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- With `ask_warm`, a server over HTTP gets the files that `grep` reads from other servers
+  when it starts, and keeps them while nobody calls it. The first `grep` after a start or
+  a break of `mcp_idle_seconds` ended at its limit of 20 seconds, with files left.
+
+### Fixed
+
+- On a large tree, a `grep` of a server and the search for a name in `ish remote ask` take
+  about half of the time. Before, `ish remote ask` could use all of the
+  time for the names of a question before it read a file, and then it missed them.
+
 ## 0.36.0 - 2027-01-01
 
 ### Added

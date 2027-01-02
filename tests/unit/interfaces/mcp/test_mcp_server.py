@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -1855,6 +1856,92 @@ class TestWarmReader:
             assert "Could not parse" in caplog.text
         finally:
             made.close()
+
+    @pytest.fixture()
+    def warmed(self, tmp_path: Path, monkeypatch) -> Iterator[tuple[IshTools, Any]]:
+        """A server over HTTP with ``ask_warm``, and the source that it reads."""
+        from dataclasses import replace
+
+        from tests.unit.interfaces.tree_world import make_world
+
+        world = make_world(tmp_path, monkeypatch)
+        made = IshTools(
+            replace(world.settings, ask_warm=True), world.project, over_http=True
+        )
+        yield made, world.source
+        made.close()
+
+    def _warm(self, tools: IshTools) -> None:
+        thread = tools.warm_greps(tools._session_for(tools._root), tools._root)
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+
+    def test_over_http_the_first_grep_finds_its_files_here(
+        self, warmed, caplog
+    ) -> None:
+        import logging
+
+        tools, source = warmed
+        with caplog.at_level(logging.INFO, logger="ish.mcp"):
+            self._warm(tools)
+        assert "Got 2 files of" in caplog.text
+        source.down = True
+        said = tools.grep({"text": "watchdog"})
+        assert "specs/" in said
+        assert "each text file of the index" in said
+
+    def test_an_idle_server_keeps_the_files_that_it_got_at_its_start(
+        self, warmed
+    ) -> None:
+        """The first grep after a break ended at its limit, with files left."""
+        tools, source = warmed
+        self._warm(tools)
+        tools._release()
+        source.down = True
+        assert "each text file of the index" in tools.grep({"text": "watchdog"})
+
+    @pytest.mark.parametrize("over_http", [True, False])
+    def test_only_a_server_over_http_gets_the_files_of_a_grep(
+        self, warmed, monkeypatch, over_http: bool
+    ) -> None:
+        """A silent source held the parse back for minutes, so nothing waits for it."""
+        tools, _source = warmed
+        made = IshTools(tools._settings, tools._root, over_http=over_http)
+        started: list[Path] = []
+        monkeypatch.setattr(
+            made, "warm_greps", lambda session, tree: started.append(tree)
+        )
+        try:
+            thread = made.warm_reader()
+            assert thread is not None
+            thread.join(timeout=10)
+        finally:
+            made.close()
+        assert started == [tools._root] * over_http
+
+    def test_a_server_that_closes_ends_it_between_two_parts(
+        self, warmed, monkeypatch
+    ) -> None:
+        from ish.application import grep
+
+        tools, _source = warmed
+        monkeypatch.setattr(grep.Grep, "fetch", lambda self, wanted, until: True)
+        monkeypatch.setattr(grep, "WARM_PAUSE", 60.0)
+        thread = tools.warm_greps(tools._session_for(tools._root), tools._root)
+        assert thread.is_alive()
+        tools.close()
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+
+    def test_a_failure_of_it_is_reported(self, warmed, caplog, monkeypatch) -> None:
+        tools, _source = warmed
+
+        def broken(pause) -> int:
+            raise OSError("no such host")
+
+        monkeypatch.setattr(tools._session_for(tools._root), "warm_grep", broken)
+        self._warm(tools)
+        assert "Could not get the files of" in caplog.text
 
 
 class TestChat:

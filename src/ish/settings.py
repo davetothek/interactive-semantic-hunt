@@ -1211,7 +1211,8 @@ class Settings:
         metadata=_opt(
             ANSWER_TUNING,
             "Parse the files of the tree when ish-mcp starts, up to "
-            "ask_files, so the first answers read no file.",
+            "ask_files, so the first answers read no file. Over HTTP, also get "
+            "the files of other servers that a grep reads.",
             tree=True,
             action="boolean_optional",
         ),

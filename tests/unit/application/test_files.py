@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import time
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from ish.application.files import (
     Confined,
     Files,
     FileTooLarge,
+    Holders,
     LabelsGiven,
     Readable,
     Served,
@@ -69,6 +71,42 @@ class TestTheDisk:
 
         monkeypatch.setattr(Path, "stat", refusing)
         assert Files().exists(tmp_path / "locked.py")
+
+
+class TestHolders:
+    """A grep built each directory above each file, for each tree of a search."""
+
+    ROOTS = (Path("/srv/plant/gen"), Path("/srv/plant"), Path("/"), Path("/other"))
+
+    @pytest.mark.parametrize(
+        ("path", "holder"),
+        [
+            ("/srv/plant/gen/map.inc", "/srv/plant/gen"),
+            ("/srv/plant/gen", "/srv/plant/gen"),
+            ("/srv/plant/general.c", "/srv/plant"),
+            ("/srv/plants/a.c", "/"),
+            ("/", "/"),
+            # The first one counts, and not the nearest one.
+            ("/other/a.c", "/"),
+        ],
+    )
+    def test_the_first_one_that_holds_a_path(self, path: str, holder: str) -> None:
+        assert Holders(self.ROOTS).of(Path(path)) == Path(holder)
+
+    def test_none_holds_a_path_outside(self) -> None:
+        holders = Holders(self.ROOTS[:2])
+        assert holders.of(Path("/srv/plan/a.c")) is None
+        assert holders.of(Path("/srv")) is None
+        assert Holders(()).of(Path("/srv")) is None
+
+    def test_it_agrees_with_the_directories_above_a_path(self) -> None:
+        names = ["a", "ab", "a b", "b", "é"]
+        paths = [Path("/", *parts) for parts in product(names, repeat=3)]
+        for root in {above for path in paths for above in (path, *path.parents)}:
+            held = Holders([root])
+            for path in paths:
+                above = path == root or root in path.parents
+                assert (held.of(path) == root) is above
 
 
 class TestASource:
@@ -592,6 +630,20 @@ class TestAReadForAReplyOpensTheFileThatItJudged:
         """Return the guarded files of a tree with a place inside it."""
         plain = Files(places={tree / "sub" / "place": "place"})
         return plain.guarded(Within([tree], plain))
+
+    def test_a_read_starts_from_the_outermost_root(
+        self, tree: Path, files: Files, monkeypatch
+    ) -> None:
+        """A link can replace the root of the place inside the tree."""
+        tops: list[Path] = []
+        real = files_module.open_beneath
+        monkeypatch.setattr(
+            files_module,
+            "open_beneath",
+            lambda top, path: tops.append(top) or real(top, path),
+        )
+        files.read_bytes(tree / "sub" / "place" / "p.md")
+        assert tops == [tree]
 
     @staticmethod
     def swap(tree: Path, part: str) -> None:
